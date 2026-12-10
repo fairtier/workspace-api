@@ -141,6 +141,12 @@ Its users get a notification that asks them to choose another name. The next run
 then loads from the start into the new dataset, and the old tables stay where
 they are.
 
+The pipeline worker has no such rule, on purpose. It reads the files from the
+repository itself, so it can load a file that was refused here. That is
+confusing but loses no data: the nightly backup deletes only files with its own
+names. A check in the worker would be a second copy of dlt's naming rules to
+keep in step.
+
 ### Observability
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/gRPC collector and the service

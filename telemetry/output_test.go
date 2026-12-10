@@ -103,41 +103,22 @@ func TestServerTelemetry(t *testing.T) {
 		t.Errorf("the handler saw query %q, want it unchanged", gotQuery)
 	}
 	assertLines(t, rec.lines(t), `
-metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com server.port=8443 url.scheme=http
-metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.request.body.size [By] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.request.duration [s] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com server.port=8443 url.scheme=http
-metric http.server.request.duration [s] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.request.duration [s] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.request.duration [s] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com server.port=8443 url.scheme=http
-metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
-metric http.server.response.body.size [By] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 server.address=ws.example.com url.scheme=http
+metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.body.size [By] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.body.size [By] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.duration [s] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.duration [s] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.duration [s] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.request.duration [s] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=404 network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.response.body.size [By] http.request.method=GET http.response.status_code=500 http.route=/fail network.protocol.name=http network.protocol.version=1.1 url.scheme=http
+metric http.server.response.body.size [By] http.request.method=POST http.response.status_code=200 http.route=/ok network.protocol.name=http network.protocol.version=1.1 url.scheme=http
 span server "GET /fail" Error client.address=192.0.2.1 http.request.method=GET http.response.status_code=500 network.peer.address=192.0.2.1 network.peer.port=1234 network.protocol.version=1.1 server.address=ws.example.com url.path=/fail url.scheme=http
 span server "GET /missing" Unset client.address=192.0.2.1 http.request.method=GET http.response.body.size=19 http.response.status_code=404 network.peer.address=192.0.2.1 network.peer.port=1234 network.protocol.version=1.1 server.address=ws.example.com url.path=/missing url.scheme=http
 span server "GET /ok" Unset client.address=192.0.2.1 http.request.method=GET http.response.body.size=5 http.response.status_code=200 network.peer.address=192.0.2.1 network.peer.port=1234 network.protocol.version=1.1 server.address=ws.example.com server.port=8443 url.path=/ok url.scheme=http
 span server "POST /ok" Unset client.address=192.0.2.1 http.request.body.size=4 http.request.method=POST http.response.body.size=5 http.response.status_code=200 network.peer.address=192.0.2.1 network.peer.port=1234 network.protocol.version=1.1 server.address=ws.example.com url.path=/ok url.scheme=http`)
-}
-
-func TestServerAddress(t *testing.T) {
-	t.Parallel()
-	for host, want := range map[string]string{
-		"ws.example.com":      "ws.example.com",
-		"ws.example.com:80":   "ws.example.com",
-		"ws.example.com:8080": "ws.example.com:8080",
-		"[::1]":               "::1",
-		"[::1]:8080":          "::1:8080",
-	} {
-		var got []string
-		for _, a := range serverAddress(&http.Request{Host: host}) {
-			got = append(got, a.Value.String())
-		}
-		if s := strings.Join(got, ":"); s != want {
-			t.Errorf("serverAddress(%q) = %q, want %q", host, s, want)
-		}
-	}
 }
 
 func assertLines(t *testing.T, got []string, want string) {

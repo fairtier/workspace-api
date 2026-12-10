@@ -2,23 +2,22 @@ package telemetry
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"reflect"
-	"strconv"
-	"strings"
 	"sync"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 )
 
 // otelhttp 0.73 changed what it reports by default. Dashboards, alerts and
 // saved trace searches depend on the names and attributes, so this file holds
 // them where they were. output_test.go pins the result.
+//
+// One change is kept on purpose: server metrics no longer carry server.address
+// and server.port. They come from the Host header, so any client could create
+// new series at will. Spans still have them.
 
 // otelTransportType is how a transport that is already instrumented is
 // recognised: otelhttp 0.73 no longer exports the type.
@@ -62,8 +61,6 @@ func InstrumentHandler(h http.Handler, operation string, opts ...otelhttp.Option
 		if u, ok := r.Context().Value(fullURLKey{}).(*url.URL); ok {
 			r.URL = u
 		}
-		labeler, _ := otelhttp.LabelerFromContext(r.Context())
-		labeler.Add(serverAddress(r)...)
 		h.ServeHTTP(w, r)
 	})
 	traced := otelhttp.NewHandler(inner, operation, opts...)
@@ -80,21 +77,3 @@ func InstrumentHandler(h http.Handler, operation string, opts ...otelhttp.Option
 
 // fullURLKey is the context key for the request URL with its query string.
 type fullURLKey struct{}
-
-// serverAddress reports the Host header's address, which otelhttp 0.73 no
-// longer puts on server metrics.
-func serverAddress(r *http.Request) []attribute.KeyValue {
-	host, port := r.Host, ""
-	if h, p, err := net.SplitHostPort(r.Host); err == nil {
-		host, port = h, p
-	}
-	attrs := []attribute.KeyValue{semconv.ServerAddress(strings.Trim(host, "[]"))}
-	defaultPort := 80
-	if r.TLS != nil {
-		defaultPort = 443
-	}
-	if p, err := strconv.ParseUint(port, 10, 16); err == nil && p > 0 && int(p) != defaultPort {
-		attrs = append(attrs, semconv.ServerPort(int(p)))
-	}
-	return attrs
-}

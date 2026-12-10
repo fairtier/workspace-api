@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/flight"
@@ -22,6 +23,11 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
+
+// closeSessionTimeout bounds how long a finished query waits for its session
+// to be closed. It only runs out when the engine stopped answering, and then
+// the engine's own idle timeout ends the session.
+const closeSessionTimeout = 5 * time.Second
 
 // tracer names this package as the instrumentation scope for the query spans.
 var tracer = otel.Tracer("github.com/fairtier/workspace-api/duckflight")
@@ -49,8 +55,13 @@ type Executor interface {
 // Client is the real FlightSQL-backed Executor. It dials per request: the
 // TLS+HTTP/2 handshake is negligible next to interactive query latency, and a
 // fresh dial can never hold a stale endpoint/token after a box is
-// re-provisioned. If dial latency ever matters, replace with a per-customer
-// client pool evicted on token change.
+// re-provisioned.
+//
+// Every statement gets a DuckFlight session of its own, which is closed when
+// the statement is done (see fetch). Sessions are not reused on purpose: one
+// holds the settings, temporary tables and open transactions its SQL left
+// behind, and those must not reach the next caller. A script of several
+// statements is one Execute, so it runs in one session.
 type Client struct{}
 
 // NewClient returns a per-request-dialing Executor.
@@ -115,15 +126,9 @@ func (c *Client) Execute(ctx context.Context, endpoint, token, sql string, maxRo
 	if err != nil {
 		return nil, readOnlyRefusal(readOnly, err)
 	}
-
-	res := &Result{}
-	for _, ep := range info.Endpoint {
-		if err := c.readEndpoint(ctx, fc, ep.Ticket, maxRows, res); err != nil {
-			return nil, err
-		}
-		if res.Truncated {
-			break
-		}
+	res, err := c.fetch(ctx, fc, info, maxRows)
+	if err != nil {
+		return nil, err
 	}
 	span.SetAttributes(
 		attribute.Int("db.response.returned_rows", len(res.Rows)),
@@ -132,13 +137,58 @@ func (c *Client) Execute(ctx context.Context, endpoint, token, sql string, maxRo
 	return res, nil
 }
 
+// fetch runs the statement behind info, reads at most maxRows of its rows and
+// closes the session it ran in, whether it succeeded, failed, was cancelled or
+// timed out.
+//
+// DuckFlight opens the session, and takes a connection out of its small pool
+// for it, when the first ticket is fetched. A session nobody closes keeps that
+// connection for minutes after the client has gone.
+func (c *Client) fetch(ctx context.Context, fc *flightsql.Client, info *flight.FlightInfo, maxRows int) (*Result, error) {
+	qctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		// The stream has to end first: a truncated result leaves it open, and
+		// the engine closes a session only after its last call has returned.
+		cancel()
+		closeSession(ctx, fc)
+	}()
+
+	res := &Result{}
+	for _, ep := range info.Endpoint {
+		if err := c.readEndpoint(qctx, fc, ep.Ticket, maxRows, res); err != nil {
+			return nil, err
+		}
+		if res.Truncated {
+			break
+		}
+	}
+	return res, nil
+}
+
+// closeSession ends the caller's session on the engine. ctx supplies the
+// request metadata (the read-only header decides which of the engine's two
+// instances is meant); its cancellation is ignored, because a cancelled query
+// is exactly one whose session has to go. A failure does not change the result
+// of the query, so it is only noted on the span.
+func closeSession(ctx context.Context, fc *flightsql.Client) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeSessionTimeout)
+	defer cancel()
+	if _, err := fc.Client.CloseSession(ctx, &flight.CloseSessionRequest{}); err != nil {
+		trace.SpanFromContext(ctx).AddEvent("duckflight.close_session.failed",
+			trace.WithAttributes(attribute.String("error", err.Error())))
+	}
+}
+
 func dial(ctx context.Context, endpoint, token string) (*flightsql.Client, error) {
 	addr, plaintext := normalizeAddr(endpoint)
 	transport := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
 	if plaintext {
 		transport = insecure.NewCredentials()
 	}
-	fc, err := flightsql.NewClientCtx(ctx, addr, nil, nil,
+	// The session cookie names this client's session. Without it DuckFlight
+	// goes by the network address, which behind a proxy is the proxy's, so
+	// closing "our" session could close somebody else's.
+	fc, err := flightsql.NewClientCtx(ctx, addr, nil, []flight.ClientMiddleware{flight.NewClientCookieMiddleware()},
 		grpc.WithTransportCredentials(transport),
 		grpc.WithPerRPCCredentials(bearerCreds{token: token, requireTLS: !plaintext}),
 	)

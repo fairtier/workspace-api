@@ -88,11 +88,8 @@ func (c *Client) ProbeReadOnly(ctx context.Context, endpoint, token string) erro
 	if err != nil {
 		return readOnlyRefusal(true, err)
 	}
-	res := &Result{}
-	for _, ep := range info.Endpoint {
-		if err := c.readEndpoint(ctx, fc, ep.Ticket, 1, res); err != nil {
-			return readOnlyRefusal(true, err)
-		}
+	if _, err := c.fetch(ctx, fc, info, 1); err != nil {
+		return readOnlyRefusal(true, err)
 	}
 	return nil
 }

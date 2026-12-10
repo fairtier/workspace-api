@@ -2,8 +2,11 @@ package duckflight
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +44,15 @@ type fakeEngine struct {
 
 	mu       sync.Mutex
 	executed []executedStmt
+	opened   []engineSession // one per statement run, as DoGet sees it
+	closed   []engineSession // one per CloseSession
+}
+
+// engineSession is what DuckFlight tells sessions apart by: the cookie it
+// handed out, and which of its two instances the request goes to.
+type engineSession struct {
+	cookie   string
+	readOnly bool
 }
 
 type executedStmt struct {
@@ -106,6 +118,7 @@ func (f *fakeEngine) GetFlightInfoSqlInfo(ctx context.Context, cmd flightsql.Get
 	if _, err := f.session(ctx); err != nil {
 		return nil, err
 	}
+	f.offerCookie(ctx)
 	return f.BaseServer.GetFlightInfoSqlInfo(ctx, cmd, desc)
 }
 
@@ -134,6 +147,7 @@ func (f *fakeEngine) GetFlightInfoStatement(ctx context.Context, cmd flightsql.S
 	f.mu.Lock()
 	f.executed = append(f.executed, executedStmt{sql: cmd.GetQuery(), readOnly: ro})
 	f.mu.Unlock()
+	f.offerCookie(ctx)
 	tkt, err := flightsql.CreateStatementQueryTicket([]byte(cmd.GetQuery()))
 	if err != nil {
 		return nil, err
@@ -146,16 +160,82 @@ func (f *fakeEngine) GetFlightInfoStatement(ctx context.Context, cmd flightsql.S
 	}, nil
 }
 
-func (f *fakeEngine) DoGetStatement(context.Context, flightsql.StatementQueryTicket) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+// DoGetStatement opens the session, as DuckFlight does, and then answers one
+// row. Three statements behave differently: FAIL is refused, HANG never
+// answers, and MANY streams rows until the caller goes away.
+func (f *fakeEngine) DoGetStatement(ctx context.Context, tkt flightsql.StatementQueryTicket) (*arrow.Schema, <-chan flight.StreamChunk, error) {
+	ro, err := f.session(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	f.mu.Lock()
+	f.opened = append(f.opened, engineSession{cookie: cookieOf(ctx), readOnly: ro})
+	f.mu.Unlock()
+
+	sql := string(tkt.GetStatementHandle())
+	switch sql {
+	case "FAIL":
+		return nil, nil, status.Error(codes.InvalidArgument, "no such table")
+	case "HANG":
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
 	schema := arrow.NewSchema([]arrow.Field{{Name: "x", Type: arrow.PrimitiveTypes.Int64}}, nil)
 	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 	defer b.Release()
 	b.Field(0).(*array.Int64Builder).Append(1)
 	rec := b.NewRecordBatch()
+	if sql == "MANY" {
+		ch := make(chan flight.StreamChunk)
+		go func() {
+			defer close(ch)
+			defer rec.Release()
+			for {
+				rec.Retain()
+				select {
+				case ch <- flight.StreamChunk{Data: rec}:
+				case <-ctx.Done():
+					rec.Release()
+					return
+				}
+			}
+		}()
+		return schema, ch, nil
+	}
 	ch := make(chan flight.StreamChunk, 1)
 	ch <- flight.StreamChunk{Data: rec}
 	close(ch)
 	return schema, ch, nil
+}
+
+// offerCookie names the caller's session unless it already has a name.
+func (f *fakeEngine) offerCookie(ctx context.Context) {
+	if cookieOf(ctx) == "" {
+		c := http.Cookie{Name: "arrow_flight_session_id", Value: rand.Text()}
+		_ = grpc.SetHeader(ctx, metadata.Pairs("set-cookie", c.String()))
+	}
+}
+
+func cookieOf(ctx context.Context) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	return strings.Join(md.Get("cookie"), ";")
+}
+
+func (f *fakeEngine) CloseSession(ctx context.Context, _ *flight.CloseSessionRequest) (*flight.CloseSessionResult, error) {
+	ro, err := f.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, engineSession{cookie: cookieOf(ctx), readOnly: ro})
+	return &flight.CloseSessionResult{Status: flight.CloseSessionResultClosed}, nil
+}
+
+func (f *fakeEngine) sessions() (opened, closed []engineSession) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.opened), slices.Clone(f.closed)
 }
 
 func (f *fakeEngine) statements() []executedStmt {

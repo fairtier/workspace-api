@@ -14,15 +14,17 @@ ARG BASE_VARIANT=trixie
 ############################
 # STEP 1 build the binary
 ############################
-FROM golang:${GO_VERSION}-${BASE_VARIANT} AS builder
+# Runs on the build platform: CGO is off, so Go cross-compiles for the target
+# and no emulation is needed.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-${BASE_VARIANT} AS builder
 
 WORKDIR /app
 
 # Setup Go environment.
 ENV GOOS=linux \
-    GOARCH=amd64 \
     CGO_ENABLED=0 \
     GOAMD64=v3
+ARG TARGETARCH
 
 # 1. Setup dependencies (cached independently of the source layer below)
 COPY go.mod go.sum ./
@@ -36,7 +38,7 @@ COPY . .
 # 3. Build (cache mounts must match step 1 so modules aren't re-downloaded)
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -o workspace_api ./cmd/workspace_api
+    GOARCH=${TARGETARCH} go build -o workspace_api ./cmd/workspace_api
 
 ############################
 # STEP 2 build a small image

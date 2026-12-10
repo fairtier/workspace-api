@@ -33,6 +33,11 @@ also after an error, a cancelled request or a timeout (`duckflight/client.go`).
 Do not pool or reuse sessions: one keeps the settings, temporary tables and
 open transactions its SQL left behind, and the next caller may be someone else.
 
+`r2sts/` signs temporary R2 keys for the catalog
+([docs/r2-temporary-keys.md](./docs/r2-temporary-keys.md)). It must stay on the
+internal mux, must refuse every policy it does not know completely, and must
+never log a key, a token, a signed claim or a request body.
+
 ## Hard rules
 
 - **Never depend on the hosted control plane.** Billing, identity provisioning

@@ -49,6 +49,7 @@ import (
 	"github.com/fairtier/workspace-api/objstore"
 	"github.com/fairtier/workspace-api/postgres"
 	"github.com/fairtier/workspace-api/proto/boxcredential/v1/boxcredentialv1connect"
+	"github.com/fairtier/workspace-api/r2sts"
 	"github.com/fairtier/workspace-api/relay"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/telemetry"
@@ -423,15 +424,11 @@ func run() error {
 	// central does, with the static checker pinning the one known slug.
 	// No BoxCredentialService: deposits are a central-transition mechanism —
 	// this binary reads the same credentials from local config.
-	internalOpts, err := buildInternalOpts(ctx, logger, ws, jwks, otelInterceptor)
+	internalServers, internalNames := buildInternalServers(pipelineSvc, sourceTestSvc, transformationSvc, workflowSvc)
+	internalMux, err := buildInternalMux(ctx, logger, ws, jwks, otelInterceptor, internalServers, internalNames)
 	if err != nil {
 		return err
 	}
-	internalMux := http.NewServeMux()
-	internalServers, serviceNames := buildInternalServers(pipelineSvc, sourceTestSvc, transformationSvc, workflowSvc)
-	server.RegisterWorkspaceInternal(internalMux, internalServers, internalOpts)
-	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...)))
-	internalMux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...)))
 
 	startBackgroundSweeps(ctx, logger, backgroundSweeps{
 		Slug:                 ws.Slug,
@@ -724,6 +721,46 @@ func loadS3Config() core.S3Config {
 		AccessKeyID:     os.Getenv("WORKSPACE_S3_ACCESS_KEY_ID"),
 		SecretAccessKey: os.Getenv("WORKSPACE_S3_SECRET_ACCESS_KEY"),
 	}
+}
+
+// buildInternalMux assembles everything the internal port serves.
+func buildInternalMux(ctx context.Context, logger *slog.Logger, ws *workspace.Workspace,
+	jwks keyfunc.Keyfunc, otelInterceptor connect.Interceptor,
+	servers server.WorkspaceInternalServers, serviceNames []string,
+) (*http.ServeMux, error) {
+	opts, err := buildInternalOpts(ctx, logger, ws, jwks, otelInterceptor)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	server.RegisterWorkspaceInternal(mux, servers, opts)
+	mux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...)))
+	mux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...)))
+	return mux, mountR2STS(mux, os.Getenv, ws.EffectiveS3, logger)
+}
+
+// mountR2STS serves temporary keys for R2 to the catalog (package r2sts) when
+// R2_STS_ENABLED=true. Only ever on the internal mux. Switched on but not usable
+// is an error: the catalog would otherwise fail at every table instead.
+func mountR2STS(internalMux *http.ServeMux, getenv func(string) string, s3 core.S3Config, logger *slog.Logger) error {
+	if getenv("R2_STS_ENABLED") != "true" {
+		return nil
+	}
+	prefixes := splitCSV(getenv("R2_STS_KEY_PREFIXES"))
+	if len(prefixes) == 0 {
+		prefixes = []string{s3.KeyPrefix}
+	}
+	h, err := r2sts.New(r2sts.Config{
+		Endpoint: s3.Endpoint, Bucket: s3.Bucket,
+		AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
+		KeyPrefixes: prefixes,
+	}, logger)
+	if err != nil {
+		return fmt.Errorf("R2_STS_ENABLED: %w", err)
+	}
+	h.Mount(internalMux)
+	logger.Info("temporary R2 keys enabled", "path", r2sts.Path)
+	return nil
 }
 
 // openDatabase connects to the box Postgres (PG_DSN), runs the platform

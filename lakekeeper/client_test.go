@@ -892,3 +892,40 @@ func TestCreateNamespace_Forbidden(t *testing.T) {
 		t.Errorf("error should carry status and body, got: %v", err)
 	}
 }
+
+// With an STS endpoint the catalog gets the key pair and nothing else, also when
+// an API token is still configured.
+func TestCreateWarehouse_StorageProfile_STSEndpoint(t *testing.T) {
+	fs := newFakeServer(t)
+	fs.handle("POST /management/v1/warehouse", http.StatusCreated, nil)
+
+	c := &Client{}
+	if _, err := c.CreateWarehouse(context.Background(), fs.URL(), "test-token", "default", core.S3Config{
+		Bucket:                   "ft-test",
+		Region:                   "auto",
+		Endpoint:                 "https://acct.r2.cloudflarestorage.com",
+		AccessKeyID:              "ak",
+		SecretAccessKey:          "sk",
+		CredentialDelegationMode: "vended",
+		CloudflareAPIToken:       "cf-token",
+		CloudflareAccountID:      "cf-acct",
+		STSEndpoint:              "http://workspace-api:8081/r2-sts",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := fs.lastCall().bodyMap()
+	var profile, cred map[string]json.RawMessage
+	if err := json.Unmarshal(body["storage-profile"], &profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body["storage-credential"], &cred); err != nil {
+		t.Fatal(err)
+	}
+	assertJSONField(t, profile, "sts-enabled", "true")
+	assertJSONField(t, profile, "sts-endpoint", `"http://workspace-api:8081/r2-sts"`)
+	assertJSONField(t, cred, "credential-type", `"access-key"`)
+	if _, ok := cred["token"]; ok {
+		t.Error("the API token was sent to the catalog")
+	}
+}

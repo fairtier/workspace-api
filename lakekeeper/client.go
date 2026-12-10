@@ -199,7 +199,9 @@ func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, manageme
 	profile := profilev1.NewS3Profile(s3.Bucket, s3.Region, opts...)
 
 	// Use cloudflare-r2 credential type when vending with R2 credentials.
-	isR2 := s3.CloudflareAPIToken != "" && s3.CloudflareAccountID != ""
+	// With an STS endpoint of its own R2 is like any other S3 storage, and the
+	// API token must not travel.
+	isR2 := s3.CloudflareAPIToken != "" && s3.CloudflareAccountID != "" && s3.STSEndpoint == ""
 	if isR2 && s3.CredentialDelegationMode == "vended" {
 		cred := credentialv1.NewS3CloudflareR2(
 			s3.AccessKeyID, s3.SecretAccessKey,
@@ -253,6 +255,9 @@ func s3ProfileOptions(s3 core.S3Config, stsEnabled, remoteSigningEnabled bool) [
 	}
 	if stsEnabled {
 		opts = append(opts, profilev1.WithS3STSEnabled())
+		if s3.STSEndpoint != "" {
+			opts = append(opts, profilev1.WithS3STSEndpoint(s3.STSEndpoint))
+		}
 	}
 	if s3.AssumeRoleARN != "" {
 		opts = append(opts, profilev1.WithS3AssumeRoleARN(s3.AssumeRoleARN))

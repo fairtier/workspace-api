@@ -928,3 +928,65 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 	})
 }
+
+// TestPipelineService_ReservedDataset covers the save paths of the form and of
+// a version restore: a reserved dataset is refused when it is being chosen, and
+// a pipeline that already has one can still be changed.
+func TestPipelineService_ReservedDataset(t *testing.T) {
+	cfg := json.RawMessage(`{"base_url":"https://example.com","resources":[{"name":"users","endpoint":"/users"}]}`)
+	ctx := context.Background()
+	newService := func(current string) (*workspace.PipelineService, *[]workspace.Pipeline) {
+		var saved []workspace.Pipeline
+		save := func(_ context.Context, p *workspace.Pipeline) error {
+			saved = append(saved, *p)
+			return nil
+		}
+		return &workspace.PipelineService{
+			Workspaces: acmeReader(),
+			Pipelines: &mockPipelineRepo{
+				createPipelineFn: save,
+				updatePipelineFn: save,
+				getPipelineFn: func(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+					return &workspace.Pipeline{ID: id, CustomerSlug: "acme", SourceType: "rest_api", SourceConfig: cfg, DatasetName: current, Enabled: true}, nil
+				},
+			},
+			Versions: &fakeVersioner{restored: &workspace.Pipeline{ID: "p1", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "backups"}},
+			Logger:   slog.New(slog.DiscardHandler),
+		}, &saved
+	}
+	wantRefused := func(t *testing.T, err error, saved []workspace.Pipeline) {
+		t.Helper()
+		var invalid *workspace.ErrInvalidSourceConfig
+		if !errors.As(err, &invalid) || invalid.Field != "dataset_name" {
+			t.Fatalf("err = %v, want a dataset_name violation", err)
+		}
+		if len(saved) != 0 {
+			t.Fatalf("saved = %+v, want nothing", saved)
+		}
+	}
+
+	t.Run("create", func(t *testing.T) {
+		svc, saved := newService("")
+		_, err := svc.CreatePipeline(ctx, "u1", &workspace.Pipeline{Name: "x", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "Backups"})
+		wantRefused(t, err, *saved)
+	})
+	t.Run("rename to a reserved dataset", func(t *testing.T) {
+		svc, saved := newService("raw")
+		_, err := svc.UpdatePipeline(ctx, "u1", &workspace.Pipeline{ID: "p1", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "_DLT_x"})
+		wantRefused(t, err, *saved)
+	})
+	t.Run("restore a version that had one", func(t *testing.T) {
+		svc, saved := newService("raw")
+		_, err := svc.RestorePipelineVersion(ctx, "u1", "p1", "c0ffee1234567")
+		wantRefused(t, err, *saved)
+	})
+	t.Run("pause a pipeline that already has one", func(t *testing.T) {
+		svc, saved := newService("backups")
+		if _, err := svc.UpdatePipeline(ctx, "u1", &workspace.Pipeline{ID: "p1", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "backups"}); err != nil {
+			t.Fatal(err)
+		}
+		if len(*saved) != 1 || (*saved)[0].Enabled {
+			t.Fatalf("saved = %+v, want the paused pipeline", *saved)
+		}
+	})
+}

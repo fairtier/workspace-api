@@ -184,7 +184,7 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}
 	p.Enabled = true
 
-	if err := ValidateSourceConfig(p.SourceType, p.SourceConfig); err != nil {
+	if err := validateDefinition(p, ""); err != nil {
 		return nil, err
 	}
 	if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials); err != nil {
@@ -372,6 +372,15 @@ func newUpdateOptions(opts []UpdateOption) updateOptions {
 	return o
 }
 
+// validateDefinition checks the non-secret half of a pipeline being saved.
+// currentDataset is the dataset name it already has, "" for a new pipeline.
+func validateDefinition(p *Pipeline, currentDataset string) error {
+	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
+		return err
+	}
+	return ValidateSourceConfig(p.SourceType, p.SourceConfig)
+}
+
 // UpdatePipeline updates a pipeline, verifying ownership.
 func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.UserID, p *Pipeline, opts ...UpdateOption) (*Pipeline, error) {
 	opt := newUpdateOptions(opts)
@@ -395,7 +404,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	if err := ValidateSourceConfig(p.SourceType, p.SourceConfig); err != nil {
+	if err := validateDefinition(p, existing.DatasetName); err != nil {
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)

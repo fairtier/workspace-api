@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,22 @@ func TestPipelineAssistService_DraftPipeline(t *testing.T) {
 		}
 		if draft.WriteDisposition != "append" {
 			t.Fatalf("want write_disposition defaulted to append, got %q", draft.WriteDisposition)
+		}
+	})
+
+	t.Run("a reserved dataset name is left for the user to choose", func(t *testing.T) {
+		svc := &workspace.PipelineAssistService{
+			Workspaces: acmeReader(),
+			Drafter: &mockDrafter{fn: func(context.Context, string) (*workspace.PipelineDraft, error) {
+				return &workspace.PipelineDraft{SourceType: "rest_api", DatasetName: "Backups", SourceConfig: validCfg, Notes: "Add your key."}, nil
+			}},
+		}
+		draft, err := svc.DraftPipeline(context.Background(), "u1", "load my backups")
+		if err != nil {
+			t.Fatalf("the rest of the draft is still useful: %v", err)
+		}
+		if draft.DatasetName != "" || !strings.HasPrefix(draft.Notes, "Add your key. ") || !strings.Contains(draft.Notes, "reserved") {
+			t.Fatalf("want no dataset name and the reason in the notes, got %+v", draft)
 		}
 	})
 

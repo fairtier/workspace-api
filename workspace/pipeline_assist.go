@@ -103,8 +103,21 @@ func (s *PipelineAssistService) DraftPipeline(ctx context.Context, callerID core
 	if draft.WriteDisposition == "" {
 		draft.WriteDisposition = "append"
 	}
+	dropReservedDataset(draft)
 
 	return draft, nil
+}
+
+// dropReservedDataset empties a drafted dataset name the save would refuse and
+// says why in the notes. The rest of the draft is still useful, and the form
+// asks for the missing name.
+func dropReservedDataset(draft *PipelineDraft) {
+	err := validateNewDatasetName(draft.DatasetName, "")
+	if err == nil {
+		return
+	}
+	draft.DatasetName = ""
+	draft.Notes = strings.TrimSpace(draft.Notes + " Choose a dataset name: " + err.Error() + ".")
 }
 
 // refusalDraft returns the refusal form of draft — the request needs a

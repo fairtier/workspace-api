@@ -68,6 +68,7 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 		if err := m.adoptDefinition(ctx, client, p, st.renders, st.yamlTree); err != nil {
 			return err
 		}
+		m.notifyReservedDataset(ctx, p)
 	}
 	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
 	return nil
@@ -158,6 +159,9 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	if err := ValidateSourceConfig(adopted.SourceType, adopted.SourceConfig); err != nil {
 		return nil, "the file's source_config is not valid for this source type"
 	}
+	if err := validateNewDatasetName(adopted.DatasetName, current.DatasetName); err != nil {
+		return nil, err.Error()
+	}
 	adopted.CustomerSlug = current.CustomerSlug
 	adopted.SourceCredentials = current.SourceCredentials
 	adopted.CreatedAt = current.CreatedAt
@@ -208,6 +212,30 @@ func (m *PipelineMirror) notifyAdopted(ctx context.Context, customerSlug, filePa
 	}
 	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
 		m.Logger.WarnContext(ctx, "notify adopted definition", "pipeline", id, "err", err)
+	}
+}
+
+// notifyReservedDataset tells the user to rename a dataset that was named
+// before such names were refused, or that came with a restored repo. The
+// pipeline keeps running: stopping it would lose loads without warning, while
+// only the user can decide on a new name. Once per pipeline and folder for the
+// life of the process, like the stale OAuth notice.
+func (m *PipelineMirror) notifyReservedDataset(ctx context.Context, p *Pipeline) {
+	folder := reservedDatasetFolder(p.DatasetName)
+	if folder == "" || m.Notifications == nil || !m.reservedDatasets.firstReport(string(p.ID), folder) {
+		return
+	}
+	n := Notification{
+		CustomerSlug: p.CustomerSlug,
+		Type:         "info",
+		Title:        "Rename the dataset of " + p.Name,
+		Body: fmt.Sprintf("%s loads into the dataset %q. Its tables are stored in the folder %q, which the workspace uses for its own files, so table files there can be deleted. "+
+			"The pipeline keeps running for now. Open it and choose another dataset name: its next run loads from the start into the new dataset. "+
+			"Then point your queries, transformations and dashboards at the new dataset.", p.Name, p.DatasetName, folder),
+		Link: "/pipelines?pipeline=" + string(p.ID),
+	}
+	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "notify reserved dataset", "pipeline", p.ID, "err", err)
 	}
 }
 

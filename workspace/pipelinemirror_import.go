@@ -85,6 +85,10 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		m.reportImportSkip(ctx, filePath, blobSHA, reason)
 		return false, nil
 	}
+	if err := checkImportedDataset(content, p); err != nil {
+		m.refuseImport(ctx, customerSlug, filePath, blobSHA, err.Error())
+		return false, nil
+	}
 	// This process holds only the box's age PUBLIC key, so a credential file
 	// it finds beside the definition is one it can never re-render. Marking
 	// it external keeps the converge from deleting it as stale; a Console
@@ -105,6 +109,42 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
 	taken.add(p.ID, p.Name)
 	return true, nil
+}
+
+// checkImportedDataset refuses a reserved dataset name in a file someone wrote
+// by hand. A file the Console rendered is a pipeline that already existed, read
+// back into a fresh database: it is imported, and notifyReservedDataset asks
+// the user to rename it. Refusing that one would also lose it, because the next
+// converge deletes rendered files that have no row (deleteStaleRendered).
+func checkImportedDataset(content string, p *Pipeline) error {
+	if strings.HasPrefix(content, pipelineFileHeader) {
+		return nil
+	}
+	return validateNewDatasetName(p.DatasetName, "")
+}
+
+// refuseImport is reportImportSkip for a reason the user has to act on: it also
+// raises a notification, once per (path, blob sha) for the life of the process.
+func (m *PipelineMirror) refuseImport(ctx context.Context, customerSlug, filePath, blobSHA, reason string) {
+	if !m.importSkips.firstReport(filePath, blobSHA) {
+		return
+	}
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "pipeline file not imported", "path", filePath, "reason", reason)
+	}
+	if m.Notifications == nil {
+		return
+	}
+	n := Notification{
+		CustomerSlug: customerSlug,
+		Type:         "info",
+		Title:        "Pipeline file could not be added",
+		Body:         fmt.Sprintf("%s in your workspace repo was not added to the Console: %s. Fix the file and commit it again.", filePath, reason),
+		Link:         "/pipelines",
+	}
+	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "notify refused import", "path", filePath, "err", err)
+	}
 }
 
 // parseImportablePipeline strictly parses a repo file into a new pipeline row.

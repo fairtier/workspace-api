@@ -242,7 +242,8 @@ stateless; there is no SSE stream to open), bearer token in the
   request without a valid bearer gets `401` with
   `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`,
   and that RFC 9728 document names the workspace's Casdoor as the authorization
-  server. It never issues tokens itself.
+  server. A token that was sent but rejected also gets `error="invalid_token"`
+  in that header. The endpoint never issues tokens itself.
 - **Origin.** A request that carries an `Origin` header must come from
   `CORS_ALLOWED_ORIGINS`, or it is refused with `403` before authentication.
   Native clients send no `Origin` and are unaffected.

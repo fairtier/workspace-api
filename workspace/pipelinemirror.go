@@ -102,6 +102,9 @@ type PipelineMirror struct {
 	// Connecting a different app re-reports, which is right: the pipeline is
 	// stale against the new app too.
 	staleOAuth importSkips
+	// reservedDatasets dedupes the "rename this dataset" notification across
+	// sweeps, keyed by pipeline → the reserved folder it loads into.
+	reservedDatasets importSkips
 }
 
 // credentialFingerprintContext domain-separates the mirror's fingerprints

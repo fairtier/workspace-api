@@ -135,6 +135,49 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
+	t.Run("a foreign edit to a reserved dataset is refused with the reason", func(t *testing.T) {
+		repo, _, notifier, _, m, updated := setup(t)
+		repo.tamper(path, strings.Replace(repo.files[path], "dataset_name: raw", "dataset_name: Backups", 1))
+
+		for range 2 {
+			if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want none", *updated)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, `"raw_backups"`) {
+			t.Fatalf("want one notification that suggests another name, got %+v", notifier.notes)
+		}
+	})
+
+	t.Run("a pipeline already on a reserved dataset keeps running and the user is told once", func(t *testing.T) {
+		_, _, notifier, _, m, updated := setup(t)
+		old := pipe
+		old.CustomerSlug, old.DatasetName = "acme", "backups"
+		m.Pipelines = &mockPipelineRepo{
+			listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+				return []workspace.Pipeline{old}, nil
+			},
+		}
+		for range 2 {
+			if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want the pipeline untouched", *updated)
+		}
+		if len(notifier.notes) != 1 {
+			t.Fatalf("notifications = %+v, want exactly one", notifier.notes)
+		}
+		n := notifier.notes[0]
+		if n.CustomerSlug != "acme" || !strings.Contains(n.Title, "Orders") || !strings.Contains(n.Body, "choose another dataset name") {
+			t.Fatalf("the notification must name the pipeline and what to do: %+v", n)
+		}
+	})
+
 	t.Run("unparseable foreign edit is refused once", func(t *testing.T) {
 		repo, store, notifier, _, m, updated := setup(t)
 		repo.tamper(path, "{{{ not yaml")

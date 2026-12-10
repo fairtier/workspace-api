@@ -128,7 +128,8 @@ Rules:
 - Fill source_config with the NON-SENSITIVE configuration only.
 - NEVER invent or include credentials of any kind (API keys, tokens, passwords, connection strings, access keys). The user supplies those separately.
 - Prefer sensible defaults: write_disposition "append" unless the user implies upserts or a full refresh.
-- Keep dataset_name lowercase snake_case.
+- Keep dataset_name lowercase snake_case. Never use "backups", "uploads" or a name starting with
+  "_dlt_": the workspace stores its own files there. Add a prefix instead, such as raw_backups.
 - If the description is ambiguous, make a reasonable choice and explain it in notes.
 - Otherwise leave unsupported_reason an empty string.`
 

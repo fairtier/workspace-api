@@ -127,6 +127,20 @@ for co-located workers and should not be published.
 Anything left unset simply disables the feature that needs it; the rest of the
 service starts normally.
 
+### Reserved dataset names
+
+A pipeline's tables are stored in `<bucket>/<dataset>/<table>/`, next to the
+workspace's own folders. A dataset whose folder would be `backups`, `uploads` or
+start with `_dlt_` is therefore refused when it is chosen: in a save, in a
+restored version and in a file edited in the repository. An AI draft comes back
+without the name and says why. Names are compared the way dlt writes them, so
+`Backups` is refused too, while `back-ups` is stored in `back_ups` and allowed.
+
+A pipeline that already has such a name keeps running and can still be changed.
+Its users get a notification that asks them to choose another name. The next run
+then loads from the start into the new dataset, and the old tables stay where
+they are.
+
 ### Observability
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/gRPC collector and the service

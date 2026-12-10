@@ -169,6 +169,44 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 		}
 	})
 
+	t.Run("a hand-written file with a reserved dataset is refused, with a notification", func(t *testing.T) {
+		repo := newFakeMirrorRepo(nil)
+		repo.files["pipelines/mine.yaml"] = "id: " + importPipelineID + "\nname: Mine\nsource_type: rest_api\ndataset_name: ' UPLOADS'\nenabled: true\n" +
+			"source_config:\n  base_url: https://example.com\n  resources:\n    - {name: users, endpoint: /users}\n"
+		repo.shas["pipelines/mine.yaml"] = "shamine"
+		imp, notifier := &fakeImporter{}, &fakeNotifier{}
+		m, _ := boxMirror(repo, nil, imp)
+		m.Notifications = notifier
+
+		for range 2 {
+			if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(imp.imported) != 0 {
+			t.Fatalf("imported = %+v, want none", imp.imported)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "pipelines/mine.yaml") || !strings.Contains(notifier.notes[0].Body, "reserved") {
+			t.Fatalf("want one notification with the file and the reason, got %+v", notifier.notes)
+		}
+	})
+
+	t.Run("a rendered file with a reserved dataset still imports", func(t *testing.T) {
+		// An existing pipeline read back into a fresh database. Refusing it
+		// would get its file deleted by the next converge.
+		pipe := importPipeline()
+		pipe.DatasetName = "backups"
+		imp := &fakeImporter{}
+		m, _ := boxMirror(renderedRepo(t, []workspace.Pipeline{pipe}), nil, imp)
+
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(imp.imported) != 1 || imp.imported[0].DatasetName != "backups" {
+			t.Fatalf("imported = %+v, want the existing pipeline", imp.imported)
+		}
+	})
+
 	t.Run("a rendered file_upload pipeline imports back as file_upload", func(t *testing.T) {
 		// Central renders file_upload in the rewritten "filesystem" form the
 		// worker can load; importing it verbatim would change the pipeline's

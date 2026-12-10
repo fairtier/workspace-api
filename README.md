@@ -137,6 +137,13 @@ The rest of the standard `OTEL_*` environment applies as usual —
 `OTEL_RESOURCE_ATTRIBUTES` to add your own dimensions (`deployment.environment`,
 the host) that this service knows nothing about.
 
+HTTP metrics include request and response body sizes. To choose a different set,
+set `OTEL_GO_X_HTTP_METRICS_OPTIN` and `OTEL_GO_X_HTTP_METRIC_ATTRIBUTES_OPTIN`
+yourself; the service only fills them in when they are unset. Query strings of
+incoming requests are never recorded, because sign-in redirects carry codes there.
+Server metrics leave out `server.address` and `server.port` on purpose: they come
+from the Host header, so any client could create new series. Spans have both.
+
 Traces cover an API call end to end: the RPC or HTTP request, the git converge
 it triggers, and every outbound call under it — the workspace's git host, the
 object store, the query engine, the model provider. Two background sweeps

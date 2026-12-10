@@ -461,11 +461,7 @@ func run() error {
 	httpServer := &http.Server{Addr: ":8080", Handler: corsHandler, Protocols: h2cProtocols}
 
 	internalPort := cmp.Or(os.Getenv("INTERNAL_PORT"), "8081")
-	tracedInternalMux := otelhttp.NewHandler(internalMux, "workspace-api-internal",
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			return r.Method + " " + r.URL.Path
-		}),
-	)
+	tracedInternalMux := telemetry.InstrumentHandler(internalMux, "workspace-api-internal")
 	internalServer := &http.Server{Addr: ":" + internalPort, Handler: tracedInternalMux, Protocols: h2cProtocols}
 
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
@@ -1097,12 +1093,7 @@ func wrapPublicHandler(mux *http.ServeMux, origins []string, logger *slog.Logger
 	skipProbes := otelhttp.WithFilter(func(r *http.Request) bool {
 		return r.URL.Path != "/healthz" && r.URL.Path != "/readyz"
 	})
-	tracedMux := otelhttp.NewHandler(mux, "workspace-api",
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-			return r.Method + " " + r.URL.Path
-		}),
-		skipProbes,
-	)
+	tracedMux := telemetry.InstrumentHandler(mux, "workspace-api", skipProbes)
 	if len(origins) == 0 {
 		logger.Warn("CORS_ALLOWED_ORIGINS not set; browser cross-origin calls (the Console) will be refused")
 		return tracedMux

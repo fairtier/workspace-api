@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"net/http"
+	"reflect"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
@@ -29,8 +30,9 @@ func InstrumentHTTPClient(c *http.Client) *http.Client {
 // the OTel one. Wrapping twice would double every span, so an already-wrapped
 // transport is returned unchanged.
 func InstrumentTransport(rt http.RoundTripper) http.RoundTripper {
-	if _, already := rt.(*otelhttp.Transport); already {
+	if reflect.TypeOf(rt) == otelTransportType {
 		return rt
 	}
-	return otelhttp.NewTransport(rt)
+	keepOptInTelemetry()
+	return otelhttp.NewTransport(rt, otelhttp.WithSpanNameFormatter(clientSpanName))
 }

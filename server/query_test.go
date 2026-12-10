@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -167,6 +169,53 @@ func TestListTables(t *testing.T) {
 	}
 	if len(resp.Msg.Tables) != 2 || resp.Msg.Tables[0].Namespace != "raw" || resp.Msg.Tables[0].Name != "orders" {
 		t.Errorf("Tables = %v", resp.Msg.Tables)
+	}
+}
+
+// Neither response can say it is incomplete, so a cut-off listing is an error,
+// and an ordinary large warehouse has to fit.
+func TestCatalogListingsAreWholeOrAnError(t *testing.T) {
+	calls := map[string]func(s *QueryServer) (int, error){
+		"ListTables": func(s *QueryServer) (int, error) {
+			resp, err := s.ListTables(authedCtx(), connect.NewRequest(&queryv1.ListTablesRequest{}))
+			if err != nil {
+				return 0, err
+			}
+			return len(resp.Msg.Tables), nil
+		},
+		"DescribeTable": func(s *QueryServer) (int, error) {
+			resp, err := s.DescribeTable(authedCtx(), connect.NewRequest(&queryv1.DescribeTableRequest{Namespace: "raw", Name: "orders"}))
+			if err != nil {
+				return 0, err
+			}
+			return len(resp.Msg.Columns), nil
+		},
+	}
+	for name, call := range calls {
+		for _, available := range []int{maxMaxRows + 10, maxCatalogRows + 1} {
+			t.Run(fmt.Sprintf("%s/%d", name, available), func(t *testing.T) {
+				exec := &mockExecutor{execute: func(_ context.Context, _, _, _ string, maxRows int) (*duckflight.Result, error) {
+					row := []any{"a", "b", "YES"}
+					if name == "ListTables" {
+						row = row[:2]
+					}
+					return &duckflight.Result{
+						Rows:      slices.Repeat([][]any{row}, min(available, maxRows)),
+						Truncated: available > maxRows,
+					}, nil
+				}}
+				n, err := call(queryServer(exec))
+				if available > maxCatalogRows {
+					if connect.CodeOf(err) != connect.CodeResourceExhausted {
+						t.Errorf("got %d entries, %v; want resource_exhausted", n, err)
+					}
+					return
+				}
+				if err != nil || n != available {
+					t.Errorf("got %d entries, %v; want %d", n, err, available)
+				}
+			})
+		}
 	}
 }
 

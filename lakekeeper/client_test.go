@@ -434,6 +434,43 @@ func TestListUsers(t *testing.T) {
 	}
 }
 
+// Lakekeeper pages the user list unasked, so ListUsers returns all of it or an
+// error.
+func TestListUsers_Pages(t *testing.T) {
+	list := func(next map[string]string) ([]core.LakekeeperUser, error) {
+		fs := newFakeServer(t)
+		fs.mux.HandleFunc("GET /management/v1/user", func(w http.ResponseWriter, r *http.Request) {
+			asked := r.URL.Query().Get("pageToken")
+			token, ok := next[asked]
+			if !ok {
+				http.Error(w, "down", http.StatusInternalServerError)
+				return
+			}
+			resp := map[string]any{"users": []map[string]any{userResponse("u"+asked, "name")}}
+			if token != "" {
+				resp["next-page-token"] = token
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		})
+		return (&Client{}).ListUsers(context.Background(), fs.URL(), "test-token")
+	}
+
+	users, err := list(map[string]string{"": "2", "2": "3", "3": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 3 || users[2].ID != "u3" {
+		t.Errorf("users = %+v, want three pages of one", users)
+	}
+	if users, err := list(map[string]string{"": "2"}); err == nil {
+		t.Errorf("second page failed: got %+v without an error", users)
+	}
+	if users, err := list(map[string]string{"": "2", "2": "2"}); err == nil {
+		t.Errorf("repeated token: got %+v without an error", users)
+	}
+}
+
 // --- Permissions ---
 
 func TestAssignServerRole(t *testing.T) {

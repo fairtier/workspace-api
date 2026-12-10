@@ -1,5 +1,7 @@
 // Command r2_sts makes temporary keys for Cloudflare R2 (package r2sts). It runs
 // next to the catalog, in the same pod, and listens on localhost only.
+// "r2_sts check" succeeds once it does: a startup probe, because the kubelet
+// cannot reach localhost itself.
 // See docs/r2-temporary-keys.md.
 package main
 
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,10 +27,28 @@ func main() {
 	logger := slog.Default()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Getenv, logger); err != nil {
+	do := run
+	if slices.Equal(os.Args[1:], []string{"check"}) {
+		do = check
+	}
+	if err := do(ctx, os.Getenv, logger); err != nil {
 		logger.Error("failed to run", "err", err)
 		os.Exit(1)
 	}
+}
+
+// address is not configurable except for its port: an answer is a key in plain
+// text.
+func address(getenv func(string) string) string {
+	return "127.0.0.1:" + cmp.Or(getenv("R2_STS_PORT"), "8085")
+}
+
+func check(ctx context.Context, getenv func(string) string, _ *slog.Logger) error {
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", address(getenv))
+	if err != nil {
+		return fmt.Errorf("not serving: %w", err)
+	}
+	return conn.Close()
 }
 
 func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) error {
@@ -39,8 +60,7 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	// The address is not configurable: an answer is a key in plain text.
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:"+cmp.Or(getenv("R2_STS_PORT"), "8085"))
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address(getenv))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}

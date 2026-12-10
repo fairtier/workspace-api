@@ -25,9 +25,14 @@ func TestRun(t *testing.T) {
 		"R2_STS_S3_ENDPOINT": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com", "R2_STS_S3_BUCKET": "b",
 		"R2_STS_S3_ACCESS_KEY_ID": "i", "R2_STS_S3_SECRET_ACCESS_KEY": "s", "R2_STS_PORT": port,
 	}
+	getenv := func(k string) string { return env[k] }
+	logger := slog.New(slog.DiscardHandler)
+	if err := check(t.Context(), getenv, logger); err == nil {
+		t.Error("the check passes before anything is served")
+	}
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, func(k string) string { return env[k] }, slog.New(slog.DiscardHandler)) }()
+	go func() { done <- run(ctx, getenv, logger) }()
 
 	url := "http://127.0.0.1:" + port + r2sts.Path
 	var status int
@@ -43,6 +48,9 @@ func TestRun(t *testing.T) {
 	}
 	if status != http.StatusForbidden {
 		t.Errorf("an unsigned request got status %d, want 403", status)
+	}
+	if err := check(t.Context(), getenv, logger); err != nil {
+		t.Errorf("the check fails while it serves: %v", err)
 	}
 	stop()
 	if err := <-done; err != nil {

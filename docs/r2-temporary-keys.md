@@ -29,6 +29,10 @@ We have not yet used one against R2 itself.
        image: ghcr.io/fairtier/workspace-api:<version>
        command: ["/bin/r2_sts"]
        restartPolicy: Always
+       startupProbe: # Lakekeeper waits until keys are served
+         exec: { command: ["/bin/r2_sts", "check"] }
+         periodSeconds: 1
+         failureThreshold: 30
        env: # from a Secret
          - name: R2_STS_S3_ENDPOINT
          - name: R2_STS_S3_BUCKET

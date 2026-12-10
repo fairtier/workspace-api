@@ -383,19 +383,31 @@ func (c *Client) ListUsers(ctx context.Context, lakekeeperURL, token string) ([]
 		return nil, fmt.Errorf("list users: create SDK client: %w", err)
 	}
 
-	resp, err := sdk.Users.List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list users: %w", err)
+	// Not sdk.Users.List: it returns the first page without saying so.
+	var users []core.LakekeeperUser
+	seen := map[string]bool{}
+	req := sdk.UserAPI.ListUser(ctx)
+	for {
+		resp, _, err := req.Execute()
+		if err != nil {
+			return nil, fmt.Errorf("list users: page %d: %w", len(seen)+1, err)
+		}
+		for _, u := range resp.Users {
+			users = append(users, core.LakekeeperUser{
+				ID:   u.Id,
+				Name: u.Name,
+			})
+		}
+		token := resp.GetNextPageToken()
+		if token == "" {
+			return users, nil
+		}
+		if seen[token] {
+			return nil, fmt.Errorf("list users: page %d: the catalog repeated next-page-token %q", len(seen)+1, token)
+		}
+		seen[token] = true
+		req = req.PageToken(token)
 	}
-
-	users := make([]core.LakekeeperUser, 0, len(resp.Users))
-	for _, u := range resp.Users {
-		users = append(users, core.LakekeeperUser{
-			ID:   u.Id,
-			Name: u.Name,
-		})
-	}
-	return users, nil
 }
 
 // AssignServerRole grants a server-level role (admin or operator) to a principal.

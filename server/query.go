@@ -25,6 +25,11 @@ const (
 	maxMaxRows     = 1000
 )
 
+// maxCatalogRows bounds ListTables and DescribeTable. It is a backstop against
+// an unreasonable response, not a page size: going over it is an error, because
+// neither response can say that it is incomplete.
+const maxCatalogRows = 50_000
+
 // queryTimeout bounds the whole engine round-trip. DuckFlight enforces its
 // own 60s statement timeout; staying above it lets the engine's own (more
 // specific) error reach the user instead of a generic deadline here.
@@ -81,6 +86,19 @@ func (s *QueryServer) execute(ctx context.Context, sql string, maxRows int) (*du
 	res, err := s.Executor.Execute(tctx, t.endpoint, t.token, sql, maxRows)
 	if err != nil {
 		return nil, queryError(err)
+	}
+	return res, nil
+}
+
+// executeWhole is execute for a listing whose response has no way to say that
+// rows are missing, so a truncated result is an error.
+func (s *QueryServer) executeWhole(ctx context.Context, sql string) (*duckflight.Result, error) {
+	res, err := s.execute(ctx, sql, maxCatalogRows)
+	if err != nil {
+		return nil, err
+	}
+	if res.Truncated {
+		return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Errorf("the catalog listing is longer than %d entries", maxCatalogRows))
 	}
 	return res, nil
 }
@@ -153,9 +171,7 @@ func (s *QueryServer) ExecuteQuery(ctx context.Context, req *connect.Request[que
 const listTablesSQL = `SELECT table_schema, table_name FROM information_schema.tables WHERE table_catalog NOT IN ('system', 'temp') ORDER BY table_schema, table_name`
 
 func (s *QueryServer) ListTables(ctx context.Context, _ *connect.Request[queryv1.ListTablesRequest]) (*connect.Response[queryv1.ListTablesResponse], error) {
-	// information_schema.tables is bounded by the catalog size, but reuse the
-	// hard row cap as a backstop.
-	res, err := s.execute(ctx, listTablesSQL, maxMaxRows)
+	res, err := s.executeWhole(ctx, listTablesSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +202,7 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 		`DESCRIBE "%s"."%s"`,
 		escapeIdentifier(req.Msg.Namespace), escapeIdentifier(req.Msg.Name),
 	)
-	res, err := s.execute(ctx, sql, maxMaxRows)
+	res, err := s.executeWhole(ctx, sql)
 	if err != nil {
 		return nil, err
 	}

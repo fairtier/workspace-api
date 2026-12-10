@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// Path is where the endpoint is served.
+// Path is where the endpoint is served, with and without its trailing slash.
 const Path = "/r2-sts/"
 
 const (

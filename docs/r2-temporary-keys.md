@@ -5,31 +5,51 @@ table and expires. On AWS and MinIO it gets these from STS. Cloudflare R2 has no
 STS. Lakekeeper can ask Cloudflare's API instead, and needs an API token with
 admin rights on R2 for that.
 
-`workspace-api` can take the place of STS. It signs the temporary keys itself,
-from an S3 key pair that opens only the workspace's bucket. No API token, and no
-request to Cloudflare. Clients notice no difference.
+`r2_sts`, a small program in the `workspace-api` image, can take the place of STS.
+It signs the temporary keys itself, from an S3 key pair that opens only the
+workspace's bucket. No API token, and no request to Cloudflare. Clients notice no
+difference.
 
-**Status: experimental and off by default.** Cloudflare documents
+**Status: experimental.** Nothing starts it unless you do. Cloudflare documents
 [keys signed this way](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/).
 We have not yet used one against R2 itself.
 
 ## Turning it on
 
-1. Make an R2 API token with *Object Read & Write* for the one bucket, and set its
-   S3 key pair as `WORKSPACE_S3_*`.
-2. Set `R2_STS_ENABLED=true`. `workspace-api` then refuses to start if the
-   endpoint is not an R2 endpoint or the bucket or the key pair is missing. If the
-   bucket holds warehouses with a key prefix, list the prefixes in
-   `R2_STS_KEY_PREFIXES`.
-3. Give the Lakekeeper warehouse the **same** key pair and the address of the
-   **internal** port:
+1. Make an R2 API token with *Object Read & Write* for the one bucket. You need its
+   S3 key pair.
+2. Run `/bin/r2_sts` **in Lakekeeper's pod**, as a
+   [sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)
+   (an init container with `restartPolicy: Always`), so that it starts before
+   Lakekeeper and stops after it:
+
+   ```yaml
+   initContainers:
+     - name: r2-sts
+       image: ghcr.io/fairtier/workspace-api:<version>
+       command: ["/bin/r2_sts"]
+       restartPolicy: Always
+       env: # from a Secret
+         - name: R2_STS_S3_ENDPOINT
+         - name: R2_STS_S3_BUCKET
+         - name: R2_STS_S3_ACCESS_KEY_ID
+         - name: R2_STS_S3_SECRET_ACCESS_KEY
+   ```
+
+   | Variable | Purpose |
+   | --- | --- |
+   | `R2_STS_S3_*` | The four above, all required. The endpoint is `https://<account id>.r2.cloudflarestorage.com`. With one missing or wrong it does not start. |
+   | `R2_STS_KEY_PREFIXES` | Comma-separated key prefixes of **all** warehouses in the bucket; `/` is one without a prefix. Default `/`. |
+   | `R2_STS_PORT` | Default `8085`. |
+
+3. Give the Lakekeeper warehouse the **same** key pair and the address:
 
    ```json
    {
      "storage-profile": {
        "type": "s3", "flavor": "s3-compat", "bucket": "...", "region": "auto",
        "endpoint": "https://<account id>.r2.cloudflarestorage.com",
-       "sts-enabled": true, "sts-endpoint": "http://workspace-api:8081/r2-sts"
+       "sts-enabled": true, "sts-endpoint": "http://127.0.0.1:8085/r2-sts"
      },
      "storage-credential": {
        "type": "s3", "credential-type": "access-key",
@@ -44,6 +64,14 @@ We have not yet used one against R2 itself.
 When the key pair changes, change it in both places: until both have the same
 one, the catalog gets no temporary keys.
 
+## Why it runs next to the catalog
+
+Without it the catalog cannot hand out a key. In the same pod the two live and die
+together, and restarting `workspace-api` does not stop the tables. It listens on
+localhost only, so no other pod can reach it and no key crosses the network. The
+pod learns nothing new: Lakekeeper has the same key pair. It needs about 8 MB
+of memory, 13 MB after a burst of requests.
+
 ## Who gets a key, and what it opens
 
 - **The caller proves that it holds the key pair.** It signs the request with it
@@ -52,9 +80,10 @@ one, the catalog gets no temporary keys.
   port is not enough. Whoever has the pair can already open the bucket, so the
   answer gives nobody more than they had.
 - **One table location.** The bucket must be the workspace's. The location must be
-  below a warehouse's prefix and never in `uploads/`, `backups/` or one of the
-  `_dlt_*` directories that dlt keeps next to its tables. So a dataset called
-  `uploads` or `backups` gets no temporary keys: choose another name.
+  below a warehouse's prefix, never a whole warehouse, and never in `uploads/`,
+  `backups/` or one of the `_dlt_*` directories that dlt keeps next to its tables.
+  So a dataset called `uploads` or `backups` gets no temporary keys: choose another
+  name.
 - **Only policies known completely.** The signer compares the session policy with
   the ones Lakekeeper 0.12 and 0.15 send and refuses any difference: another
   statement, a missing condition, a wildcard, an unknown action. A later
@@ -63,10 +92,19 @@ one, the catalog gets no temporary keys.
 - **Only the actions asked for.** Reading stays reading, and writing does not
   include deleting. Two things the policy would allow are left out: copying an
   object, and asking whether the bucket exists (`HeadBucket`).
-- **15 minutes to one hour.** Anything else is refused. A temporary key cannot be
-  taken back alone; revoking the R2 token ends all of them.
 - **Nothing secret is logged.** A refusal logs its reason, not the request.
 
-A request that somebody records inside the cluster can be repeated for five
-minutes. Use TLS between the two if you do not trust that network: the answer
-holds a key and is as readable as the request.
+A temporary key cannot be taken back alone; revoking the R2 token ends all of them.
+
+## What is not served
+
+These settings of a Lakekeeper warehouse make every request fail, because R2 has
+nothing like them and a key that ignores them would mislead:
+
+| Setting | |
+| --- | --- |
+| `sts-role-arn`, `assume-role-arn` | Leave out. `core.S3Config` refuses the role together with `STSEndpoint`. |
+| `sts-session-tags` | Leave empty. |
+| `external-id` of the credential | Leave out. |
+| `aws-kms-key-arn` | Leave out. |
+| `sts-token-validity-seconds` | 900 to 3600. The default, 3600, is fine. |

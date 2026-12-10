@@ -167,20 +167,32 @@ func unescapeGlob(s string) (string, bool) {
 	return b.String(), true
 }
 
-// contains reports whether prefix is a directory below one of the warehouse's
-// prefixes: never a prefix itself, and never a reserved directory.
+// contains reports whether prefix is a directory below one of the warehouses'
+// prefixes. Every configured prefix can refuse it: prefixes may lie inside each
+// other, and what is a table's place for one can be a whole warehouse, or its
+// uploads, for another.
 func (s scope) contains(prefix string) bool {
 	path, ok := strings.CutSuffix(prefix, "/")
 	if !ok || !plainPath(path) || isReserved(path) {
 		return false
 	}
-	return slices.ContainsFunc(s.prefixes, func(allowed string) bool {
-		if allowed == "" {
-			return true
+	allowed := false
+	for _, p := range s.prefixes {
+		if p == "" { // the root: its reserved directories are refused above
+			allowed = true
+			continue
 		}
-		below, ok := strings.CutPrefix(path, allowed+"/")
-		return ok && !isReserved(below)
-	})
+		if strings.HasPrefix(p+"/", prefix) {
+			return false // the prefix itself, or a directory around it
+		}
+		if below, ok := strings.CutPrefix(path, p+"/"); ok {
+			if isReserved(below) {
+				return false
+			}
+			allowed = true
+		}
+	}
+	return allowed
 }
 
 // plainPath refuses what two programs could read differently, and dlt's own

@@ -59,7 +59,7 @@ type S3Config struct {
 	RemoteSigningEnabled *bool  `json:"remote_signing_enabled,omitempty"`
 	// Where the catalog asks for temporary credentials, when that is not the
 	// storage endpoint. With it R2 needs no API token (see package r2sts): the
-	// catalog then gets the key pair alone, whatever else is set below.
+	// catalog then gets the key pair alone. Not together with AssumeRoleARN.
 	STSEndpoint string `json:"sts_endpoint,omitempty"`
 
 	// R2-specific (for vended credentials)

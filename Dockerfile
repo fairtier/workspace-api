@@ -45,14 +45,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOARCH=${TARGETARCH} go build \
         -ldflags="-X github.com/fairtier/workspace-api/version.release=${VERSION} -X github.com/fairtier/workspace-api/version.commit=${COMMIT}" \
-        -o workspace_api ./cmd/workspace_api
+        -o /app/ ./cmd/workspace_api ./cmd/r2_sts
 
 ############################
 # STEP 2 build a small image
 ############################
 FROM gcr.io/distroless/static:nonroot
 
-COPY --from=builder /app/workspace_api /bin/workspace_api
+COPY --from=builder /app/workspace_api /app/r2_sts /bin/
 
 # Use an unprivileged user.
 USER nonroot:nonroot

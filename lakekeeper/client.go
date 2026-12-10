@@ -129,7 +129,10 @@ func (c *Client) CreateWarehouse(ctx context.Context, lakekeeperURL string, toke
 		return "", fmt.Errorf("create warehouse: create SDK client: %w", err)
 	}
 
-	storageProfile, storageCred := buildStorageConfig(s3)
+	storageProfile, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return "", fmt.Errorf("create warehouse: %w", err)
+	}
 
 	req := managementv1.NewCreateWarehouseRequest(storageProfile, name)
 	// Scope to the default project via the body field. It's marked deprecated
@@ -157,7 +160,10 @@ func (c *Client) UpdateWarehouseStorage(ctx context.Context, lakekeeperURL, toke
 		return fmt.Errorf("update warehouse storage: create SDK client: %w", err)
 	}
 
-	storageProfile, storageCred := buildStorageConfig(s3)
+	storageProfile, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return fmt.Errorf("update warehouse storage: %w", err)
+	}
 
 	req := managementv1.NewUpdateWarehouseStorageRequest(storageProfile)
 	req.SetStorageCredential(storageCred)
@@ -178,7 +184,10 @@ func (c *Client) UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, t
 		return fmt.Errorf("update warehouse credential: create SDK client: %w", err)
 	}
 
-	_, storageCred := buildStorageConfig(s3)
+	_, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return fmt.Errorf("update warehouse credential: %w", err)
+	}
 
 	req := managementv1.NewUpdateWarehouseCredentialRequest()
 	req.SetNewStorageCredential(storageCred)
@@ -190,9 +199,17 @@ func (c *Client) UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, t
 	return nil
 }
 
+// errRoleWithSTSEndpoint: such an endpoint stands in for R2, which has no roles,
+// and refuses a request that names one. Said here, where the setting is, and not
+// as a failed key at the first table.
+var errRoleWithSTSEndpoint = errors.New("an STS endpoint and an assume-role ARN cannot be used together")
+
 // buildStorageConfig creates the SDK storage profile and credential based on
 // the credential delegation mode.
-func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, managementv1.StorageCredential) {
+func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, managementv1.StorageCredential, error) {
+	if s3.STSEndpoint != "" && s3.AssumeRoleARN != "" {
+		return managementv1.StorageProfile{}, managementv1.StorageCredential{}, errRoleWithSTSEndpoint
+	}
 	stsEnabled, remoteSigningEnabled := resolveDelegationFlags(s3)
 
 	opts := s3ProfileOptions(s3, stsEnabled, remoteSigningEnabled)
@@ -207,11 +224,11 @@ func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, manageme
 			s3.AccessKeyID, s3.SecretAccessKey,
 			s3.CloudflareAccountID, s3.CloudflareAPIToken,
 		)
-		return profile, cred
+		return profile, cred, nil
 	}
 
 	cred := credentialv1.NewS3AccessKey(s3.AccessKeyID, s3.SecretAccessKey)
-	return profile, cred
+	return profile, cred, nil
 }
 
 // resolveDelegationFlags derives the STS/remote-signing flags from the S3

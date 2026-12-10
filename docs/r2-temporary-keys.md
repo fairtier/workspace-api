@@ -52,7 +52,9 @@ one, the catalog gets no temporary keys.
   port is not enough. Whoever has the pair can already open the bucket, so the
   answer gives nobody more than they had.
 - **One table location.** The bucket must be the workspace's. The location must be
-  below a warehouse's prefix and never in `uploads/` or `backups/`.
+  below a warehouse's prefix and never in `uploads/`, `backups/` or one of the
+  `_dlt_*` directories that dlt keeps next to its tables. So a dataset called
+  `uploads` or `backups` gets no temporary keys: choose another name.
 - **Only policies known completely.** The signer compares the session policy with
   the ones Lakekeeper 0.12 and 0.15 send and refuses any difference: another
   statement, a missing condition, a wildcard, an unknown action. A later

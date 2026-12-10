@@ -14,8 +14,14 @@ var errBadPolicy = errors.New("the session policy is missing, not understood, or
 
 // reserved are the directories next to the tables that no temporary key may
 // open: uploaded files, and the backups of the workspace itself. A warehouse
-// without a key prefix shares the bucket's root with them.
+// without a key prefix shares the bucket's root with them. Whatever else starts
+// writing to the bucket outside the tables belongs here.
 var reserved = []string{"backups", "uploads"}
+
+// dltInternal starts the names of the directories dlt keeps its load history,
+// schemas and pipeline state in. They are next to a dataset's tables and are
+// not tables of the catalog.
+const dltInternal = "_dlt_"
 
 // objectActions says what each S3 action on objects is in R2's terms. R2 has no
 // object versions, so GetObjectVersion adds nothing. Copying is left out: what
@@ -177,11 +183,14 @@ func (s scope) contains(prefix string) bool {
 	})
 }
 
-// plainPath refuses what two programs could read differently.
+// plainPath refuses what two programs could read differently, and dlt's own
+// directories.
 func plainPath(path string) bool {
 	odd := func(r rune) bool { return r < ' ' || r == 0x7f || r == '\\' || r == '\uFFFD' }
-	noName := func(segment string) bool { return segment == "" || segment == "." || segment == ".." }
-	return !strings.ContainsFunc(path, odd) && !slices.ContainsFunc(strings.Split(path, "/"), noName)
+	noTable := func(segment string) bool {
+		return segment == "" || segment == "." || segment == ".." || strings.HasPrefix(segment, dltInternal)
+	}
+	return !strings.ContainsFunc(path, odd) && !slices.ContainsFunc(strings.Split(path, "/"), noTable)
 }
 
 func isReserved(path string) bool {

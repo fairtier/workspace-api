@@ -1,14 +1,14 @@
 ############################
 # STEP 0 build arguments
 ############################
-# Go 1.27.4 — the current stable patch release (1.27.4 carries the net/http
-# fix for GO-2026-6859; 1.27.2 first carried GO-2026-6599..6617 — net/http,
-# http2, crypto/tls, html/template, net/textproto). Matches the
-# `toolchain go1.27.4` in go.mod — move the two together (CI resolves its
+# Go 1.27.5 — the current stable patch release (1.27.5 carries security fixes
+# to encoding/json, mime/multipart and net/http, which this server uses).
+# Matches the
+# `toolchain go1.27.5` in go.mod — move the two together (CI resolves its
 # toolchain from go.mod, this pin is the only hand-maintained copy;
 # Dependabot's docker ecosystem watches it). The `go 1.27.0` directive stays
 # the minimum, so library consumers are not forced onto a patch release.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG BASE_VARIANT=trixie
 
 ############################

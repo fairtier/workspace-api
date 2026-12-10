@@ -554,9 +554,16 @@ func TestMCP_Unauthenticated(t *testing.T) {
 			t.Errorf("%s: status %d, want 401", name, resp.StatusCode)
 			continue
 		}
-		want := `Bearer resource_metadata="` + env.srv.URL + `/.well-known/oauth-protected-resource/mcp"`
-		if got := resp.Header.Get("WWW-Authenticate"); !strings.HasPrefix(got, want) {
-			t.Errorf("%s: WWW-Authenticate = %q, want prefix %q", name, got, want)
+		got := resp.Header.Get("WWW-Authenticate")
+		want := `resource_metadata="` + env.srv.URL + `/.well-known/oauth-protected-resource/mcp"`
+		if !strings.HasPrefix(got, "Bearer ") || !strings.Contains(got, want) {
+			t.Errorf("%s: WWW-Authenticate = %q, want a Bearer challenge with %s", name, got, want)
+		}
+		// RFC 6750 §3.1: a rejected token is named as such, and a request
+		// that carried none gets no error code.
+		wantInvalid := token != ""
+		if gotInvalid := strings.Contains(got, `error="invalid_token"`); gotInvalid != wantInvalid {
+			t.Errorf("%s: WWW-Authenticate = %q, invalid_token present = %v, want %v", name, got, gotInvalid, wantInvalid)
 		}
 	}
 }

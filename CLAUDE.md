@@ -28,6 +28,11 @@ ignores the read-only header); the Console's `QueryServer` stays read-write
 — do not share one instance between them. The lexical guard
 (`mcpserver/sqlguard.go`) stays the first layer in every mode.
 
+Every statement gets its own DuckFlight session, closed when it is done —
+also after an error, a cancelled request or a timeout (`duckflight/client.go`).
+Do not pool or reuse sessions: one keeps the settings, temporary tables and
+open transactions its SQL left behind, and the next caller may be someone else.
+
 ## Hard rules
 
 - **Never depend on the hosted control plane.** Billing, identity provisioning

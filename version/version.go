@@ -3,15 +3,27 @@ package version
 
 import "runtime/debug"
 
-// Binary returns the VCS revision the binary was built from, as recorded
-// by `go build` in runtime/debug.BuildInfo when the build root is inside
-// a git checkout. Returns "dev" when unavailable (e.g. `go run` from a
-// dirty tree, or builds with -buildvcs=false).
+// release and commit are set by the Dockerfile with -ldflags -X. The image is
+// built without .git, so Go records no revision of its own there.
+var (
+	release string // the version of the image, e.g. "1.2.3"
+	commit  string // the full VCS revision
+)
+
+// Binary returns "<release> <commit>" for a published image, or whichever of
+// the two is known. Other builds return the revision `go build` recorded, or
+// "dev" when there is none (e.g. `go run`, or -buildvcs=false).
 //
 // The customer module revision is NOT derived from this — it's supplied
 // at runtime via the MODULE_REVISION env var (mounted from a ConfigMap
 // updated by CI). Binary identity and module identity are decoupled.
 func Binary() string {
+	switch {
+	case release != "" && commit != "":
+		return release + " " + commit
+	case release != "" || commit != "":
+		return release + commit
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

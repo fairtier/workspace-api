@@ -35,10 +35,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # 2. Copy source code (generated proto stubs are committed)
 COPY . .
 
+# What the binary reports as its version. .dockerignore leaves .git out, so Go
+# cannot find it by itself; unset, the binary says "dev".
+ARG VERSION=""
+ARG COMMIT=""
+
 # 3. Build (cache mounts must match step 1 so modules aren't re-downloaded)
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOARCH=${TARGETARCH} go build -o workspace_api ./cmd/workspace_api
+    GOARCH=${TARGETARCH} go build \
+        -ldflags="-X github.com/fairtier/workspace-api/version.release=${VERSION} -X github.com/fairtier/workspace-api/version.commit=${COMMIT}" \
+        -o workspace_api ./cmd/workspace_api
 
 ############################
 # STEP 2 build a small image

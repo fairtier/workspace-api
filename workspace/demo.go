@@ -509,6 +509,9 @@ func (s *DemoService) createTransformation(ctx context.Context, callerID core.Us
 		Name:                   "NYC Taxi Pulse",
 		RepoURL:                "", // box-hosted transformations repo
 		TriggerAfterPipelineID: seed.TripsPipelineID,
+		// Where the starter project's dbt_project.yml puts models/staging and
+		// models/marts, named as-is by its generate_schema_name macro.
+		Schemas: []string{"staging", "marts"},
 	}
 	created, err := s.Transformations.CreateTransformation(ctx, callerID, t)
 	if err != nil {

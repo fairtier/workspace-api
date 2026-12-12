@@ -218,7 +218,9 @@ func run() error {
 		GoogleOAuth: repo,
 		// Serve-time parity with the mirror's .age render (see pipelineMirror).
 		OAuthClients: repo,
-		Logger:       logger,
+		// A dataset may not be a transformation's schema.
+		Transformations: repo,
+		Logger:          logger,
 	}
 
 	// Failure emails ride the FairTier API's alert relay on a hosted
@@ -257,6 +259,11 @@ func run() error {
 		Logger:            logger,
 	}
 	wireRepoImport(pipelineMirror, transformationMirror, workflowMirror, repo, logger)
+	pipelineMirror.Transformations = repo
+
+	transformationSchemas := startTransformationSchemas(ctx, logger, ws, resolver, repo, transformationMirror)
+	pipelineSvc.Schemas = transformationSchemas
+	pipelineMirror.Schemas = transformationSchemas
 
 	transformationSvc := &workspace.TransformationService{
 		Workspaces:      resolver,
@@ -265,9 +272,10 @@ func run() error {
 		Notifications:   notificationSvc,
 		// A target rename or delete changes workflow files (step keys,
 		// cascaded steps), so every converge re-renders them after.
-		Mirror: &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
-		Users:  commitUsers,
-		Logger: logger,
+		Mirror:  &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
+		Users:   commitUsers,
+		Schemas: transformationSchemas,
+		Logger:  logger,
 	}
 	transformationServer := &server.TransformationServer{Service: transformationSvc}
 
@@ -1176,4 +1184,29 @@ func serveAndShutdown(ctx context.Context, cancel context.CancelFunc, logger *sl
 	}
 	logger.Info("servers stopped gracefully")
 	return nil
+}
+
+// startTransformationSchemas wires what dbt may write in the catalog: the
+// transformations' schemas, kept in step at startup, every
+// TRANSFORMATION_SCHEMAS_INTERVAL (1h), after each save and after a repo edit
+// is adopted (workspace/transformation_schemas.go, docs/transformation-schemas.md).
+func startTransformationSchemas(ctx context.Context, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver, repo *postgres.Repository, mirror *workspace.TransformationMirror) *workspace.TransformationSchemas {
+	schemas := &workspace.TransformationSchemas{
+		Workspaces:      resolver,
+		Catalog:         &lakekeeper.Client{},
+		Tokens:          &casdoor.TokenProvider{Endpoint: ws.CasdoorIssuer},
+		Transformations: repo,
+		Pipelines:       repo,
+		Reserved:        repo,
+		Mirror:          mirror,
+		Logger:          logger,
+	}
+	mirror.Schemas = schemas
+	mirror.OnSchemasChanged = func(ctx context.Context, slug string) {
+		if _, err := schemas.Reconcile(ctx, slug); err != nil {
+			logger.WarnContext(ctx, "transformation schemas: reconcile after a repo edit", "customer", slug, "err", err)
+		}
+	}
+	go schemas.Run(ctx, ws.Slug, loadDurationEnv("TRANSFORMATION_SCHEMAS_INTERVAL", time.Hour))
+	return schemas
 }

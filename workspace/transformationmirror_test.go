@@ -277,6 +277,60 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
+	t.Run("schemas are adopted and the catalog is told", func(t *testing.T) {
+		repo, _, _, m, transformations := setup(t)
+		var told []string
+		m.OnSchemasChanged = func(_ context.Context, slug string) { told = append(told, slug) }
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [Marts, staging]\n")
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*transformations)[0].Schemas; len(got) != 2 || got[0] != "marts" || got[1] != "staging" {
+			t.Errorf("schemas = %v, want [marts staging]", got)
+		}
+		if len(told) != 1 {
+			t.Errorf("OnSchemasChanged calls = %v, want one", told)
+		}
+		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(repo.files[path], "schemas:\n    - marts\n    - staging\n") {
+			t.Errorf("rendered file lacks the schemas:\n%s", repo.files[path])
+		}
+	})
+
+	t.Run("a pipeline's dataset as a schema is refused", func(t *testing.T) {
+		repo, _, notifier, m, transformations := setup(t)
+		m.Pipelines.(*mockPipelineReader).pipelines = []workspace.Pipeline{{Name: "Stripe", DatasetName: "raw_stripe"}}
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [raw_stripe]\n")
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*transformations)[0].Schemas; len(got) != 0 {
+			t.Errorf("schemas = %v, want none", got)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, `pipeline "Stripe"`) {
+			t.Errorf("want a refusal naming the pipeline, got %+v", notifier.notes)
+		}
+	})
+
+	t.Run("an invalid schema name is refused", func(t *testing.T) {
+		repo, _, notifier, m, transformations := setup(t)
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [main]\n")
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*transformations)[0].Schemas; len(got) != 0 {
+			t.Errorf("schemas = %v, want none", got)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "schemas are not valid") {
+			t.Errorf("want a refusal, got %+v", notifier.notes)
+		}
+	})
+
 	t.Run("in-sync repo is a no-op", func(t *testing.T) {
 		_, _, notifier, m, transformations := setup(t)
 		before := (*transformations)[0]

@@ -48,6 +48,9 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 		return nil // no bookkeeping — cannot tell foreign commits apart
 	}
 
+	// Under the lock of the API's saves, from reading the rows on: a dataset
+	// and a schema of the same name can't both pass their checks.
+	defer m.Schemas.LockSaves()()
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
 		return err
@@ -119,7 +122,10 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	if err != nil {
 		return fmt.Errorf("get %s: %w", row.Path, err)
 	}
-	adopted, refuseReason := parseAdoptablePipeline(content, p)
+	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, p)
+	if err != nil {
+		return err
+	}
 	if adopted == nil {
 		m.refuseAdoption(ctx, p, row.Path, treeSHA, refuseReason)
 		return nil
@@ -134,6 +140,35 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, p.CustomerSlug, row.Path, p.ID)
 	return nil
+}
+
+// adoptablePipeline is parseAdoptablePipeline plus the refusal of a new
+// dataset that a transformation lists.
+func (m *PipelineMirror) adoptablePipeline(ctx context.Context, content string, current *Pipeline) (*Pipeline, string, error) {
+	adopted, reason := parseAdoptablePipeline(content, current)
+	if adopted == nil || dltDatasetFolder(adopted.DatasetName) == dltDatasetFolder(current.DatasetName) {
+		return adopted, reason, nil
+	}
+	reason, err := m.datasetTaken(ctx, current.CustomerSlug, adopted.DatasetName)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
+	return adopted, "", nil
+}
+
+// datasetTaken returns why a pipeline can't load into dataset because a
+// transformation lists it or it was made for transformations, or "".
+func (m *PipelineMirror) datasetTaken(ctx context.Context, customerSlug, dataset string) (string, error) {
+	if m.Transformations != nil {
+		transformations, err := m.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return "", fmt.Errorf("list transformations: %w", err)
+		}
+		if msg := datasetTransformationConflict(dataset, transformations); msg != "" {
+			return msg, nil
+		}
+	}
+	return m.Schemas.DatasetReserved(ctx, customerSlug, dataset)
 }
 
 // parseAdoptablePipeline strictly parses a foreign definition edit against

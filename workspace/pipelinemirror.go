@@ -72,6 +72,12 @@ type PipelineMirror struct {
 	// pipelinemirror_import.go). Optional, and deliberately left nil
 	// centrally, where the Console is the only create path.
 	Importer PipelineImporter
+	// Transformations, when set, refuses a repo edit or import whose dataset
+	// is a schema a transformation lists (transformation_schemas.go).
+	// Optional.
+	Transformations TransformationLister
+	// Schemas refuses a dataset made for transformations (nil: no check).
+	Schemas *TransformationSchemas
 	// OAuthClients mirrors PipelineService's serve-time injection for OAuth
 	// google_sheets credentials: the stored row lacks the client pair, but
 	// the worker needs it to refresh tokens, so the rendered credential file

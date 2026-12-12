@@ -165,7 +165,48 @@ type PipelineService struct {
 	// their injected storage credentials (those are not source_credentials
 	// rows and are never rendered as .age files).
 	StripPollCredentials bool
-	Logger               *slog.Logger
+	// Transformations, when set, refuses a dataset that a transformation
+	// lists among its schemas (transformation_schemas.go). Optional.
+	Transformations TransformationLister
+	// Schemas refuses a dataset made for transformations and is told about
+	// saves (transformation_schemas.go). Nil: neither.
+	Schemas *TransformationSchemas
+	Logger  *slog.Logger
+}
+
+// validateSave is validateDefinition plus the checks that need the
+// workspace's other definitions.
+func (s *PipelineService) validateSave(ctx context.Context, customerSlug string, p *Pipeline, currentDataset string) error {
+	if err := validateDefinition(p, currentDataset); err != nil {
+		return err
+	}
+	return s.checkDatasetFree(ctx, customerSlug, p, currentDataset)
+}
+
+// checkDatasetFree refuses a dataset a transformation writes to. Only a
+// dataset the pipeline doesn't already have is checked, so that a pipeline
+// caught in such a clash can still be paused or renamed.
+func (s *PipelineService) checkDatasetFree(ctx context.Context, customerSlug string, p *Pipeline, currentDataset string) error {
+	if dltDatasetFolder(p.DatasetName) == dltDatasetFolder(currentDataset) {
+		return nil
+	}
+	if s.Transformations != nil {
+		transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return fmt.Errorf("list transformations: %w", err)
+		}
+		if msg := datasetTransformationConflict(p.DatasetName, transformations); msg != "" {
+			return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+		}
+	}
+	msg, err := s.Schemas.DatasetReserved(ctx, customerSlug, p.DatasetName)
+	if err != nil {
+		return err
+	}
+	if msg != "" {
+		return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+	}
+	return nil
 }
 
 // CreatePipeline creates a new pipeline for the caller's ws.
@@ -184,7 +225,10 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}
 	p.Enabled = true
 
-	if err := validateDefinition(p, ""); err != nil {
+	// Check and write under one lock with transformation saves, so that a
+	// dataset and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
+	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
 	if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials); err != nil {
@@ -203,6 +247,7 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}); err != nil {
 		return nil, err
 	}
+	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return p, nil
 }
 
@@ -393,6 +438,9 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	// Read, check and write under one lock with transformation saves, so that a
+	// dataset and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	existing, err := s.Pipelines.GetPipeline(ctx, p.ID)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
@@ -404,7 +452,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	if err := validateDefinition(p, existing.DatasetName); err != nil {
+	if err := s.validateSave(ctx, ws.Slug, p, existing.DatasetName); err != nil {
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)
@@ -427,6 +475,9 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 // detached pipeline would keep running against a token the customer believes
 // they revoked.
 func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID, customerSlug string, p, existing *Pipeline, credentialsTouched bool) (*Pipeline, error) {
+	if dltDatasetFolder(p.DatasetName) != dltDatasetFolder(existing.DatasetName) {
+		s.Schemas.reconcileAfterSave(ctx, customerSlug)
+	}
 	if credentialsTouched && existing.CredentialsExternal {
 		s.reclaimCredentials(ctx, p.ID)
 	}

@@ -152,6 +152,23 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
+	t.Run("a foreign edit to a transformation's schema is refused", func(t *testing.T) {
+		repo, _, notifier, _, m, updated := setup(t)
+		ts := []workspace.Transformation{{ID: "t1", Name: "Pulse", Schemas: []string{"marts"}}}
+		m.Transformations = memTransformations(&ts, nil)
+		repo.tamper(path, strings.Replace(repo.files[path], "dataset_name: raw", "dataset_name: Marts", 1))
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want none", *updated)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, `transformation "Pulse"`) {
+			t.Fatalf("want a refusal naming the transformation, got %+v", notifier.notes)
+		}
+	})
+
 	t.Run("a pipeline already on a reserved dataset keeps running and the user is told once", func(t *testing.T) {
 		_, _, notifier, _, m, updated := setup(t)
 		old := pipe

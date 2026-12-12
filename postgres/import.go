@@ -46,12 +46,17 @@ func (r *Repository) ImportTransformation(ctx context.Context, t *workspace.Tran
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
 
+	schemas, err := marshalSchemas(t.Schemas)
+	if err != nil {
+		return err
+	}
+
 	_, err = r.DB.ExecContext(ctx,
-		`INSERT INTO transformations (id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		`INSERT INTO transformations (id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		t.ID, t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled,
-		t.CreatedAt, t.UpdatedAt,
+		t.CreatedAt, t.UpdatedAt, schemas,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {

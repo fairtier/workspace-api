@@ -64,7 +64,7 @@ type TransformationMirror struct {
 	// a repo edit can't chain a transformation onto another tenant's
 	// pipeline. Required for the adopt pass; the rendering converge never
 	// uses it.
-	Pipelines PipelineReader
+	Pipelines TransformationPipelines
 	// DefinitionRenders keeps per-file blob-sha bookkeeping — the drift
 	// signal behind overwrite-and-notify and the adopt pass. Optional: nil
 	// disables drift detection and adoption, never the converge itself.
@@ -81,7 +81,14 @@ type TransformationMirror struct {
 	// NewClient builds a Gitea client for a box (same factory shape as
 	// PipelineMirror.NewClient).
 	NewClient func(baseURL, username, token string) RepoFileClient
-	Logger    *slog.Logger
+	// OnSchemasChanged, when set, is called after an adopt or import pass
+	// took a transformation from the repo, so the catalog's grants follow
+	// the repo's schemas without waiting for the next periodic pass.
+	OnSchemasChanged func(ctx context.Context, customerSlug string)
+	// Schemas serialises the adopt pass with the API's saves (LockSaves).
+	// Nil: no lock.
+	Schemas *TransformationSchemas
+	Logger  *slog.Logger
 
 	// importSkips dedupes the import pass's "could not import" warnings
 	// across sweeps.
@@ -101,6 +108,9 @@ type transformationFile struct {
 	TriggerAfterPipeline string `yaml:"trigger_after_pipeline,omitempty"`
 	DBTSelector          string `yaml:"dbt_selector,omitempty"`
 	Enabled              bool   `yaml:"enabled"`
+	// Schemas are the catalog namespaces the models are written to
+	// (transformation_schemas.go).
+	Schemas []string `yaml:"schemas,omitempty"`
 }
 
 // SyncCustomer converges the box's transformations repo to the customer's
@@ -317,6 +327,7 @@ func renderTransformationFile(t *Transformation) (string, error) {
 		TriggerAfterPipeline: string(t.TriggerAfterPipelineID),
 		DBTSelector:          t.DBTSelector,
 		Enabled:              t.Enabled,
+		Schemas:              t.Schemas,
 	}
 	out, err := yaml.Marshal(f)
 	if err != nil {

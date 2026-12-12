@@ -59,6 +59,7 @@ func (s *TransformationServer) CreateTransformation(ctx context.Context, req *co
 		Schedule:               req.Msg.Schedule,
 		TriggerAfterPipelineID: workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
 		DBTSelector:            req.Msg.DbtSelector,
+		Schemas:                req.Msg.Schemas,
 	}
 
 	result, err := s.Service.CreateTransformation(ctx, callerID, t)
@@ -155,6 +156,9 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 		TriggerAfterPipelineID: workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
 		DBTSelector:            req.Msg.DbtSelector,
 		Enabled:                req.Msg.Enabled,
+		// Not sent: keep. A client from before the field can't clear it.
+		KeepSchemas: req.Msg.Schemas == nil,
+		Schemas:     req.Msg.Schemas.GetNames(),
 	}
 
 	result, err := s.Service.UpdateTransformation(ctx, callerID, t)
@@ -321,6 +325,7 @@ func transformationToPB(t *workspace.Transformation) *transformationv1.Transform
 		CreatedAt:              t.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:              t.UpdatedAt.UTC().Format(time.RFC3339),
 		LastRunStatus:          t.LastRunStatus,
+		Schemas:                t.Schemas,
 	}
 	if t.LastRunTime != nil {
 		pb.LastRunAt = t.LastRunTime.UTC().Format(time.RFC3339)

@@ -1,5 +1,18 @@
 package core
 
+import "errors"
+
+// ErrNamespaceExists means a namespace of that name (compared without case)
+// already exists in the warehouse.
+var ErrNamespaceExists = errors.New("namespace already exists")
+
+// CatalogNamespace is a namespace in a Lakekeeper warehouse.
+type CatalogNamespace struct {
+	Name       string // top-level name
+	ID         string // Lakekeeper's namespace id, for permissions
+	Properties map[string]string
+}
+
 // Warehouse represents an Iceberg warehouse in Lakekeeper.
 type Warehouse struct {
 	ID   string

@@ -53,6 +53,16 @@ type Transformation struct {
 	// Status of the most recent run ("pending", "running", "success", "failed"),
 	// empty if never run.
 	LastRunStatus string `protobuf:"bytes,13,opt,name=last_run_status,json=lastRunStatus,proto3" json:"last_run_status,omitempty"`
+	// Schemas (catalog namespaces) this transformation's models are written to,
+	// exactly as the catalog names them: with the starter project's naming
+	// macro a model with `+schema: marts` lands in "marts", with dbt's default
+	// macro in "main_marts". Only these may be written by dbt: the workspace
+	// creates each one and grants dbt create and modify on it, and nothing
+	// else. A pipeline may not use one as its dataset, nor may a transformation
+	// name a pipeline's dataset or a namespace something else made. Lower-case
+	// letters, digits and underscores; "main" can't be used (DuckDB reads it as
+	// the catalog's default schema).
+	Schemas       []string `protobuf:"bytes,14,rep,name=schemas,proto3" json:"schemas,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -176,6 +186,13 @@ func (x *Transformation) GetLastRunStatus() string {
 		return x.LastRunStatus
 	}
 	return ""
+}
+
+func (x *Transformation) GetSchemas() []string {
+	if x != nil {
+		return x.Schemas
+	}
+	return nil
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -347,8 +364,10 @@ type CreateTransformationRequest struct {
 	Schedule               string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	TriggerAfterPipelineId string `protobuf:"bytes,6,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,7,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// See Transformation.schemas.
+	Schemas       []string `protobuf:"bytes,8,rep,name=schemas,proto3" json:"schemas,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTransformationRequest) Reset() {
@@ -428,6 +447,13 @@ func (x *CreateTransformationRequest) GetDbtSelector() string {
 		return x.DbtSelector
 	}
 	return ""
+}
+
+func (x *CreateTransformationRequest) GetSchemas() []string {
+	if x != nil {
+		return x.Schemas
+	}
+	return nil
 }
 
 type CreateTransformationResponse struct {
@@ -662,8 +688,11 @@ type UpdateTransformationRequest struct {
 	TriggerAfterPipelineId string `protobuf:"bytes,7,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,8,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`
 	Enabled                bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// See Transformation.schemas. Unset keeps the current list (a client that
+	// doesn't know the field can't clear it); set with no names clears it.
+	Schemas       *SchemaList `protobuf:"bytes,10,opt,name=schemas,proto3" json:"schemas,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateTransformationRequest) Reset() {
@@ -759,6 +788,59 @@ func (x *UpdateTransformationRequest) GetEnabled() bool {
 	return false
 }
 
+func (x *UpdateTransformationRequest) GetSchemas() *SchemaList {
+	if x != nil {
+		return x.Schemas
+	}
+	return nil
+}
+
+// SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
+// "empty" differ.
+type SchemaList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Names         []string               `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SchemaList) Reset() {
+	*x = SchemaList{}
+	mi := &file_transformation_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaList) ProtoMessage() {}
+
+func (x *SchemaList) ProtoReflect() protoreflect.Message {
+	mi := &file_transformation_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaList.ProtoReflect.Descriptor instead.
+func (*SchemaList) Descriptor() ([]byte, []int) {
+	return file_transformation_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SchemaList) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
 type UpdateTransformationResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Transformation *Transformation        `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
@@ -768,7 +850,7 @@ type UpdateTransformationResponse struct {
 
 func (x *UpdateTransformationResponse) Reset() {
 	*x = UpdateTransformationResponse{}
-	mi := &file_transformation_proto_msgTypes[9]
+	mi := &file_transformation_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -780,7 +862,7 @@ func (x *UpdateTransformationResponse) String() string {
 func (*UpdateTransformationResponse) ProtoMessage() {}
 
 func (x *UpdateTransformationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[9]
+	mi := &file_transformation_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -793,7 +875,7 @@ func (x *UpdateTransformationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTransformationResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTransformationResponse) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{9}
+	return file_transformation_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UpdateTransformationResponse) GetTransformation() *Transformation {
@@ -812,7 +894,7 @@ type DeleteTransformationRequest struct {
 
 func (x *DeleteTransformationRequest) Reset() {
 	*x = DeleteTransformationRequest{}
-	mi := &file_transformation_proto_msgTypes[10]
+	mi := &file_transformation_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -824,7 +906,7 @@ func (x *DeleteTransformationRequest) String() string {
 func (*DeleteTransformationRequest) ProtoMessage() {}
 
 func (x *DeleteTransformationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[10]
+	mi := &file_transformation_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -837,7 +919,7 @@ func (x *DeleteTransformationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTransformationRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTransformationRequest) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{10}
+	return file_transformation_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DeleteTransformationRequest) GetId() string {
@@ -855,7 +937,7 @@ type DeleteTransformationResponse struct {
 
 func (x *DeleteTransformationResponse) Reset() {
 	*x = DeleteTransformationResponse{}
-	mi := &file_transformation_proto_msgTypes[11]
+	mi := &file_transformation_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -867,7 +949,7 @@ func (x *DeleteTransformationResponse) String() string {
 func (*DeleteTransformationResponse) ProtoMessage() {}
 
 func (x *DeleteTransformationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[11]
+	mi := &file_transformation_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -880,7 +962,7 @@ func (x *DeleteTransformationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTransformationResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTransformationResponse) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{11}
+	return file_transformation_proto_rawDescGZIP(), []int{12}
 }
 
 type TriggerTransformationRequest struct {
@@ -892,7 +974,7 @@ type TriggerTransformationRequest struct {
 
 func (x *TriggerTransformationRequest) Reset() {
 	*x = TriggerTransformationRequest{}
-	mi := &file_transformation_proto_msgTypes[12]
+	mi := &file_transformation_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +986,7 @@ func (x *TriggerTransformationRequest) String() string {
 func (*TriggerTransformationRequest) ProtoMessage() {}
 
 func (x *TriggerTransformationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[12]
+	mi := &file_transformation_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +999,7 @@ func (x *TriggerTransformationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerTransformationRequest.ProtoReflect.Descriptor instead.
 func (*TriggerTransformationRequest) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{12}
+	return file_transformation_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TriggerTransformationRequest) GetId() string {
@@ -936,7 +1018,7 @@ type TriggerTransformationResponse struct {
 
 func (x *TriggerTransformationResponse) Reset() {
 	*x = TriggerTransformationResponse{}
-	mi := &file_transformation_proto_msgTypes[13]
+	mi := &file_transformation_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -948,7 +1030,7 @@ func (x *TriggerTransformationResponse) String() string {
 func (*TriggerTransformationResponse) ProtoMessage() {}
 
 func (x *TriggerTransformationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[13]
+	mi := &file_transformation_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -961,7 +1043,7 @@ func (x *TriggerTransformationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerTransformationResponse.ProtoReflect.Descriptor instead.
 func (*TriggerTransformationResponse) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{13}
+	return file_transformation_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TriggerTransformationResponse) GetRun() *TransformationRun {
@@ -980,7 +1062,7 @@ type GetTransformationConfigsRequest struct {
 
 func (x *GetTransformationConfigsRequest) Reset() {
 	*x = GetTransformationConfigsRequest{}
-	mi := &file_transformation_proto_msgTypes[14]
+	mi := &file_transformation_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -992,7 +1074,7 @@ func (x *GetTransformationConfigsRequest) String() string {
 func (*GetTransformationConfigsRequest) ProtoMessage() {}
 
 func (x *GetTransformationConfigsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[14]
+	mi := &file_transformation_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1005,7 +1087,7 @@ func (x *GetTransformationConfigsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTransformationConfigsRequest.ProtoReflect.Descriptor instead.
 func (*GetTransformationConfigsRequest) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{14}
+	return file_transformation_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetTransformationConfigsRequest) GetCustomerSlug() string {
@@ -1024,7 +1106,7 @@ type GetTransformationConfigsResponse struct {
 
 func (x *GetTransformationConfigsResponse) Reset() {
 	*x = GetTransformationConfigsResponse{}
-	mi := &file_transformation_proto_msgTypes[15]
+	mi := &file_transformation_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1036,7 +1118,7 @@ func (x *GetTransformationConfigsResponse) String() string {
 func (*GetTransformationConfigsResponse) ProtoMessage() {}
 
 func (x *GetTransformationConfigsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[15]
+	mi := &file_transformation_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1049,7 +1131,7 @@ func (x *GetTransformationConfigsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTransformationConfigsResponse.ProtoReflect.Descriptor instead.
 func (*GetTransformationConfigsResponse) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{15}
+	return file_transformation_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetTransformationConfigsResponse) GetTransformations() []*TransformationConfigItem {
@@ -1086,7 +1168,7 @@ type TransformationConfigItem struct {
 
 func (x *TransformationConfigItem) Reset() {
 	*x = TransformationConfigItem{}
-	mi := &file_transformation_proto_msgTypes[16]
+	mi := &file_transformation_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1180,7 @@ func (x *TransformationConfigItem) String() string {
 func (*TransformationConfigItem) ProtoMessage() {}
 
 func (x *TransformationConfigItem) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[16]
+	mi := &file_transformation_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1193,7 @@ func (x *TransformationConfigItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransformationConfigItem.ProtoReflect.Descriptor instead.
 func (*TransformationConfigItem) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{16}
+	return file_transformation_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TransformationConfigItem) GetId() string {
@@ -1221,7 +1303,7 @@ type ReportTransformationRunRequest struct {
 
 func (x *ReportTransformationRunRequest) Reset() {
 	*x = ReportTransformationRunRequest{}
-	mi := &file_transformation_proto_msgTypes[17]
+	mi := &file_transformation_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1233,7 +1315,7 @@ func (x *ReportTransformationRunRequest) String() string {
 func (*ReportTransformationRunRequest) ProtoMessage() {}
 
 func (x *ReportTransformationRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[17]
+	mi := &file_transformation_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1246,7 +1328,7 @@ func (x *ReportTransformationRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportTransformationRunRequest.ProtoReflect.Descriptor instead.
 func (*ReportTransformationRunRequest) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{17}
+	return file_transformation_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReportTransformationRunRequest) GetTransformationId() string {
@@ -1341,7 +1423,7 @@ type ReportTransformationRunResponse struct {
 
 func (x *ReportTransformationRunResponse) Reset() {
 	*x = ReportTransformationRunResponse{}
-	mi := &file_transformation_proto_msgTypes[18]
+	mi := &file_transformation_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1353,7 +1435,7 @@ func (x *ReportTransformationRunResponse) String() string {
 func (*ReportTransformationRunResponse) ProtoMessage() {}
 
 func (x *ReportTransformationRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_transformation_proto_msgTypes[18]
+	mi := &file_transformation_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1366,14 +1448,14 @@ func (x *ReportTransformationRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportTransformationRunResponse.ProtoReflect.Descriptor instead.
 func (*ReportTransformationRunResponse) Descriptor() ([]byte, []int) {
-	return file_transformation_proto_rawDescGZIP(), []int{18}
+	return file_transformation_proto_rawDescGZIP(), []int{19}
 }
 
 var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\"\xa9\x03\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\"\xc3\x03\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1390,7 +1472,8 @@ const file_transformation_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\v \x01(\tR\tupdatedAt\x12\x1e\n" +
 	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x12&\n" +
-	"\x0flast_run_status\x18\r \x01(\tR\rlastRunStatus\"\xbe\x03\n" +
+	"\x0flast_run_status\x18\r \x01(\tR\rlastRunStatus\x12\x18\n" +
+	"\aschemas\x18\x0e \x03(\tR\aschemas\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +
@@ -1409,7 +1492,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\rmodel_results\x18\v \x01(\tR\fmodelResults\x12#\n" +
 	"\rerror_message\x18\f \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\r \x01(\tR\tcreatedAt\"\x8a\x02\n" +
+	"created_at\x18\r \x01(\tR\tcreatedAt\"\xa4\x02\n" +
 	"\x1bCreateTransformationRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x02 \x01(\tR\arepoUrl\x12\x19\n" +
@@ -1417,7 +1500,8 @@ const file_transformation_proto_rawDesc = "" +
 	"\x0fgit_credentials\x18\x04 \x01(\tR\x0egitCredentials\x12\x1a\n" +
 	"\bschedule\x18\x05 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\x06 \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
-	"\fdbt_selector\x18\a \x01(\tR\vdbtSelector\"i\n" +
+	"\fdbt_selector\x18\a \x01(\tR\vdbtSelector\x12\x18\n" +
+	"\aschemas\x18\b \x03(\tR\aschemas\"i\n" +
 	"\x1cCreateTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"\x1c\n" +
 	"\x1aListTransformationsRequest\"j\n" +
@@ -1428,7 +1512,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\x19GetTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\x12E\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2$.transformation.v1.TransformationRunR\n" +
-	"recentRuns\"\xb4\x02\n" +
+	"recentRuns\"\xed\x02\n" +
 	"\x1bUpdateTransformationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1438,7 +1522,12 @@ const file_transformation_proto_rawDesc = "" +
 	"\bschedule\x18\x06 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\a \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
 	"\fdbt_selector\x18\b \x01(\tR\vdbtSelector\x12\x18\n" +
-	"\aenabled\x18\t \x01(\bR\aenabled\"i\n" +
+	"\aenabled\x18\t \x01(\bR\aenabled\x127\n" +
+	"\aschemas\x18\n" +
+	" \x01(\v2\x1d.transformation.v1.SchemaListR\aschemas\"\"\n" +
+	"\n" +
+	"SchemaList\x12\x14\n" +
+	"\x05names\x18\x01 \x03(\tR\x05names\"i\n" +
 	"\x1cUpdateTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"-\n" +
 	"\x1bDeleteTransformationRequest\x12\x0e\n" +
@@ -1507,7 +1596,7 @@ func file_transformation_proto_rawDescGZIP() []byte {
 	return file_transformation_proto_rawDescData
 }
 
-var file_transformation_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_transformation_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_transformation_proto_goTypes = []any{
 	(*Transformation)(nil),                   // 0: transformation.v1.Transformation
 	(*TransformationRun)(nil),                // 1: transformation.v1.TransformationRun
@@ -1518,46 +1607,48 @@ var file_transformation_proto_goTypes = []any{
 	(*GetTransformationRequest)(nil),         // 6: transformation.v1.GetTransformationRequest
 	(*GetTransformationResponse)(nil),        // 7: transformation.v1.GetTransformationResponse
 	(*UpdateTransformationRequest)(nil),      // 8: transformation.v1.UpdateTransformationRequest
-	(*UpdateTransformationResponse)(nil),     // 9: transformation.v1.UpdateTransformationResponse
-	(*DeleteTransformationRequest)(nil),      // 10: transformation.v1.DeleteTransformationRequest
-	(*DeleteTransformationResponse)(nil),     // 11: transformation.v1.DeleteTransformationResponse
-	(*TriggerTransformationRequest)(nil),     // 12: transformation.v1.TriggerTransformationRequest
-	(*TriggerTransformationResponse)(nil),    // 13: transformation.v1.TriggerTransformationResponse
-	(*GetTransformationConfigsRequest)(nil),  // 14: transformation.v1.GetTransformationConfigsRequest
-	(*GetTransformationConfigsResponse)(nil), // 15: transformation.v1.GetTransformationConfigsResponse
-	(*TransformationConfigItem)(nil),         // 16: transformation.v1.TransformationConfigItem
-	(*ReportTransformationRunRequest)(nil),   // 17: transformation.v1.ReportTransformationRunRequest
-	(*ReportTransformationRunResponse)(nil),  // 18: transformation.v1.ReportTransformationRunResponse
+	(*SchemaList)(nil),                       // 9: transformation.v1.SchemaList
+	(*UpdateTransformationResponse)(nil),     // 10: transformation.v1.UpdateTransformationResponse
+	(*DeleteTransformationRequest)(nil),      // 11: transformation.v1.DeleteTransformationRequest
+	(*DeleteTransformationResponse)(nil),     // 12: transformation.v1.DeleteTransformationResponse
+	(*TriggerTransformationRequest)(nil),     // 13: transformation.v1.TriggerTransformationRequest
+	(*TriggerTransformationResponse)(nil),    // 14: transformation.v1.TriggerTransformationResponse
+	(*GetTransformationConfigsRequest)(nil),  // 15: transformation.v1.GetTransformationConfigsRequest
+	(*GetTransformationConfigsResponse)(nil), // 16: transformation.v1.GetTransformationConfigsResponse
+	(*TransformationConfigItem)(nil),         // 17: transformation.v1.TransformationConfigItem
+	(*ReportTransformationRunRequest)(nil),   // 18: transformation.v1.ReportTransformationRunRequest
+	(*ReportTransformationRunResponse)(nil),  // 19: transformation.v1.ReportTransformationRunResponse
 }
 var file_transformation_proto_depIdxs = []int32{
 	0,  // 0: transformation.v1.CreateTransformationResponse.transformation:type_name -> transformation.v1.Transformation
 	0,  // 1: transformation.v1.ListTransformationsResponse.transformations:type_name -> transformation.v1.Transformation
 	0,  // 2: transformation.v1.GetTransformationResponse.transformation:type_name -> transformation.v1.Transformation
 	1,  // 3: transformation.v1.GetTransformationResponse.recent_runs:type_name -> transformation.v1.TransformationRun
-	0,  // 4: transformation.v1.UpdateTransformationResponse.transformation:type_name -> transformation.v1.Transformation
-	1,  // 5: transformation.v1.TriggerTransformationResponse.run:type_name -> transformation.v1.TransformationRun
-	16, // 6: transformation.v1.GetTransformationConfigsResponse.transformations:type_name -> transformation.v1.TransformationConfigItem
-	2,  // 7: transformation.v1.TransformationService.CreateTransformation:input_type -> transformation.v1.CreateTransformationRequest
-	4,  // 8: transformation.v1.TransformationService.ListTransformations:input_type -> transformation.v1.ListTransformationsRequest
-	6,  // 9: transformation.v1.TransformationService.GetTransformation:input_type -> transformation.v1.GetTransformationRequest
-	8,  // 10: transformation.v1.TransformationService.UpdateTransformation:input_type -> transformation.v1.UpdateTransformationRequest
-	10, // 11: transformation.v1.TransformationService.DeleteTransformation:input_type -> transformation.v1.DeleteTransformationRequest
-	12, // 12: transformation.v1.TransformationService.TriggerTransformation:input_type -> transformation.v1.TriggerTransformationRequest
-	14, // 13: transformation.v1.TransformationService.GetTransformationConfigs:input_type -> transformation.v1.GetTransformationConfigsRequest
-	17, // 14: transformation.v1.TransformationService.ReportTransformationRun:input_type -> transformation.v1.ReportTransformationRunRequest
-	3,  // 15: transformation.v1.TransformationService.CreateTransformation:output_type -> transformation.v1.CreateTransformationResponse
-	5,  // 16: transformation.v1.TransformationService.ListTransformations:output_type -> transformation.v1.ListTransformationsResponse
-	7,  // 17: transformation.v1.TransformationService.GetTransformation:output_type -> transformation.v1.GetTransformationResponse
-	9,  // 18: transformation.v1.TransformationService.UpdateTransformation:output_type -> transformation.v1.UpdateTransformationResponse
-	11, // 19: transformation.v1.TransformationService.DeleteTransformation:output_type -> transformation.v1.DeleteTransformationResponse
-	13, // 20: transformation.v1.TransformationService.TriggerTransformation:output_type -> transformation.v1.TriggerTransformationResponse
-	15, // 21: transformation.v1.TransformationService.GetTransformationConfigs:output_type -> transformation.v1.GetTransformationConfigsResponse
-	18, // 22: transformation.v1.TransformationService.ReportTransformationRun:output_type -> transformation.v1.ReportTransformationRunResponse
-	15, // [15:23] is the sub-list for method output_type
-	7,  // [7:15] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	9,  // 4: transformation.v1.UpdateTransformationRequest.schemas:type_name -> transformation.v1.SchemaList
+	0,  // 5: transformation.v1.UpdateTransformationResponse.transformation:type_name -> transformation.v1.Transformation
+	1,  // 6: transformation.v1.TriggerTransformationResponse.run:type_name -> transformation.v1.TransformationRun
+	17, // 7: transformation.v1.GetTransformationConfigsResponse.transformations:type_name -> transformation.v1.TransformationConfigItem
+	2,  // 8: transformation.v1.TransformationService.CreateTransformation:input_type -> transformation.v1.CreateTransformationRequest
+	4,  // 9: transformation.v1.TransformationService.ListTransformations:input_type -> transformation.v1.ListTransformationsRequest
+	6,  // 10: transformation.v1.TransformationService.GetTransformation:input_type -> transformation.v1.GetTransformationRequest
+	8,  // 11: transformation.v1.TransformationService.UpdateTransformation:input_type -> transformation.v1.UpdateTransformationRequest
+	11, // 12: transformation.v1.TransformationService.DeleteTransformation:input_type -> transformation.v1.DeleteTransformationRequest
+	13, // 13: transformation.v1.TransformationService.TriggerTransformation:input_type -> transformation.v1.TriggerTransformationRequest
+	15, // 14: transformation.v1.TransformationService.GetTransformationConfigs:input_type -> transformation.v1.GetTransformationConfigsRequest
+	18, // 15: transformation.v1.TransformationService.ReportTransformationRun:input_type -> transformation.v1.ReportTransformationRunRequest
+	3,  // 16: transformation.v1.TransformationService.CreateTransformation:output_type -> transformation.v1.CreateTransformationResponse
+	5,  // 17: transformation.v1.TransformationService.ListTransformations:output_type -> transformation.v1.ListTransformationsResponse
+	7,  // 18: transformation.v1.TransformationService.GetTransformation:output_type -> transformation.v1.GetTransformationResponse
+	10, // 19: transformation.v1.TransformationService.UpdateTransformation:output_type -> transformation.v1.UpdateTransformationResponse
+	12, // 20: transformation.v1.TransformationService.DeleteTransformation:output_type -> transformation.v1.DeleteTransformationResponse
+	14, // 21: transformation.v1.TransformationService.TriggerTransformation:output_type -> transformation.v1.TriggerTransformationResponse
+	16, // 22: transformation.v1.TransformationService.GetTransformationConfigs:output_type -> transformation.v1.GetTransformationConfigsResponse
+	19, // 23: transformation.v1.TransformationService.ReportTransformationRun:output_type -> transformation.v1.ReportTransformationRunResponse
+	16, // [16:24] is the sub-list for method output_type
+	8,  // [8:16] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_transformation_proto_init() }
@@ -1571,7 +1662,7 @@ func file_transformation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_transformation_proto_rawDesc), len(file_transformation_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

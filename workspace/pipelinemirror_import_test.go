@@ -110,6 +110,25 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 		}
 	})
 
+	t.Run("even a rendered file can't load into a schema made for transformations", func(t *testing.T) {
+		pipe := importPipeline()
+		repo := renderedRepo(t, []workspace.Pipeline{pipe})
+		imp := &fakeImporter{}
+		m, _ := boxMirror(repo, nil, imp)
+		cat := newFakeCatalog()
+		cat.namespaces["raw"] = &fakeNamespace{name: "raw", id: "ns-raw", props: map[string]string{workspace.TransformationNamespaceMark: "transformations"}, grants: map[string][]string{}}
+		cat.order = []string{"raw"}
+		var ts []workspace.Transformation
+		m.Schemas = newSchemas(cat, &ts, nil, &fakeImports{}, nil)
+
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(imp.imported) != 0 {
+			t.Fatalf("imported = %d, want 0: the header is only text", len(imp.imported))
+		}
+	})
+
 	t.Run("a tracked file is not imported again", func(t *testing.T) {
 		pipe := importPipeline()
 		repo := renderedRepo(t, []workspace.Pipeline{pipe})

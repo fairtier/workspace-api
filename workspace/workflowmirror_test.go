@@ -494,6 +494,104 @@ func TestWorkflowMirror_Deletion(t *testing.T) {
 	})
 }
 
+// removeFile simulates a commit that deletes one workflow file.
+func (fx *workflowMirrorFixture) removeFile(path string) {
+	delete(fx.repo.files, path)
+	delete(fx.repo.shas, path)
+}
+
+func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
+	const (
+		morningPath = "workflows/morning.yaml"
+		eveningPath = "workflows/evening.yaml"
+	)
+
+	t.Run("two files gone in one sweep delete nothing and notify once", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.create(t, "Morning", "", pipeStep(pipe2))
+		fx.create(t, "Evening", "", trStep(trAcme))
+		fx.removeFile(nightlyPath)
+		fx.removeFile(morningPath)
+
+		fx.adopt(t)
+		fx.adopt(t) // the files are still gone: held again, not reported again
+		if len(fx.store.workflows) != 3 {
+			t.Fatalf("store holds %d workflows, want all 3 kept", len(fx.store.workflows))
+		}
+		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow files removed: nothing deleted"}) {
+			t.Fatalf("notifications = %v", got)
+		}
+		body := fx.notes.notes[0].Body
+		for _, want := range []string{"2 workflow files", morningPath, nightlyPath} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body %q does not mention %q", body, want)
+			}
+		}
+
+		// A different set of missing files is a new event and is reported.
+		fx.removeFile(eveningPath)
+		fx.adopt(t)
+		if len(fx.store.workflows) != 3 || len(fx.notes.notes) != 2 {
+			t.Errorf("after a third removal: %d workflows, notifications %v", len(fx.store.workflows), titles(fx.notes.notes))
+		}
+
+		// Any Console save converges the repo and writes the files back.
+		fx.sync(t)
+		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{eveningPath, morningPath, nightlyPath}) {
+			t.Errorf("files after a converge = %v", got)
+		}
+	})
+
+	t.Run("exactly one file gone still deletes its workflow", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.create(t, "Morning", "", pipeStep(pipe2))
+		fx.removeFile(nightlyPath)
+
+		fx.adopt(t)
+		if w := fx.stored(t); w.Name != "Morning" {
+			t.Fatalf("kept %q, want Morning", w.Name)
+		}
+		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow deleted from your repo"}) {
+			t.Errorf("notifications = %v", got)
+		}
+	})
+
+	t.Run("a moved file is not counted as gone", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.create(t, "Morning", "", pipeStep(pipe2))
+		const moved = "workflows/team/nightly.yaml"
+		fx.repo.files[moved] = fx.repo.files[nightlyPath]
+		fx.repo.shas[moved] = "moved1"
+		fx.removeFile(nightlyPath)
+		fx.removeFile(morningPath)
+
+		fx.adopt(t)
+		if w := fx.stored(t); w.Name != "Nightly" {
+			t.Fatalf("kept %q, want Nightly (moved, not deleted)", w.Name)
+		}
+		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow updated from your repo", "Workflow deleted from your repo"}) {
+			t.Errorf("notifications = %v", got)
+		}
+	})
+
+	t.Run("not on a central-style mirror", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		fx.mirror.Importer = nil
+		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.create(t, "Morning", "", pipeStep(pipe2))
+		fx.removeFile(nightlyPath)
+		fx.removeFile(morningPath)
+
+		fx.adopt(t)
+		if len(fx.store.workflows) != 2 || len(fx.notes.notes) != 0 {
+			t.Errorf("without the importer nothing is deleted or reported: %d workflows, %v", len(fx.store.workflows), titles(fx.notes.notes))
+		}
+	})
+}
+
 func TestWorkflowMirror_Rename(t *testing.T) {
 	t.Run("Console rename moves the file", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)

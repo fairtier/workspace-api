@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +31,12 @@ import (
 //     files are reported once per commit.
 //   - a rendered file that is gone and was not moved → the workflow is
 //     deleted (Importer only). Never on an empty repo listing, which is a
-//     reset or unreadable repo rather than anyone's intent.
+//     reset or unreadable repo rather than anyone's intent, and never when
+//     massDeletionFiles or more rendered files are gone at once: that is far
+//     more often a bad merge, a reset branch or an agent's sweeping edit than
+//     a decision, and each deletion takes run history with it. The pass then
+//     deletes nothing and says so once; deleting several workflows on
+//     purpose is the Console's job, or one file per sweep.
 //
 // Additions and deletions go further than the pipeline and transformation
 // passes, which leave them to the Console. A workflow is pure configuration —
@@ -73,6 +80,7 @@ func (m *WorkflowMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	if err != nil {
 		return err
 	}
+	m.guardMassDeletion(ctx, customerSlug, st, moved)
 	for i := range st.workflows {
 		w := &st.workflows[i]
 		if moved[w.ID] {
@@ -95,7 +103,10 @@ type workflowAdoptState struct {
 	// repoEmpty is a listing with no files at all: a reset or unreadable
 	// repo, never a reason to delete anything.
 	repoEmpty bool
-	keys      *workflowTargetKeys
+	// holdDeletions is set when massDeletionFiles or more rendered files
+	// vanished in this pass: like repoEmpty, nothing is deleted.
+	holdDeletions bool
+	keys          *workflowTargetKeys
 }
 
 func (m *WorkflowMirror) loadAdoptState(ctx context.Context, client RepoFileClient, customerSlug string) (*workflowAdoptState, error) {
@@ -309,10 +320,55 @@ func (m *WorkflowMirror) storeAdopted(ctx context.Context, adopted, current *Wor
 	return "", nil
 }
 
-// adoptDeletion deletes a workflow whose rendered file was removed from the
-// repo (box only, never on an empty listing).
-func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePath string, st *workflowAdoptState) error {
+// massDeletionFiles is how many rendered workflow files may not vanish in
+// one pass: at this many or more, none of their workflows is deleted. One
+// removed file is the normal way to delete a workflow from git; two or more
+// at once is treated like an empty repo.
+const massDeletionFiles = 2
+
+// guardMassDeletion counts the rendered files that are gone and were not
+// moved — every deletion this pass would adopt — and holds all of them when
+// there are massDeletionFiles or more, with one notification per distinct
+// set of missing files.
+func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug string, st *workflowAdoptState, moved map[WorkflowID]bool) {
 	if m.Importer == nil || st.repoEmpty {
+		return // nothing would be deleted anyway
+	}
+	var gone []string
+	for _, w := range st.workflows {
+		row, tracked := st.renders[w.ID]
+		if !tracked || moved[w.ID] {
+			continue
+		}
+		if _, inTree := st.yamlTree[row.Path]; !inTree {
+			gone = append(gone, row.Path)
+		}
+	}
+	if len(gone) < massDeletionFiles {
+		return
+	}
+	st.holdDeletions = true
+	slices.Sort(gone)
+	trace.SpanFromContext(ctx).AddEvent("workspace.repo.mass_deletion_held",
+		trace.WithAttributes(attribute.Int("workspace.repo.missing_files", len(gone))))
+	// workflowsDir is never a file path, so this key cannot collide with a
+	// refused file's.
+	if !m.skips.firstReport(workflowsDir, strings.Join(gone, "\n")) {
+		return
+	}
+	recordAdoption(ctx, planeWorkflows, outcomeSkipped, attrReason.String("mass deletion"))
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "workflow files removed in bulk; deleting nothing", "slug", customerSlug, "files", gone)
+	}
+	m.notify(ctx, customerSlug, "Workflow files removed: nothing deleted",
+		fmt.Sprintf("%d workflow files are missing from your workspace repo (%s). Removing several at once looks more like a reset or a bad merge than a decision, so no workflow has been deleted and their run history is kept. Restore the files from git history, or delete the workflows in the Console. Removing one file at a time still deletes its workflow.", len(gone), strings.Join(gone, ", ")),
+		"/workflows")
+}
+
+// adoptDeletion deletes a workflow whose rendered file was removed from the
+// repo (box only, never on an empty listing or a held mass deletion).
+func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePath string, st *workflowAdoptState) error {
+	if m.Importer == nil || st.repoEmpty || st.holdDeletions {
 		return nil
 	}
 	if err := m.Workflows.DeleteWorkflow(ctx, w.ID); err != nil {

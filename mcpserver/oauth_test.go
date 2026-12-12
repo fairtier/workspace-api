@@ -43,6 +43,10 @@ func TestMCP_OAuthRefusesTokensNotForThisResource(t *testing.T) {
 		"another issuer":       with("iss", "https://auth.other.test"),
 		"expired":              with("exp", time.Now().Add(-time.Minute).Unix()),
 		"resource + slash":     with("aud", []string{resource + "/"}),
+		// Issued for this resource to a client nobody chose, e.g. one
+		// registered on the Casdoor by a stranger.
+		"client not allowed": with("azp", "f2c1d9a0b7e4c3a8d6e5"),
+		"no client":          with("azp", nil),
 	} {
 		resp := post(t, resource, token, nil)
 		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {

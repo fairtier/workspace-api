@@ -15,7 +15,8 @@ func TestResourceTokenAuth(t *testing.T) {
 		issuer   = "https://auth.example.test"
 		resource = "https://api.example.test/mcp"
 	)
-	auth := ResourceTokenAuth{JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme"}
+	const claudeAI = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+	auth := ResourceTokenAuth{JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme", AllowedClients: []string{claudeAI}}
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 
 	// What Casdoor 4.29 mints for an authorization-code grant with
@@ -82,7 +83,12 @@ func TestResourceTokenAuth(t *testing.T) {
 		"service account":     with("sub", "admin/dlt-worker"),
 		"no subject":          with("sub", nil),
 		"DPoP-bound":          with("cnf", map[string]any{"jkt": "abc"}),
-		"unsigned alg none":   unsigned(good()),
+		// A client someone registered on the Casdoor (or any other of its
+		// applications): it chose where the code went.
+		"client not allowed": with("azp", "f2c1d9a0b7e4c3a8d6e5"),
+		"no client":          with("azp", nil),
+		"client prefix":      with("azp", claudeAI+"/x"),
+		"unsigned alg none":  unsigned(good()),
 		"signed by another key": func() string {
 			_, otherSign := testJWKS(t)
 			return otherSign(good())
@@ -95,9 +101,10 @@ func TestResourceTokenAuth(t *testing.T) {
 
 	// Misconfiguration fails closed rather than skipping a check.
 	for name, a := range map[string]ResourceTokenAuth{
-		"no resource":     {JWKS: jwks, Issuer: issuer, Organization: "acme"},
-		"no organization": {JWKS: jwks, Issuer: issuer, Resource: resource},
-		"no issuer":       {JWKS: jwks, Resource: resource, Organization: "acme"},
+		"no resource":     {JWKS: jwks, Issuer: issuer, Organization: "acme", AllowedClients: []string{claudeAI}},
+		"no organization": {JWKS: jwks, Issuer: issuer, Resource: resource, AllowedClients: []string{claudeAI}},
+		"no issuer":       {JWKS: jwks, Resource: resource, Organization: "acme", AllowedClients: []string{claudeAI}},
+		"no clients":      {JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme"},
 	} {
 		if _, err := a.Authenticate(context.Background(), sign(good())); err == nil {
 			t.Errorf("%s: accepted", name)

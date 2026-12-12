@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/MicahParks/keyfunc/v3"
@@ -46,6 +47,18 @@ type ResourceTokenAuth struct {
 	// workspace's (the built-in one), so the issuer alone does not say the
 	// person is a member here. Required.
 	Organization string
+	// AllowedClients are the OAuth clients (the azp claim) whose tokens are
+	// accepted: the clients the workspace registered for this resource on
+	// purpose, such as claude.ai's client ID metadata document URL. Required.
+	//
+	// The audience says the token is for this resource, not who holds it.
+	// Any client on the Casdoor may ask for a token for this resource, and a
+	// person already signed in to the Casdoor may be sent through a sign-in
+	// they never see; were anyone able to register a client there (dynamic
+	// client registration), its code would go to an address of their
+	// choosing. Only a client whose redirect addresses the workspace chose
+	// is trusted to deliver the code to the person's own agent.
+	AllowedClients []string
 }
 
 // ResourceIdentity is a verified resource token's caller.
@@ -58,9 +71,15 @@ type ResourceIdentity struct {
 	ClientID string
 }
 
+// configured reports whether every check has what it needs: a missing
+// value fails closed rather than skipping its check.
+func (a ResourceTokenAuth) configured() bool {
+	return a.Resource != "" && a.Organization != "" && a.Issuer != "" && len(a.AllowedClients) > 0
+}
+
 // Authenticate verifies a bare bearer token issued for a.Resource.
 func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (ResourceIdentity, error) {
-	if a.Resource == "" || a.Organization == "" || a.Issuer == "" {
+	if !a.configured() {
 		return ResourceIdentity{}, errors.New("resource token verification is not configured")
 	}
 	parsed, err := jwt.Parse(token, a.JWKS.KeyfuncCtx(ctx),
@@ -85,6 +104,10 @@ func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (Reso
 	if err != nil || exp == nil {
 		return ResourceIdentity{}, errors.New("invalid token")
 	}
+	clientID := stringClaim(claims, "azp")
+	if !slices.Contains(a.AllowedClients, clientID) {
+		return ResourceIdentity{}, errors.New("token was issued to a client this workspace does not accept")
+	}
 	return ResourceIdentity{
 		Identity: Identity{
 			UserID:    UserID(sub),
@@ -92,7 +115,7 @@ func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (Reso
 			ExpiresAt: exp.Time,
 		},
 		Scopes:   splitScope(stringClaim(claims, "scope")),
-		ClientID: stringClaim(claims, "azp"),
+		ClientID: clientID,
 	}, nil
 }
 

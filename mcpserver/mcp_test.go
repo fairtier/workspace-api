@@ -55,7 +55,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		AuthorizationServers: []string{testIssuer},
 		AllowedOrigins:       []string{testConsole},
 		Verifier: NewTokenVerifier(pats, &OAuth{
-			Tokens:       core.ResourceTokenAuth{JWKS: jwks, Issuer: testIssuer, Resource: srv.URL + Path, Organization: testOrg},
+			Tokens:       core.ResourceTokenAuth{JWKS: jwks, Issuer: testIssuer, Resource: srv.URL + Path, Organization: testOrg, AllowedClients: []string{testClient}},
 			Introspector: introspect,
 		}),
 		Version: "test",

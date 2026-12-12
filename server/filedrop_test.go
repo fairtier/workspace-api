@@ -58,10 +58,12 @@ func fileDropTestServer(t *testing.T) (*httptest.Server, *stubObjectStore, func(
 	t.Helper()
 	jwks, sign := testJWKS(t)
 	const iss = "https://auth.customer-acme.example.com"
-	auth := core.UserAuth{JWKS: jwks, Issuer: iss}
+	auth := core.UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{"console-client"}}
 	signWithIss := func(claims jwt.MapClaims) string {
-		if _, ok := claims["iss"]; !ok {
-			claims["iss"] = iss
+		for k, v := range map[string]any{"iss": iss, "aud": "console-client", "tokenType": "access-token"} {
+			if _, ok := claims[k]; !ok {
+				claims[k] = v
+			}
 		}
 		return sign(claims)
 	}

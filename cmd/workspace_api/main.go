@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -98,22 +99,17 @@ func run() error {
 	defer func() { _ = db.Close() }()
 
 	// Box Casdoor JWKS: the only issuer this deployment trusts for Console
-	// (public-mux) callers. Any user it authenticates belongs to the single
-	// workspace — the issuer is the tenant boundary. The issuer is pinned to
-	// the canonical Casdoor origin even when AUTH_JWKS_URL points at an
-	// in-cluster alias; AUTH_EXPECTED_AUDIENCES (comma-separated OIDC client
-	// IDs, optional) additionally binds tokens to the Console's own Casdoor
-	// app so credentials minted for other apps on the same box are refused.
+	// (public-mux) callers. The issuer is pinned to the canonical Casdoor
+	// origin even when AUTH_JWKS_URL points at an in-cluster alias, and a
+	// token must also be an access token of a member of the workspace's own
+	// organization, issued to the Console's Casdoor app — see userAudiences.
 	jwksURL := cmp.Or(os.Getenv("AUTH_JWKS_URL"), ws.CasdoorIssuer+"/.well-known/jwks")
 	jwks, err := keyfunc.NewDefaultCtx(ctx, []string{jwksURL})
 	if err != nil {
 		return fmt.Errorf("create JWKS keyfunc for %s: %w", jwksURL, err)
 	}
-	userAuth := core.UserAuth{
-		JWKS:      jwks,
-		Issuer:    ws.CasdoorIssuer,
-		Audiences: splitCSV(os.Getenv("AUTH_EXPECTED_AUDIENCES")),
-	}
+	clientID := consoleClientID(logger)
+	userAuth := consoleUserAuth(logger, jwks, ws, clientID)
 
 	otelInterceptor, err := otelconnect.NewInterceptor(otelconnect.WithTrustRemote())
 	if err != nil {
@@ -413,7 +409,7 @@ func run() error {
 	// resolver/grants, so passing them unconditionally is safe either way.
 	server.RegisterWorkspacePlainHTTP(mux, logger, userAuth, db, resolver, repo, repo, fileDropSvc, googleOAuth, firstCORSOrigin())
 	// The pre-authentication discovery document.
-	bootstrap := server.BootstrapFromWorkspace(ws, consoleClientID(logger), fileDropSvc != nil, googleOAuth != nil)
+	bootstrap := server.BootstrapFromWorkspace(ws, clientID, fileDropSvc != nil, googleOAuth != nil)
 	mcpCfg.advertise(bootstrap)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
@@ -1068,6 +1064,37 @@ func firstCORSOrigin() string {
 		return origins[0]
 	}
 	return ""
+}
+
+// consoleUserAuth is the policy for Console sign-in tokens: this workspace's
+// issuer, organization and Console app (plus AUTH_EXPECTED_AUDIENCES). It
+// logs the policy, so which tokens a running pod accepts is answerable from
+// its log rather than from its env.
+func consoleUserAuth(logger *slog.Logger, jwks keyfunc.Keyfunc, ws *workspace.Workspace, clientID string) core.UserAuth {
+	auth := core.UserAuth{
+		JWKS:         jwks,
+		Issuer:       ws.CasdoorIssuer,
+		Audiences:    userAudiences(clientID, os.Getenv("AUTH_EXPECTED_AUDIENCES")),
+		Organization: ws.CasdoorOrg,
+	}
+	if len(auth.Audiences) == 0 {
+		logger.Error("neither WORKSPACE_CONSOLE_CLIENT_ID nor AUTH_EXPECTED_AUDIENCES is set; every Console sign-in token will be refused")
+	}
+	logger.Info("Console token policy", "issuer", auth.Issuer, "audiences", auth.Audiences, "organization", auth.Organization)
+	return auth
+}
+
+// userAudiences is the set of OIDC client IDs a Console sign-in token may be
+// issued to: always the Console's own app (the one the bootstrap document
+// sends the browser to), plus any listed in AUTH_EXPECTED_AUDIENCES — for a
+// deployment that signs people in through more than one app. The Console's
+// app is not optional: the token it is handed is the one it sends.
+func userAudiences(consoleClientID, extra string) []string {
+	auds := splitCSV(extra)
+	if consoleClientID != "" && !slices.Contains(auds, consoleClientID) {
+		auds = append([]string{consoleClientID}, auds...)
+	}
+	return auds
 }
 
 // consoleClientID returns the box Casdoor app the Console signs in with.

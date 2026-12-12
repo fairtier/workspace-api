@@ -32,12 +32,15 @@ func accessTokenTestServer(t *testing.T) (accesstokenv1connect.AccessTokenServic
 	}
 	mux := http.NewServeMux()
 	mux.Handle(accesstokenv1connect.NewAccessTokenServiceHandler(&AccessTokenServer{Service: svc},
-		connect.WithInterceptors(core.NewAuthInterceptor(core.UserAuth{JWKS: jwks, Issuer: patTestIssuer}))))
+		connect.WithInterceptors(core.NewAuthInterceptor(core.UserAuth{JWKS: jwks, Issuer: patTestIssuer, Audiences: []string{"console-client"}}))))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	signIn := func(sub string) string {
-		return sign(jwt.MapClaims{"sub": sub, "iss": patTestIssuer, "exp": time.Now().Add(time.Hour).Unix()})
+		return sign(jwt.MapClaims{
+			"sub": sub, "iss": patTestIssuer, "aud": "console-client", "tokenType": "access-token",
+			"exp": time.Now().Add(time.Hour).Unix(),
+		})
 	}
 	return accesstokenv1connect.NewAccessTokenServiceClient(srv.Client(), srv.URL), signIn
 }

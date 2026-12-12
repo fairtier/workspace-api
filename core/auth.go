@@ -100,20 +100,40 @@ func ContextWithInternalCaller(ctx context.Context, c InternalCaller) context.Co
 	return context.WithValue(ctx, internalCallerKey, c)
 }
 
-// UserAuth validates Console-user bearer tokens: signature via the trusted
-// JWKS, expiry, and a pinned issuer — the JWKS URL may point at an in-cluster
-// alias of the issuer, so the iss claim is checked against the canonical
-// issuer explicitly, exactly as the internal box path re-pins it with
-// jwt.WithIssuer. Audiences, when non-empty, additionally requires the aud
-// claim to name one of the listed OIDC client IDs, so a token minted by the
-// same Casdoor for a different application is rejected; empty skips the
-// check (Casdoor sets aud to the issuing app's client ID, and which app the
-// Console logs in with is deployment config, not something this module can
-// assume).
+// UserAuth validates Console-user bearer tokens. A token is accepted only when
+// every one of these holds:
+//
+//   - the signature verifies against the trusted JWKS, with an asymmetric
+//     algorithm, and the token has not expired;
+//   - iss is exactly Issuer. The JWKS URL may point at an in-cluster alias of
+//     the issuer, so the claim is pinned to the canonical issuer explicitly,
+//     exactly as the internal box path re-pins it with jwt.WithIssuer;
+//   - aud names one of Audiences: the OIDC client IDs of the applications a
+//     person signs in to the Console with. Casdoor sets aud to the issuing
+//     application's client ID, so this is what refuses a token the same
+//     Casdoor minted for different software (Rill, DuckFlight, the
+//     dlt-worker, an application of another organization);
+//   - tokenType is "access-token". Casdoor's refresh token and (since 4.x)
+//     its ID token carry the same iss, sub and aud and are signed with the
+//     same key; this claim is all that tells them apart, and neither is a
+//     bearer credential;
+//   - sub is a person, not a client-credentials service account;
+//   - when Organization is set, the owner claim names it.
+//
+// Issuer and Audiences are required: an empty one fails every token rather
+// than skipping the check, so a missing setting cannot quietly widen who gets
+// in.
 type UserAuth struct {
 	JWKS      keyfunc.Keyfunc
 	Issuer    string
 	Audiences []string
+	// Organization is the Casdoor organization every caller must belong to
+	// (the owner claim). A workspace's own Casdoor holds other organizations
+	// besides the workspace's (at least the built-in one), and the subject is
+	// a bare user ID that does not say which. Empty skips the check, for a
+	// deployment that serves several organizations from one issuer and binds
+	// the caller to a tenant through its own lookup instead.
+	Organization string
 }
 
 // validSigningMethods pins every token verification in this package to
@@ -129,16 +149,19 @@ var validSigningMethods = []string{
 }
 
 func (a UserAuth) parserOptions() []jwt.ParserOption {
-	opts := []jwt.ParserOption{
+	return []jwt.ParserOption{
 		jwt.WithValidMethods(validSigningMethods),
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuer(a.Issuer),
+		jwt.WithAudience(a.Audiences...),
 	}
-	if len(a.Audiences) > 0 {
-		opts = append(opts, jwt.WithAudience(a.Audiences...))
-	}
-	return opts
 }
+
+// errUserAuthNotConfigured is what every token gets when UserAuth lacks the
+// issuer or audiences it pins: golang-jwt treats an empty expected issuer as
+// "do not check", so verifying without one would accept any issuer the JWKS
+// happens to hold a key for.
+var errUserAuthNotConfigured = errors.New("user token verification is not configured")
 
 // UserIDFromBearer validates an Authorization header and returns the token's
 // subject. Shared by the RPC auth interceptors and the plain-HTTP endpoints
@@ -229,17 +252,20 @@ func (a UserAuth) parseToken(ctx context.Context, token string) (UserID, TokenPr
 
 // verifyToken is the one place a sign-in token is verified.
 func (a UserAuth) verifyToken(ctx context.Context, token string) (*jwt.Token, UserID, error) {
+	if a.Issuer == "" || len(a.Audiences) == 0 {
+		return nil, "", errUserAuthNotConfigured
+	}
 	parsed, err := jwt.Parse(token, a.JWKS.KeyfuncCtx(ctx), a.parserOptions()...)
 	if err != nil {
 		return nil, "", errors.New("invalid token")
 	}
-
-	sub, err := parsed.Claims.GetSubject()
-	if err != nil || sub == "" {
-		return nil, "", errors.New("missing subject")
+	claims, ok := parsed.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, "", errors.New("invalid token")
 	}
-	if UserID(sub).IsServiceAccount() {
-		return nil, "", errors.New("service-account token is not a user identity")
+	sub, err := checkCasdoorUserClaims(claims, a.Organization)
+	if err != nil {
+		return nil, "", err
 	}
 	return parsed, UserID(sub), nil
 }

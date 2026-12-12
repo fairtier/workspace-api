@@ -260,7 +260,7 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 // testRecipient returns a throwaway age recipient (the tests never decrypt).
 func testRecipient(t *testing.T) string {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: the box key is X25519 (see encryptAge).
 	if err != nil {
 		t.Fatal(err)
 	}

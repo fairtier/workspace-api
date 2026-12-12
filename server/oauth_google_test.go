@@ -97,12 +97,14 @@ func startHandlerFor(t *testing.T, clients workspace.OAuthClientStore) (http.Han
 	t.Helper()
 	jwks, sign := testJWKS(t)
 	const iss = "https://auth.customer-acme.example.com"
-	auth := core.UserAuth{JWKS: jwks, Issuer: iss}
+	auth := core.UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{"console-client"}}
 	ws := &workspace.Workspace{Slug: "acme"}
 	token := sign(jwt.MapClaims{
-		"sub": "customer-acme/alice",
-		"iss": iss,
-		"exp": time.Now().Add(time.Hour).Unix(),
+		"sub":       "customer-acme/alice",
+		"iss":       iss,
+		"aud":       "console-client",
+		"tokenType": "access-token",
+		"exp":       time.Now().Add(time.Hour).Unix(),
 	})
 	return GoogleOAuthStartHandler(slog.Default(), auth, testOAuthClient(t, ""), &stubCustomers{ws: ws}, clients), token
 }

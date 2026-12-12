@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -112,5 +113,40 @@ func TestLoadFileDropMaxBytes(t *testing.T) {
 				t.Errorf("loadFileDropMaxBytes() = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+// The Console's own app is always an accepted audience — the token the
+// Console holds is the one it sends — and AUTH_EXPECTED_AUDIENCES only adds
+// to it. Nothing configured yields nothing, which UserAuth refuses.
+func TestUserAudiences(t *testing.T) {
+	tests := []struct {
+		name, console, extra string
+		want                 []string
+	}{
+		{name: "console only", console: "console-id", want: []string{"console-id"}},
+		{name: "console listed again", console: "console-id", extra: "console-id", want: []string{"console-id"}},
+		{name: "console plus extra", console: "console-id", extra: " other-id ,", want: []string{"console-id", "other-id"}},
+		{name: "extra only", extra: "other-id", want: []string{"other-id"}},
+		{name: "nothing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := userAudiences(tt.console, tt.extra); !slices.Equal(got, tt.want) {
+				t.Errorf("userAudiences(%q, %q) = %q, want %q", tt.console, tt.extra, got, tt.want)
+			}
+		})
+	}
+}
+
+// consoleUserAuth is the box's whole Console token policy; a dropped field
+// here (the organization above all) would pass every core test, so pin it.
+func TestConsoleUserAuth(t *testing.T) {
+	t.Setenv("AUTH_EXPECTED_AUDIENCES", "extra-id")
+	ws := &workspace.Workspace{CasdoorIssuer: "https://auth.customer-acme.example.com", CasdoorOrg: "acme"}
+	got := consoleUserAuth(slog.New(slog.DiscardHandler), nil, ws, "console-id")
+	if got.Issuer != ws.CasdoorIssuer || got.Organization != ws.CasdoorOrg ||
+		!slices.Equal(got.Audiences, []string{"console-id", "extra-id"}) {
+		t.Errorf("consoleUserAuth() = issuer %q, organization %q, audiences %q", got.Issuer, got.Organization, got.Audiences)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -474,23 +475,23 @@ func TestAuthInterceptorStreamingHandler(t *testing.T) {
 	}{
 		{
 			name:       "valid token reaches handler with user in context",
-			authHeader: "Bearer " + sign(jwt.MapClaims{"sub": "user-123", "iss": iss, "exp": exp}),
+			authHeader: "Bearer " + sign(consoleClaims(jwt.MapClaims{"sub": "user-123", "iss": iss, "exp": exp})),
 			wantUserID: "user-123",
 		},
 		{name: "missing header", wantCode: connect.CodeUnauthenticated},
 		{
 			name:       "expired token",
-			authHeader: "Bearer " + sign(jwt.MapClaims{"sub": "user-123", "iss": iss, "exp": time.Now().Add(-time.Hour).Unix()}),
+			authHeader: "Bearer " + sign(consoleClaims(jwt.MapClaims{"sub": "user-123", "iss": iss, "exp": time.Now().Add(-time.Hour).Unix()})),
 			wantCode:   connect.CodeUnauthenticated,
 		},
 		{
 			name:       "wrong issuer",
-			authHeader: "Bearer " + sign(jwt.MapClaims{"sub": "user-123", "iss": "https://auth.customer-evil.example.com", "exp": exp}),
+			authHeader: "Bearer " + sign(consoleClaims(jwt.MapClaims{"sub": "user-123", "iss": "https://auth.customer-evil.example.com", "exp": exp})),
 			wantCode:   connect.CodeUnauthenticated,
 		},
 		{
 			name:       "missing issuer",
-			authHeader: "Bearer " + sign(jwt.MapClaims{"sub": "user-123", "exp": exp}),
+			authHeader: "Bearer " + sign(consoleClaims(jwt.MapClaims{"sub": "user-123", "exp": exp})),
 			wantCode:   connect.CodeUnauthenticated,
 		},
 		{name: "garbage token", authHeader: "Bearer not.a.jwt", wantCode: connect.CodeUnauthenticated},
@@ -498,7 +499,7 @@ func TestAuthInterceptorStreamingHandler(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			interceptor := NewAuthInterceptor(UserAuth{JWKS: jwks, Issuer: iss})
+			interceptor := NewAuthInterceptor(UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience}})
 
 			var gotUserID UserID
 			called := false
@@ -576,7 +577,7 @@ func TestUserIDFromBearerRejectsServiceAccounts(t *testing.T) {
 	jwks, sign := testJWKS(t)
 	exp := time.Now().Add(time.Hour).Unix()
 	const iss = "https://auth.customer-acme.example.com"
-	auth := UserAuth{JWKS: jwks, Issuer: iss}
+	auth := UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience}}
 
 	tests := []struct {
 		name    string
@@ -591,7 +592,7 @@ func TestUserIDFromBearerRejectsServiceAccounts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := auth.UserIDFromBearer(context.Background(),
-				"Bearer "+sign(jwt.MapClaims{"sub": tt.sub, "iss": iss, "exp": exp}))
+				"Bearer "+sign(consoleClaims(jwt.MapClaims{"sub": tt.sub, "iss": iss, "exp": exp})))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("UserIDFromBearer() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -602,9 +603,9 @@ func TestUserIDFromBearerRejectsServiceAccounts(t *testing.T) {
 	}
 }
 
-// TestUserAuthAudience covers the opt-in aud pinning: with Audiences set the
-// token must name one of the expected OIDC client IDs; with it empty the
-// claim is ignored (which app the Console logs in with is deployment config).
+// TestUserAuthAudience covers aud pinning: the token must name one of the
+// expected OIDC client IDs, and no expected audiences at all refuses every
+// token rather than skipping the check.
 func TestUserAuthAudience(t *testing.T) {
 	jwks, sign := testJWKS(t)
 	exp := time.Now().Add(time.Hour).Unix()
@@ -639,13 +640,15 @@ func TestUserAuthAudience(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:   "no expected audiences skips the check",
-			claims: jwt.MapClaims{"sub": "user-123", "iss": iss, "aud": "whatever", "exp": exp},
+			name:    "no expected audiences refuses everything",
+			claims:  jwt.MapClaims{"sub": "user-123", "iss": iss, "aud": "whatever", "exp": exp},
+			wantErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.claims["tokenType"] = "access-token"
 			auth := UserAuth{JWKS: jwks, Issuer: iss, Audiences: tt.audiences}
 			_, err := auth.UserIDFromBearer(context.Background(), "Bearer "+sign(tt.claims))
 			if (err != nil) != tt.wantErr {
@@ -725,15 +728,15 @@ func TestTokenProfileClaimFormats(t *testing.T) {
 // drops silently.
 func TestAuthInterceptorSetsTokenProfile(t *testing.T) {
 	jwks, sign := testJWKS(t)
-	auth := UserAuth{JWKS: jwks, Issuer: "https://auth.example.com"}
-	token := sign(jwt.MapClaims{
+	auth := UserAuth{JWKS: jwks, Issuer: "https://auth.example.com", Audiences: []string{testAudience}}
+	token := sign(consoleClaims(jwt.MapClaims{
 		"sub":                "u-1",
 		"iss":                "https://auth.example.com",
 		"exp":                time.Now().Add(time.Hour).Unix(),
 		"preferred_username": "rich",
 		"name":               "Rich",
 		"email":              "rich@example.com",
-	})
+	}))
 
 	ctx, err := auth.authenticateBearer(t.Context(), "Bearer "+token)
 	if err != nil {
@@ -754,13 +757,13 @@ func TestAuthInterceptorSetsTokenProfile(t *testing.T) {
 
 func TestUserAuthAuthenticate(t *testing.T) {
 	jwks, sign := testJWKS(t)
-	auth := UserAuth{JWKS: jwks, Issuer: "https://auth.example.test"}
+	auth := UserAuth{JWKS: jwks, Issuer: "https://auth.example.test", Audiences: []string{testAudience}}
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 
-	id, err := auth.Authenticate(context.Background(), sign(jwt.MapClaims{
+	id, err := auth.Authenticate(context.Background(), sign(consoleClaims(jwt.MapClaims{
 		"sub": "customer-acme/alice", "iss": "https://auth.example.test", "exp": exp.Unix(),
 		"preferred_username": "alice", "email": "alice@example.test",
-	}))
+	})))
 	if err != nil {
 		t.Fatalf("Authenticate: %v", err)
 	}
@@ -770,13 +773,104 @@ func TestUserAuthAuthenticate(t *testing.T) {
 
 	for name, token := range map[string]string{
 		"garbage":         "not-a-jwt",
-		"wrong issuer":    sign(jwt.MapClaims{"sub": "u", "iss": "https://evil.example.test", "exp": exp.Unix()}),
-		"expired":         sign(jwt.MapClaims{"sub": "u", "iss": "https://auth.example.test", "exp": time.Now().Add(-time.Minute).Unix()}),
-		"no exp":          sign(jwt.MapClaims{"sub": "u", "iss": "https://auth.example.test"}),
-		"service account": sign(jwt.MapClaims{"sub": "admin/dlt-worker", "iss": "https://auth.example.test", "exp": exp.Unix()}),
+		"wrong issuer":    sign(consoleClaims(jwt.MapClaims{"sub": "u", "iss": "https://evil.example.test", "exp": exp.Unix()})),
+		"expired":         sign(consoleClaims(jwt.MapClaims{"sub": "u", "iss": "https://auth.example.test", "exp": time.Now().Add(-time.Minute).Unix()})),
+		"no exp":          sign(consoleClaims(jwt.MapClaims{"sub": "u", "iss": "https://auth.example.test"})),
+		"service account": sign(consoleClaims(jwt.MapClaims{"sub": "admin/dlt-worker", "iss": "https://auth.example.test", "exp": exp.Unix()})),
 	} {
 		if _, err := auth.Authenticate(context.Background(), token); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// testAudience is the Console's client ID in the UserAuth tests.
+const testAudience = "console-client"
+
+// consoleClaims completes claims into what Casdoor puts on a Console access
+// token: the Console's audience and tokenType "access-token". Keys the caller
+// set win, so a test overrides exactly the claim it is about.
+func consoleClaims(claims jwt.MapClaims) jwt.MapClaims {
+	for k, v := range map[string]any{"aud": testAudience, "tokenType": "access-token"} {
+		if _, ok := claims[k]; !ok {
+			claims[k] = v
+		}
+	}
+	return claims
+}
+
+// TestUserAuthCasdoorTokenKinds pins the checks that tell a Console access
+// token apart from the other JWTs the same Casdoor signs with the same key.
+// The claim sets are the ones Casdoor 3.153.0 and 4.29.0 actually mint,
+// reduced to what the checks read: a refresh token and (4.x) an ID token
+// differ from the access token only in tokenType, so without that check
+// either one passed as a bearer.
+func TestUserAuthCasdoorTokenKinds(t *testing.T) {
+	jwks, sign := testJWKS(t)
+	const iss = "https://auth.customer-acme.example.com"
+	exp := time.Now().Add(time.Hour).Unix()
+	person := func(overrides jwt.MapClaims) jwt.MapClaims {
+		c := jwt.MapClaims{
+			"iss": iss, "sub": "9f0b2c1e-6a4d-4c8f-8d2a-0e1b3c4d5e6f", "aud": []string{testAudience},
+			"azp": testAudience, "owner": "acme", "tokenType": "access-token", "exp": exp,
+		}
+		for k, v := range overrides {
+			if v == nil {
+				delete(c, k)
+				continue
+			}
+			c[k] = v
+		}
+		return c
+	}
+	auth := UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience}, Organization: "acme"}
+
+	tests := []struct {
+		name    string
+		auth    UserAuth
+		claims  jwt.MapClaims
+		wantErr string
+	}{
+		{name: "access token", auth: auth, claims: person(nil)},
+		{name: "refresh token", auth: auth, claims: person(jwt.MapClaims{"tokenType": "refresh-token"}), wantErr: "not an access token"},
+		{name: "ID token", auth: auth, claims: person(jwt.MapClaims{"tokenType": "id-token"}), wantErr: "not an access token"},
+		{name: "no tokenType", auth: auth, claims: person(jwt.MapClaims{"tokenType": nil}), wantErr: "not an access token"},
+		{name: "another app of the organization", auth: auth, claims: person(jwt.MapClaims{"aud": []string{"rill-client"}, "azp": "rill-client"}), wantErr: "invalid token"},
+		{
+			name: "client credentials of the Console's own app", auth: auth,
+			claims:  person(jwt.MapClaims{"sub": "admin/console", "owner": "admin"}),
+			wantErr: "service-account token is not a user identity",
+		},
+		{name: "another organization's person", auth: auth, claims: person(jwt.MapClaims{"owner": "other"}), wantErr: "not for a member"},
+		{name: "no owner claim", auth: auth, claims: person(jwt.MapClaims{"owner": nil}), wantErr: "not for a member"},
+		{
+			name: "no Organization configured skips the owner check",
+			auth: UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience}}, claims: person(jwt.MapClaims{"owner": "other"}),
+		},
+		{name: "sender-constrained", auth: auth, claims: person(jwt.MapClaims{"cnf": map[string]any{"jkt": "x"}}), wantErr: "sender-constrained"},
+		{name: "expired", auth: auth, claims: person(jwt.MapClaims{"exp": time.Now().Add(-time.Minute).Unix()}), wantErr: "invalid token"},
+		{
+			name: "no issuer configured", auth: UserAuth{JWKS: jwks, Audiences: []string{testAudience}},
+			claims: person(nil), wantErr: "not configured",
+		},
+		{
+			name: "no audiences configured", auth: UserAuth{JWKS: jwks, Issuer: iss},
+			claims: person(nil), wantErr: "not configured",
+		},
+		{
+			name: "an empty audience configured", auth: UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience, ""}},
+			claims: person(nil), wantErr: "not configured",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.auth.Authenticate(context.Background(), sign(tt.claims))
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("Authenticate() error = %v, want success", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("Authenticate() error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
 	}
 }

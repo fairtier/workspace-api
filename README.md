@@ -89,10 +89,11 @@ for co-located workers and should not be published.
 | `PG_DSN` | yes | Postgres connection string. |
 | `WORKSPACE_SLUG` | yes | Identifier for this workspace. |
 | `WORKSPACE_CUSTOMER_DOMAIN` | yes | Base domain the workspace's services are published under. |
-| `WORKSPACE_CASDOOR_ORG` | yes | Casdoor organization that owns this workspace's users. Supplied explicitly — the workspace plane never derives it from the slug. |
+| `WORKSPACE_CASDOOR_ORG` | yes | Casdoor organization that owns this workspace's users. Supplied explicitly — the workspace plane never derives it from the slug. A Console token's `owner` claim must name it. |
 | `WORKSPACE_CASDOOR_ISSUER` | yes | OIDC issuer trusted for bearer tokens (the workspace's own Casdoor). Supplied explicitly, not derived from the domain; the `iss` claim is always checked against it. |
 | `AUTH_JWKS_URL` | | Where to fetch the issuer's JWKS, when it differs from `<issuer>/.well-known/jwks` (e.g. an internal alias). |
-| `AUTH_EXPECTED_AUDIENCES` | | Comma-separated OIDC client IDs accepted in the `aud` claim of user tokens. Unset skips the audience check. |
+| `WORKSPACE_CONSOLE_CLIENT_ID` | | Client ID of the Casdoor application the Console signs in with. Advertised in `/.well-known/fairtier-workspace`, and always accepted in the `aud` claim of Console tokens. |
+| `AUTH_EXPECTED_AUDIENCES` | | Further comma-separated OIDC client IDs accepted in the `aud` claim of Console tokens, besides `WORKSPACE_CONSOLE_CLIENT_ID`. With neither set, every Console token is refused. |
 | `WORKSPACE_OIDC_CLIENT_ID`, `WORKSPACE_OIDC_CLIENT_SECRET` | | Client credentials used to manage catalog service accounts. |
 | `WORKSPACE_LAKEKEEPER_URL`, `WORKSPACE_LAKEKEEPER_WAREHOUSE` | | Iceberg REST catalog endpoint and warehouse name. |
 | `WORKSPACE_DUCKFLIGHT_URL`, `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` | | Flight SQL endpoint backing the query service. |
@@ -124,6 +125,15 @@ for co-located workers and should not be published.
 | `FAIRTIER_RELAY_TOKEN_URL`, `FAIRTIER_RELAY_OIDC_CLIENT_ID`, `FAIRTIER_RELAY_OIDC_CLIENT_SECRET` | | The one identity every FairTier API relay authenticates with — this workspace's own Casdoor token endpoint and OAuth client pair. The `FAIRTIER_ASSIST_TOKEN_URL` / `_OIDC_CLIENT_*` names are still read as a fallback. |
 | `DEMO_R2_*` | | Object storage holding the sample dataset for the starter project. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | | OTLP collector to send traces and metrics to. Unset means no telemetry is produced at all — see [Observability](#observability). |
+
+A Console token (the bearer on every ConnectRPC call, the file-drop upload and
+the Google sign-in start) is accepted only when it is signed by the issuer's
+JWKS and unexpired, its `iss` is `WORKSPACE_CASDOOR_ISSUER`, its `aud` is one of
+the client IDs above, its `owner` is `WORKSPACE_CASDOOR_ORG`, its `tokenType` is
+`access-token`, and its subject is a person rather than an application.
+Refresh tokens, ID tokens and every other application's tokens verify against
+the same JWKS (it publishes every signing certificate of that Casdoor), so each
+of those checks is what refuses one of them.
 
 Anything left unset simply disables the feature that needs it; the rest of the
 service starts normally.

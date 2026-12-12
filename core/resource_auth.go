@@ -12,7 +12,9 @@ import (
 // casdoorAccessTokenType is the tokenType claim Casdoor puts on an access
 // token. Its refresh token carries the same iss, sub and aud (a resource
 // indicator retargets both) and differs only here, and its ID token says
-// "id-token"; neither may be presented as a bearer.
+// "id-token"; neither may be presented as a bearer. Casdoor 3.x issues an ID
+// token identical to the access token, claim for claim, so there it is the
+// same credential and passes as one.
 const casdoorAccessTokenType = "access-token"
 
 // ResourceTokenAuth verifies OAuth access tokens that the workspace's own
@@ -74,7 +76,8 @@ func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (Reso
 	if !ok {
 		return ResourceIdentity{}, errors.New("invalid token")
 	}
-	sub, err := a.checkClaims(claims)
+	// Organization is required above, so the shared check always pins it.
+	sub, err := checkCasdoorUserClaims(claims, a.Organization)
 	if err != nil {
 		return ResourceIdentity{}, err
 	}
@@ -93,10 +96,12 @@ func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (Reso
 	}, nil
 }
 
-// checkClaims applies the Casdoor-specific checks the JWT parser cannot:
-// an access token (not the refresh or ID token), of a person (not an
-// application), of this workspace's organization. It returns the subject.
-func (a ResourceTokenAuth) checkClaims(claims jwt.MapClaims) (string, error) {
+// checkCasdoorUserClaims applies the Casdoor-specific checks the JWT parser
+// cannot, shared by every verifier of a person's token: an access token (not
+// the refresh or ID token), of a person (not an application), of the given
+// organization (skipped when org is empty), and not sender-constrained. It
+// returns the subject.
+func checkCasdoorUserClaims(claims jwt.MapClaims, org string) (string, error) {
 	if stringClaim(claims, "tokenType") != casdoorAccessTokenType {
 		return "", errors.New("not an access token")
 	}
@@ -107,7 +112,7 @@ func (a ResourceTokenAuth) checkClaims(claims jwt.MapClaims) (string, error) {
 	if UserID(sub).IsServiceAccount() {
 		return "", errors.New("service-account token is not a user identity")
 	}
-	if stringClaim(claims, "owner") != a.Organization {
+	if org != "" && stringClaim(claims, "owner") != org {
 		return "", errors.New("token is not for a member of this workspace's organization")
 	}
 	// A sender-constrained token (DPoP, RFC 9449) is bound to a key this

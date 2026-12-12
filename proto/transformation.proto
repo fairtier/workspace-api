@@ -94,6 +94,16 @@ message Transformation {
   // Status of the most recent run ("pending", "running", "success", "failed"),
   // empty if never run.
   string last_run_status = 13;
+  // Schemas (catalog namespaces) this transformation's models are written to,
+  // exactly as the catalog names them: with the starter project's naming
+  // macro a model with `+schema: marts` lands in "marts", with dbt's default
+  // macro in "main_marts". Only these may be written by dbt: the workspace
+  // creates each one and grants dbt create and modify on it, and nothing
+  // else. A pipeline may not use one as its dataset, nor may a transformation
+  // name a pipeline's dataset or a namespace something else made. Lower-case
+  // letters, digits and underscores; "main" can't be used (DuckDB reads it as
+  // the catalog's default schema).
+  repeated string schemas = 14;
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -142,6 +152,8 @@ message CreateTransformationRequest {
   string schedule = 5;
   string trigger_after_pipeline_id = 6;
   string dbt_selector = 7;
+  // See Transformation.schemas.
+  repeated string schemas = 8;
 }
 
 message CreateTransformationResponse {
@@ -174,6 +186,15 @@ message UpdateTransformationRequest {
   string trigger_after_pipeline_id = 7;
   string dbt_selector = 8;
   bool enabled = 9;
+  // See Transformation.schemas. Unset keeps the current list (a client that
+  // doesn't know the field can't clear it); set with no names clears it.
+  SchemaList schemas = 10;
+}
+
+// SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
+// "empty" differ.
+message SchemaList {
+  repeated string names = 1;
 }
 
 message UpdateTransformationResponse {

@@ -58,16 +58,33 @@ func (m *TransformationMirror) AdoptCustomer(ctx context.Context, customerSlug s
 	)
 	// Hydration first (Phase 3B): rows created here match the tree exactly,
 	// so the adopt loop below has nothing left to do for them.
-	if err := m.importUnrendered(ctx, client, customerSlug, st); err != nil {
+	imported, err := m.importUnrendered(ctx, client, customerSlug, st)
+	if err != nil {
 		return err
 	}
 
-	for i := range st.transformations {
-		if err := m.adoptDefinition(ctx, client, &st.transformations[i], st.renders, st.yamlTree); err != nil {
-			return err
-		}
+	adopted, err := m.adoptAll(ctx, client, st)
+	if err != nil {
+		return err
+	}
+	if (imported > 0 || adopted) && m.OnSchemasChanged != nil {
+		m.OnSchemasChanged(ctx, customerSlug)
 	}
 	return nil
+}
+
+// adoptAll runs adoptDefinition for every row, reporting whether any was
+// adopted.
+func (m *TransformationMirror) adoptAll(ctx context.Context, client RepoFileClient, st *transformationAdoptState) (bool, error) {
+	changed := false
+	for i := range st.transformations {
+		adopted, err := m.adoptDefinition(ctx, client, &st.transformations[i], st.renders, st.yamlTree)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || adopted
+	}
+	return changed, nil
 }
 
 // transformationAdoptState is the snapshot one adopt pass works from: the
@@ -95,42 +112,65 @@ func (m *TransformationMirror) loadAdoptState(ctx context.Context, client RepoFi
 }
 
 // adoptDefinition inspects one transformation's rendered file for a foreign
-// commit and adopts or refuses it.
-func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoFileClient, t *Transformation, defRenders map[TransformationID]TransformationDefinitionRender, yamlTree map[string]string) error {
+// commit and adopts or refuses it, reporting whether it adopted.
+func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoFileClient, t *Transformation, defRenders map[TransformationID]TransformationDefinitionRender, yamlTree map[string]string) (bool, error) {
 	row, tracked := defRenders[t.ID]
 	if !tracked {
-		return nil // never rendered — the next save-converge bootstraps it
+		return false, nil // never rendered — the next save-converge bootstraps it
 	}
 	treeSHA, inTree := yamlTree[row.Path]
 	if !inTree || treeSHA == row.BlobSHA {
-		return nil // deleted files are healed by the next save-converge
+		return false, nil // deleted files are healed by the next save-converge
 	}
 	if treeSHA == row.RefusedBlobSHA {
-		return nil // already refused and reported this exact commit
+		return false, nil // already refused and reported this exact commit
 	}
 
 	content, _, err := client.GetContents(ctx, transformationsRepo, row.Path)
 	if err != nil {
-		return fmt.Errorf("get %s: %w", row.Path, err)
+		return false, fmt.Errorf("get %s: %w", row.Path, err)
 	}
 	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, t)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if adopted == nil {
 		m.refuseAdoption(ctx, t, row.Path, treeSHA, refuseReason)
-		return nil
+		return false, nil
 	}
 
 	adopted.UpdatedAt = time.Now()
 	if err := m.Transformations.UpdateTransformation(ctx, adopted); err != nil {
-		return fmt.Errorf("adopt %s: %w", row.Path, err)
+		return false, fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
 	recordAdoption(ctx, planeTransformations, outcomeAdopted,
 		attrRepoPath.String(row.Path), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, t.CustomerSlug, row.Path)
-	return nil
+	return true, nil
+}
+
+// fileSchemas normalizes a file's schemas and refuses names a pipeline loads
+// into, among those the transformation doesn't list already. A namespace that
+// exists without being made for transformations is refused later, by the
+// reconcile pass, which grants nothing on it.
+func (m *TransformationMirror) fileSchemas(ctx context.Context, raw, current []string, customerSlug string) ([]string, string, error) {
+	schemas, err := NormalizeSchemas(raw)
+	if err != nil {
+		return nil, "the file's schemas are not valid: " + err.Error(), nil
+	}
+	added := addedSchemas(schemas, current)
+	if len(added) == 0 {
+		return schemas, "", nil
+	}
+	pipelines, err := m.Pipelines.ListPipelinesByCustomer(ctx, customerSlug)
+	if err != nil {
+		return nil, "", fmt.Errorf("list pipelines: %w", err)
+	}
+	if msg := schemaPipelineConflict(added, pipelines); msg != "" {
+		return nil, msg, nil
+	}
+	return schemas, "", nil
 }
 
 // parseAdoptableTransformation strictly parses a foreign edit against the
@@ -158,6 +198,10 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 			return nil, "the file's trigger_after_pipeline does not exist", nil
 		}
 	}
+	schemas, reason, err := m.fileSchemas(ctx, f.Schemas, current.Schemas, current.CustomerSlug)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
 	adopted := &Transformation{
 		ID:                     current.ID,
 		CustomerSlug:           current.CustomerSlug,
@@ -169,6 +213,7 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 		TriggerAfterPipelineID: trigger,
 		DBTSelector:            f.DBTSelector,
 		Enabled:                f.Enabled,
+		Schemas:                schemas,
 		CreatedAt:              current.CreatedAt,
 	}
 	if adopted.RepoRef == "" {

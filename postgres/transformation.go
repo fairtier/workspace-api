@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -16,12 +17,17 @@ func (r *Repository) CreateTransformation(ctx context.Context, t *workspace.Tran
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
 
+	schemas, err := marshalSchemas(t.Schemas)
+	if err != nil {
+		return err
+	}
+
 	err = r.DB.QueryRowContext(ctx,
-		`INSERT INTO transformations (customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		`INSERT INTO transformations (customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		 RETURNING id`,
 		t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
-		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.CreatedAt, t.UpdatedAt,
+		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.CreatedAt, t.UpdatedAt, schemas,
 	).Scan(&t.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -36,12 +42,13 @@ func (r *Repository) GetTransformation(ctx context.Context, id workspace.Transfo
 	var t workspace.Transformation
 	var storedCreds string
 	var triggerPipeline sql.NullString
+	var schemas []byte
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at
+		`SELECT id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas
 		 FROM transformations WHERE id = $1`,
 		id,
 	).Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &storedCreds,
-		&t.Schedule, &triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt)
+		&t.Schedule, &triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt, &schemas)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrTransformationNotFound
 	}
@@ -50,6 +57,9 @@ func (r *Repository) GetTransformation(ctx context.Context, id workspace.Transfo
 	}
 
 	t.TriggerAfterPipelineID = workspace.PipelineID(triggerPipeline.String)
+	if t.Schemas, err = unmarshalSchemas(schemas); err != nil {
+		return nil, err
+	}
 	t.GitCredentials, err = r.decryptCredentials(storedCreds)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: decrypt credentials: %w", err)
@@ -63,7 +73,7 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT t.id, t.customer_slug, t.name, t.repo_url, t.repo_ref, t.schedule,
 		        t.trigger_after_pipeline_id, t.dbt_selector, t.enabled, t.created_at, t.updated_at,
-		        lr.last_run_time, lr.last_run_status
+		        lr.last_run_time, lr.last_run_status, t.schemas
 		 FROM transformations t
 		 LEFT JOIN LATERAL (
 		     SELECT COALESCE(started_at, created_at) AS last_run_time, status AS last_run_status
@@ -86,12 +96,17 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 		var triggerPipeline sql.NullString
 		var lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
+		var schemas []byte
 		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &t.Schedule,
 			&triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
-			&lastRunTime, &lastRunStatus); err != nil {
+			&lastRunTime, &lastRunStatus, &schemas); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation: %w", err)
 		}
 		t.TriggerAfterPipelineID = workspace.PipelineID(triggerPipeline.String)
+		var err error
+		if t.Schemas, err = unmarshalSchemas(schemas); err != nil {
+			return nil, err
+		}
 		if lastRunTime.Valid {
 			lt := lastRunTime.Time
 			t.LastRunTime = &lt
@@ -108,11 +123,16 @@ func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Tran
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
 
+	schemas, err := marshalSchemas(t.Schemas)
+	if err != nil {
+		return err
+	}
+
 	res, err := r.DB.ExecContext(ctx,
-		`UPDATE transformations SET name = $1, repo_url = $2, repo_ref = $3, git_credentials = $4, schedule = $5, trigger_after_pipeline_id = $6, dbt_selector = $7, enabled = $8, updated_at = $9
-		 WHERE id = $10`,
+		`UPDATE transformations SET name = $1, repo_url = $2, repo_ref = $3, git_credentials = $4, schedule = $5, trigger_after_pipeline_id = $6, dbt_selector = $7, enabled = $8, updated_at = $9, schemas = $10
+		 WHERE id = $11`,
 		t.Name, t.RepoURL, t.RepoRef, encCreds,
-		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.UpdatedAt, t.ID,
+		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.UpdatedAt, schemas, t.ID,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -321,4 +341,58 @@ func jsonArrayOrEmpty(raw []byte) []byte {
 		return []byte("[]")
 	}
 	return raw
+}
+
+// marshalSchemas stores a transformation's schemas as a JSON array; nil is
+// stored as [] so the column never holds null.
+func marshalSchemas(schemas []string) ([]byte, error) {
+	if schemas == nil {
+		schemas = []string{}
+	}
+	b, err := json.Marshal(schemas)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: marshal schemas: %w", err)
+	}
+	return b, nil
+}
+
+func unmarshalSchemas(b []byte) ([]string, error) {
+	var schemas []string
+	if len(b) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(b, &schemas); err != nil {
+		return nil, fmt.Errorf("postgres: unmarshal schemas: %w", err)
+	}
+	if len(schemas) == 0 {
+		return nil, nil
+	}
+	return schemas, nil
+}
+
+// TransformationSchemaImportDone reports whether the one-off import of the
+// namespaces dbt wrote before the schemas setting existed has run for a
+// workspace.
+func (r *Repository) TransformationSchemaImportDone(ctx context.Context, customerSlug string) (bool, error) {
+	var done bool
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM transformation_schema_imports WHERE customer_slug = $1)`,
+		customerSlug,
+	).Scan(&done)
+	if err != nil {
+		return false, fmt.Errorf("postgres: read transformation schema import: %w", err)
+	}
+	return done, nil
+}
+
+// MarkTransformationSchemaImportDone records that the import has run.
+func (r *Repository) MarkTransformationSchemaImportDone(ctx context.Context, customerSlug string) error {
+	_, err := r.DB.ExecContext(ctx,
+		`INSERT INTO transformation_schema_imports (customer_slug) VALUES ($1) ON CONFLICT DO NOTHING`,
+		customerSlug,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: mark transformation schema import: %w", err)
+	}
+	return nil
 }

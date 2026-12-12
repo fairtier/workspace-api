@@ -1,0 +1,503 @@
+package workspace_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/workspace"
+)
+
+// fakeCatalog is an in-memory Lakekeeper: case-insensitive top-level
+// namespaces with properties, tables, and the grants of roles on them.
+type fakeCatalog struct {
+	mu         sync.Mutex
+	roles      map[string]string // lower name -> id
+	namespaces map[string]*fakeNamespace
+	order      []string
+	down       bool
+	roleCalls  int
+}
+
+type fakeNamespace struct {
+	name   string
+	id     string
+	props  map[string]string
+	tables []string
+	grants map[string][]string // role id -> relations
+}
+
+func newFakeCatalog() *fakeCatalog {
+	return &fakeCatalog{roles: map[string]string{}, namespaces: map[string]*fakeNamespace{}}
+}
+
+func (c *fakeCatalog) add(name string, props map[string]string, tables ...string) *fakeNamespace {
+	ns := &fakeNamespace{name: name, id: "ns-" + strings.ToLower(name), props: props, tables: tables, grants: map[string][]string{}}
+	if ns.props == nil {
+		ns.props = map[string]string{}
+	}
+	c.namespaces[strings.ToLower(name)] = ns
+	c.order = append(c.order, strings.ToLower(name))
+	return ns
+}
+
+var errCatalogDown = errors.New("catalog down")
+
+func (c *fakeCatalog) GetWarehouseID(context.Context, string, string, string) (string, error) {
+	if c.down {
+		return "", errCatalogDown
+	}
+	return "wh-1", nil
+}
+
+func (c *fakeCatalog) EnsureRole(_ context.Context, _, _, name, _ string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roleCalls++
+	if id, ok := c.roles[strings.ToLower(name)]; ok {
+		return id, nil
+	}
+	c.roles[strings.ToLower(name)] = "role-" + name
+	return "role-" + name, nil
+}
+
+func (c *fakeCatalog) ListNamespaces(context.Context, string, string, string) ([]core.CatalogNamespace, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []core.CatalogNamespace
+	for _, k := range c.order {
+		ns := c.namespaces[k]
+		out = append(out, core.CatalogNamespace{Name: ns.name, ID: ns.id})
+	}
+	return out, nil
+}
+
+func (c *fakeCatalog) GetNamespace(_ context.Context, _, _, _, name string) (*core.CatalogNamespace, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.down {
+		return nil, errCatalogDown
+	}
+	ns, ok := c.namespaces[strings.ToLower(name)]
+	if !ok {
+		return nil, nil
+	}
+	props := map[string]string{}
+	for k, v := range ns.props {
+		props[k] = v
+	}
+	return &core.CatalogNamespace{Name: ns.name, ID: ns.id, Properties: props}, nil
+}
+
+func (c *fakeCatalog) CreateNamespaceWithProperties(_ context.Context, _, _, _, name string, props map[string]string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.namespaces[strings.ToLower(name)]; ok {
+		return core.ErrNamespaceExists
+	}
+	c.add(name, props)
+	return nil
+}
+
+func (c *fakeCatalog) SetNamespaceProperties(_ context.Context, _, _, _, name string, updates map[string]string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, v := range updates {
+		c.namespaces[strings.ToLower(name)].props[k] = v
+	}
+	return nil
+}
+
+func (c *fakeCatalog) ListTabulars(_ context.Context, _, _, _, ns string) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.namespaces[strings.ToLower(ns)].tables, nil
+}
+
+func (c *fakeCatalog) byID(id string) *fakeNamespace {
+	for _, ns := range c.namespaces {
+		if ns.id == id {
+			return ns
+		}
+	}
+	return nil
+}
+
+func (c *fakeCatalog) RoleNamespaceGrants(_ context.Context, _, _, nsID, roleID string) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.byID(nsID).grants[roleID]), nil
+}
+
+func (c *fakeCatalog) ChangeRoleNamespaceGrants(_ context.Context, _, _, nsID, roleID string, add, remove []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ns := c.byID(nsID)
+	have := slices.DeleteFunc(ns.grants[roleID], func(r string) bool { return slices.Contains(remove, r) })
+	for _, a := range add {
+		if !slices.Contains(have, a) {
+			have = append(have, a)
+		}
+	}
+	sort.Strings(have)
+	ns.grants[roleID] = have
+	return nil
+}
+
+func (c *fakeCatalog) grantsOf(name string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.namespaces[name].grants["role-"+workspace.TransformationsRole]
+}
+
+var marked = map[string]string{workspace.TransformationNamespaceMark: "transformations"}
+
+type fakePipelineList []workspace.Pipeline
+
+func (f fakePipelineList) ListPipelinesByCustomer(context.Context, string) ([]workspace.Pipeline, error) {
+	return f, nil
+}
+
+type fakeImports struct{ done bool }
+
+func (f *fakeImports) TransformationSchemaImportDone(context.Context, string) (bool, error) {
+	return f.done, nil
+}
+
+func (f *fakeImports) MarkTransformationSchemaImportDone(context.Context, string) error {
+	f.done = true
+	return nil
+}
+
+// memTransformations is a mockTransformationRepo over a slice.
+func memTransformations(ts *[]workspace.Transformation, runs map[workspace.TransformationID][]workspace.TransformationRun) *mockTransformationRepo {
+	return &mockTransformationRepo{
+		listTransformationsByCustomerFn: func(context.Context, string) ([]workspace.Transformation, error) {
+			return slices.Clone(*ts), nil
+		},
+		getTransformationFn: func(_ context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
+			for _, t := range *ts {
+				if t.ID == id {
+					c := t
+					return &c, nil
+				}
+			}
+			return nil, workspace.ErrTransformationNotFound
+		},
+		updateTransformationFn: func(_ context.Context, t *workspace.Transformation) error {
+			for i := range *ts {
+				if (*ts)[i].ID == t.ID {
+					(*ts)[i] = *t
+				}
+			}
+			return nil
+		},
+		listRecentTransformationRunsFn: func(_ context.Context, id workspace.TransformationID, _ int) ([]workspace.TransformationRun, error) {
+			return runs[id], nil
+		},
+	}
+}
+
+func catalogWorkspace() *workspace.Workspace {
+	return &workspace.Workspace{Slug: "acme", LakekeeperURL: "https://catalog.example.com", LakekeeperWarehouse: "default", OIDCClientID: "admin", OIDCClientSecret: "s"}
+}
+
+func newSchemas(cat *fakeCatalog, ts *[]workspace.Transformation, pipelines []workspace.Pipeline, imports *fakeImports, runs map[workspace.TransformationID][]workspace.TransformationRun) *workspace.TransformationSchemas {
+	return &workspace.TransformationSchemas{
+		Workspaces: &mockCustomerReader{
+			getBySlugFn:   func(context.Context, string) (*workspace.Workspace, error) { return catalogWorkspace(), nil },
+			getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) { return catalogWorkspace(), nil },
+		},
+		Catalog:         cat,
+		Tokens:          &mockTokenProvider{},
+		Transformations: memTransformations(ts, runs),
+		Pipelines:       fakePipelineList(pipelines),
+		Imports:         imports,
+		Logger:          slog.Default(),
+	}
+}
+
+func TestNormalizeSchemas(t *testing.T) {
+	got, err := workspace.NormalizeSchemas([]string{" Marts ", "staging", "marts", ""})
+	if err != nil || !slices.Equal(got, []string{"marts", "staging"}) {
+		t.Fatalf("NormalizeSchemas = %v, %v", got, err)
+	}
+	for _, bad := range []string{"main", "MAIN", "a-b", "1abc", "a.b", strings.Repeat("a", 64), "naïve"} {
+		_, err := workspace.NormalizeSchemas([]string{bad})
+		var inv *workspace.ErrInvalidTransformation
+		if !errors.As(err, &inv) || inv.Field != "schemas" {
+			t.Errorf("NormalizeSchemas(%q) error = %v, want ErrInvalidTransformation on schemas", bad, err)
+		}
+	}
+	if got, err := workspace.NormalizeSchemas(nil); err != nil || got != nil {
+		t.Errorf("NormalizeSchemas(nil) = %v, %v", got, err)
+	}
+}
+
+func TestTransformationSchemas_Reconcile(t *testing.T) {
+	cat := newFakeCatalog()
+	cat.add("nyc_taxi", nil, "trips", "_dlt_loads") // a pipeline's
+	cat.add("raw_stripe", nil, "charges")           // listed, but someone else's
+	old := cat.add("old_marts", marked, "x")        // was listed, no longer
+	old.grants["role-transformations"] = []string{"create", "modify"}
+	cat.add("Marts", marked) // listed, exists, marked
+	ts := []workspace.Transformation{
+		{ID: "t1", Name: "a", Schemas: []string{"marts", "staging"}},
+		{ID: "t2", Name: "b", Schemas: []string{"marts", "raw_stripe", "nyc_taxi"}},
+	}
+	pipelines := []workspace.Pipeline{{Name: "taxi", DatasetName: "NYC Taxi"}}
+	s := newSchemas(cat, &ts, pipelines, &fakeImports{done: true}, nil)
+
+	res, err := s.Reconcile(context.Background(), "acme")
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if !slices.Equal(res.Created, []string{"staging"}) {
+		t.Errorf("Created = %v", res.Created)
+	}
+	if got := cat.namespaces["staging"].props[workspace.TransformationNamespaceMark]; got != "transformations" {
+		t.Errorf("staging not marked: %v", cat.namespaces["staging"].props)
+	}
+	for _, ns := range []string{"marts", "staging"} {
+		if !slices.Equal(cat.grantsOf(ns), []string{"create", "modify"}) {
+			t.Errorf("grants on %s = %v, want create+modify", ns, cat.grantsOf(ns))
+		}
+	}
+	for _, ns := range []string{"nyc_taxi", "raw_stripe", "old_marts"} {
+		if len(cat.grantsOf(ns)) != 0 {
+			t.Errorf("grants on %s = %v, want none", ns, cat.grantsOf(ns))
+		}
+	}
+	sort.Strings(res.Withheld)
+	if !slices.Equal(res.Withheld, []string{"nyc_taxi", "raw_stripe"}) {
+		t.Errorf("Withheld = %v", res.Withheld)
+	}
+	if !slices.Equal(res.Revoked, []string{"old_marts"}) {
+		t.Errorf("Revoked = %v", res.Revoked)
+	}
+
+	// A second pass changes nothing.
+	res, err = s.Reconcile(context.Background(), "acme")
+	if err != nil || len(res.Created)+len(res.Granted)+len(res.Revoked) != 0 {
+		t.Errorf("second pass = %+v, %v; want no changes", res, err)
+	}
+
+	// A grant of a relation the role shouldn't hold is taken away.
+	cat.namespaces["marts"].grants["role-transformations"] = []string{"create", "modify", "ownership"}
+	if _, err := s.Reconcile(context.Background(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cat.grantsOf("marts"), []string{"create", "modify"}) {
+		t.Errorf("grants on marts = %v, want create+modify only", cat.grantsOf("marts"))
+	}
+}
+
+func TestTransformationSchemas_ReconcileWithoutCatalogDoesNothing(t *testing.T) {
+	cat := newFakeCatalog()
+	ts := []workspace.Transformation{{ID: "t1", Schemas: []string{"marts"}}}
+	s := newSchemas(cat, &ts, nil, &fakeImports{}, nil)
+	s.Workspaces = &mockCustomerReader{getBySlugFn: func(context.Context, string) (*workspace.Workspace, error) {
+		return &workspace.Workspace{Slug: "acme"}, nil
+	}}
+	if _, err := s.Reconcile(context.Background(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if cat.roleCalls != 0 || len(cat.namespaces) != 0 {
+		t.Errorf("touched the catalog: %d role calls, %d namespaces", cat.roleCalls, len(cat.namespaces))
+	}
+}
+
+func runWith(nodes ...map[string]string) workspace.TransformationRun {
+	b, _ := json.Marshal(nodes)
+	return workspace.TransformationRun{Status: "success", ModelResults: b}
+}
+
+func TestTransformationSchemas_ImportEarlierNamespaces(t *testing.T) {
+	cat := newFakeCatalog()
+	cat.add("nyc_taxi", nil, "trips")                        // pipeline dataset
+	cat.add("staging", nil, "stg_trips", "stg_zones")        // dbt's
+	cat.add("marts", nil, "fct_trips", "agg_daily__dbt_tmp") // dbt's, with a leftover
+	cat.add("scratch", nil, "fct_trips", "my_notes")         // a table no model built
+	cat.add("old_dataset", nil, "stg_trips", "_dlt_version") // a deleted pipeline's
+	cat.add("empty", nil)                                    // nothing in it
+	cat.add("Main", nil, "stg_trips")                        // never a schema
+	ts := []workspace.Transformation{
+		{ID: "t1", Name: "pulse", Schemas: []string{"extra"}},
+		{ID: "t2", Name: "other"},
+	}
+	runs := map[workspace.TransformationID][]workspace.TransformationRun{
+		"t1": {runWith(
+			map[string]string{"name": "stg_trips", "resource_type": "model", "status": "success"},
+			map[string]string{"name": "stg_zones", "resource_type": "seed", "status": "success"},
+			map[string]string{"name": "fct_trips", "resource_type": "model", "status": "success"},
+			map[string]string{"name": "agg_daily", "resource_type": "model", "status": "success"},
+			map[string]string{"name": "my_notes", "resource_type": "test", "status": "success"},
+		)},
+		"t2": {runWith(map[string]string{"name": "my_notes", "resource_type": "model", "status": "error"})},
+	}
+	imports := &fakeImports{}
+	s := newSchemas(cat, &ts, []workspace.Pipeline{{Name: "taxi", DatasetName: "nyc_taxi"}}, imports, runs)
+
+	res, err := s.Reconcile(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(res.Imported)
+	if !slices.Equal(res.Imported, []string{"marts", "staging"}) {
+		t.Errorf("Imported = %v, want marts and staging", res.Imported)
+	}
+	if !imports.done {
+		t.Error("import not marked done")
+	}
+	if !slices.Equal(ts[0].Schemas, []string{"extra", "staging", "marts"}) {
+		t.Errorf("t1 schemas = %v", ts[0].Schemas)
+	}
+	if len(ts[1].Schemas) != 0 {
+		t.Errorf("t2 schemas = %v, want none", ts[1].Schemas)
+	}
+	for _, ns := range []string{"marts", "staging"} {
+		if cat.namespaces[ns].props[workspace.TransformationNamespaceMark] != "transformations" {
+			t.Errorf("%s not marked", ns)
+		}
+		if !slices.Equal(cat.grantsOf(ns), []string{"create", "modify"}) {
+			t.Errorf("grants on %s = %v", ns, cat.grantsOf(ns))
+		}
+	}
+	for _, ns := range []string{"nyc_taxi", "scratch", "old_dataset", "empty", "main"} {
+		if len(cat.namespaces[ns].props) != 0 || len(cat.grantsOf(ns)) != 0 {
+			t.Errorf("%s was touched: %v %v", ns, cat.namespaces[ns].props, cat.grantsOf(ns))
+		}
+	}
+
+	// It runs once: a namespace dbt-like tables appear in later stays alone.
+	cat.add("later", nil, "stg_trips")
+	if res, _ := s.Reconcile(context.Background(), "acme"); len(res.Imported) != 0 {
+		t.Errorf("second import = %v", res.Imported)
+	}
+}
+
+func TestTransformationSchemas_ImportWaitsForTransformations(t *testing.T) {
+	cat := newFakeCatalog()
+	cat.add("marts", nil, "fct")
+	var ts []workspace.Transformation
+	imports := &fakeImports{}
+	s := newSchemas(cat, &ts, nil, imports, nil)
+	if _, err := s.Reconcile(context.Background(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if imports.done {
+		t.Error("import marked done with no transformations to give namespaces to")
+	}
+}
+
+func TestTransformationService_SchemasOnSave(t *testing.T) {
+	newSvc := func(cat *fakeCatalog, ts *[]workspace.Transformation, pipelines []workspace.Pipeline) (*workspace.TransformationService, *[]*workspace.Transformation) {
+		var saved []*workspace.Transformation
+		repo := memTransformations(ts, nil)
+		repo.createTransformationFn = func(_ context.Context, t *workspace.Transformation) error {
+			saved = append(saved, t)
+			return nil
+		}
+		repo.updateTransformationFn = func(_ context.Context, t *workspace.Transformation) error {
+			saved = append(saved, t)
+			return nil
+		}
+		schemas := newSchemas(cat, ts, pipelines, &fakeImports{done: true}, nil)
+		return &workspace.TransformationService{
+			Workspaces:      schemas.Workspaces,
+			Transformations: repo,
+			Pipelines:       &mockPipelineReader{pipelines: pipelines},
+			Schemas:         schemas,
+			Logger:          slog.Default(),
+		}, &saved
+	}
+	ctx := context.Background()
+
+	t.Run("refuses a pipeline's dataset", func(t *testing.T) {
+		svc, _ := newSvc(newFakeCatalog(), &[]workspace.Transformation{}, []workspace.Pipeline{{Name: "Stripe", DatasetName: "Raw-Stripe"}})
+		_, err := svc.CreateTransformation(ctx, "u", &workspace.Transformation{Name: "x", Schemas: []string{"raw_stripe"}})
+		var inv *workspace.ErrInvalidTransformation
+		if !errors.As(err, &inv) || !strings.Contains(inv.Msg, `pipeline "Stripe"`) {
+			t.Fatalf("error = %v, want a refusal naming the pipeline", err)
+		}
+	})
+
+	t.Run("refuses a namespace made by something else", func(t *testing.T) {
+		cat := newFakeCatalog()
+		cat.add("Reports", nil, "t")
+		svc, _ := newSvc(cat, &[]workspace.Transformation{}, nil)
+		_, err := svc.CreateTransformation(ctx, "u", &workspace.Transformation{Name: "x", Schemas: []string{"reports"}})
+		var inv *workspace.ErrInvalidTransformation
+		if !errors.As(err, &inv) || !strings.Contains(inv.Msg, "already exists") {
+			t.Fatalf("error = %v, want the exists refusal", err)
+		}
+	})
+
+	t.Run("accepts a new name and a marked namespace", func(t *testing.T) {
+		cat := newFakeCatalog()
+		cat.add("marts", marked)
+		svc, saved := newSvc(cat, &[]workspace.Transformation{}, nil)
+		_, err := svc.CreateTransformation(ctx, "u", &workspace.Transformation{Name: "x", Schemas: []string{"Marts", "fresh"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (*saved)[0].Schemas; !slices.Equal(got, []string{"marts", "fresh"}) {
+			t.Errorf("saved schemas = %v", got)
+		}
+	})
+
+	t.Run("fails when the catalog can't be read", func(t *testing.T) {
+		cat := newFakeCatalog()
+		cat.down = true
+		svc, _ := newSvc(cat, &[]workspace.Transformation{}, nil)
+		_, err := svc.CreateTransformation(ctx, "u", &workspace.Transformation{Name: "x", Schemas: []string{"fresh"}})
+		if !errors.Is(err, workspace.ErrCatalogUnavailable) {
+			t.Fatalf("error = %v, want ErrCatalogUnavailable", err)
+		}
+	})
+
+	t.Run("update keeps schemas it isn't sent and checks only new ones", func(t *testing.T) {
+		cat := newFakeCatalog()
+		cat.add("legacy", nil) // unmarked, but already listed: not looked at again
+		cat.down = false
+		ts := []workspace.Transformation{{ID: "t1", CustomerSlug: "acme", Name: "x", Schemas: []string{"legacy"}}}
+		svc, saved := newSvc(cat, &ts, []workspace.Pipeline{{Name: "p", DatasetName: "legacy"}})
+		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", Name: "y", KeepSchemas: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*saved)[0].Schemas; !slices.Equal(got, []string{"legacy"}) {
+			t.Errorf("schemas = %v, want kept", got)
+		}
+		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", Name: "y"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*saved)[1].Schemas; len(got) != 0 {
+			t.Errorf("schemas = %v, want cleared", got)
+		}
+	})
+}
+
+func TestPipelineService_RefusesTransformationSchema(t *testing.T) {
+	ts := []workspace.Transformation{{ID: "t1", Name: "Pulse", Schemas: []string{"marts"}}}
+	svc := &workspace.PipelineService{
+		Workspaces:      acmeCustomerReader(),
+		Pipelines:       &mockPipelineRepo{},
+		Transformations: memTransformations(&ts, nil),
+		Logger:          slog.Default(),
+	}
+	_, err := svc.CreatePipeline(context.Background(), "u", &workspace.Pipeline{
+		Name: "p", SourceType: "sql_database", DatasetName: " Marts ",
+		SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+	})
+	var inv *workspace.ErrInvalidSourceConfig
+	if !errors.As(err, &inv) || inv.Field != "dataset_name" || !strings.Contains(inv.Msg, `transformation "Pulse"`) {
+		t.Fatalf("error = %v, want a dataset_name refusal naming the transformation", err)
+	}
+}

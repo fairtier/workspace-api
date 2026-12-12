@@ -155,6 +155,10 @@ func (soakPipelineReader) GetPipeline(_ context.Context, id workspace.PipelineID
 	return nil, workspace.ErrPipelineNotFound
 }
 
+func (soakPipelineReader) ListPipelinesByCustomer(context.Context, string) ([]workspace.Pipeline, error) {
+	return nil, nil
+}
+
 func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 	baseURL := os.Getenv("GITEA_SOAK_URL")
 	token := os.Getenv("GITEA_SOAK_TOKEN")

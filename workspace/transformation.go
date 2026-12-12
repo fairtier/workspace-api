@@ -41,8 +41,15 @@ type Transformation struct {
 	TriggerAfterPipelineID PipelineID
 	DBTSelector            string
 	Enabled                bool
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// Schemas are the catalog namespaces the transformation's models are
+	// written to, the only ones dbt may write (transformation_schemas.go).
+	Schemas   []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+
+	// KeepSchemas, on an update, keeps the stored Schemas instead of
+	// replacing them (the caller didn't send any).
+	KeepSchemas bool
 
 	// Transient fields set by GetEnabledTransformations.
 	TriggerNow   bool
@@ -101,6 +108,13 @@ type PipelineReader interface {
 	GetPipeline(ctx context.Context, id PipelineID) (*Pipeline, error)
 }
 
+// TransformationPipelines is what transformations need of pipelines: the
+// trigger pipeline's owner, and the datasets their schemas may not take.
+type TransformationPipelines interface {
+	PipelineReader
+	PipelineLister
+}
+
 // TransformationMirrorer mirrors a customer's transformation execution
 // configs into the box's transformations repo (control-plane/workspace-split
 // Phase 2F). Implemented by TransformationMirror. author attributes the
@@ -114,7 +128,7 @@ type TransformationMirrorer interface {
 type TransformationService struct {
 	Workspaces      Resolver
 	Transformations TransformationRepository
-	Pipelines       PipelineReader
+	Pipelines       TransformationPipelines
 	// Notifications, when set, raises an in-app notification on each
 	// completed run reported by the worker. Optional (nil = no notifications).
 	Notifications Notifier
@@ -126,8 +140,43 @@ type TransformationService struct {
 	Mirror TransformationMirrorer
 	// Users resolves the acting user so mirrored commits carry them as git
 	// author. Optional: nil keeps the plain platform attribution.
-	Users  UserReader
-	Logger *slog.Logger
+	Users UserReader
+	// Schemas, when set, checks new schemas against the catalog and brings
+	// the catalog's grants in step after each save. Optional: nil keeps the
+	// setting but grants nothing (a deployment without a catalog to manage).
+	Schemas *TransformationSchemas
+	Logger  *slog.Logger
+}
+
+// validateSchemas normalizes t.Schemas and refuses names a pipeline uses or
+// that exist in the catalog without being made for transformations. existing
+// is the stored transformation (nil for a new one): t.KeepSchemas takes its
+// schemas, and only names new to it are checked.
+func (s *TransformationService) validateSchemas(ctx context.Context, ws *Workspace, t, existing *Transformation) error {
+	var previous []string
+	if existing != nil {
+		previous = existing.Schemas
+		if t.KeepSchemas {
+			t.Schemas = existing.Schemas
+		}
+	}
+	schemas, err := NormalizeSchemas(t.Schemas)
+	if err != nil {
+		return err
+	}
+	t.Schemas = schemas
+	added := addedSchemas(schemas, previous)
+	if len(added) == 0 {
+		return nil
+	}
+	pipelines, err := s.Pipelines.ListPipelinesByCustomer(ctx, ws.Slug)
+	if err != nil {
+		return fmt.Errorf("list pipelines: %w", err)
+	}
+	if msg := schemaPipelineConflict(added, pipelines); msg != "" {
+		return &ErrInvalidTransformation{Field: schemasField, Msg: msg}
+	}
+	return s.Schemas.CheckAdded(ctx, ws, added)
 }
 
 // commitMirror converges the box repo on the request path (git-first mode).
@@ -196,6 +245,9 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	if err := s.validateTrigger(ctx, ws.Slug, t.TriggerAfterPipelineID); err != nil {
 		return nil, err
 	}
+	if err := s.validateSchemas(ctx, ws, t, nil); err != nil {
+		return nil, err
+	}
 
 	if err := s.Transformations.CreateTransformation(ctx, t); err != nil {
 		return nil, fmt.Errorf("create transformation: %w", err)
@@ -206,6 +258,7 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	}); err != nil {
 		return nil, err
 	}
+	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return t, nil
 }
 
@@ -272,6 +325,10 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 
+	if err := s.validateSchemas(ctx, ws, t, existing); err != nil {
+		return nil, err
+	}
+
 	// Preserve existing credentials unless new ones were actually provided.
 	if isEmptyJSON(t.GitCredentials) {
 		t.GitCredentials = existing.GitCredentials
@@ -286,6 +343,7 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	}); err != nil {
 		return nil, err
 	}
+	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return t, nil
 }
 
@@ -312,9 +370,13 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	// history is already gone (FK cascade) — same loss as a successful
 	// delete, but the config survives, matching the repo state the
 	// failed commit left behind.
-	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
 		return s.Transformations.CreateTransformation(ctx, existing)
-	})
+	}); err != nil {
+		return err
+	}
+	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
+	return nil
 }
 
 // TriggerTransformation creates a "pending" run entry, verifying ownership.

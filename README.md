@@ -6,7 +6,9 @@ services that run against a single data workspace:
 - **Pipelines** — declarative [dlt](https://dlthub.com) ingestion into Iceberg
   tables, defined through the API and rendered to files in a git repository.
 - **Transformations** — git-backed [dbt](https://www.getdbt.com) projects, with
-  every run pinned to the commit it ran from.
+  every run pinned to the commit it ran from. dbt writes only to the schemas
+  its transformations list; see
+  [docs/transformation-schemas.md](./docs/transformation-schemas.md).
 - **Workflows** — a named, linear sequence of pipeline and transformation
   steps on one schedule, stopping at the first failure, with a recorded run
   history; rendered to `workflows/<name>.yaml` in the transformations
@@ -56,7 +58,7 @@ Iceberg catalog, and it keeps working with no vendor service behind it.
 | `core/` | Shared plain types, error sentinels, and the caller-identity/auth-interceptor primitives both planes authenticate with. |
 | `proto/` | Service definitions plus their generated Go stubs. |
 | `postgres/` | The stores and the schema migrations. |
-| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md)). |
+| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md)). |
 | `telemetry/` | OpenTelemetry providers and the helpers adapters use to instrument outbound calls. |
 | `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/` | Adapters implementing the ports. |
 
@@ -117,6 +119,7 @@ for co-located workers and should not be published.
 | `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. |
 | `PIPELINE_RUN_STUCK_TIMEOUT` | | Lengthens that sweep's timeout (a Go duration, e.g. `30h`). A value shorter than the worker's longest legitimate run is raised to it, with a warning. `PIPELINE_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) sets how often it looks. |
 | `WORKFLOW_RUN_STUCK_TIMEOUT` | | Lengthens how long one workflow **step** may stay running before the workflow stuck-run sweep fails the run (default: the same worker-derived limit as above; shorter values are raised, with a warning). A run with no step running is failed after 15 minutes plus one `WORKFLOW_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) without a step transition. See [docs/workflows.md](./docs/workflows.md).
+| `TRANSFORMATION_SCHEMAS_INTERVAL` | | How often the catalog's grants for transformation schemas are reconciled (a Go duration, default `1h`); they are also reconciled at startup and after each save. Needs `WORKSPACE_LAKEKEEPER_URL` and `WORKSPACE_OIDC_CLIENT_*` (a catalog administrator); without them the setting is kept but nothing is granted. See [docs/transformation-schemas.md](./docs/transformation-schemas.md). |
 | `WORKSPACE_IMPORT_FROM_REPO` | | On by default: definitions already in the repositories are loaded into an empty database on the first sweep, keeping their ids, and workflow files added to or removed from the repository create or delete the workflow. Set it to `off` to start with whatever the database holds instead (then only edits to rendered workflow files are adopted). |
 | `GOOGLE_OAUTH_REDIRECT_URL`, `GOOGLE_OAUTH_STATE_SECRET` | | Enable the Google Sheets "Sign in with Google" source flow. The redirect URL must point at this deployment's `/oauth/google/callback`; the state secret signs the consent round-trip and must be its own random value. The OAuth *application* is not configured here — each workspace registers its own client in its own Google Cloud project and stores it through `OAuthClientService`, so no operator holds a client secret that every workspace's pipelines depend on. |
 | `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (plus `ANTHROPIC_MODEL` / `DEEPSEEK_MODEL`) | | Enables the optional AI drafting assists with your own provider key. Without any AI backend those endpoints stay unavailable. |

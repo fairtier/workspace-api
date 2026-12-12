@@ -165,7 +165,36 @@ type PipelineService struct {
 	// their injected storage credentials (those are not source_credentials
 	// rows and are never rendered as .age files).
 	StripPollCredentials bool
-	Logger               *slog.Logger
+	// Transformations, when set, refuses a dataset that a transformation
+	// lists among its schemas (transformation_schemas.go). Optional.
+	Transformations TransformationLister
+	Logger          *slog.Logger
+}
+
+// validateSave is validateDefinition plus the checks that need the
+// workspace's other definitions.
+func (s *PipelineService) validateSave(ctx context.Context, customerSlug string, p *Pipeline, currentDataset string) error {
+	if err := validateDefinition(p, currentDataset); err != nil {
+		return err
+	}
+	return s.checkDatasetFree(ctx, customerSlug, p, currentDataset)
+}
+
+// checkDatasetFree refuses a dataset a transformation writes to. Only a
+// dataset the pipeline doesn't already have is checked, so that a pipeline
+// caught in such a clash can still be paused or renamed.
+func (s *PipelineService) checkDatasetFree(ctx context.Context, customerSlug string, p *Pipeline, currentDataset string) error {
+	if s.Transformations == nil || dltDatasetFolder(p.DatasetName) == dltDatasetFolder(currentDataset) {
+		return nil
+	}
+	transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("list transformations: %w", err)
+	}
+	if msg := datasetTransformationConflict(p.DatasetName, transformations); msg != "" {
+		return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+	}
+	return nil
 }
 
 // CreatePipeline creates a new pipeline for the caller's ws.
@@ -184,7 +213,7 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}
 	p.Enabled = true
 
-	if err := validateDefinition(p, ""); err != nil {
+	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
 	if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials); err != nil {
@@ -404,7 +433,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	if err := validateDefinition(p, existing.DatasetName); err != nil {
+	if err := s.validateSave(ctx, ws.Slug, p, existing.DatasetName); err != nil {
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)

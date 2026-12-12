@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,9 +34,9 @@ type TransformationImporter interface {
 // importUnrendered creates a row for every transformation file the database
 // does not track. A file it cannot take is left in place and reported once;
 // only a repo read or an unexpected write failure aborts the pass.
-func (m *TransformationMirror) importUnrendered(ctx context.Context, client RepoFileClient, customerSlug string, st *transformationAdoptState) error {
+func (m *TransformationMirror) importUnrendered(ctx context.Context, client RepoFileClient, customerSlug string, st *transformationAdoptState) (int, error) {
 	if m.Importer == nil {
-		return nil
+		return 0, nil
 	}
 	tracked := trackedPaths(st.renders, func(r TransformationDefinitionRender) string { return r.Path })
 	taken := newImportedSet[TransformationID]()
@@ -50,7 +51,7 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 		}
 		ok, err := m.importFile(ctx, client, customerSlug, filePath, st.yamlTree[filePath], taken)
 		if err != nil {
-			return err
+			return imported, err
 		}
 		if ok {
 			imported++
@@ -60,7 +61,7 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 	if imported > 0 && m.Logger != nil {
 		m.Logger.InfoContext(ctx, "transformations imported from repo", "customer", customerSlug, "count", imported)
 	}
-	return nil
+	return imported, nil
 }
 
 // importFile reads one untracked execution config and creates its row,
@@ -119,6 +120,10 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
+	schemas, reason, err := m.importSchemas(ctx, content, f.Schemas, customerSlug)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
 
 	t := &Transformation{
 		ID:                     TransformationID(f.ID),
@@ -130,12 +135,29 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		TriggerAfterPipelineID: trigger,
 		DBTSelector:            f.DBTSelector,
 		Enabled:                f.Enabled,
+		Schemas:                schemas,
 	}
 	// The repo carries no creation time, and reconstructing one from git
 	// history would cost a call per file for a display-only field.
 	t.CreatedAt = time.Now()
 	t.UpdatedAt = t.CreatedAt
 	return t, "", nil
+}
+
+// importSchemas checks a file's schemas for import. A clash with a pipeline
+// is refused only in a file written by hand, as for pipelines
+// (checkImportedDataset): a rendered file is a transformation that existed,
+// and refusing it would lose it. The reconcile pass grants nothing on a clash
+// either way.
+func (m *TransformationMirror) importSchemas(ctx context.Context, content string, raw []string, customerSlug string) ([]string, string, error) {
+	if !strings.HasPrefix(content, pipelineFileHeader) {
+		return m.fileSchemas(ctx, raw, nil, customerSlug)
+	}
+	schemas, err := NormalizeSchemas(raw)
+	if err != nil {
+		return nil, "the file's schemas are not valid: " + err.Error(), nil
+	}
+	return schemas, "", nil
 }
 
 // importableTrigger resolves the file's trigger_after_pipeline. The pipeline

@@ -89,6 +89,19 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		m.refuseImport(ctx, customerSlug, filePath, blobSHA, err.Error())
 		return false, nil
 	}
+	// A file someone wrote by hand may not take a transformation's schema. A
+	// rendered one is imported (refusing it would lose it, see
+	// checkImportedDataset); the catalog grants nothing to a clash either way.
+	if !strings.HasPrefix(content, pipelineFileHeader) {
+		reason, err := m.datasetTaken(ctx, customerSlug, p.DatasetName)
+		if err != nil {
+			return false, err
+		}
+		if reason != "" {
+			m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
+			return false, nil
+		}
+	}
 	// This process holds only the box's age PUBLIC key, so a credential file
 	// it finds beside the definition is one it can never re-render. Marking
 	// it external keeps the converge from deleting it as stale; a Console

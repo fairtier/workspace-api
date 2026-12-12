@@ -71,10 +71,15 @@ func (m *mockTransformationRepo) ListRecentTransformationRuns(ctx context.Contex
 
 type mockPipelineReader struct {
 	getPipelineFn func(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error)
+	pipelines     []workspace.Pipeline
 }
 
 func (m *mockPipelineReader) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 	return m.getPipelineFn(ctx, id)
+}
+
+func (m *mockPipelineReader) ListPipelinesByCustomer(_ context.Context, _ string) ([]workspace.Pipeline, error) {
+	return m.pipelines, nil
 }
 
 func acmeCustomerReader() *mockCustomerReader {

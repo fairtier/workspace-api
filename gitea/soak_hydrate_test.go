@@ -115,7 +115,7 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 			NewClient:           newClient,
 		}
 	}
-	newTransformationMirror := func(store *soakTransformationStore, pipelines workspace.PipelineReader, defRenders *soakTransformationRenderStore, notes *soakNotifier) *workspace.TransformationMirror {
+	newTransformationMirror := func(store *soakTransformationStore, pipelines workspace.TransformationPipelines, defRenders *soakTransformationRenderStore, notes *soakNotifier) *workspace.TransformationMirror {
 		return &workspace.TransformationMirror{
 			Workspaces:        &soakResolver{ws: ws},
 			Credentials:       creds,

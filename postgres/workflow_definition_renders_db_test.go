@@ -26,15 +26,22 @@ func TestWorkflowDefinitionRenders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := rows[w.ID]; got.Path != "workflows/nightly.yaml" || got.BlobSHA != "a1" || got.RefusedBlobSHA != "b2" {
+	if got := rows[w.ID]; got.Path != "workflows/nightly.yaml" || got.BlobSHA != "a1" || got.RefusedBlobSHA != "b2" || got.DeletionHeld {
 		t.Errorf("row = %+v", got)
 	}
-	// A new render clears the refusal.
+	if err := fx.repo.MarkWorkflowDefinitionDeletionHeld(ctx, w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = fx.repo.GetWorkflowDefinitionRenders(ctx, fx.slug)
+	if got := rows[w.ID]; !got.DeletionHeld || got.BlobSHA != "a1" || got.RefusedBlobSHA != "b2" {
+		t.Errorf("row after hold = %+v", got)
+	}
+	// A new render clears the refusal and the hold.
 	if err := fx.repo.UpsertWorkflowDefinitionRender(ctx, &workspace.WorkflowDefinitionRender{WorkflowID: w.ID, Path: "workflows/nightly.yaml", BlobSHA: "c3"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = fx.repo.GetWorkflowDefinitionRenders(ctx, fx.slug)
-	if got := rows[w.ID]; got.BlobSHA != "c3" || got.RefusedBlobSHA != "" {
+	if got := rows[w.ID]; got.BlobSHA != "c3" || got.RefusedBlobSHA != "" || got.DeletionHeld {
 		t.Errorf("row after re-render = %+v", got)
 	}
 	other, err := fx.repo.GetWorkflowDefinitionRenders(ctx, "someone-else")

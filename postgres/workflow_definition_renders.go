@@ -9,7 +9,8 @@ import (
 
 // UpsertWorkflowDefinitionRender records the path + blob sha of a
 // just-written (or just-adopted) workflows/<slug>.yaml file. Rows die with
-// their workflow (FK cascade).
+// their workflow (FK cascade). A new render clears a refusal and a held
+// deletion: the file is there again.
 func (r *Repository) UpsertWorkflowDefinitionRender(ctx context.Context, render *workspace.WorkflowDefinitionRender) error {
 	_, err := r.DB.ExecContext(ctx,
 		`INSERT INTO workflow_definition_renders (workflow_id, path, blob_sha, updated_at)
@@ -17,7 +18,8 @@ func (r *Repository) UpsertWorkflowDefinitionRender(ctx context.Context, render 
 		 ON CONFLICT (workflow_id)
 		 DO UPDATE SET path = EXCLUDED.path,
 		               blob_sha = EXCLUDED.blob_sha,
-		               refused_blob_sha = '', updated_at = now()`,
+		               refused_blob_sha = '', deletion_held = false,
+		               updated_at = now()`,
 		render.WorkflowID, render.Path, render.BlobSHA,
 	)
 	if err != nil {
@@ -30,7 +32,7 @@ func (r *Repository) UpsertWorkflowDefinitionRender(ctx context.Context, render 
 // of a customer's workflows, keyed by workflow id.
 func (r *Repository) GetWorkflowDefinitionRenders(ctx context.Context, customerSlug string) (map[workspace.WorkflowID]workspace.WorkflowDefinitionRender, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT r.workflow_id, r.path, r.blob_sha, r.refused_blob_sha
+		`SELECT r.workflow_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held
 		 FROM workflow_definition_renders r
 		 JOIN workflows w ON w.id = r.workflow_id
 		 WHERE w.customer_slug = $1`,
@@ -44,7 +46,7 @@ func (r *Repository) GetWorkflowDefinitionRenders(ctx context.Context, customerS
 	out := make(map[workspace.WorkflowID]workspace.WorkflowDefinitionRender)
 	for rows.Next() {
 		var render workspace.WorkflowDefinitionRender
-		if err := rows.Scan(&render.WorkflowID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA); err != nil {
+		if err := rows.Scan(&render.WorkflowID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld); err != nil {
 			return nil, fmt.Errorf("postgres: scan workflow definition render: %w", err)
 		}
 		out[render.WorkflowID] = render
@@ -64,6 +66,22 @@ func (r *Repository) MarkWorkflowDefinitionRefused(ctx context.Context, id works
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: mark workflow definition refused: %w", err)
+	}
+	return nil
+}
+
+// MarkWorkflowDefinitionDeletionHeld sets or clears the held-deletion flag
+// without touching the last-render bookkeeping (adopt pass, mass-deletion
+// guard).
+func (r *Repository) MarkWorkflowDefinitionDeletionHeld(ctx context.Context, id workspace.WorkflowID, held bool) error {
+	_, err := r.DB.ExecContext(ctx,
+		`UPDATE workflow_definition_renders
+		 SET deletion_held = $2, updated_at = now()
+		 WHERE workflow_id = $1`,
+		id, held,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: mark workflow definition deletion held: %w", err)
 	}
 	return nil
 }

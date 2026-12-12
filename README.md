@@ -236,8 +236,10 @@ example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
 Down migrations drop what the up migrations added, data included. From a
-release without workflows the steps are `000008` (workflow file render
-bookkeeping), `000007` (workspace access tokens: every `ftw_…` token stops
+release without workflows the steps are `000009` (held workflow deletions:
+every hold is released, so a workflow whose file is still missing is deleted
+by the next sweep of the release that has the guard again — restore the files
+before rolling back), `000008` (workflow file render bookkeeping), `000007` (workspace access tokens: every `ftw_…` token stops
 working) and `000006` (workflows, their runs and step runs: the run history
 is gone; the definitions survive as `workflows/*.yaml` in the repository and
 are adopted again after rolling forward). Take a database backup first.

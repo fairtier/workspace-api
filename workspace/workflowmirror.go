@@ -44,6 +44,11 @@ type WorkflowDefinitionRender struct {
 	// RefusedBlobSHA is the last repo blob the adopt pass refused; it
 	// suppresses repeat notifications for the same commit.
 	RefusedBlobSHA string
+	// DeletionHeld marks a file that vanished in a mass deletion: the adopt
+	// pass keeps the workflow until the file is back (or rendered again) or
+	// the workflow is deleted in the Console. Persisted, so it survives a
+	// restart.
+	DeletionHeld bool
 }
 
 // WorkflowDefinitionRenderStore persists workflow definition-render
@@ -52,6 +57,7 @@ type WorkflowDefinitionRenderStore interface {
 	UpsertWorkflowDefinitionRender(ctx context.Context, r *WorkflowDefinitionRender) error
 	GetWorkflowDefinitionRenders(ctx context.Context, customerSlug string) (map[WorkflowID]WorkflowDefinitionRender, error)
 	MarkWorkflowDefinitionRefused(ctx context.Context, id WorkflowID, refusedSHA string) error
+	MarkWorkflowDefinitionDeletionHeld(ctx context.Context, id WorkflowID, held bool) error
 }
 
 // WorkflowImporter creates a workflow row (steps included) with a

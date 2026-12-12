@@ -95,6 +95,13 @@ a person — and an agent, through `write_repo_file` — may edit: `pipelines`
 is platform-rendered and not editable from the Console or MCP. The dbt project
 around the directory is never touched; dbt reads only its own paths.
 
+**`workflows/` at the root of the `transformations` repository is reserved.**
+Every `workflows/*.yaml` in it is read as a workflow definition, including one
+that was there before workflows existed — a dbt project brought in from
+elsewhere that happens to use the name. Such a file is not ignored: it is
+imported as a workflow if it parses as one, and refused with a notification if
+it does not. Keep anything else out of that folder; dbt does not need it.
+
 ```yaml
 # Rendered by the FairTier Console — a Console save overwrites this file.
 id: 3f2a9c1e-7b4d-4e8a-9c61-2d5b8e0f4a17
@@ -145,6 +152,29 @@ just imported):
 - **A removed file** deletes the workflow and its run history, as
   `DeleteWorkflow` does, with a notification — never when the repository
   lists no files at all (a reset or unreadable repo, not anyone's intent).
+- **Two or more removed files in one sweep** delete nothing. Several
+  workflows disappearing at once is far more often a bad merge, a reset
+  branch or an agent's sweeping edit than a decision, and each deletion takes
+  run history with it, so the sweep treats it like the empty repository: the
+  workflows stay, and one notification ("Workflow files removed: nothing
+  deleted") lists the missing files. A moved file does not count as removed.
+- **A held file stays held** until it is back at its path or its workflow is
+  deleted in the Console. Restoring some of a held set does not let the rest
+  go: if two files are held and one is restored, the other's workflow is still
+  kept, sweep after sweep. A file removed while another is still held is held
+  with it. The hold is stored on the file's render row
+  (`workflow_definition_renders.deletion_held`), so a restart does not release
+  it. To get out of it, restore the files from git history, or save any
+  workflow in the Console, which writes every missing file back; to delete
+  the workflows, delete them in the Console. Once nothing is held, removing a
+  single file deletes its workflow again.
+
+  The notification is raised when files are newly held and lists every file
+  held at that moment; holds already stored, a restart included, raise
+  nothing. It is not repeated for a set of held files already reported
+  (in memory), until every hold is released: the same files going missing
+  again later is then a new event and reported again. The threshold is two: a workspace with a single workflow
+  has no protection, as its one removed file is always a single removal.
 
 New files and deletions are adopted only where the repository is the source
 of truth — the box, with `WORKSPACE_IMPORT_FROM_REPO` on (the default); with

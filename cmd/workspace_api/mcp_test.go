@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -87,5 +88,75 @@ func TestBuildMCP(t *testing.T) {
 	}
 	if code := serve(mount, "/mcp"); code != http.StatusUnauthorized {
 		t.Errorf("enabled: unauthenticated /mcp answered %d, want 401", code)
+	}
+}
+
+func TestLoadMCPConfigOAuth(t *testing.T) {
+	ws := &workspace.Workspace{CustomerDomain: "customer-acme.example.com", CasdoorIssuer: "https://auth.customer-acme.example.com/"}
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+	cfg := loadMCPConfig(env(nil), ws)
+	if cfg.oauthEnabled() {
+		t.Error("OAuth is on by default")
+	}
+	if cfg.IntrospectionURL != "https://auth.customer-acme.example.com/api/login/oauth/introspect" {
+		t.Errorf("default introspection URL = %q", cfg.IntrospectionURL)
+	}
+	if loadMCPConfig(env(map[string]string{"MCP_OAUTH_INTROSPECTION_CLIENT_ID": "id"}), ws).oauthEnabled() {
+		t.Error("a client ID without a secret turned OAuth on")
+	}
+	cfg = loadMCPConfig(env(map[string]string{
+		"MCP_OAUTH_INTROSPECTION_CLIENT_ID":     "id\n",
+		"MCP_OAUTH_INTROSPECTION_CLIENT_SECRET": " secret\n",
+		"MCP_OAUTH_INTROSPECTION_URL":           "http://casdoor:8000/api/login/oauth/introspect",
+	}), ws)
+	if !cfg.oauthEnabled() || cfg.IntrospectionClientID != "id" || cfg.IntrospectionClientSecret != "secret" ||
+		cfg.IntrospectionURL != "http://casdoor:8000/api/login/oauth/introspect" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+// The protected-resource metadata names the authorization server only when
+// /mcp accepts its tokens.
+func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
+	ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
+	resolver := &workspace.StaticResolver{Workspace: *ws}
+	logger := slog.New(slog.DiscardHandler)
+	meta := func(cfg mcpConfig) map[string]any {
+		_, mount := buildMCP(cfg, logger, ws, resolver, &workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+		mux := http.NewServeMux()
+		mount(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
+		var m map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+			t.Fatalf("metadata: %v (%s)", err, rec.Body)
+		}
+		return m
+	}
+
+	off := meta(mcpConfig{Enabled: true, APIURL: "https://api.example.com"})
+	if as, _ := off["authorization_servers"].([]any); len(as) != 0 {
+		t.Errorf("OAuth off: authorization_servers = %v", as)
+	}
+	on := meta(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s"})
+	if as, _ := on["authorization_servers"].([]any); len(as) != 1 || as[0] != "https://auth.example.com" {
+		t.Errorf("OAuth on: authorization_servers = %v", on["authorization_servers"])
+	}
+	if on["resource"] != "https://api.example.com/mcp" {
+		t.Errorf("resource = %v", on["resource"])
+	}
+}
+
+func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
+	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"} // no CasdoorOrg
+	_, mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s"},
+		slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws}, &workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+	mux := http.NewServeMux()
+	mount(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
+	if strings.Contains(rec.Body.String(), "authorization_servers") {
+		t.Errorf("OAuth advertised without an organization: %s", rec.Body)
 	}
 }

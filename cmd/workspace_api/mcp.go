@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/fairtier/workspace-api/casdoor"
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/duckflight"
 	"github.com/fairtier/workspace-api/mcpserver"
@@ -27,6 +28,16 @@ import (
 //	                   guard alone (off by default during the PoC; the
 //	                   recommended production setting once DuckFlight with
 //	                   read-only sessions is deployed)
+//	MCP_OAUTH_INTROSPECTION_CLIENT_ID / _SECRET
+//	                   a Casdoor client pair (tag it "dcr": introspection
+//	                   is all it needs) with which /mcp asks Casdoor whether
+//	                   an OAuth access token is still active. Both set turns
+//	                   OAuth sign-in for MCP clients on; unset, /mcp accepts
+//	                   access tokens (ftw_…) only.
+//	MCP_OAUTH_INTROSPECTION_URL
+//	                   Casdoor's introspection endpoint. Defaults to
+//	                   <WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect;
+//	                   on a box, the in-cluster address (as AUTH_JWKS_URL).
 //
 // The read-only DuckFlight credential itself
 // (WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN) is a workspace fact, read with
@@ -35,6 +46,10 @@ type mcpConfig struct {
 	Enabled               bool
 	APIURL                string
 	RequireReadOnlyEngine bool
+
+	IntrospectionURL          string
+	IntrospectionClientID     string
+	IntrospectionClientSecret string
 }
 
 func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfig {
@@ -42,7 +57,19 @@ func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfi
 		Enabled:               getenv("MCP_ENABLED") == "true",
 		APIURL:                strings.TrimSuffix(cmp.Or(getenv("WORKSPACE_API_URL"), "https://api."+ws.CustomerDomain), "/"),
 		RequireReadOnlyEngine: getenv("MCP_REQUIRE_READONLY_ENGINE") == "true",
+		IntrospectionURL: cmp.Or(strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_URL")),
+			strings.TrimSuffix(ws.CasdoorIssuer, "/")+"/api/login/oauth/introspect"),
+		// Trimmed: these come from Kubernetes Secrets (see loadStaticWorkspace).
+		IntrospectionClientID:     strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_CLIENT_ID")),
+		IntrospectionClientSecret: strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_CLIENT_SECRET")),
 	}
+}
+
+// oauthEnabled reports whether /mcp accepts OAuth access tokens: only with
+// a client pair to confirm them with, because a JWT alone cannot say that
+// it was revoked or that its person was disabled.
+func (c mcpConfig) oauthEnabled() bool {
+	return c.IntrospectionClientID != "" && c.IntrospectionClientSecret != ""
 }
 
 // endpointURL is the MCP endpoint's public URL.
@@ -112,7 +139,9 @@ func logAgentSQLMode(ctx context.Context, cfg mcpConfig, logger *slog.Logger, q 
 //
 // Access tokens are accepted by /mcp alone. The ConnectRPC services keep
 // authenticating sign-in tokens only — that is deliberate, and it is what
-// keeps a leaked access token from managing tokens.
+// keeps a leaked access token from managing tokens. /mcp in turn accepts no
+// sign-in token: besides access tokens it takes only OAuth access tokens the
+// workspace's Casdoor issued for the /mcp resource itself (when configured).
 func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver,
 	tokens workspace.AccessTokenStore, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,
 ) (*server.AccessTokenServer, func(*http.ServeMux)) {
@@ -122,14 +151,41 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	}
 	pats := &workspace.AccessTokenService{Workspaces: resolver, Tokens: tokens, Logger: logger}
 	opts := mcpserver.Options{
-		ResourceURL:          cfg.endpointURL(),
-		AuthorizationServers: []string{ws.CasdoorIssuer},
-		AllowedOrigins:       origins,
-		Verifier:             mcpserver.NewTokenVerifier(pats, userAuth),
-		Version:              version.Binary(),
-		Logger:               logger,
+		ResourceURL:    cfg.endpointURL(),
+		AllowedOrigins: origins,
+		Version:        version.Binary(),
+		Logger:         logger,
 	}
-	logger.Info("MCP endpoint enabled", "resource", opts.ResourceURL, "require_readonly_engine", cfg.RequireReadOnlyEngine)
+	var oauth *mcpserver.OAuth
+	switch {
+	case cfg.oauthEnabled() && (ws.CasdoorIssuer == "" || ws.CasdoorOrg == ""):
+		logger.Error("MCP OAuth sign-in disabled: the workspace has no Casdoor issuer or organization")
+	case cfg.oauthEnabled():
+		oauth = &mcpserver.OAuth{
+			Tokens: core.ResourceTokenAuth{
+				JWKS:         userAuth.JWKS,
+				Issuer:       ws.CasdoorIssuer,
+				Resource:     opts.ResourceURL,
+				Organization: ws.CasdoorOrg,
+			},
+			Introspector: &casdoor.Introspector{
+				URL:          cfg.IntrospectionURL,
+				ClientID:     cfg.IntrospectionClientID,
+				ClientSecret: cfg.IntrospectionClientSecret,
+			},
+			Logger: logger,
+		}
+		// Advertised only when its tokens are accepted: a client that finds
+		// an authorization server here runs a sign-in.
+		opts.AuthorizationServers = []string{ws.CasdoorIssuer}
+		logger.Info("MCP OAuth sign-in enabled", "authorization_server", ws.CasdoorIssuer, "introspection", cfg.IntrospectionURL)
+	case cfg.IntrospectionClientID != "" || cfg.IntrospectionClientSecret != "":
+		logger.Error("MCP OAuth sign-in disabled: set both MCP_OAUTH_INTROSPECTION_CLIENT_ID and MCP_OAUTH_INTROSPECTION_CLIENT_SECRET")
+	default:
+		logger.Info("MCP OAuth sign-in disabled (MCP_OAUTH_INTROSPECTION_CLIENT_ID/SECRET not set); /mcp accepts access tokens only")
+	}
+	opts.Verifier = mcpserver.NewTokenVerifier(pats, oauth)
+	logger.Info("MCP endpoint enabled", "resource", opts.ResourceURL, "oauth", oauth != nil, "require_readonly_engine", cfg.RequireReadOnlyEngine)
 	return &server.AccessTokenServer{Service: pats}, func(mux *http.ServeMux) {
 		mcpserver.Register(mux, backends, opts)
 	}

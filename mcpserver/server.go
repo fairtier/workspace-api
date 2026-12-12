@@ -17,6 +17,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -115,7 +116,9 @@ type Options struct {
 	// RFC 9728 resource identifier.
 	ResourceURL string
 	// AuthorizationServers are advertised in the protected-resource
-	// metadata: the box's own Casdoor issuer.
+	// metadata: the box's own Casdoor issuer, when OAuth access tokens are
+	// accepted (see OAuth). Empty when they are not, so a client does not
+	// run a sign-in whose token would then be refused.
 	AuthorizationServers []string
 	// AllowedOrigins is the browser-origin allowlist (the API's CORS list).
 	// A request with an Origin header outside it is refused.
@@ -172,10 +175,29 @@ func NewHandler(b Backends, opts Options) http.Handler {
 	})
 	authed := auth.RequireBearerToken(opts.Verifier, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: metadataURL(opts.ResourceURL),
-		// Any valid token may connect; per-tool scope decides the rest.
-		Scopes: []string{workspace.ScopeWorkspaceRead},
-	})(transport)
+		// No Scopes here on purpose: the middleware would repeat them as
+		// the 401's scope hint, and an OAuth client asks for exactly the
+		// hinted scopes — "workspace:read" alone would leave every hosted
+		// client read-only. Without a hint the client asks for the
+		// metadata's scopes_supported. requireReadScope enforces the
+		// minimum instead; per-tool scope decides the rest.
+	})(requireReadScope(metadataURL(opts.ResourceURL), transport))
 	return requireAllowedOrigin(opts.AllowedOrigins, authed)
+}
+
+// requireReadScope refuses an authenticated token that carries neither
+// workspace scope, with the RFC 6750 insufficient_scope challenge an OAuth
+// client answers by signing the person in again for the scopes named.
+func requireReadScope(resourceMetadata string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hasScope(auth.TokenInfoFromContext(r.Context()), workspace.ScopeWorkspaceRead) {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope=%q, resource_metadata=%q`,
+				workspace.ScopeWorkspaceRead+" "+workspace.ScopeWorkspaceWrite, resourceMetadata))
+			http.Error(w, "insufficient scope", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // metadataURL is where a client finds the resource metadata for resource:

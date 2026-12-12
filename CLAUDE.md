@@ -19,7 +19,10 @@ An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same
 user-facing handlers as tools to a person's own agent; see
 [docs/mcp.md](./docs/mcp.md). Workspace access tokens (`ftw_…`) are accepted
 by `/mcp` **only** — never widen the ConnectRPC auth interceptor to accept
-them, or a leaked token could mint its own successors. The MCP toolset has
+them, or a leaked token could mint its own successors. Conversely `/mcp`
+accepts no Console sign-in token: besides `ftw_` tokens it takes only OAuth
+access tokens whose `aud` is the `/mcp` URL, and confirms each with Casdoor
+(`core.ResourceTokenAuth` + `casdoor.Introspector`). The MCP toolset has
 deliberately **no delete tools**; an MCP backend interface lists exactly the
 RPCs a tool may reach, so keep `Delete*` out of them. MCP's SQL tools use
 their own `server.QueryServer` with `ReadOnly` set (DuckFlight read-only

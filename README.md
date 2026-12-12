@@ -108,6 +108,7 @@ for co-located workers and should not be published.
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with. Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
+| `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET`, `MCP_OAUTH_INTROSPECTION_URL` | | A Casdoor client pair (tagged `dcr`, signing with the same cert as the organization's default application) and the introspection endpoint with which `/mcp` confirms OAuth access tokens. Both credentials set turns on OAuth sign-in for hosted MCP clients such as claude.ai; see [docs/mcp.md](./docs/mcp.md#oauth-sign-in-claudeai-and-other-hosted-clients). |
 | `MCP_REQUIRE_READONLY_ENGINE` | | `true` refuses agent (MCP) SQL when DuckFlight cannot give it a read-only session, instead of falling back to the lexical guard alone (logged as a warning). Off by default during the proof of concept; recommended `true` in production once DuckFlight with read-only sessions is deployed. |
 | `CORS_ALLOWED_ORIGINS` | | Comma-separated browser origins allowed to call the API (your Console's origin). Unset disables cross-origin browser access entirely. |
 | `FILEDROP_MAX_BYTES` | | Upload size ceiling for file drop. |

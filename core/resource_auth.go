@@ -1,0 +1,126 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/MicahParks/keyfunc/v3"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// casdoorAccessTokenType is the tokenType claim Casdoor puts on an access
+// token. Its refresh token carries the same iss, sub and aud (a resource
+// indicator retargets both) and differs only here, and its ID token says
+// "id-token"; neither may be presented as a bearer.
+const casdoorAccessTokenType = "access-token"
+
+// ResourceTokenAuth verifies OAuth access tokens that the workspace's own
+// Casdoor issued for one protected resource: the token was requested with an
+// RFC 8707 resource indicator, so its aud is that resource's URL rather than
+// the client's ID. This is what an MCP client that signs a person in through
+// the authorization server (claude.ai, any OAuth-capable agent) presents.
+//
+// It is deliberately separate from UserAuth: UserAuth accepts the Console's
+// sign-in tokens, whose aud is a client ID, and a resource server must not
+// accept a token minted for some other audience (a Console session, another
+// app on the same Casdoor). Here the audience IS the check.
+//
+// A verified token is only "well formed and from our issuer, for us". Whether
+// it is still good — not revoked, its person not disabled — is the
+// authorization server's to say; callers confirm that separately (token
+// introspection), because a JWT stays valid until it expires.
+type ResourceTokenAuth struct {
+	JWKS keyfunc.Keyfunc
+	// Issuer is the canonical issuer, pinned exactly as UserAuth pins it.
+	Issuer string
+	// Resource is the protected resource's identifier, compared exactly
+	// against the aud claim (no normalisation: a trailing slash is another
+	// resource).
+	Resource string
+	// Organization is the Casdoor organization the person must belong to
+	// (the owner claim). Any application on the Casdoor can ask for a token
+	// for any resource, including one in an organization that is not this
+	// workspace's (the built-in one), so the issuer alone does not say the
+	// person is a member here. Required.
+	Organization string
+}
+
+// ResourceIdentity is a verified resource token's caller.
+type ResourceIdentity struct {
+	Identity
+	// Scopes are the scope claim's values, as the client asked for them.
+	Scopes []string
+	// ClientID is the azp claim: the OAuth client the person signed in to
+	// (a client ID metadata document URL, or a registered client's ID).
+	ClientID string
+}
+
+// Authenticate verifies a bare bearer token issued for a.Resource.
+func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (ResourceIdentity, error) {
+	if a.Resource == "" || a.Organization == "" || a.Issuer == "" {
+		return ResourceIdentity{}, errors.New("resource token verification is not configured")
+	}
+	parsed, err := jwt.Parse(token, a.JWKS.KeyfuncCtx(ctx),
+		jwt.WithValidMethods(validSigningMethods),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(a.Issuer),
+		jwt.WithAudience(a.Resource),
+	)
+	if err != nil {
+		return ResourceIdentity{}, errors.New("invalid token")
+	}
+	claims, ok := parsed.Claims.(jwt.MapClaims)
+	if !ok {
+		return ResourceIdentity{}, errors.New("invalid token")
+	}
+	sub, err := a.checkClaims(claims)
+	if err != nil {
+		return ResourceIdentity{}, err
+	}
+	exp, err := claims.GetExpirationTime()
+	if err != nil || exp == nil {
+		return ResourceIdentity{}, errors.New("invalid token")
+	}
+	return ResourceIdentity{
+		Identity: Identity{
+			UserID:    UserID(sub),
+			Profile:   tokenProfile(sub, claims),
+			ExpiresAt: exp.Time,
+		},
+		Scopes:   splitScope(stringClaim(claims, "scope")),
+		ClientID: stringClaim(claims, "azp"),
+	}, nil
+}
+
+// checkClaims applies the Casdoor-specific checks the JWT parser cannot:
+// an access token (not the refresh or ID token), of a person (not an
+// application), of this workspace's organization. It returns the subject.
+func (a ResourceTokenAuth) checkClaims(claims jwt.MapClaims) (string, error) {
+	if stringClaim(claims, "tokenType") != casdoorAccessTokenType {
+		return "", errors.New("not an access token")
+	}
+	sub, err := claims.GetSubject()
+	if err != nil || sub == "" {
+		return "", errors.New("missing subject")
+	}
+	if UserID(sub).IsServiceAccount() {
+		return "", errors.New("service-account token is not a user identity")
+	}
+	if stringClaim(claims, "owner") != a.Organization {
+		return "", errors.New("token is not for a member of this workspace's organization")
+	}
+	// A sender-constrained token (DPoP, RFC 9449) is bound to a key this
+	// server does not check; accepting it as a plain bearer would drop the
+	// binding the client asked for.
+	if _, bound := claims["cnf"]; bound {
+		return "", errors.New("sender-constrained tokens are not supported")
+	}
+	return sub, nil
+}
+
+// splitScope splits a scope claim. RFC 6749 separates scopes with spaces;
+// Casdoor itself also reads commas, so both are accepted.
+func splitScope(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' })
+}

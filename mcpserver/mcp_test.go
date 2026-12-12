@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,23 +25,28 @@ import (
 const (
 	testIssuer  = "https://auth.example.test"
 	testConsole = "https://console.example.test"
+	testOrg     = "customer-acme"
+	testClient  = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 )
 
 type testEnv struct {
-	srv    *httptest.Server
-	fake   *fakeWorkspace
-	pats   *workspace.AccessTokenService
-	signIn func(sub string) string
+	srv        *httptest.Server
+	fake       *fakeWorkspace
+	pats       *workspace.AccessTokenService
+	introspect *fakeIntrospector
+	// sign signs arbitrary claims with the key the server trusts.
+	sign func(jwt.MapClaims) string
 }
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	jwks, sign := testJWKS(t)
 	pats := &workspace.AccessTokenService{
-		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: "customer-acme"}},
+		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: testOrg}},
 		Tokens:     &workspace.MemoryAccessTokenStore{},
 	}
 	fake := &fakeWorkspace{}
+	introspect := &fakeIntrospector{}
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -48,15 +54,56 @@ func newTestEnv(t *testing.T) *testEnv {
 		ResourceURL:          srv.URL + Path,
 		AuthorizationServers: []string{testIssuer},
 		AllowedOrigins:       []string{testConsole},
-		Verifier:             NewTokenVerifier(pats, core.UserAuth{JWKS: jwks, Issuer: testIssuer}),
-		Version:              "test",
+		Verifier: NewTokenVerifier(pats, &OAuth{
+			Tokens:       core.ResourceTokenAuth{JWKS: jwks, Issuer: testIssuer, Resource: srv.URL + Path, Organization: testOrg},
+			Introspector: introspect,
+		}),
+		Version: "test",
 	})
-	return &testEnv{
-		srv: srv, fake: fake, pats: pats,
-		signIn: func(sub string) string {
-			return sign(jwt.MapClaims{"sub": sub, "iss": testIssuer, "exp": time.Now().Add(time.Hour).Unix(), "email": "alice@example.test", "preferred_username": "alice"})
-		},
+	return &testEnv{srv: srv, fake: fake, pats: pats, introspect: introspect, sign: sign}
+}
+
+// oauthClaims are what the workspace's Casdoor puts in an access token
+// requested with resource=<this /mcp URL>.
+func (e *testEnv) oauthClaims(sub, scope string) jwt.MapClaims {
+	return jwt.MapClaims{
+		"iss": testIssuer, "aud": []string{e.srv.URL + Path}, "sub": sub, "owner": testOrg,
+		"exp": time.Now().Add(time.Hour).Unix(), "tokenType": "access-token", "scope": scope,
+		"azp": testClient, "email": "alice@example.test", "name": "alice",
 	}
+}
+
+// oauth is an OAuth access token for this resource.
+func (e *testEnv) oauth(sub, scope string) string {
+	return e.sign(e.oauthClaims(sub, scope))
+}
+
+// fakeIntrospector answers like Casdoor's introspection endpoint: active
+// unless the token was marked inactive; err simulates Casdoor being down.
+type fakeIntrospector struct {
+	mu       sync.Mutex
+	inactive map[string]bool
+	err      error
+	calls    int
+}
+
+func (f *fakeIntrospector) Active(_ context.Context, token string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return false, f.err
+	}
+	return !f.inactive[token], nil
+}
+
+func (f *fakeIntrospector) deactivate(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.inactive == nil {
+		f.inactive = map[string]bool{}
+	}
+	f.inactive[token] = true
 }
 
 func (e *testEnv) mintPAT(t *testing.T, scopes ...string) (string, *workspace.AccessToken) {
@@ -167,15 +214,18 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 
-	// A sign-in token is a full member: every tool.
-	if got := toolNames(t, env.connect(t, env.signIn("customer-acme/alice"))); len(got) != len(readTools)+len(writeTools) {
-		t.Errorf("sign-in token sees %v", got)
+	// An OAuth token's scope claim decides, like an access token's scopes.
+	if got := toolNames(t, env.connect(t, env.oauth("customer-acme/alice", "workspace:read workspace:write offline_access"))); len(got) != len(readTools)+len(writeTools) {
+		t.Errorf("OAuth write token sees %v", got)
+	}
+	if got := toolNames(t, env.connect(t, env.oauth("customer-acme/alice", "workspace:read offline_access"))); len(got) != len(readTools) {
+		t.Errorf("OAuth read token sees %v", got)
 	}
 }
 
 func TestMCP_ToolAnnotations(t *testing.T) {
 	env := newTestEnv(t)
-	res, err := env.connect(t, env.signIn("customer-acme/alice")).ListTools(context.Background(), nil)
+	res, err := env.connect(t, env.oauth("customer-acme/alice", "workspace:write")).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +501,7 @@ func TestMCP_RunQuery(t *testing.T) {
 
 func TestMCP_SecretHygiene(t *testing.T) {
 	env := newTestEnv(t)
-	s := env.connect(t, env.signIn("customer-acme/alice"))
+	s := env.connect(t, env.oauth("customer-acme/alice", "workspace:write"))
 
 	got := text(call(t, s, "get_pipeline", map[string]any{"id": "p1"}))
 	for _, secret := range []string{"hunter2", "sk-live-123", "s3cret"} {
@@ -547,7 +597,7 @@ func TestMCP_Unauthenticated(t *testing.T) {
 		"revoked PAT":   secret,
 		"foreign JWT":   sign(jwt.MapClaims{"sub": "customer-acme/alice", "iss": testIssuer, "exp": time.Now().Add(time.Hour).Unix()}),
 		"malformed JWT": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3Qta2V5In0.eyJleHAiOjF9.c2ln",
-		"service acct":  env.signIn("admin/dlt-worker"),
+		"service acct":  env.oauth("admin/dlt-worker", "workspace:write"),
 	} {
 		resp := post(t, env.srv.URL+Path, token, nil)
 		if resp.StatusCode != http.StatusUnauthorized {
@@ -593,7 +643,7 @@ func TestMCP_ProtectedResourceMetadata(t *testing.T) {
 
 func TestMCP_Origin(t *testing.T) {
 	env := newTestEnv(t)
-	token := env.signIn("customer-acme/alice")
+	token := env.oauth("customer-acme/alice", "workspace:read")
 
 	resp := post(t, env.srv.URL+Path, token, http.Header{"Origin": {"https://evil.example.test"}})
 	if resp.StatusCode != http.StatusForbidden {

@@ -358,7 +358,7 @@ func run() error {
 
 	// The MCP endpoint (off unless MCP_ENABLED=true): a person's own agent
 	// calls the same handlers as the Console, authenticated by an access
-	// token or a sign-in token.
+	// token or an OAuth token issued for /mcp.
 	// Its SQL tools get their own QueryServer, which runs every statement in
 	// a DuckFlight read-only session; the Console's stays read-write.
 	mcpCfg := loadMCPConfig(os.Getenv, ws)

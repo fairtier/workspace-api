@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,26 +22,54 @@ import (
 //
 //   - workspace access tokens (ftw_…), minted through AccessTokenService and
 //     carrying explicit scopes;
-//   - the box Casdoor's own sign-in JWTs, verified exactly as the ConnectRPC
-//     interceptor verifies them. A signed-in person is a full workspace member
-//     everywhere else, so such a token carries both scopes here too.
+//   - OAuth access tokens the workspace's own Casdoor issued FOR THIS
+//     RESOURCE: requested with resource=<the /mcp URL> (RFC 8707), so their
+//     aud is that URL. This is what a hosted client such as claude.ai
+//     presents after the person signs in. Each is also confirmed with
+//     Casdoor (token introspection), so a revoked token or a disabled person
+//     stops working within the introspection cache's lifetime, not at the
+//     token's expiry.
+//
+// Any other JWT — the Console's sign-in token included — is refused: its
+// audience is some client ID, not this resource, and a resource server must
+// not accept a token minted for someone else.
 
 // PATAuthenticator verifies a workspace access token.
 type PATAuthenticator interface {
 	AuthenticateAccessToken(ctx context.Context, secret string) (*workspace.AccessToken, error)
 }
 
-// JWTAuthenticator verifies a box sign-in token. core.UserAuth implements it.
-type JWTAuthenticator interface {
-	Authenticate(ctx context.Context, token string) (core.Identity, error)
+// ResourceTokenAuthenticator verifies an OAuth access token issued for this
+// resource. core.ResourceTokenAuth implements it.
+type ResourceTokenAuthenticator interface {
+	Authenticate(ctx context.Context, token string) (core.ResourceIdentity, error)
 }
+
+// Introspector asks the authorization server whether a token is still active.
+// casdoor.Introspector implements it.
+type Introspector interface {
+	Active(ctx context.Context, token string) (bool, error)
+}
+
+// OAuth enables OAuth access tokens at /mcp. Tokens and Introspector are
+// required.
+type OAuth struct {
+	Tokens       ResourceTokenAuthenticator
+	Introspector Introspector
+	// Logger receives why a token could not be confirmed (Casdoor down,
+	// wrong introspection client); the client only sees a 500. Optional.
+	Logger *slog.Logger
+}
+
+func (o *OAuth) enabled() bool { return o != nil && o.Tokens != nil && o.Introspector != nil }
 
 // Caller is who an MCP request acts as, stored in auth.TokenInfo.Extra.
 type Caller struct {
 	UserID  core.UserID
 	Profile core.TokenProfile
 	// Via names the credential for audit trails in commit messages, never
-	// the secret: "access token ftw_1a2b3c4d (laptop)" or "sign-in token".
+	// the secret: "access token ftw_1a2b3c4d (laptop)" or "OAuth client
+	// https://claude.ai/oauth/mcp-oauth-client-metadata".
 	Via string
 }
 
@@ -59,13 +88,14 @@ func hasScope(ti *auth.TokenInfo, scope string) bool {
 }
 
 // NewTokenVerifier returns the auth.TokenVerifier /mcp authenticates with.
-// Either authenticator may be nil, which disables that kind of bearer.
-func NewTokenVerifier(pats PATAuthenticator, jwts JWTAuthenticator) auth.TokenVerifier {
+// pats may be nil, which disables access tokens; oauth may be nil (or
+// incomplete), which disables OAuth access tokens.
+func NewTokenVerifier(pats PATAuthenticator, oauth *OAuth) auth.TokenVerifier {
 	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		if workspace.LooksLikeAccessToken(token) {
 			return verifyPAT(ctx, pats, token)
 		}
-		return verifyJWT(ctx, jwts, token)
+		return verifyOAuth(ctx, oauth, token)
 	}
 }
 
@@ -98,20 +128,50 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 	}, nil
 }
 
-func verifyJWT(ctx context.Context, jwts JWTAuthenticator, token string) (*auth.TokenInfo, error) {
-	if jwts == nil {
-		return nil, fmt.Errorf("%w: sign-in tokens are not accepted", auth.ErrInvalidToken)
+func verifyOAuth(ctx context.Context, oauth *OAuth, token string) (*auth.TokenInfo, error) {
+	if !oauth.enabled() {
+		return nil, fmt.Errorf("%w: only workspace access tokens (ftw_…) are accepted here", auth.ErrInvalidToken)
 	}
-	id, err := jwts.Authenticate(ctx, token)
+	id, err := oauth.Tokens.Authenticate(ctx, token)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
 	}
+	active, err := oauth.Introspector.Active(ctx, token)
+	if err != nil {
+		// Casdoor unreachable or misconfigured: a 500, so the client
+		// retries rather than discarding a token that may be good. Never
+		// treated as active.
+		if oauth.Logger != nil {
+			oauth.Logger.WarnContext(ctx, "MCP OAuth token could not be confirmed with the authorization server", "err", err, "client", id.ClientID)
+		}
+		return nil, errors.New("token verification is unavailable")
+	}
+	if !active {
+		return nil, fmt.Errorf("%w: token revoked or expired, or its account is disabled", auth.ErrInvalidToken)
+	}
 	return &auth.TokenInfo{
-		Scopes:     []string{workspace.ScopeWorkspaceRead, workspace.ScopeWorkspaceWrite},
+		Scopes:     workspaceScopes(id.Scopes),
 		Expiration: id.ExpiresAt,
 		UserID:     string(id.UserID),
-		Extra:      map[string]any{callerKey: Caller{UserID: id.UserID, Profile: id.Profile, Via: "sign-in token"}},
+		Extra: map[string]any{callerKey: Caller{
+			UserID:  id.UserID,
+			Profile: id.Profile,
+			Via:     "OAuth client " + id.ClientID,
+		}},
 	}, nil
+}
+
+// workspaceScopes keeps the scopes this resource understands. A token the
+// client asked for without either carries none, and is refused with
+// insufficient_scope.
+func workspaceScopes(scopes []string) []string {
+	var out []string
+	for _, s := range scopes {
+		if (s == workspace.ScopeWorkspaceRead || s == workspace.ScopeWorkspaceWrite) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // requireAllowedOrigin implements the MCP transport's Origin rule: a request

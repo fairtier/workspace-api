@@ -208,6 +208,10 @@ type TransformationNamespaceStore interface {
 	ReserveTransformationNamespace(ctx context.Context, customerSlug, name, namespaceID string) error
 	// ReservedTransformationNamespaces returns the recorded names and ids.
 	ReservedTransformationNamespaces(ctx context.Context, customerSlug string) (map[string]string, error)
+	// TransformationImportClosed reports whether the import of namespaces dbt
+	// made itself has closed for good; CloseTransformationImport closes it.
+	TransformationImportClosed(ctx context.Context, customerSlug string) (bool, error)
+	CloseTransformationImport(ctx context.Context, customerSlug string) error
 }
 
 // namespaceRecord is the record of one workspace: lower-case name -> id.
@@ -654,20 +658,31 @@ func sortedKeys[V any](m map[string]V) []string {
 // that built one of its tables. Anything else stays as it is: an operator can
 // still list it by hand after marking it (docs/transformation-schemas.md).
 //
-// Only while the role has no member: then dbt runs with the worker's client,
-// which may write anywhere, so taking a namespace over gives it nothing new.
-// Once dbt runs with an identity of its own (the machine made it the role's
-// member) the import stops for good, since a project could otherwise build
-// models named like the tables of someone else's namespace and have it
-// handed over.
+// Only until the role first has a member: before, dbt runs with the worker's
+// client, which may write anywhere, so taking a namespace over gives it
+// nothing new. Once dbt runs with an identity of its own (the machine made it
+// the role's member) the import closes for good, recorded in the database,
+// since a project could otherwise build models named like the tables of
+// someone else's namespace and have it handed over.
 func (s *TransformationSchemas) importEarlier(ctx context.Context, slug string, sess *catalogSession, roleID string, res *ReconcileResult) error {
+	if s.Reserved == nil {
+		return nil
+	}
+	closed, err := s.Reserved.TransformationImportClosed(ctx, slug)
+	if err != nil || closed {
+		return err
+	}
 	members, err := s.Catalog.RoleHasMembers(ctx, sess.url, sess.token, roleID)
 	if err != nil {
 		return fmt.Errorf("read members of role %q: %w", TransformationsRole, err)
 	}
 	if members {
-		return nil
+		s.Logger.InfoContext(ctx, "transformation schemas: dbt has its own catalog identity; the import of namespaces dbt made itself is closed for good", "customer", slug)
+		return s.Reserved.CloseTransformationImport(ctx, slug)
 	}
+	// Read, check and write under the lock of the API's saves, so that no
+	// save of a pipeline or a transformation falls between.
+	defer s.LockSaves()()
 	transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, slug)
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)

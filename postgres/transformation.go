@@ -385,6 +385,32 @@ func (r *Repository) ReserveTransformationNamespace(ctx context.Context, custome
 	return nil
 }
 
+// TransformationImportClosed reports whether the import of namespaces dbt
+// made itself has closed for good for a workspace.
+func (r *Repository) TransformationImportClosed(ctx context.Context, customerSlug string) (bool, error) {
+	var closed bool
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM transformation_import_closed WHERE customer_slug = $1)`,
+		customerSlug,
+	).Scan(&closed)
+	if err != nil {
+		return false, fmt.Errorf("postgres: read transformation import state: %w", err)
+	}
+	return closed, nil
+}
+
+// CloseTransformationImport closes that import for good.
+func (r *Repository) CloseTransformationImport(ctx context.Context, customerSlug string) error {
+	_, err := r.DB.ExecContext(ctx,
+		`INSERT INTO transformation_import_closed (customer_slug) VALUES ($1) ON CONFLICT DO NOTHING`,
+		customerSlug,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: close transformation import: %w", err)
+	}
+	return nil
+}
+
 // ReservedTransformationNamespaces returns a workspace's recorded namespaces,
 // name -> id.
 func (r *Repository) ReservedTransformationNamespaces(ctx context.Context, customerSlug string) (map[string]string, error) {

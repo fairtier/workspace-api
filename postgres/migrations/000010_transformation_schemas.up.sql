@@ -16,3 +16,10 @@ CREATE TABLE transformation_namespaces (
     reserved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (customer_slug, name)
 );
+
+-- One row per workspace once dbt ran with a catalog identity of its own: the
+-- import of namespaces dbt made itself is closed for good from then on.
+CREATE TABLE transformation_import_closed (
+    customer_slug TEXT PRIMARY KEY,
+    closed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

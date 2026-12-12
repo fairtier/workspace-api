@@ -35,6 +35,7 @@ func TestTransformationStore_Schemas(t *testing.T) {
 	ctx := context.Background()
 	t.Cleanup(func() {
 		_, _ = fx.repo.DB.Exec(`DELETE FROM transformation_namespaces WHERE customer_slug = $1`, fx.slug)
+		_, _ = fx.repo.DB.Exec(`DELETE FROM transformation_import_closed WHERE customer_slug = $1`, fx.slug)
 	})
 
 	got, err := fx.repo.GetTransformation(ctx, fx.tr)
@@ -76,5 +77,17 @@ func TestTransformationStore_Schemas(t *testing.T) {
 	reserved, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug)
 	if err != nil || len(reserved) != 2 || reserved["marts"] != "id-2" || reserved["staging"] != "id-3" {
 		t.Fatalf("reserved after: %v, %v", reserved, err)
+	}
+
+	if closed, err := fx.repo.TransformationImportClosed(ctx, fx.slug); err != nil || closed {
+		t.Fatalf("closed before: %v, %v", closed, err)
+	}
+	for range 2 {
+		if err := fx.repo.CloseTransformationImport(ctx, fx.slug); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if closed, err := fx.repo.TransformationImportClosed(ctx, fx.slug); err != nil || !closed {
+		t.Fatalf("closed after: %v, %v", closed, err)
 	}
 }

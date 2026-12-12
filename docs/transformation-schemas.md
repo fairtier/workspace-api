@@ -133,8 +133,11 @@ dbt can have written it:
 
 The match is by table name only, not by the schema the model was built in.
 That is safe only while dbt runs with the worker's client, which may write to
-every namespace anyway, so a name collision gains nothing. Once the machine
-makes dbt's own identity the role's member, the import stops for good:
+every namespace anyway, so a name collision gains nothing. The import reads
+and writes under the save lock. The first pass that
+finds a member in the role closes the import for good (recorded in
+`transformation_import_closed`; a role that loses its member later doesn't
+reopen it):
 otherwise a project could build models named like the tables of someone
 else's namespace and have it handed over. Namespaces dbt made before that and
 the import didn't take need the operator step below.

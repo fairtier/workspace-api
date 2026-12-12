@@ -186,6 +186,8 @@ type fakeImports struct {
 	mu    sync.Mutex
 	names []string          // in the order recorded
 	ids   map[string]string // name -> namespace id
+	// closed: the import is closed for good.
+	closed bool
 }
 
 func (f *fakeImports) ReserveTransformationNamespace(_ context.Context, _, name, id string) error {
@@ -198,6 +200,19 @@ func (f *fakeImports) ReserveTransformationNamespace(_ context.Context, _, name,
 		f.names = append(f.names, name)
 	}
 	f.ids[name] = id
+	return nil
+}
+
+func (f *fakeImports) TransformationImportClosed(context.Context, string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed, nil
+}
+
+func (f *fakeImports) CloseTransformationImport(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
 	return nil
 }
 
@@ -652,6 +667,18 @@ func TestTransformationSchemas_NoImportOnceDbtHasItsOwnIdentity(t *testing.T) {
 	}
 	if len(cat.grantsOf("finance")) != 0 {
 		t.Errorf("grants on finance = %v", cat.grantsOf("finance"))
+	}
+	if !imports.closed {
+		t.Error("import not closed for good")
+	}
+
+	// It stays closed when the role loses its member (a failed job, a
+	// catalog restored from a backup).
+	cat.mu.Lock()
+	cat.members = false
+	cat.mu.Unlock()
+	if res, err := s.Reconcile(context.Background(), "acme"); err != nil || len(res.Imported) != 0 {
+		t.Errorf("after the member went: imported %v, %v", res.Imported, err)
 	}
 }
 

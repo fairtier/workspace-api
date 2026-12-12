@@ -428,6 +428,10 @@ type ReconcileResult struct {
 func (s *TransformationSchemas) Reconcile(ctx context.Context, slug string) (*ReconcileResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The import holds the save lock over catalog calls: a hung catalog
+	// mustn't hold every save with it.
+	ctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
 
 	ws, err := s.Workspaces.GetWorkspace(ctx, slug)
 	if err != nil {
@@ -808,6 +812,9 @@ func importable(name string, pipelineNS, listed map[string]string, reserved name
 	_, isListed := listed[name]
 	return !isPipeline && !isListed && !reserved.has(name) && name != "main" && schemaNamePattern.MatchString(name)
 }
+
+// reconcileTimeout bounds one reconcile pass.
+const reconcileTimeout = 2 * time.Minute
 
 // builtRunsPerTransformation is how many recent runs the import reads per
 // transformation for the names of what it built.

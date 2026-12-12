@@ -360,6 +360,8 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 		return fmt.Errorf("get customer: %w", err)
 	}
 
+	// Under the save lock: the import may be adding a schema to this row.
+	defer s.Schemas.LockSaves()()
 	existing, err := s.Transformations.GetTransformation(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get transformation: %w", err)

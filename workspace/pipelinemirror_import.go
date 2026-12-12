@@ -283,3 +283,10 @@ func (s *importSkips) firstReport(path, blobSHA string) bool {
 	s.seen[path] = blobSHA
 	return true
 }
+
+// forget drops what was reported for path, so the next report is new.
+func (s *importSkips) forget(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.seen, path)
+}

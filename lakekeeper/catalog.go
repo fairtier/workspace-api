@@ -266,6 +266,24 @@ func namespaceAssignmentsURL(lakekeeperURL, namespaceID string) string {
 	return base(lakekeeperURL) + "/management/v1/permissions/namespace/" + url.PathEscape(namespaceID) + "/assignments"
 }
 
+// RoleHasMembers reports whether anyone is an assignee of the role.
+// GET /management/v1/permissions/role/<id>/assignments
+func (c *Client) RoleHasMembers(ctx context.Context, lakekeeperURL, token, roleID string) (bool, error) {
+	var answer struct {
+		Assignments []assignment `json:"assignments"`
+	}
+	u := base(lakekeeperURL) + "/management/v1/permissions/role/" + url.PathEscape(roleID) + "/assignments"
+	if err := c.do(ctx, http.MethodGet, u, token, nil, &answer); err != nil {
+		return false, fmt.Errorf("read members of role %s: %w", roleID, err)
+	}
+	for _, a := range answer.Assignments {
+		if a.Type == "assignee" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // RoleNamespaceGrants returns the relations a role holds on a namespace.
 // GET /management/v1/permissions/namespace/<id>/assignments
 func (c *Client) RoleNamespaceGrants(ctx context.Context, lakekeeperURL, token, namespaceID, roleID string) ([]string, error) {

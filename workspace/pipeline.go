@@ -438,6 +438,9 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	// Read, check and write under one lock with transformation saves, so that a
+	// dataset and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	existing, err := s.Pipelines.GetPipeline(ctx, p.ID)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
@@ -449,9 +452,6 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	// Check and write under one lock with transformation saves, so that a
-	// dataset and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
 	if err := s.validateSave(ctx, ws.Slug, p, existing.DatasetName); err != nil {
 		return nil, err
 	}

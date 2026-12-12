@@ -85,7 +85,10 @@ type TransformationMirror struct {
 	// took a transformation from the repo, so the catalog's grants follow
 	// the repo's schemas without waiting for the next periodic pass.
 	OnSchemasChanged func(ctx context.Context, customerSlug string)
-	Logger           *slog.Logger
+	// Schemas serialises the adopt pass with the API's saves (LockSaves).
+	// Nil: no lock.
+	Schemas *TransformationSchemas
+	Logger  *slog.Logger
 
 	// importSkips dedupes the import pass's "could not import" warnings
 	// across sweeps.

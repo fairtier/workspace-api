@@ -1201,6 +1201,7 @@ func startTransformationSchemas(ctx context.Context, logger *slog.Logger, ws *wo
 		Mirror:          mirror,
 		Logger:          logger,
 	}
+	mirror.Schemas = schemas
 	mirror.OnSchemasChanged = func(ctx context.Context, slug string) {
 		if _, err := schemas.Reconcile(ctx, slug); err != nil {
 			logger.WarnContext(ctx, "transformation schemas: reconcile after a repo edit", "customer", slug, "err", err)

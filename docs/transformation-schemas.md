@@ -50,7 +50,10 @@ older client can't wipe it), sent empty clears it.
 
 "Made for transformations" is recorded in two places. The database table
 `transformation_namespaces` holds every namespace the workspace created for a
-transformation or took over, and nothing is ever taken off it; it decides. The
+transformation or took over, with the catalog's id of it, and nothing is ever
+taken off it; it decides. A recorded name whose namespace was deleted and made
+again by someone else (another id) is withheld; one the pass makes again
+itself is recorded with its new id. The
 catalog carries the namespace property `fairtier.written-by=transformations`
 as well. dbt may change that property (its `modify` includes it), so the
 reconcile pass puts it back on a recorded namespace that lost it, and a marked
@@ -60,8 +63,10 @@ marked; that is the catalog administrator, writer service accounts and, while
 dbt still runs with the worker's own client, dbt (see below).
 
 The Console, the MCP tools and repo edits (adopt and import) refuse a clash with
-a readable message. Pipeline and transformation saves through the API check and
-write under one lock, so two saves at once can't both take a name. The
+a readable message. Pipeline and transformation saves through the API, and the
+adopt and import passes over the repos, read, check and write under one lock,
+so two saves at once can't both take a name (within one process; the
+workspace runs one). The
 reconcile pass checks again and grants nothing on a clash, whatever reached the
 database (a hand edit, an adopted repo edit): such a schema is logged as
 "transformation schema not granted", and a dbt run writing there fails with a
@@ -115,8 +120,9 @@ problem and not solved here.
 Before this setting dbt created its namespaces itself, and it still can while it
 runs with the worker's own client (workspace-gitops: `catalogIdentity` off in
 container mode), so a machine has some that no transformation lists. Every
-reconcile pass that finds at least one transformation takes such a namespace
-over when nothing but dbt can have written it:
+reconcile pass that finds at least one transformation, **while the role
+`transformations` has no member**, takes such a namespace over when nothing but
+dbt can have written it:
 
 - it was never made for transformations (not recorded, not marked): a schema
   someone took off a list doesn't come back;
@@ -125,9 +131,13 @@ over when nothing but dbt can have written it:
   seed or snapshot a transformation built in one of its last 50 successful runs
   (`__dbt_tmp` / `__dbt_backup` leftovers count as their model).
 
-The match is by table name only, not by the schema the model was built in:
-before this setting dbt could already write to every namespace, so a name
-collision gains nothing that wasn't there.
+The match is by table name only, not by the schema the model was built in.
+That is safe only while dbt runs with the worker's client, which may write to
+every namespace anyway, so a name collision gains nothing. Once the machine
+makes dbt's own identity the role's member, the import stops for good:
+otherwise a project could build models named like the tables of someone
+else's namespace and have it handed over. Namespaces dbt made before that and
+the import didn't take need the operator step below.
 
 It is recorded, marked, added to the schemas of each transformation that built
 one of its tables, and the repo files are rewritten. Everything else is left alone (a

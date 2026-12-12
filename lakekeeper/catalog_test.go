@@ -167,3 +167,26 @@ func TestRoleNamespaceGrants(t *testing.T) {
 		t.Errorf("posted = %+v", posted)
 	}
 }
+
+func TestRoleHasMembers(t *testing.T) {
+	answer := ""
+	url := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/management/v1/permissions/role/r-1/assignments" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, answer)
+	})
+	for _, tc := range []struct {
+		answer string
+		want   bool
+	}{
+		{`{"assignments":[{"type":"ownership","user":"oidc~admin"}]}`, false},
+		{`{"assignments":[{"type":"ownership","user":"oidc~admin"},{"type":"assignee","user":"kubernetes~1"}]}`, true},
+	} {
+		answer = tc.answer
+		got, err := (&Client{}).RoleHasMembers(context.Background(), url, "tok", "r-1")
+		if err != nil || got != tc.want {
+			t.Errorf("RoleHasMembers(%s) = %v, %v; want %v", tc.answer, got, err, tc.want)
+		}
+	}
+}

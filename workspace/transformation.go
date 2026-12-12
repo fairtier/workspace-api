@@ -310,6 +310,9 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	// Read, check and write under one lock with pipeline saves, so that a dataset
+	// and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	existing, err := s.Transformations.GetTransformation(ctx, t.ID)
 	if err != nil {
 		return nil, fmt.Errorf("get transformation: %w", err)
@@ -328,9 +331,6 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 
-	// Check and write under one lock with pipeline saves, so that a dataset
-	// and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
 	if err := s.validateSchemas(ctx, ws, t, existing); err != nil {
 		return nil, err
 	}

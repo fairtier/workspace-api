@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
@@ -24,6 +25,18 @@ type fakeCatalog struct {
 	order      []string
 	down       bool
 	roleCalls  int
+	seq        int
+	// members: the role has an assignee (dbt runs with its own identity).
+	members bool
+}
+
+func (c *fakeCatalog) RoleHasMembers(context.Context, string, string, string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.down {
+		return false, errCatalogDown
+	}
+	return c.members, nil
 }
 
 type fakeNamespace struct {
@@ -39,7 +52,8 @@ func newFakeCatalog() *fakeCatalog {
 }
 
 func (c *fakeCatalog) add(name string, props map[string]string, tables ...string) *fakeNamespace {
-	ns := &fakeNamespace{name: name, id: "ns-" + strings.ToLower(name), props: props, tables: tables, grants: map[string][]string{}}
+	c.seq++
+	ns := &fakeNamespace{name: name, id: fmt.Sprintf("ns-%s-%d", strings.ToLower(name), c.seq), props: props, tables: tables, grants: map[string][]string{}}
 	if ns.props == nil {
 		ns.props = map[string]string{}
 	}
@@ -170,24 +184,31 @@ func (f fakePipelineList) ListPipelinesByCustomer(context.Context, string) ([]wo
 // fakeImports is the namespace record (TransformationNamespaceStore).
 type fakeImports struct {
 	mu    sync.Mutex
-	names []string
+	names []string          // in the order recorded
+	ids   map[string]string // name -> namespace id
 }
 
-func (f *fakeImports) ReserveTransformationNamespaces(_ context.Context, _ string, names []string) error {
+func (f *fakeImports) ReserveTransformationNamespace(_ context.Context, _, name, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, n := range names {
-		if !slices.Contains(f.names, n) {
-			f.names = append(f.names, n)
-		}
+	if f.ids == nil {
+		f.ids = map[string]string{}
 	}
+	if _, ok := f.ids[name]; !ok {
+		f.names = append(f.names, name)
+	}
+	f.ids[name] = id
 	return nil
 }
 
-func (f *fakeImports) ReservedTransformationNamespaces(context.Context, string) ([]string, error) {
+func (f *fakeImports) ReservedTransformationNamespaces(context.Context, string) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.names), nil
+	out := map[string]string{}
+	for k, v := range f.ids {
+		out[k] = v
+	}
+	return out, nil
 }
 
 // memTransformations is a mockTransformationRepo over a slice.
@@ -606,5 +627,70 @@ func TestTransformationSchemas_MarkRemovedByDbt(t *testing.T) {
 	cat.mu.Unlock()
 	if msg, err := s.DatasetReserved(ctx, "acme", "sales"); err != nil || msg == "" {
 		t.Errorf("catalog down: DatasetReserved = %q, %v; the record alone decides", msg, err)
+	}
+}
+
+// With dbt on an identity of its own (the role has a member), the import
+// stops: a project could build models named like the tables of someone
+// else's namespace to have it handed over.
+func TestTransformationSchemas_NoImportOnceDbtHasItsOwnIdentity(t *testing.T) {
+	cat := newFakeCatalog()
+	cat.members = true
+	cat.add("finance", nil, "budget") // a person's
+	ts := []workspace.Transformation{{ID: "t1", Name: "a", Schemas: []string{"marts"}}}
+	runs := map[workspace.TransformationID][]workspace.TransformationRun{
+		"t1": {runWith(map[string]string{"name": "budget", "resource_type": "model", "status": "success"})},
+	}
+	imports := &fakeImports{}
+	s := newSchemas(cat, &ts, nil, imports, runs)
+	res, err := s.Reconcile(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Imported) != 0 || len(cat.namespaces["finance"].props) != 0 || slices.Contains(imports.names, "finance") {
+		t.Errorf("finance taken over: imported %v, props %v, recorded %v", res.Imported, cat.namespaces["finance"].props, imports.names)
+	}
+	if len(cat.grantsOf("finance")) != 0 {
+		t.Errorf("grants on finance = %v", cat.grantsOf("finance"))
+	}
+}
+
+// A recorded name whose namespace was deleted and made again by someone else
+// isn't handed to dbt; one the pass makes again itself is.
+func TestTransformationSchemas_RecordedNameMadeAgain(t *testing.T) {
+	cat := newFakeCatalog()
+	ts := []workspace.Transformation{{ID: "t1", Name: "a", Schemas: []string{"sales"}}}
+	imports := &fakeImports{}
+	s := newSchemas(cat, &ts, nil, imports, nil)
+	ctx := context.Background()
+	if _, err := s.Reconcile(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	first := imports.ids["sales"]
+
+	// dbt drops it; the pass makes it again and records the new id.
+	cat.mu.Lock()
+	delete(cat.namespaces, "sales")
+	cat.order = slices.DeleteFunc(cat.order, func(n string) bool { return n == "sales" })
+	cat.mu.Unlock()
+	if _, err := s.Reconcile(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if imports.ids["sales"] == first || imports.ids["sales"] != cat.namespaces["sales"].id {
+		t.Fatalf("id after making it again = %q (first %q, now %q)", imports.ids["sales"], first, cat.namespaces["sales"].id)
+	}
+
+	// Someone else deletes it and makes it again, unmarked: withheld.
+	cat.mu.Lock()
+	delete(cat.namespaces, "sales")
+	cat.order = slices.DeleteFunc(cat.order, func(n string) bool { return n == "sales" })
+	cat.mu.Unlock()
+	cat.add("sales", nil, "their_table")
+	res, err := s.Reconcile(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Withheld, []string{"sales"}) || len(cat.grantsOf("sales")) != 0 || len(cat.namespaces["sales"].props) != 0 {
+		t.Errorf("newcomer: withheld %v, grants %v, props %v; want withheld, untouched", res.Withheld, cat.grantsOf("sales"), cat.namespaces["sales"].props)
 	}
 }

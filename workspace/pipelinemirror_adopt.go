@@ -48,6 +48,9 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 		return nil // no bookkeeping — cannot tell foreign commits apart
 	}
 
+	// Under the lock of the API's saves, from reading the rows on: a dataset
+	// and a schema of the same name can't both pass their checks.
+	defer m.Schemas.LockSaves()()
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
 		return err

@@ -370,39 +370,39 @@ func unmarshalSchemas(b []byte) ([]string, error) {
 	return schemas, nil
 }
 
-// ReserveTransformationNamespaces records namespaces as made for
-// transformations (workspace.TransformationNamespaceStore). Recording one
-// again changes nothing.
-func (r *Repository) ReserveTransformationNamespaces(ctx context.Context, customerSlug string, names []string) error {
-	for _, name := range names {
-		_, err := r.DB.ExecContext(ctx,
-			`INSERT INTO transformation_namespaces (customer_slug, name) VALUES ($1, lower($2)) ON CONFLICT DO NOTHING`,
-			customerSlug, name,
-		)
-		if err != nil {
-			return fmt.Errorf("postgres: reserve transformation namespace: %w", err)
-		}
+// ReserveTransformationNamespace records a namespace as made for
+// transformations (workspace.TransformationNamespaceStore), replacing the id
+// of a name recorded already.
+func (r *Repository) ReserveTransformationNamespace(ctx context.Context, customerSlug, name, namespaceID string) error {
+	_, err := r.DB.ExecContext(ctx,
+		`INSERT INTO transformation_namespaces (customer_slug, name, namespace_id) VALUES ($1, lower($2), $3)
+		 ON CONFLICT (customer_slug, name) DO UPDATE SET namespace_id = EXCLUDED.namespace_id`,
+		customerSlug, name, namespaceID,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: reserve transformation namespace: %w", err)
 	}
 	return nil
 }
 
-// ReservedTransformationNamespaces lists a workspace's recorded namespaces.
-func (r *Repository) ReservedTransformationNamespaces(ctx context.Context, customerSlug string) ([]string, error) {
+// ReservedTransformationNamespaces returns a workspace's recorded namespaces,
+// name -> id.
+func (r *Repository) ReservedTransformationNamespaces(ctx context.Context, customerSlug string) (map[string]string, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT name FROM transformation_namespaces WHERE customer_slug = $1 ORDER BY name`,
+		`SELECT name, namespace_id FROM transformation_namespaces WHERE customer_slug = $1`,
 		customerSlug,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list transformation namespaces: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var names []string
+	out := make(map[string]string)
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, id string
+		if err := rows.Scan(&name, &id); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation namespace: %w", err)
 		}
-		names = append(names, name)
+		out[name] = id
 	}
-	return names, rows.Err()
+	return out, rows.Err()
 }

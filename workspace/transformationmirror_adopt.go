@@ -48,9 +48,25 @@ func (m *TransformationMirror) AdoptCustomer(ctx context.Context, customerSlug s
 		return nil // no bookkeeping — cannot tell foreign commits apart
 	}
 
-	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	unlock := m.Schemas.LockSaves()
+	imported, adopted, err := m.adoptLocked(ctx, client, customerSlug, span)
+	unlock()
 	if err != nil {
 		return err
+	}
+	if (imported > 0 || adopted) && m.OnSchemasChanged != nil {
+		m.OnSchemasChanged(ctx, customerSlug)
+	}
+	return nil
+}
+
+// adoptLocked is the import and adopt pass, run under the lock of the API's
+// saves from reading the rows on: a dataset and a schema of the same name
+// can't both pass their checks.
+func (m *TransformationMirror) adoptLocked(ctx context.Context, client RepoFileClient, customerSlug string, span trace.Span) (int, bool, error) {
+	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	if err != nil {
+		return 0, false, err
 	}
 	span.SetAttributes(
 		attribute.Int("workspace.repo.definition_files", len(st.yamlTree)),
@@ -60,17 +76,10 @@ func (m *TransformationMirror) AdoptCustomer(ctx context.Context, customerSlug s
 	// so the adopt loop below has nothing left to do for them.
 	imported, err := m.importUnrendered(ctx, client, customerSlug, st)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
-
 	adopted, err := m.adoptAll(ctx, client, st)
-	if err != nil {
-		return err
-	}
-	if (imported > 0 || adopted) && m.OnSchemasChanged != nil {
-		m.OnSchemasChanged(ctx, customerSlug)
-	}
-	return nil
+	return imported, adopted, err
 }
 
 // adoptAll runs adoptDefinition for every row, reporting whether any was

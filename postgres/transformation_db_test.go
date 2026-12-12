@@ -62,15 +62,19 @@ func TestTransformationStore_Schemas(t *testing.T) {
 		t.Fatalf("imported: %+v, %v", got, err)
 	}
 
-	if names, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug); err != nil || len(names) != 0 {
-		t.Fatalf("reserved before: %v, %v", names, err)
+	if got, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug); err != nil || len(got) != 0 {
+		t.Fatalf("reserved before: %v, %v", got, err)
 	}
-	for range 2 {
-		if err := fx.repo.ReserveTransformationNamespaces(ctx, fx.slug, []string{"Marts", "staging"}); err != nil {
+	for _, id := range []string{"id-1", "id-2"} {
+		if err := fx.repo.ReserveTransformationNamespace(ctx, fx.slug, "Marts", id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if names, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug); err != nil || len(names) != 2 || names[0] != "marts" || names[1] != "staging" {
-		t.Fatalf("reserved after: %v, %v", names, err)
+	if err := fx.repo.ReserveTransformationNamespace(ctx, fx.slug, "staging", "id-3"); err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug)
+	if err != nil || len(reserved) != 2 || reserved["marts"] != "id-2" || reserved["staging"] != "id-3" {
+		t.Fatalf("reserved after: %v, %v", reserved, err)
 	}
 }

@@ -310,7 +310,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 	ctx := context.Background()
 	soakGitea(t, baseURL, token, "pipelines")
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: the box key is X25519 (see encryptAge).
 	if err != nil {
 		t.Fatal(err)
 	}

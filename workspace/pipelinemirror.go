@@ -778,8 +778,16 @@ func (m *PipelineMirror) notifyForPipeline(ctx context.Context, id PipelineID, n
 
 // encryptAge armors plaintext to a single X25519 recipient — the only
 // form credentials ever take in the repo.
+//
+// age v1.4 deprecates X25519 in favour of post-quantum hybrid keys. The
+// deprecation is advisory: the X25519 stanza and the file format are
+// unchanged. X25519 stays deliberately, because the reader of these files —
+// dlt-worker on the box — loads only an X25519 identity, and the box key
+// it deposits is X25519. Moving to hybrid recipients is a coordinated key
+// migration (worker first, new box key, re-encrypt every committed file),
+// not a dependency bump. TestEncryptAge_X25519StanzaOnly pins the format.
 func encryptAge(recipient string, plaintext []byte) (string, error) {
-	rec, err := age.ParseX25519Recipient(recipient)
+	rec, err := age.ParseX25519Recipient(recipient) //nolint:staticcheck // SA1019: X25519 is the box key type; see above.
 	if err != nil {
 		return "", fmt.Errorf("parse age recipient: %w", err)
 	}

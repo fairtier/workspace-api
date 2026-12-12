@@ -342,7 +342,7 @@ func TestPipelineMirror_AgeCredentials(t *testing.T) {
 	}
 	newIdentity := func(t *testing.T) (*age.X25519Identity, string) {
 		t.Helper()
-		identity, err := age.GenerateX25519Identity()
+		identity, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: the box key is X25519 (see encryptAge).
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -707,7 +707,7 @@ func TestPipelineMirror_FileUpload(t *testing.T) {
 	})
 
 	t.Run("renders the storage credentials as an age file", func(t *testing.T) {
-		identity, err := age.GenerateX25519Identity()
+		identity, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: the box key is X25519 (see encryptAge).
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -84,7 +84,7 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 	soakGitea(t, baseURL, token, "pipelines")
 	soakGitea(t, baseURL, token, "transformations")
 
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateX25519Identity() //nolint:staticcheck // SA1019: the box key is X25519 (see encryptAge).
 	if err != nil {
 		t.Fatal(err)
 	}

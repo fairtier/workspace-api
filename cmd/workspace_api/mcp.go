@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/fairtier/workspace-api/casdoor"
 	"github.com/fairtier/workspace-api/core"
@@ -34,6 +35,13 @@ import (
 //	                   an OAuth access token is still active. Both set turns
 //	                   OAuth sign-in for MCP clients on; unset, /mcp accepts
 //	                   access tokens (ftw_…) only.
+//	MCP_OAUTH_ALLOWED_CLIENTS
+//	                   the OAuth clients whose tokens /mcp accepts (the azp
+//	                   claim), separated by commas or spaces: the clients
+//	                   registered for it on purpose, e.g. claude.ai's
+//	                   https://claude.ai/oauth/mcp-oauth-client-metadata.
+//	                   Required for OAuth sign-in: unset, /mcp accepts
+//	                   access tokens (ftw_…) only.
 //	MCP_OAUTH_INTROSPECTION_URL
 //	                   Casdoor's introspection endpoint. Defaults to
 //	                   <WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect;
@@ -50,6 +58,7 @@ type mcpConfig struct {
 	IntrospectionURL          string
 	IntrospectionClientID     string
 	IntrospectionClientSecret string
+	AllowedClients            []string
 }
 
 func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfig {
@@ -62,14 +71,33 @@ func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfi
 		// Trimmed: these come from Kubernetes Secrets (see loadStaticWorkspace).
 		IntrospectionClientID:     strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_CLIENT_ID")),
 		IntrospectionClientSecret: strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_CLIENT_SECRET")),
+		AllowedClients: strings.FieldsFunc(getenv("MCP_OAUTH_ALLOWED_CLIENTS"), func(r rune) bool {
+			return r == ',' || unicode.IsSpace(r)
+		}),
 	}
 }
 
 // oauthEnabled reports whether /mcp accepts OAuth access tokens: only with
 // a client pair to confirm them with, because a JWT alone cannot say that
-// it was revoked or that its person was disabled.
+// it was revoked or that its person was disabled, and with the clients whose
+// tokens it may accept, because the audience alone does not say who holds
+// the token (core.ResourceTokenAuth.AllowedClients).
 func (c mcpConfig) oauthEnabled() bool {
-	return c.IntrospectionClientID != "" && c.IntrospectionClientSecret != ""
+	return c.IntrospectionClientID != "" && c.IntrospectionClientSecret != "" && len(c.AllowedClients) > 0
+}
+
+// oauthIncomplete says what is missing when OAuth sign-in was half
+// configured, and is empty when it is complete or not configured at all.
+func (c mcpConfig) oauthIncomplete() string {
+	switch {
+	case c.IntrospectionClientID == "" && c.IntrospectionClientSecret == "":
+		return ""
+	case c.IntrospectionClientID == "" || c.IntrospectionClientSecret == "":
+		return "set both MCP_OAUTH_INTROSPECTION_CLIENT_ID and MCP_OAUTH_INTROSPECTION_CLIENT_SECRET"
+	case len(c.AllowedClients) == 0:
+		return "set MCP_OAUTH_ALLOWED_CLIENTS to the OAuth clients whose tokens /mcp accepts"
+	}
+	return ""
 }
 
 // endpointURL is the MCP endpoint's public URL.
@@ -163,10 +191,11 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	case cfg.oauthEnabled():
 		oauth = &mcpserver.OAuth{
 			Tokens: core.ResourceTokenAuth{
-				JWKS:         userAuth.JWKS,
-				Issuer:       ws.CasdoorIssuer,
-				Resource:     opts.ResourceURL,
-				Organization: ws.CasdoorOrg,
+				JWKS:           userAuth.JWKS,
+				Issuer:         ws.CasdoorIssuer,
+				Resource:       opts.ResourceURL,
+				Organization:   ws.CasdoorOrg,
+				AllowedClients: cfg.AllowedClients,
 			},
 			Introspector: &casdoor.Introspector{
 				URL:          cfg.IntrospectionURL,
@@ -178,9 +207,9 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 		// Advertised only when its tokens are accepted: a client that finds
 		// an authorization server here runs a sign-in.
 		opts.AuthorizationServers = []string{ws.CasdoorIssuer}
-		logger.Info("MCP OAuth sign-in enabled", "authorization_server", ws.CasdoorIssuer, "introspection", cfg.IntrospectionURL)
-	case cfg.IntrospectionClientID != "" || cfg.IntrospectionClientSecret != "":
-		logger.Error("MCP OAuth sign-in disabled: set both MCP_OAUTH_INTROSPECTION_CLIENT_ID and MCP_OAUTH_INTROSPECTION_CLIENT_SECRET")
+		logger.Info("MCP OAuth sign-in enabled", "authorization_server", ws.CasdoorIssuer, "introspection", cfg.IntrospectionURL, "clients", cfg.AllowedClients)
+	case cfg.oauthIncomplete() != "":
+		logger.Error("MCP OAuth sign-in disabled: " + cfg.oauthIncomplete())
 	default:
 		logger.Info("MCP OAuth sign-in disabled (MCP_OAUTH_INTROSPECTION_CLIENT_ID/SECRET not set); /mcp accepts access tokens only")
 	}

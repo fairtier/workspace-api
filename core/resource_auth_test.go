@@ -15,7 +15,8 @@ func TestResourceTokenAuth(t *testing.T) {
 		issuer   = "https://auth.example.test"
 		resource = "https://api.example.test/mcp"
 	)
-	auth := ResourceTokenAuth{JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme"}
+	const claudeAI = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+	auth := ResourceTokenAuth{JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme", AllowedClients: []string{claudeAI}}
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 
 	// What Casdoor 4.29 mints for an authorization-code grant with
@@ -48,11 +49,12 @@ func TestResourceTokenAuth(t *testing.T) {
 	if _, err := auth.Authenticate(context.Background(), sign(c)); err != nil {
 		t.Errorf("string aud: %v", err)
 	}
-	// Commas separate scopes too (Casdoor reads both).
+	// No scope claim is no scopes, not an invalid token (/mcp then answers
+	// insufficient_scope).
 	c = good()
-	c["scope"] = "workspace:read,offline_access"
-	if id, err := auth.Authenticate(context.Background(), sign(c)); err != nil || !slices.Equal(id.Scopes, []string{"workspace:read", "offline_access"}) {
-		t.Errorf("comma scopes: %v %v", id.Scopes, err)
+	delete(c, "scope")
+	if id, err := auth.Authenticate(context.Background(), sign(c)); err != nil || len(id.Scopes) != 0 {
+		t.Errorf("no scope: %v %v", id.Scopes, err)
 	}
 
 	with := func(k string, v any) string {
@@ -82,6 +84,24 @@ func TestResourceTokenAuth(t *testing.T) {
 		"service account":     with("sub", "admin/dlt-worker"),
 		"no subject":          with("sub", nil),
 		"DPoP-bound":          with("cnf", map[string]any{"jkt": "abc"}),
+		// A client someone registered on the Casdoor (or any other of its
+		// applications): it chose where the code went.
+		"client not allowed": with("azp", "f2c1d9a0b7e4c3a8d6e5"),
+		"no client":          with("azp", nil),
+		"client prefix":      with("azp", claudeAI+"/x"),
+		// Scope lists Casdoor and this server could read differently: Casdoor
+		// splits on spaces only, so it saw no workspace scope (and asked for no
+		// consent) in each of these.
+		"comma scopes":        with("scope", "workspace:read,workspace:write"),
+		"comma and space":     with("scope", "workspace:read, workspace:write"),
+		"plus scopes":         with("scope", "workspace:read+workspace:write"),
+		"tab scopes":          with("scope", "workspace:read\tworkspace:write"),
+		"newline scopes":      with("scope", "workspace:read\nworkspace:write"),
+		"double space":        with("scope", "workspace:read  workspace:write"),
+		"leading space":       with("scope", " workspace:write"),
+		"trailing space":      with("scope", "workspace:write "),
+		"non-ASCII separator": with("scope", "workspace:read\u00a0workspace:write"),
+		"quote in scope":      with("scope", `workspace:"write"`),
 		"unsigned alg none":   unsigned(good()),
 		"signed by another key": func() string {
 			_, otherSign := testJWKS(t)
@@ -95,9 +115,10 @@ func TestResourceTokenAuth(t *testing.T) {
 
 	// Misconfiguration fails closed rather than skipping a check.
 	for name, a := range map[string]ResourceTokenAuth{
-		"no resource":     {JWKS: jwks, Issuer: issuer, Organization: "acme"},
-		"no organization": {JWKS: jwks, Issuer: issuer, Resource: resource},
-		"no issuer":       {JWKS: jwks, Resource: resource, Organization: "acme"},
+		"no resource":     {JWKS: jwks, Issuer: issuer, Organization: "acme", AllowedClients: []string{claudeAI}},
+		"no organization": {JWKS: jwks, Issuer: issuer, Resource: resource, AllowedClients: []string{claudeAI}},
+		"no issuer":       {JWKS: jwks, Resource: resource, Organization: "acme", AllowedClients: []string{claudeAI}},
+		"no clients":      {JWKS: jwks, Issuer: issuer, Resource: resource, Organization: "acme"},
 	} {
 		if _, err := a.Authenticate(context.Background(), sign(good())); err == nil {
 			t.Errorf("%s: accepted", name)

@@ -122,7 +122,8 @@ not evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 | `WORKSPACE_API_URL` | This API's public base URL. The MCP resource identifier is `<url>/mcp`. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | Optional. A DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`; agent SQL is sent with it. Without it, agent SQL uses `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` restricted by the read-only request header. See [read-only SQL](#read-only-sql). |
 | `MCP_REQUIRE_READONLY_ENGINE` | `true` refuses agent SQL when DuckFlight cannot give it a read-only session, instead of falling back to the lexical guard alone. Default off during the proof of concept; **set it to `true` in production once a DuckFlight with read-only sessions is deployed.** |
-| `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET` | Optional. A client pair of the workspace's Casdoor with which `/mcp` confirms OAuth access tokens (token introspection). Both set turns on [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients); unset, `/mcp` accepts access tokens (`ftw_…`) only and its metadata names no authorization server. Tag that Casdoor application `dcr`: introspection is all it needs, and an untagged one administers the organization's users. Give it the **same cert as the organization's default application**: Casdoor checks a token's signature with the introspecting client's cert, so with another cert every token reads as inactive (logged as "not active at the authorization server" for every sign-in). |
+| `MCP_OAUTH_ALLOWED_CLIENTS` | The OAuth clients whose tokens `/mcp` accepts, by client ID (the token's `azp`), separated by commas or spaces: the clients you registered on Casdoor for `/mcp`, for claude.ai `https://claude.ai/oauth/mcp-oauth-client-metadata`. Required for [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) together with the next two; see there why. |
+| `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET` | Optional. A client pair of the workspace's Casdoor with which `/mcp` confirms OAuth access tokens (token introspection). Both set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients); unset, `/mcp` accepts access tokens (`ftw_…`) only and its metadata names no authorization server. Tag that Casdoor application `dcr`: introspection is all it needs, and an untagged one administers the organization's users. Give it the **same cert as the clients in `MCP_OAUTH_ALLOWED_CLIENTS`**: Casdoor checks a token's signature with the introspecting client's cert, so with another cert every token reads as inactive (logged as "not active at the authorization server" for every sign-in). |
 | `MCP_OAUTH_INTROSPECTION_URL` | Casdoor's introspection endpoint. Defaults to `<WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect`; where the API reaches Casdoor by another address (an in-cluster one, as `AUTH_JWKS_URL`), set it here. |
 
 The endpoint lives on the public port (`:8080`) at `/mcp`, beside the ConnectRPC
@@ -252,7 +253,7 @@ stateless; there is no SSE stream to open), bearer token in the
 ## OAuth sign-in (claude.ai and other hosted clients)
 
 A hosted client such as claude.ai does not take a pasted token as its main
-path: it discovers the authorization server, registers itself, and sends
+path: it discovers the authorization server, identifies itself, and sends
 the person to sign in. With OAuth sign-in on, `/mcp` supports that with the
 workspace's **own** Casdoor as the authorization server — no FairTier service
 is involved, and a self-hosted workspace works the same way.
@@ -267,30 +268,66 @@ What the client does, and what answers it:
    (`<api>/mcp`) and **one** authorization server, `WORKSPACE_CASDOOR_ISSUER`
    (claude.ai uses only the first entry).
 3. The client reads `<issuer>/.well-known/oauth-authorization-server`
-   (RFC 8414). **Casdoor's document at that path is not the right one**: it
-   describes the `built-in` organization, so registration lands there and
-   is refused, and `client_id_metadata_document_supported` is `false`. The
-   right document is Casdoor's per-application one,
-   `<issuer>/.well-known/<application>/oauth-authorization-server` for any
-   application of the workspace's organization (the Console's): same
-   issuer, `registration_endpoint` with `?organization=<org>`, the
-   authorization endpoint under `/orgs/<org>/`, and client ID metadata
-   documents on. The deployment serves that document at the RFC 8414 path —
-   on a box, a rewrite of that one path on the identity host's ingress.
-   `/.well-known/openid-configuration` stays as it is.
-4. The client identifies itself: claude.ai with its client ID metadata
-   document (`https://claude.ai/oauth/mcp-oauth-client-metadata`, a public
-   client, redirect `https://claude.ai/api/mcp/auth_callback`) when the
-   metadata advertises `client_id_metadata_document_supported` and the
-   `none` auth method, otherwise by dynamic client registration (RFC 7591).
-   Casdoor needs the organization's **dynamic client registration** switch
-   on (`dcrPolicy: open`) for either; it tags what it creates `cimd` or
-   `dcr`, and such an application can sign people in and nothing else.
+   (RFC 8414). **This API serves that document** at the same path
+   (`mcpserver.AuthorizationServerMetadata`, only while OAuth sign-in is
+   on), and the deployment routes the issuer's path here, that one exact
+   path; everything else on the identity host stays Casdoor's. It has
+   Casdoor's `issuer` (the URL it is fetched from, as RFC 8414 requires)
+   and endpoints, `client_id_metadata_document_supported: true`, the
+   `none` auth method, PKCE `S256`, `workspace:read workspace:write` as
+   scopes and no registration endpoint. Casdoor's own document cannot
+   serve: it advertises client ID metadata documents only while anyone may
+   register a client, and registration stays off (next step).
+   This API answers the same path on its own host too, where clients do
+   not look for it (its `issuer` is the identity host's).
+4. Seeing metadata documents supported and `none`, claude.ai identifies
+   itself by its client ID metadata document URL,
+   `https://claude.ai/oauth/mcp-oauth-client-metadata` — with nothing for the
+   person to enter. That client ID must be **one the workspace registered**.
+   Casdoor's dynamic client registration stays off (the organization's
+   `dcrPolicy`, `disabled`): with it on, anyone can create a client whose
+   redirect address is their own, and Casdoor's sign-in page completes a
+   sign-in by itself for a person who already has a session there
+   (`prompt=none`, `silentSignin`, or an upstream identity provider that
+   signs its members in automatically). A link then mints a token for that
+   person without a click.
+   So register an application in the workspace's organization:
+   - client ID `https://claude.ai/oauth/mcp-oauth-client-metadata`, **not**
+     tagged `cimd`: Casdoor 4.29 then takes the URL as a plain client ID,
+     without fetching the document and without registration being on. Any
+     other metadata document URL is refused while registration is off;
+   - exactly one redirect URI, claude.ai's
+     `https://claude.ai/api/mcp/auth_callback`, as the anchored expression
+     `^https://claude\.ai/api/mcp/auth_callback$` (Casdoor matches a plain
+     URL entry against any subdomain and query string);
+   - grant types `authorization_code` and `refresh_token`;
+   - **custom scopes** `workspace:read` and `workspace:write` (step 5), and
+     **no `scopes` list** (step 5 says why);
+   - tag `dcr`. This is load-bearing: Casdoor lets any application ask for
+     a token for any `resource` (4.29 cannot restrict it per application),
+     and the tag confines what the client's tokens reach on Casdoor itself
+     to `/api/userinfo`, `/api/user`, `/api/mcp`, `/api/login/oauth` and
+     `/api/server/`; untagged, they administer the organization's users;
+   - the sign-in methods and providers of the application people sign in
+     with, and the organization's cert.
+
+   Put the client ID in `MCP_OAUTH_ALLOWED_CLIENTS`.
 5. The person signs in on the workspace's Casdoor (authorization code,
-   PKCE `S256`, `resource=<api>/mcp` per RFC 8707). A client registered this
-   way inherits its sign-in methods, providers and token lifetimes from the
-   organization's **default application**, so that has to be the one people
-   actually sign in with (the Console's).
+   PKCE `S256`, `resource=<api>/mcp` per RFC 8707). For a request that
+   names `workspace:read` or `workspace:write`, Casdoor shows a **consent
+   screen** naming the client and the scopes before it issues a code, on
+   every sign-in path: a password, an upstream provider, an existing
+   session, `prompt=none` (which then answers `error=consent_required`).
+   Casdoor asks once per person and client, and remembers a denied scope.
+   Casdoor reads the request's `scope` on spaces only. Another spelling
+   (`workspace:read,workspace:write`, `workspace:read+workspace:write`, a
+   regular expression) names no custom scope to it, so it issues a code
+   **without consent**. That token's `scope` claim carries the spelling
+   verbatim, and `/mcp` refuses it, or grants nothing (below). With a
+   `scopes` list on the application, Casdoor would instead expand a regular
+   expression such as `workspace:.*` into `workspace:read workspace:write`
+   after the consent check — a token no check here could tell from a
+   consented one. So the application has none.
 6. Casdoor issues an access token whose `aud` is `<api>/mcp`, and a refresh
    token; refresh keeps the resource and rotates the refresh token.
 
@@ -304,24 +341,65 @@ What `/mcp` checks on such a token, in order:
 - `owner` is `WORKSPACE_CASDOOR_ORG` — any application on that Casdoor can
   ask for a token for this resource, including for a person of another
   organization (the `built-in` administrator);
+- `azp`, the client the token was issued to, is in
+  `MCP_OAUTH_ALLOWED_CLIENTS` — the audience says the token is for `/mcp`,
+  not who holds it. Casdoor 4.29 issues a token for `<api>/mcp` with any
+  scope to **any** of its applications that asks, the Console's included,
+  so without this check the workspace's trust in `/mcp` would be the sum of
+  every application's redirect addresses and sign-in settings;
 - the subject is a person, not an application (`admin/<app>`);
 - Casdoor's introspection endpoint calls it active: not revoked, not
   expired, its person neither disabled nor deleted. An active answer is
   trusted for 30 seconds, so revoking a token or disabling a person takes
   effect within 30 seconds; Casdoor unreachable is a `500`, never a pass.
 
-Scopes come from the token's `scope` claim: `workspace:write` gets the write
-tools, `workspace:read` alone the read tools, neither a `403` with
-`error="insufficient_scope"` naming both. Commits made through such a token
+Scopes come from the token's `scope` claim, split on single spaces as RFC
+6749 writes them: `workspace:write` gets the write tools, `workspace:read`
+alone the read tools, neither a `403` with `error="insufficient_scope"`
+naming both. A claim another reader could split differently — a comma, a
+`+`, a tab or newline, two spaces, a leading or trailing one, a character
+outside RFC 6749's scope-token set — makes the token invalid (`401`):
+Casdoor asked for consent on its own reading (step 5), so this server must
+not find scopes in it that Casdoor did not. Commits made through such a token
 end with `Via FairTier MCP, OAuth client <client ID>`.
 
-Tried against Casdoor 4.29.0 with claude.ai's real client ID metadata
-document, its callback, and a script playing the client: discovery, both
-registration paths, sign-in, code exchange, `/mcp`, refresh, and each
-refusal above (refresh and ID tokens, the Console's token, a
-`client_credentials` token for the resource, another organization's person,
-a revoked token, a disabled person). That is the only Casdoor version it was
-tried with.
+Tried against Casdoor 4.29.0 (2026-12-12) with a workspace Casdoor federated
+to an upstream one that signs its members in automatically, the
+application as above, this API's real `/mcp` wiring behind a front that
+routes the RFC 8414 path here and the rest to Casdoor, a client following
+claude.ai's documented discovery rules and a browser playing the person:
+- discovery: the client found the authorization server through the
+  protected-resource metadata and read this document, whose issuer matched
+  the URL. It chose the client ID metadata document, so nothing registered
+  and nothing was entered.
+- consent, then a code at claude.ai's callback with the request's `state`
+  and an `iss` equal to the issuer.
+- the code, redeemed with PKCE and no secret, gave a one-hour token for
+  `<api>/mcp` with `azp` = the client ID, both scopes and a refresh token.
+  `/mcp` served its tools to it. Refresh rotated the refresh token, and
+  `/mcp` accepted the refreshed access token.
+- an attacker's metadata document URL was refused, and so was the
+  registered client with an attacker's redirect.
+- registration was refused (anonymous, per organization, `built-in`). Any
+  redirect but claude.ai's callback was refused (another host, a
+  subdomain, a query, a longer path, `http`).
+- no code before consent: through an upstream provider (with and without
+  `prompt=none`), with a workspace session (`prompt=none`, `silentSignin`),
+  or by calling Casdoor's sign-in API with the session (`{"required": true}`).
+- `workspace:read,workspace:write` and `workspace:read+workspace:write` got
+  codes without consent, as described; `/mcp` refused both tokens (`401`).
+  `workspace:.*` got a token `/mcp` gave no tools (`403`). With a `scopes`
+  list on the application, `workspace:.*` and `workspace:(read|write)`
+  became clean, unconsented write tokens.
+- a person who had denied write got read only for a proper request, and a
+  refused token for a comma-joined one.
+- a token for `<api>/mcp` issued through the Console's application was
+  refused for its `azp`. A workspace access token (`ftw_…`) worked as
+  before.
+
+Earlier, also against 4.29.0: refresh and ID tokens, a `client_credentials`
+token for the resource, another organization's person, a revoked token, a
+disabled person. That is the only Casdoor version it was tried with.
 
 ## How it works
 
@@ -363,30 +441,31 @@ different: each is confirmed with Casdoor, so revoking it, or disabling or
 deleting its person, ends it within 30 seconds. Casdoor also expires a
 person's tokens when it disables them, so re-enabling does not revive them.
 
-**OAuth sign-in: anyone can register a client, nobody gets in without the
-person.** Dynamic client registration is open to anyone who can reach the
-workspace's identity host. What that gives them is an application that can
-send a person to the sign-in page and redeem the code if the person signs
-in — nothing more: such an application (tagged `dcr`/`cimd`) cannot
-administer users, cannot use `client_credentials`, and cannot redeem a JWT
-assertion. The token it ends up with is the person's, bound to `/mcp`, with
-the scopes the client asked for. Casdoor shows **no consent screen** for these
-clients (it has one only for applications with custom scopes): the sign-in
-page, which names the client, is the person's only decision. Its name is the
-client's own claim — for a client ID metadata document Casdoor adds the
-host (`Claude (claude.ai)`), for a registered client it does not. The risk is
-the usual one for open registration — a link to a look-alike client that
-someone signs in to — and the defence is the same as for any sign-in
-link: sign in only from the client you started the connection in.
-Registered clients accumulate in Casdoor (claude.ai registers one per fresh
-connection when it uses DCR; with the client ID metadata document it reuses
-one shared application).
+**OAuth sign-in: one client, the workspace's choice.** `/mcp` accepts
+tokens issued to the clients in `MCP_OAUTH_ALLOWED_CLIENTS` only, and those
+are registered by the workspace with a fixed redirect; nobody can add a
+client while registration is off. The consent screen guards the first
+code for each person that would carry a workspace scope; a code without
+consent can only carry a scope spelling `/mcp` refuses. What remains:
 
-**OAuth tokens last as long as the default application says.** A client that
-registers itself inherits the access and refresh token lifetimes of the
-organization's default application (the Console's: 168 hours / 336 hours on a
-box). Introspection makes revocation prompt regardless; a shorter lifetime
-would only mean more refreshes.
+- **After consent, a sign-in needs no click.** Casdoor asks once. A link to
+  the authorization URL (with `prompt=none`, or through an upstream provider
+  that signs people in automatically) then issues a code silently, and that
+  code goes to claude.ai's callback only. Whether claude.ai would connect
+  **someone else's** connector with it, if that person started the flow in
+  their own claude.ai and sent the link, depends on claude.ai tying the
+  flow's `state` to the browser that started it. claude.ai does not
+  document it, and it has not been tried. Casdoor 4.29 has no setting that
+  asks every time (it does not honour `prompt=consent`, and an upstream
+  provider that signs people in automatically ignores `prompt=login`);
+  that would take a Casdoor change: consent per authorization for a
+  client, or `prompt=consent` honoured.
+- **An allow-listed client is trusted by its redirect.** Anyone who
+  receives codes at claude.ai's callback is claude.ai.
+
+**OAuth tokens last as long as the client's application says**: for
+claude.ai as registered on a FairTier workspace, an hour, with a 14-day
+refresh token. Introspection makes revocation prompt regardless.
 
 **Prompt injection through data.** Everything a tool returns — table contents,
 file contents, run errors, notification text — can contain text written by
@@ -490,15 +569,11 @@ characters per error message).
 
 ## Follow-ups
 
-- **Choosing the scope at sign-in.** A hosted client asks for read and write
-  and Casdoor shows no consent screen, so an OAuth connection gets every tool
-  the person could use. A read-only connection needs a read-only `ftw_`
-  token in a request header today. Casdoor's consent screen appears for
-  applications with custom scopes; giving self-registered clients
-  `workspace:read`/`workspace:write` as such would let the person choose.
-- **An allowlist of OAuth clients**, should open registration prove a
-  problem: refuse tokens whose `azp` is not a known client (claude.ai's
-  metadata document URL, say).
+- **Casdoor's own metadata, upstream.** This API serves the authorization
+  server's metadata only because Casdoor 4.29 ties advertising client ID
+  metadata documents to open registration. A Casdoor setting that accepts
+  listed metadata documents with registration closed would let Casdoor
+  serve it again.
 - **A read-only toggle for the Console's SQL editor.** *(Proposed; not
   implemented.)* `QueryService.ExecuteQuery` still runs read-write, because
   the editor is also where people run DDL today. The same mechanism would give

@@ -151,6 +151,11 @@ func Register(mux *http.ServeMux, b Backends, opts Options) {
 	})
 	mux.Handle(metadataPath, meta)
 	mux.Handle(metadataPath+Path, meta)
+	// The authorization server's metadata, for the deployment to route the
+	// issuer's RFC 8414 location to: only while /mcp accepts its tokens.
+	if len(opts.AuthorizationServers) > 0 {
+		mux.Handle(AuthorizationServerMetadataPath, authorizationServerMetadataHandler(AuthorizationServerMetadata(opts.AuthorizationServers[0])))
+	}
 }
 
 // NewHandler returns the /mcp handler: Origin check, then bearer auth, then

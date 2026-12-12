@@ -21,7 +21,10 @@ user-facing handlers as tools to a person's own agent; see
 by `/mcp` **only** — never widen the ConnectRPC auth interceptor to accept
 them, or a leaked token could mint its own successors. Conversely `/mcp`
 accepts no Console sign-in token: besides `ftw_` tokens it takes only OAuth
-access tokens whose `aud` is the `/mcp` URL, and confirms each with Casdoor
+access tokens whose `aud` is the `/mcp` URL and whose `azp` is an allow-listed
+client (`MCP_OAUTH_ALLOWED_CLIENTS`), whose `scope` claim splits cleanly on
+single spaces (`core.splitScope`: Casdoor's consent reads it that way, so a
+looser parser would find scopes nobody consented to), and confirms each with Casdoor
 (`core.ResourceTokenAuth` + `casdoor.Introspector`). The MCP toolset has
 deliberately **no delete tools**; an MCP backend interface lists exactly the
 RPCs a tool may reach, so keep `Delete*` out of them. MCP's SQL tools use

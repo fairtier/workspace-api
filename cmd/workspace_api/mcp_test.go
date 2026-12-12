@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,14 +106,31 @@ func TestLoadMCPConfigOAuth(t *testing.T) {
 	if loadMCPConfig(env(map[string]string{"MCP_OAUTH_INTROSPECTION_CLIENT_ID": "id"}), ws).oauthEnabled() {
 		t.Error("a client ID without a secret turned OAuth on")
 	}
-	cfg = loadMCPConfig(env(map[string]string{
+	pair := map[string]string{
 		"MCP_OAUTH_INTROSPECTION_CLIENT_ID":     "id\n",
 		"MCP_OAUTH_INTROSPECTION_CLIENT_SECRET": " secret\n",
 		"MCP_OAUTH_INTROSPECTION_URL":           "http://casdoor:8000/api/login/oauth/introspect",
-	}), ws)
+	}
+	// An introspection client without the clients to accept stays off:
+	// the audience alone does not say who holds a token.
+	if c := loadMCPConfig(env(pair), ws); c.oauthEnabled() || !strings.Contains(c.oauthIncomplete(), "MCP_OAUTH_ALLOWED_CLIENTS") {
+		t.Errorf("without MCP_OAUTH_ALLOWED_CLIENTS: enabled %v, incomplete %q", c.oauthEnabled(), c.oauthIncomplete())
+	}
+	if c := loadMCPConfig(env(map[string]string{"MCP_OAUTH_INTROSPECTION_CLIENT_ID": "id", "MCP_OAUTH_ALLOWED_CLIENTS": "c"}), ws); !strings.Contains(c.oauthIncomplete(), "MCP_OAUTH_INTROSPECTION_CLIENT_SECRET") {
+		t.Errorf("without a secret: incomplete %q", c.oauthIncomplete())
+	}
+	if c := loadMCPConfig(env(nil), ws); c.oauthIncomplete() != "" {
+		t.Errorf("unconfigured: incomplete %q", c.oauthIncomplete())
+	}
+	pair["MCP_OAUTH_ALLOWED_CLIENTS"] = " https://claude.ai/oauth/mcp-oauth-client-metadata,\nclient-b  client-c "
+	cfg = loadMCPConfig(env(pair), ws)
 	if !cfg.oauthEnabled() || cfg.IntrospectionClientID != "id" || cfg.IntrospectionClientSecret != "secret" ||
-		cfg.IntrospectionURL != "http://casdoor:8000/api/login/oauth/introspect" {
+		cfg.IntrospectionURL != "http://casdoor:8000/api/login/oauth/introspect" ||
+		!slices.Equal(cfg.AllowedClients, []string{"https://claude.ai/oauth/mcp-oauth-client-metadata", "client-b", "client-c"}) {
 		t.Errorf("cfg = %+v", cfg)
+	}
+	if cfg.oauthIncomplete() != "" {
+		t.Errorf("complete: incomplete %q", cfg.oauthIncomplete())
 	}
 }
 
@@ -139,7 +157,7 @@ func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
 	if as, _ := off["authorization_servers"].([]any); len(as) != 0 {
 		t.Errorf("OAuth off: authorization_servers = %v", as)
 	}
-	on := meta(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s"})
+	on := meta(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}})
 	if as, _ := on["authorization_servers"].([]any); len(as) != 1 || as[0] != "https://auth.example.com" {
 		t.Errorf("OAuth on: authorization_servers = %v", on["authorization_servers"])
 	}
@@ -150,7 +168,7 @@ func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
 
 func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
 	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"} // no CasdoorOrg
-	_, mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s"},
+	_, mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}},
 		slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws}, &workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
 	mux := http.NewServeMux()
 	mount(mux)
@@ -158,5 +176,62 @@ func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
 	if strings.Contains(rec.Body.String(), "authorization_servers") {
 		t.Errorf("OAuth advertised without an organization: %s", rec.Body)
+	}
+}
+
+// With OAuth on, the issuer's RFC 8414 document is served for the
+// deployment to route to: client ID metadata documents on, no registration,
+// public clients with PKCE, the workspace scopes. Off, it is not served.
+func TestBuildMCPServesAuthorizationServerMetadataOnlyWithOAuth(t *testing.T) {
+	ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
+	get := func(cfg mcpConfig, method string) *httptest.ResponseRecorder {
+		_, mount := buildMCP(cfg, slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws},
+			&workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+		mux := http.NewServeMux()
+		mount(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, "/.well-known/oauth-authorization-server", nil))
+		return rec
+	}
+	if rec := get(mcpConfig{Enabled: true, APIURL: "https://api.example.com"}, http.MethodGet); rec.Code != http.StatusNotFound {
+		t.Errorf("OAuth off: %d, want 404", rec.Code)
+	}
+	on := mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}}
+	rec := get(on, http.MethodGet)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("OAuth on: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var m map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"issuer":                                "https://auth.example.com",
+		"authorization_endpoint":                "https://auth.example.com/login/oauth/authorize",
+		"token_endpoint":                        "https://auth.example.com/api/login/oauth/access_token",
+		"jwks_uri":                              "https://auth.example.com/.well-known/jwks",
+		"client_id_metadata_document_supported": true,
+	}
+	for k, v := range want {
+		if m[k] != v {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	for k, v := range map[string][]any{
+		"token_endpoint_auth_methods_supported": {"none"},
+		"code_challenge_methods_supported":      {"S256"},
+		"response_types_supported":              {"code"},
+		"grant_types_supported":                 {"authorization_code", "refresh_token"},
+		"scopes_supported":                      {"workspace:read", "workspace:write"},
+	} {
+		if got, _ := m[k].([]any); !slices.Equal(got, v) {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	if _, ok := m["registration_endpoint"]; ok {
+		t.Errorf("registration_endpoint advertised: %v", m["registration_endpoint"])
+	}
+	if rec := get(on, http.MethodPost); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d, want 405", rec.Code)
 	}
 }

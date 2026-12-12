@@ -173,9 +173,13 @@ issues **access tokens**: `ftw_` followed by 64 hex characters.
   creates tokens — keeps requiring a normal sign-in, so a leaked token cannot
   create a successor or revoke anything.
 
-Until the Console has a page for them, create one by calling the API with your
-sign-in token (the bearer the Console sends; copy it from your browser's
-developer tools while signed in):
+The workspace [Console](https://github.com/fairtier/console) (0.15.0 and later)
+creates, lists and revokes them on its **AI agents** page (`/agents`), with the
+setup snippet for common clients and the token filled in while it is on screen.
+The page says agent access is not enabled while `MCP_ENABLED` is off.
+
+Without the Console, call the API with your sign-in token (the bearer the
+Console sends; copy it from your browser's developer tools while signed in):
 
 ```bash
 curl -sS https://<your-workspace-api-host>/access_token.v1.AccessTokenService/CreateAccessToken \
@@ -370,8 +374,6 @@ characters per error message).
 
 ## Follow-ups
 
-- **A Console page for tokens** (create, list, revoke) on top of
-  `AccessTokenService`, instead of copying a sign-in token into `curl`.
 - **OAuth for hosted clients.** Clients such as claude.ai expect to discover the
   authorization server from the protected-resource metadata and register
   themselves (dynamic client registration or client ID metadata documents).

@@ -219,3 +219,37 @@ func TestBootstrapAdvertisesMCP(t *testing.T) {
 		t.Errorf("enabled MCP not advertised: %s", encoded)
 	}
 }
+
+// OAuth sign-in to /mcp is advertised with its clients only once the wiring
+// says so; until then the flag is an explicit false and the list is absent.
+func TestBootstrapAdvertisesMCPOAuth(t *testing.T) {
+	doc := BootstrapFromWorkspace(&workspace.Workspace{Slug: "acme"}, "console", false, false)
+	doc.AdvertiseMCP("https://api.customer-acme.example.com/mcp")
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"mcp_oauth":false`) || strings.Contains(string(encoded), "mcp_oauth_clients") {
+		t.Errorf("OAuth advertised while not accepted: %s", encoded)
+	}
+
+	clients := []string{"https://claude.ai/oauth/mcp-oauth-client-metadata"}
+	doc.AdvertiseMCPOAuth(clients)
+	clients[0] = "mutated"
+	var got struct {
+		Clients      []string `json:"mcp_oauth_clients"`
+		Capabilities struct {
+			MCPOAuth bool `json:"mcp_oauth"`
+		} `json:"capabilities"`
+	}
+	encoded, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Capabilities.MCPOAuth || len(got.Clients) != 1 || got.Clients[0] != "https://claude.ai/oauth/mcp-oauth-client-metadata" {
+		t.Errorf("OAuth not advertised with its clients: %s", encoded)
+	}
+}

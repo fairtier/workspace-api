@@ -140,7 +140,17 @@ belong to, `AUTH_JWKS_URL` verifies their signature, and
 While it is enabled, the unauthenticated bootstrap document
 (`/.well-known/fairtier-workspace`) says so: `capabilities.mcp` is `true` and
 `mcp_url` is the endpoint. Disabled, `capabilities.mcp` is `false` and there is
-no `mcp_url`; a box older than this field sends neither.
+no `mcp_url`; a box older than this field sends neither. While `/mcp` also
+accepts [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) —
+fully configured, and with `WORKSPACE_CASDOOR_ISSUER` and
+`WORKSPACE_CASDOOR_ORG` set — `capabilities.mcp_oauth` is `true` and
+`mcp_oauth_clients` lists `MCP_OAUTH_ALLOWED_CLIENTS`; otherwise
+`capabilities.mcp_oauth` is `false` and there is no list. The Console shows
+the claude.ai sign-in steps (add the URL, connect, sign in; claude.ai picks its
+client by itself, step 4 below) only when claude.ai's client ID is in that
+list, and the access-token header path otherwise. Routing the issuer's
+`/.well-known/oauth-authorization-server` to this API is part of turning OAuth
+sign-in on: the flag cannot see the route.
 
 ### With a read-only DuckFlight
 

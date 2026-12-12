@@ -49,11 +49,12 @@ func TestResourceTokenAuth(t *testing.T) {
 	if _, err := auth.Authenticate(context.Background(), sign(c)); err != nil {
 		t.Errorf("string aud: %v", err)
 	}
-	// Commas separate scopes too (Casdoor reads both).
+	// No scope claim is no scopes, not an invalid token (/mcp then answers
+	// insufficient_scope).
 	c = good()
-	c["scope"] = "workspace:read,offline_access"
-	if id, err := auth.Authenticate(context.Background(), sign(c)); err != nil || !slices.Equal(id.Scopes, []string{"workspace:read", "offline_access"}) {
-		t.Errorf("comma scopes: %v %v", id.Scopes, err)
+	delete(c, "scope")
+	if id, err := auth.Authenticate(context.Background(), sign(c)); err != nil || len(id.Scopes) != 0 {
+		t.Errorf("no scope: %v %v", id.Scopes, err)
 	}
 
 	with := func(k string, v any) string {
@@ -88,7 +89,20 @@ func TestResourceTokenAuth(t *testing.T) {
 		"client not allowed": with("azp", "f2c1d9a0b7e4c3a8d6e5"),
 		"no client":          with("azp", nil),
 		"client prefix":      with("azp", claudeAI+"/x"),
-		"unsigned alg none":  unsigned(good()),
+		// Scope lists Casdoor and this server could read differently: Casdoor
+		// splits on spaces only, so it saw no workspace scope (and asked for no
+		// consent) in each of these.
+		"comma scopes":        with("scope", "workspace:read,workspace:write"),
+		"comma and space":     with("scope", "workspace:read, workspace:write"),
+		"plus scopes":         with("scope", "workspace:read+workspace:write"),
+		"tab scopes":          with("scope", "workspace:read\tworkspace:write"),
+		"newline scopes":      with("scope", "workspace:read\nworkspace:write"),
+		"double space":        with("scope", "workspace:read  workspace:write"),
+		"leading space":       with("scope", " workspace:write"),
+		"trailing space":      with("scope", "workspace:write "),
+		"non-ASCII separator": with("scope", "workspace:read\u00a0workspace:write"),
+		"quote in scope":      with("scope", `workspace:"write"`),
+		"unsigned alg none":   unsigned(good()),
 		"signed by another key": func() string {
 			_, otherSign := testJWKS(t)
 			return otherSign(good())

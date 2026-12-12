@@ -47,6 +47,9 @@ func TestMCP_OAuthRefusesTokensNotForThisResource(t *testing.T) {
 		// registered on the Casdoor by a stranger.
 		"client not allowed": with("azp", "f2c1d9a0b7e4c3a8d6e5"),
 		"no client":          with("azp", nil),
+		// Casdoor asked for no consent for this scope string (it splits on
+		// spaces only); read with commas it would mean write.
+		"comma-joined scopes": with("scope", "workspace:read,workspace:write"),
 	} {
 		resp := post(t, resource, token, nil)
 		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`) {

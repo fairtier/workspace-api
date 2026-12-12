@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -108,13 +109,17 @@ func (a ResourceTokenAuth) Authenticate(ctx context.Context, token string) (Reso
 	if !slices.Contains(a.AllowedClients, clientID) {
 		return ResourceIdentity{}, errors.New("token was issued to a client this workspace does not accept")
 	}
+	scopes, err := splitScope(stringClaim(claims, "scope"))
+	if err != nil {
+		return ResourceIdentity{}, err
+	}
 	return ResourceIdentity{
 		Identity: Identity{
 			UserID:    UserID(sub),
 			Profile:   tokenProfile(sub, claims),
 			ExpiresAt: exp.Time,
 		},
-		Scopes:   splitScope(stringClaim(claims, "scope")),
+		Scopes:   scopes,
 		ClientID: clientID,
 	}, nil
 }
@@ -147,8 +152,38 @@ func checkCasdoorUserClaims(claims jwt.MapClaims, org string) (string, error) {
 	return sub, nil
 }
 
-// splitScope splits a scope claim. RFC 6749 separates scopes with spaces;
-// Casdoor itself also reads commas, so both are accepted.
-func splitScope(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' })
+// splitScope splits a scope claim on single spaces (RFC 6749 §3.3), and
+// refuses one that another reader could split differently.
+//
+// The scope claim is what the client asked for, verbatim: Casdoor checks a
+// client's custom scopes, and asks the person to consent to them, on its
+// own reading of the request, which splits on spaces only. A claim this
+// server read with other separators would hold scopes Casdoor never asked
+// about: "workspace:read,workspace:write" is no custom scope to Casdoor, so
+// it issues a code without consent, and a comma-splitting reader would then
+// grant write. So a comma, a plus (a space in form encoding), any other
+// whitespace, an empty entry (two spaces, a leading or trailing one) or a
+// character outside RFC 6749's scope-token set makes the whole token
+// invalid rather than a different list of scopes.
+func splitScope(s string) ([]string, error) {
+	if s == "" {
+		return nil, nil
+	}
+	scopes := strings.Split(s, " ")
+	for _, scope := range scopes {
+		if scope == "" {
+			return nil, errors.New("invalid scope claim: empty entry")
+		}
+		if i := strings.IndexFunc(scope, notScopeChar); i >= 0 {
+			return nil, fmt.Errorf("invalid scope claim: %q in %q", scope[i:], scope)
+		}
+	}
+	return scopes, nil
+}
+
+// notScopeChar reports a character outside RFC 6749's scope-token set
+// (%x21 / %x23-5B / %x5D-7E), or a comma or plus, which another reader
+// takes for a separator.
+func notScopeChar(r rune) bool {
+	return r < 0x21 || r > 0x7e || strings.ContainsRune(`"\,+`, r)
 }

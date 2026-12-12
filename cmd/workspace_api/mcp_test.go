@@ -178,3 +178,60 @@ func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
 		t.Errorf("OAuth advertised without an organization: %s", rec.Body)
 	}
 }
+
+// With OAuth on, the issuer's RFC 8414 document is served for the
+// deployment to route to: client ID metadata documents on, no registration,
+// public clients with PKCE, the workspace scopes. Off, it is not served.
+func TestBuildMCPServesAuthorizationServerMetadataOnlyWithOAuth(t *testing.T) {
+	ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
+	get := func(cfg mcpConfig, method string) *httptest.ResponseRecorder {
+		_, mount := buildMCP(cfg, slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws},
+			&workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+		mux := http.NewServeMux()
+		mount(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, "/.well-known/oauth-authorization-server", nil))
+		return rec
+	}
+	if rec := get(mcpConfig{Enabled: true, APIURL: "https://api.example.com"}, http.MethodGet); rec.Code != http.StatusNotFound {
+		t.Errorf("OAuth off: %d, want 404", rec.Code)
+	}
+	on := mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}}
+	rec := get(on, http.MethodGet)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("OAuth on: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var m map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"issuer":                                "https://auth.example.com",
+		"authorization_endpoint":                "https://auth.example.com/login/oauth/authorize",
+		"token_endpoint":                        "https://auth.example.com/api/login/oauth/access_token",
+		"jwks_uri":                              "https://auth.example.com/.well-known/jwks",
+		"client_id_metadata_document_supported": true,
+	}
+	for k, v := range want {
+		if m[k] != v {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	for k, v := range map[string][]any{
+		"token_endpoint_auth_methods_supported": {"none"},
+		"code_challenge_methods_supported":      {"S256"},
+		"response_types_supported":              {"code"},
+		"grant_types_supported":                 {"authorization_code", "refresh_token"},
+		"scopes_supported":                      {"workspace:read", "workspace:write"},
+	} {
+		if got, _ := m[k].([]any); !slices.Equal(got, v) {
+			t.Errorf("%s = %v, want %v", k, m[k], v)
+		}
+	}
+	if _, ok := m["registration_endpoint"]; ok {
+		t.Errorf("registration_endpoint advertised: %v", m["registration_endpoint"])
+	}
+	if rec := get(on, http.MethodPost); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d, want 405", rec.Code)
+	}
+}

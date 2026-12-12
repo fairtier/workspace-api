@@ -35,7 +35,7 @@ type DemoStatus struct {
 	// LoadDemoProject returns with loading=true and the Console polls
 	// GetDemoStatus until loaded flips true.
 	Loading bool `protobuf:"varint,8,opt,name=loading,proto3" json:"loading,omitempty"`
-	// sizing tier the load used ("minimal" | "default" | "full"), empty if not
+	// sizing tier the load used ("sample" | "tiny" | "minimal" | "default"), empty if not
 	// loaded.
 	Tier string `protobuf:"bytes,3,opt,name=tier,proto3" json:"tier,omitempty"`
 	// IDs of the seeded artifacts (empty if not loaded), for deep-linking.
@@ -216,9 +216,9 @@ func (x *GetDemoStatusResponse) GetStatus() *DemoStatus {
 
 type LoadDemoProjectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sizing tier: "sample", "tiny", "minimal", "default" or "full". Empty picks
-	// the server default, which is "sample" — a standard box has no headroom to
-	// ingest millions of rows while hosting the whole stack.
+	// Sizing tier: "sample", "tiny", "minimal" or "default". Empty or unknown
+	// picks the server default, which is "sample" — a standard box has no
+	// headroom to ingest millions of rows while hosting the whole stack.
 	//
 	// The month ranges and row counts live in the demo package's Tiers and move
 	// as newer TLC months are mirrored, so they are deliberately not repeated

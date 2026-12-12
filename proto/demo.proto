@@ -55,7 +55,7 @@ message DemoStatus {
   // LoadDemoProject returns with loading=true and the Console polls
   // GetDemoStatus until loaded flips true.
   bool loading = 8;
-  // sizing tier the load used ("minimal" | "default" | "full"), empty if not
+  // sizing tier the load used ("sample" | "tiny" | "minimal" | "default"), empty if not
   // loaded.
   string tier = 3;
   // IDs of the seeded artifacts (empty if not loaded), for deep-linking.
@@ -73,9 +73,9 @@ message GetDemoStatusResponse {
 }
 
 message LoadDemoProjectRequest {
-  // Sizing tier: "sample", "tiny", "minimal", "default" or "full". Empty picks
-  // the server default, which is "sample" — a standard box has no headroom to
-  // ingest millions of rows while hosting the whole stack.
+  // Sizing tier: "sample", "tiny", "minimal" or "default". Empty or unknown
+  // picks the server default, which is "sample" — a standard box has no
+  // headroom to ingest millions of rows while hosting the whole stack.
   //
   // The month ranges and row counts live in the demo package's Tiers and move
   // as newer TLC months are mirrored, so they are deliberately not repeated

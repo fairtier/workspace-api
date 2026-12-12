@@ -131,8 +131,9 @@ the Google sign-in start) is accepted only when it is signed by the issuer's
 JWKS and unexpired, its `iss` is `WORKSPACE_CASDOOR_ISSUER`, its `aud` is one of
 the client IDs above, its `owner` is `WORKSPACE_CASDOOR_ORG`, its `tokenType` is
 `access-token`, and its subject is a person rather than an application.
-Casdoor signs refresh tokens, ID tokens and every other application's tokens
-with the same key, so each of those checks is what refuses one of them.
+Refresh tokens, ID tokens and every other application's tokens verify against
+the same JWKS (it publishes every signing certificate of that Casdoor), so each
+of those checks is what refuses one of them.
 
 Anything left unset simply disables the feature that needs it; the rest of the
 service starts normally.

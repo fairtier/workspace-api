@@ -857,6 +857,10 @@ func TestUserAuthCasdoorTokenKinds(t *testing.T) {
 			name: "no audiences configured", auth: UserAuth{JWKS: jwks, Issuer: iss},
 			claims: person(nil), wantErr: "not configured",
 		},
+		{
+			name: "an empty audience configured", auth: UserAuth{JWKS: jwks, Issuer: iss, Audiences: []string{testAudience, ""}},
+			claims: person(nil), wantErr: "not configured",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

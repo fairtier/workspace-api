@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -120,9 +121,9 @@ func ContextWithInternalCaller(ctx context.Context, c InternalCaller) context.Co
 //   - sub is a person, not a client-credentials service account;
 //   - when Organization is set, the owner claim names it.
 //
-// Issuer and Audiences are required: an empty one fails every token rather
-// than skipping the check, so a missing setting cannot quietly widen who gets
-// in.
+// Issuer and Audiences are required, and no audience may be empty: a missing
+// one fails every token rather than skipping the check, so a missing setting
+// cannot quietly widen who gets in.
 type UserAuth struct {
 	JWKS      keyfunc.Keyfunc
 	Issuer    string
@@ -221,9 +222,9 @@ type Identity struct {
 }
 
 // Authenticate verifies a bare bearer token (no "Bearer " prefix) under
-// exactly the policy the auth interceptor applies, for an endpoint outside
-// ConnectRPC that authenticates on its own (the MCP endpoint). Service-account
-// subjects are rejected here as everywhere else.
+// exactly the policy the auth interceptor applies, for an embedder that
+// authenticates outside ConnectRPC and needs the token's expiry. (The MCP
+// endpoint does not use it: /mcp accepts no Console token.)
 func (a UserAuth) Authenticate(ctx context.Context, token string) (Identity, error) {
 	parsed, userID, err := a.verifyToken(ctx, token)
 	if err != nil {
@@ -252,7 +253,7 @@ func (a UserAuth) parseToken(ctx context.Context, token string) (UserID, TokenPr
 
 // verifyToken is the one place a sign-in token is verified.
 func (a UserAuth) verifyToken(ctx context.Context, token string) (*jwt.Token, UserID, error) {
-	if a.Issuer == "" || len(a.Audiences) == 0 {
+	if a.Issuer == "" || len(a.Audiences) == 0 || slices.Contains(a.Audiences, "") {
 		return nil, "", errUserAuthNotConfigured
 	}
 	parsed, err := jwt.Parse(token, a.JWKS.KeyfuncCtx(ctx), a.parserOptions()...)

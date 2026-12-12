@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -135,5 +136,17 @@ func TestUserAudiences(t *testing.T) {
 				t.Errorf("userAudiences(%q, %q) = %q, want %q", tt.console, tt.extra, got, tt.want)
 			}
 		})
+	}
+}
+
+// consoleUserAuth is the box's whole Console token policy; a dropped field
+// here (the organization above all) would pass every core test, so pin it.
+func TestConsoleUserAuth(t *testing.T) {
+	t.Setenv("AUTH_EXPECTED_AUDIENCES", "extra-id")
+	ws := &workspace.Workspace{CasdoorIssuer: "https://auth.customer-acme.example.com", CasdoorOrg: "acme"}
+	got := consoleUserAuth(slog.New(slog.DiscardHandler), nil, ws, "console-id")
+	if got.Issuer != ws.CasdoorIssuer || got.Organization != ws.CasdoorOrg ||
+		!slices.Equal(got.Audiences, []string{"console-id", "extra-id"}) {
+		t.Errorf("consoleUserAuth() = issuer %q, organization %q, audiences %q", got.Issuer, got.Organization, got.Audiences)
 	}
 }

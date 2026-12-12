@@ -235,3 +235,32 @@ func TestBuildMCPServesAuthorizationServerMetadataOnlyWithOAuth(t *testing.T) {
 		t.Errorf("POST: %d, want 405", rec.Code)
 	}
 }
+
+// The bootstrap document advertises OAuth sign-in exactly when /mcp accepts
+// it: enabled, fully configured, and with a workspace identity.
+func TestAdvertiseMCPOAuthFollowsWiring(t *testing.T) {
+	full := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
+	oauth := mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}}
+	cases := []struct {
+		name string
+		cfg  mcpConfig
+		ws   *workspace.Workspace
+		want bool
+	}{
+		{"configured", oauth, full, true},
+		{"MCP off", func() mcpConfig { c := oauth; c.Enabled = false; return c }(), full, false},
+		{"no allowed clients", func() mcpConfig { c := oauth; c.AllowedClients = nil; return c }(), full, false},
+		{"no introspection secret", func() mcpConfig { c := oauth; c.IntrospectionClientSecret = ""; return c }(), full, false},
+		{"no organization", oauth, &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"}, false},
+	}
+	for _, tc := range cases {
+		doc := server.BootstrapFromWorkspace(tc.ws, "console", false, false)
+		tc.cfg.advertise(doc, tc.ws)
+		if doc.Capabilities.MCPOAuth != tc.want || (len(doc.MCPOAuthClients) > 0) != tc.want {
+			t.Errorf("%s: mcp_oauth = %v, clients = %v; want %v", tc.name, doc.Capabilities.MCPOAuth, doc.MCPOAuthClients, tc.want)
+		}
+		if doc.Capabilities.MCP != tc.cfg.Enabled {
+			t.Errorf("%s: mcp = %v, want %v", tc.name, doc.Capabilities.MCP, tc.cfg.Enabled)
+		}
+	}
+}

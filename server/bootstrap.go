@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -59,6 +60,14 @@ type WorkspaceBootstrap struct {
 	// connects to; present only while capabilities.mcp is true. Same class as
 	// the other URLs: this API's own public address plus a fixed path.
 	MCPURL string `json:"mcp_url,omitempty"`
+	// MCPOAuthClients are the OAuth client IDs whose tokens /mcp accepts
+	// (MCP_OAUTH_ALLOWED_CLIENTS); present only while capabilities.mcp_oauth
+	// is true. It tells the Console which hosted clients can sign in here:
+	// claude.ai's is its own published metadata URL, which it presents by
+	// itself (the authorization server metadata /mcp serves advertises client
+	// ID metadata documents), so a listed claude.ai needs no client ID typed
+	// in. Public by construction: it names software, not the customer.
+	MCPOAuthClients []string `json:"mcp_oauth_clients,omitempty"`
 
 	Capabilities WorkspaceCapabilities `json:"capabilities"`
 }
@@ -116,12 +125,26 @@ type WorkspaceCapabilities struct {
 	// like FileDrop, set with AdvertiseMCP. A Console reading an older box
 	// that omits it has to find out another way (calling the token API).
 	MCP bool `json:"mcp"`
+
+	// MCPOAuth reports that /mcp also accepts OAuth sign-in through the
+	// workspace's own identity provider, so a hosted client such as claude.ai
+	// can connect without an access token. Set with AdvertiseMCPOAuth, only
+	// while /mcp actually accepts those tokens. False on a box that serves
+	// /mcp with access tokens only, and absent on one older than the field:
+	// the Console treats both as "access tokens only".
+	MCPOAuth bool `json:"mcp_oauth"`
 }
 
 // AdvertiseMCP marks the MCP endpoint as served at endpointURL.
 func (d *WorkspaceBootstrap) AdvertiseMCP(endpointURL string) {
 	d.Capabilities.MCP = true
 	d.MCPURL = endpointURL
+}
+
+// AdvertiseMCPOAuth marks OAuth sign-in to /mcp as accepted for clients.
+func (d *WorkspaceBootstrap) AdvertiseMCPOAuth(clients []string) {
+	d.Capabilities.MCPOAuth = true
+	d.MCPOAuthClients = slices.Clone(clients)
 }
 
 // BootstrapFromWorkspace selects the public subset of a workspace.

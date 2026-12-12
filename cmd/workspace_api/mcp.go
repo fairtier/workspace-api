@@ -100,13 +100,25 @@ func (c mcpConfig) oauthIncomplete() string {
 	return ""
 }
 
+// oauthServed reports whether /mcp actually accepts OAuth access tokens:
+// configured, and with a workspace issuer and organization to pin them to
+// (buildMCP refuses OAuth without them).
+func (c mcpConfig) oauthServed(ws *workspace.Workspace) bool {
+	return c.oauthEnabled() && ws.CasdoorIssuer != "" && ws.CasdoorOrg != ""
+}
+
 // endpointURL is the MCP endpoint's public URL.
 func (c mcpConfig) endpointURL() string { return c.APIURL + mcpserver.Path }
 
-// advertise puts the endpoint in the bootstrap document while it is served.
-func (c mcpConfig) advertise(doc *server.WorkspaceBootstrap) {
-	if c.Enabled {
-		doc.AdvertiseMCP(c.endpointURL())
+// advertise puts the endpoint in the bootstrap document while it is served,
+// and OAuth sign-in with its clients while /mcp accepts it.
+func (c mcpConfig) advertise(doc *server.WorkspaceBootstrap, ws *workspace.Workspace) {
+	if !c.Enabled {
+		return
+	}
+	doc.AdvertiseMCP(c.endpointURL())
+	if c.oauthServed(ws) {
+		doc.AdvertiseMCPOAuth(c.AllowedClients)
 	}
 }
 
@@ -186,7 +198,7 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	}
 	var oauth *mcpserver.OAuth
 	switch {
-	case cfg.oauthEnabled() && (ws.CasdoorIssuer == "" || ws.CasdoorOrg == ""):
+	case cfg.oauthEnabled() && !cfg.oauthServed(ws):
 		logger.Error("MCP OAuth sign-in disabled: the workspace has no Casdoor issuer or organization")
 	case cfg.oauthEnabled():
 		oauth = &mcpserver.OAuth{

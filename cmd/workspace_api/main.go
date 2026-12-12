@@ -410,7 +410,7 @@ func run() error {
 	server.RegisterWorkspacePlainHTTP(mux, logger, userAuth, db, resolver, repo, repo, fileDropSvc, googleOAuth, firstCORSOrigin())
 	// The pre-authentication discovery document.
 	bootstrap := server.BootstrapFromWorkspace(ws, clientID, fileDropSvc != nil, googleOAuth != nil)
-	mcpCfg.advertise(bootstrap)
+	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
 	// Internal mux (:8081): the local dlt-worker's poll + run reporting.

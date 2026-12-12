@@ -167,15 +167,27 @@ func (f fakePipelineList) ListPipelinesByCustomer(context.Context, string) ([]wo
 	return f, nil
 }
 
-type fakeImports struct{ done bool }
-
-func (f *fakeImports) TransformationSchemaImportDone(context.Context, string) (bool, error) {
-	return f.done, nil
+// fakeImports is the namespace record (TransformationNamespaceStore).
+type fakeImports struct {
+	mu    sync.Mutex
+	names []string
 }
 
-func (f *fakeImports) MarkTransformationSchemaImportDone(context.Context, string) error {
-	f.done = true
+func (f *fakeImports) ReserveTransformationNamespaces(_ context.Context, _ string, names []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, n := range names {
+		if !slices.Contains(f.names, n) {
+			f.names = append(f.names, n)
+		}
+	}
 	return nil
+}
+
+func (f *fakeImports) ReservedTransformationNamespaces(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.names), nil
 }
 
 // memTransformations is a mockTransformationRepo over a slice.
@@ -221,7 +233,7 @@ func newSchemas(cat *fakeCatalog, ts *[]workspace.Transformation, pipelines []wo
 		Tokens:          &mockTokenProvider{},
 		Transformations: memTransformations(ts, runs),
 		Pipelines:       fakePipelineList(pipelines),
-		Imports:         imports,
+		Reserved:        imports,
 		Logger:          slog.Default(),
 	}
 }
@@ -255,7 +267,7 @@ func TestTransformationSchemas_Reconcile(t *testing.T) {
 		{ID: "t2", Name: "b", Schemas: []string{"marts", "raw_stripe", "nyc_taxi"}},
 	}
 	pipelines := []workspace.Pipeline{{Name: "taxi", DatasetName: "NYC Taxi"}}
-	s := newSchemas(cat, &ts, pipelines, &fakeImports{done: true}, nil)
+	s := newSchemas(cat, &ts, pipelines, &fakeImports{}, nil)
 
 	res, err := s.Reconcile(context.Background(), "acme")
 	if err != nil {
@@ -355,8 +367,8 @@ func TestTransformationSchemas_ImportEarlierNamespaces(t *testing.T) {
 	if !slices.Equal(res.Imported, []string{"marts", "staging"}) {
 		t.Errorf("Imported = %v, want marts and staging", res.Imported)
 	}
-	if !imports.done {
-		t.Error("import not marked done")
+	if got := slices.Sorted(slices.Values(imports.names)); !slices.Equal(got, []string{"extra", "marts", "staging"}) {
+		t.Errorf("recorded = %v, want extra (created), marts and staging (imported)", got)
 	}
 	if !slices.Equal(ts[0].Schemas, []string{"extra", "staging", "marts"}) {
 		t.Errorf("t1 schemas = %v", ts[0].Schemas)
@@ -378,10 +390,16 @@ func TestTransformationSchemas_ImportEarlierNamespaces(t *testing.T) {
 		}
 	}
 
-	// It runs once: a namespace dbt-like tables appear in later stays alone.
+	// Every pass: a namespace dbt made later (with the worker's client) is
+	// taken over too, but one taken off the list stays off.
 	cat.add("later", nil, "stg_trips")
-	if res, _ := s.Reconcile(context.Background(), "acme"); len(res.Imported) != 0 {
-		t.Errorf("second import = %v", res.Imported)
+	ts[0].Schemas = []string{"extra", "staging"}
+	res, err = s.Reconcile(context.Background(), "acme")
+	if err != nil || !slices.Equal(res.Imported, []string{"later"}) {
+		t.Errorf("second pass imported %v (%v), want only later", res.Imported, err)
+	}
+	if slices.Contains(ts[0].Schemas, "marts") {
+		t.Errorf("marts came back: %v", ts[0].Schemas)
 	}
 }
 
@@ -394,8 +412,8 @@ func TestTransformationSchemas_ImportWaitsForTransformations(t *testing.T) {
 	if _, err := s.Reconcile(context.Background(), "acme"); err != nil {
 		t.Fatal(err)
 	}
-	if imports.done {
-		t.Error("import marked done with no transformations to give namespaces to")
+	if len(imports.names) != 0 || cat.namespaces["marts"].props[workspace.TransformationNamespaceMark] != "" {
+		t.Error("imported with no transformations to give namespaces to")
 	}
 }
 
@@ -411,7 +429,7 @@ func TestTransformationService_SchemasOnSave(t *testing.T) {
 			saved = append(saved, t)
 			return nil
 		}
-		schemas := newSchemas(cat, ts, pipelines, &fakeImports{done: true}, nil)
+		schemas := newSchemas(cat, ts, pipelines, &fakeImports{}, nil)
 		return &workspace.TransformationService{
 			Workspaces:      schemas.Workspaces,
 			Transformations: repo,
@@ -542,5 +560,51 @@ func TestPipelineService_RefusesNamespaceMadeForTransformations(t *testing.T) {
 	cat.mu.Unlock()
 	if err := create("other"); !errors.Is(err, workspace.ErrCatalogUnavailable) {
 		t.Fatalf("catalog down: error = %v, want ErrCatalogUnavailable", err)
+	}
+}
+
+// dbt holds modify on its schemas, so it can remove the catalog's mark. The
+// record in the database still says the namespace was made for
+// transformations: the mark is put back, and pipelines stay out after the
+// schema is taken off the list.
+func TestTransformationSchemas_MarkRemovedByDbt(t *testing.T) {
+	cat := newFakeCatalog()
+	ts := []workspace.Transformation{{ID: "t1", Name: "a", Schemas: []string{"sales"}}}
+	imports := &fakeImports{}
+	s := newSchemas(cat, &ts, nil, imports, nil)
+	ctx := context.Background()
+	if _, err := s.Reconcile(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(imports.names, []string{"sales"}) {
+		t.Fatalf("recorded = %v, want sales", imports.names)
+	}
+
+	delete(cat.namespaces["sales"].props, workspace.TransformationNamespaceMark)
+	res, err := s.Reconcile(ctx, "acme")
+	if err != nil || len(res.Withheld) != 0 {
+		t.Fatalf("pass = %+v, %v; want nothing withheld", res, err)
+	}
+	if cat.namespaces["sales"].props[workspace.TransformationNamespaceMark] != "transformations" {
+		t.Error("mark not put back")
+	}
+	if !slices.Equal(cat.grantsOf("sales"), []string{"create", "modify"}) {
+		t.Errorf("grants = %v", cat.grantsOf("sales"))
+	}
+
+	ts[0].Schemas = nil
+	delete(cat.namespaces["sales"].props, workspace.TransformationNamespaceMark)
+	if _, err := s.Reconcile(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := s.DatasetReserved(ctx, "acme", "Sales")
+	if err != nil || !strings.Contains(msg, "made for transformations") {
+		t.Errorf("DatasetReserved = %q, %v; want a refusal", msg, err)
+	}
+	cat.mu.Lock()
+	cat.down = true
+	cat.mu.Unlock()
+	if msg, err := s.DatasetReserved(ctx, "acme", "sales"); err != nil || msg == "" {
+		t.Errorf("catalog down: DatasetReserved = %q, %v; the record alone decides", msg, err)
 	}
 }

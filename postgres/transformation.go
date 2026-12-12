@@ -370,29 +370,39 @@ func unmarshalSchemas(b []byte) ([]string, error) {
 	return schemas, nil
 }
 
-// TransformationSchemaImportDone reports whether the one-off import of the
-// namespaces dbt wrote before the schemas setting existed has run for a
-// workspace.
-func (r *Repository) TransformationSchemaImportDone(ctx context.Context, customerSlug string) (bool, error) {
-	var done bool
-	err := r.DB.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM transformation_schema_imports WHERE customer_slug = $1)`,
-		customerSlug,
-	).Scan(&done)
-	if err != nil {
-		return false, fmt.Errorf("postgres: read transformation schema import: %w", err)
+// ReserveTransformationNamespaces records namespaces as made for
+// transformations (workspace.TransformationNamespaceStore). Recording one
+// again changes nothing.
+func (r *Repository) ReserveTransformationNamespaces(ctx context.Context, customerSlug string, names []string) error {
+	for _, name := range names {
+		_, err := r.DB.ExecContext(ctx,
+			`INSERT INTO transformation_namespaces (customer_slug, name) VALUES ($1, lower($2)) ON CONFLICT DO NOTHING`,
+			customerSlug, name,
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: reserve transformation namespace: %w", err)
+		}
 	}
-	return done, nil
+	return nil
 }
 
-// MarkTransformationSchemaImportDone records that the import has run.
-func (r *Repository) MarkTransformationSchemaImportDone(ctx context.Context, customerSlug string) error {
-	_, err := r.DB.ExecContext(ctx,
-		`INSERT INTO transformation_schema_imports (customer_slug) VALUES ($1) ON CONFLICT DO NOTHING`,
+// ReservedTransformationNamespaces lists a workspace's recorded namespaces.
+func (r *Repository) ReservedTransformationNamespaces(ctx context.Context, customerSlug string) ([]string, error) {
+	rows, err := r.DB.QueryContext(ctx,
+		`SELECT name FROM transformation_namespaces WHERE customer_slug = $1 ORDER BY name`,
 		customerSlug,
 	)
 	if err != nil {
-		return fmt.Errorf("postgres: mark transformation schema import: %w", err)
+		return nil, fmt.Errorf("postgres: list transformation namespaces: %w", err)
 	}
-	return nil
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("postgres: scan transformation namespace: %w", err)
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }

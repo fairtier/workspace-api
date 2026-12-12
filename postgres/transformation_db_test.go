@@ -34,7 +34,7 @@ func TestTransformationStore_Schemas(t *testing.T) {
 	fx := newWorkflowDBFixture(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
-		_, _ = fx.repo.DB.Exec(`DELETE FROM transformation_schema_imports WHERE customer_slug = $1`, fx.slug)
+		_, _ = fx.repo.DB.Exec(`DELETE FROM transformation_namespaces WHERE customer_slug = $1`, fx.slug)
 	})
 
 	got, err := fx.repo.GetTransformation(ctx, fx.tr)
@@ -62,15 +62,15 @@ func TestTransformationStore_Schemas(t *testing.T) {
 		t.Fatalf("imported: %+v, %v", got, err)
 	}
 
-	if done, err := fx.repo.TransformationSchemaImportDone(ctx, fx.slug); err != nil || done {
-		t.Fatalf("import done before: %v, %v", done, err)
+	if names, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug); err != nil || len(names) != 0 {
+		t.Fatalf("reserved before: %v, %v", names, err)
 	}
 	for range 2 {
-		if err := fx.repo.MarkTransformationSchemaImportDone(ctx, fx.slug); err != nil {
+		if err := fx.repo.ReserveTransformationNamespaces(ctx, fx.slug, []string{"Marts", "staging"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if done, err := fx.repo.TransformationSchemaImportDone(ctx, fx.slug); err != nil || !done {
-		t.Fatalf("import done after: %v, %v", done, err)
+	if names, err := fx.repo.ReservedTransformationNamespaces(ctx, fx.slug); err != nil || len(names) != 2 || names[0] != "marts" || names[1] != "staging" {
+		t.Fatalf("reserved after: %v, %v", names, err)
 	}
 }

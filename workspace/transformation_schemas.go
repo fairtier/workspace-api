@@ -193,11 +193,13 @@ type TransformationCatalog interface {
 	ChangeRoleNamespaceGrants(ctx context.Context, lakekeeperURL, token, namespaceID, roleID string, add, remove []string) error
 }
 
-// TransformationSchemaImportStore remembers, per workspace, that the one-off
-// import of earlier dbt namespaces has run.
-type TransformationSchemaImportStore interface {
-	TransformationSchemaImportDone(ctx context.Context, customerSlug string) (bool, error)
-	MarkTransformationSchemaImportDone(ctx context.Context, customerSlug string) error
+// TransformationNamespaceStore records, per workspace, every namespace that
+// was ever made for transformations or handed to them. A name is never taken
+// off: dbt owns the tables it made there, and the catalog's own mark is a
+// property dbt may change (its grant includes modify).
+type TransformationNamespaceStore interface {
+	ReserveTransformationNamespaces(ctx context.Context, customerSlug string, names []string) error
+	ReservedTransformationNamespaces(ctx context.Context, customerSlug string) ([]string, error)
 }
 
 // PipelineLister lists a workspace's pipelines.
@@ -219,13 +221,18 @@ type TransformationSchemas struct {
 	Tokens          TokenProvider
 	Transformations TransformationRepository
 	Pipelines       PipelineLister
-	Imports         TransformationSchemaImportStore
+	// Reserved records the namespaces made for transformations. Without it
+	// only the catalog's mark says so.
+	Reserved TransformationNamespaceStore
 	// Mirror writes schemas taken over by the one-off import to the repo.
 	// Optional.
 	Mirror TransformationMirrorer
 	Logger *slog.Logger
 
 	mu sync.Mutex
+	// saves serialises the saves that check a pipeline dataset or a
+	// transformation schema against the other kind (LockSaves).
+	saves sync.Mutex
 	// afterSave, in tests, is called when a background pass ends.
 	afterSave func()
 }
@@ -257,6 +264,43 @@ func (s *TransformationSchemas) session(ctx context.Context, ws *Workspace) (*ca
 	return &catalogSession{url: url, token: token, warehouseID: id}, true, nil
 }
 
+// LockSaves serialises pipeline and transformation saves of one process, so
+// that a dataset and a schema of the same name, saved at once, can't both pass
+// their check. Nil receiver: nothing to lock.
+func (s *TransformationSchemas) LockSaves() func() {
+	if s == nil {
+		return func() {}
+	}
+	s.saves.Lock()
+	return s.saves.Unlock
+}
+
+// reserved returns the namespaces recorded as made for transformations.
+func (s *TransformationSchemas) reserved(ctx context.Context, slug string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if s.Reserved == nil {
+		return out, nil
+	}
+	names, err := s.Reserved.ReservedTransformationNamespaces(ctx, slug)
+	if err != nil {
+		return nil, fmt.Errorf("read reserved namespaces: %w", err)
+	}
+	for _, n := range names {
+		out[strings.ToLower(n)] = true
+	}
+	return out, nil
+}
+
+func (s *TransformationSchemas) reserve(ctx context.Context, slug string, names ...string) error {
+	if s.Reserved == nil || len(names) == 0 {
+		return nil
+	}
+	if err := s.Reserved.ReserveTransformationNamespaces(ctx, slug, names); err != nil {
+		return fmt.Errorf("reserve namespaces %v: %w", names, err)
+	}
+	return nil
+}
+
 // CheckAdded refuses schemas that exist in the catalog and weren't made for
 // transformations. Only names that are new to the transformation are looked
 // up. Nil receiver: no catalog to check.
@@ -272,16 +316,31 @@ func (s *TransformationSchemas) CheckAdded(ctx context.Context, ws *Workspace, a
 		s.Logger.WarnContext(ctx, "transformation schemas: check against the catalog", "err", err)
 		return ErrCatalogUnavailable
 	}
+	reserved, err := s.reserved(ctx, ws.Slug)
+	if err != nil {
+		return err
+	}
 	for _, name := range added {
-		ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
-		if err != nil {
-			s.Logger.WarnContext(ctx, "transformation schemas: read namespace", "namespace", name, "err", err)
-			return ErrCatalogUnavailable
+		if reserved[name] {
+			continue
 		}
-		if ns != nil && !markedForTransformations(ns) {
-			return &ErrInvalidTransformation{Field: schemasField, Msg: fmt.Sprintf(
-				"the schema %q already exists in the catalog and wasn't made for transformations (a pipeline, a person or a service account made it). A transformation may only write to a schema it gets new; choose another name", name)}
+		if err := s.checkUnclaimed(ctx, sess, name); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// checkUnclaimed refuses a namespace that exists without the mark.
+func (s *TransformationSchemas) checkUnclaimed(ctx context.Context, sess *catalogSession, name string) error {
+	ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "transformation schemas: read namespace", "namespace", name, "err", err)
+		return ErrCatalogUnavailable
+	}
+	if ns != nil && !markedForTransformations(ns) {
+		return &ErrInvalidTransformation{Field: schemasField, Msg: fmt.Sprintf(
+			"the schema %q already exists in the catalog and wasn't made for transformations (a pipeline, a person or a service account made it). A transformation may only write to a schema it gets new; choose another name", name)}
 	}
 	return nil
 }
@@ -290,11 +349,22 @@ func (s *TransformationSchemas) CheckAdded(ctx context.Context, ws *Workspace, a
 // namespace was made for transformations, or "". Such a namespace stays
 // reserved after every transformation dropped it: the tables dbt made there
 // are still its own (Lakekeeper ownership), so a pipeline loading into them
-// would hand dbt the pipeline's data. Without a catalog configured it says
-// nothing; when the catalog can't be read it returns ErrCatalogUnavailable.
+// would hand dbt the pipeline's data. The record in the database decides;
+// the catalog's mark counts too (a database rebuilt from the repos). Without a
+// catalog configured only the record counts; when the catalog can't be read
+// it returns ErrCatalogUnavailable.
 func (s *TransformationSchemas) DatasetReserved(ctx context.Context, slug, dataset string) (string, error) {
 	if s == nil {
 		return "", nil
+	}
+	name := dltDatasetFolder(dataset)
+	refused := fmt.Sprintf("the schema %q was made for transformations, so a pipeline can't load into it; choose another dataset name", name)
+	reserved, err := s.reserved(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	if reserved[name] {
+		return refused, nil
 	}
 	ws, err := s.Workspaces.GetWorkspace(ctx, slug)
 	if err != nil {
@@ -308,14 +378,13 @@ func (s *TransformationSchemas) DatasetReserved(ctx context.Context, slug, datas
 		s.Logger.WarnContext(ctx, "transformation schemas: check a dataset against the catalog", "err", err)
 		return "", ErrCatalogUnavailable
 	}
-	name := dltDatasetFolder(dataset)
 	ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
 	if err != nil {
 		s.Logger.WarnContext(ctx, "transformation schemas: read namespace", "namespace", name, "err", err)
 		return "", ErrCatalogUnavailable
 	}
 	if ns != nil && markedForTransformations(ns) {
-		return fmt.Sprintf("the schema %q was made for transformations, so a pipeline can't load into it; choose another dataset name", name), nil
+		return refused, nil
 	}
 	return "", nil
 }
@@ -357,7 +426,7 @@ func (s *TransformationSchemas) Reconcile(ctx context.Context, slug string) (*Re
 	}
 
 	res := &ReconcileResult{}
-	if err := s.importOnce(ctx, slug, sess, res); err != nil {
+	if err := s.importEarlier(ctx, slug, sess, res); err != nil {
 		// The grants below still run; the import is tried again next pass.
 		s.Logger.WarnContext(ctx, "transformation schemas: import of earlier dbt namespaces", "err", err)
 	}
@@ -389,6 +458,10 @@ func (s *TransformationSchemas) converge(ctx context.Context, slug string, sess 
 	for _, ns := range namespaces {
 		existing[strings.ToLower(ns.Name)] = true
 	}
+	reserved, err := s.reserved(ctx, slug)
+	if err != nil {
+		return err
+	}
 
 	pipelineNS := pipelineNamespaces(pipelines)
 	granted := make(map[string]bool)
@@ -397,7 +470,7 @@ func (s *TransformationSchemas) converge(ctx context.Context, slug string, sess 
 			s.withhold(ctx, res, name, fmt.Sprintf("pipeline %q loads into it", p))
 			continue
 		}
-		ok, err := s.grantOne(ctx, sess, roleID, name, existing[name], res)
+		ok, err := s.grantOne(ctx, slug, sess, roleID, name, existing[name], reserved[name], res)
 		if err != nil {
 			return err
 		}
@@ -407,30 +480,21 @@ func (s *TransformationSchemas) converge(ctx context.Context, slug string, sess 
 }
 
 // grantOne makes one listed schema exist and gives the role exactly create
-// and modify on it, unless it exists without the mark. It reports whether the
-// schema holds the grants.
-func (s *TransformationSchemas) grantOne(ctx context.Context, sess *catalogSession, roleID, name string, exists bool, res *ReconcileResult) (bool, error) {
-	if !exists {
-		err := s.Catalog.CreateNamespaceWithProperties(ctx, sess.url, sess.token, sess.warehouseID, name,
-			map[string]string{TransformationNamespaceMark: transformationNamespaceMarkValue})
-		switch {
-		case err == nil:
-			res.Created = append(res.Created, name)
-		case !errors.Is(err, core.ErrNamespaceExists):
-			return false, fmt.Errorf("create namespace %q: %w", name, err)
-		}
+// and modify on it, unless it exists without being made for transformations.
+// It reports whether the schema holds the grants.
+//
+// The record in the database (reserved) decides whether a namespace was made
+// for transformations; the catalog's mark is put back where dbt removed it.
+// A marked namespace without a record (a database rebuilt from the repos) is
+// recorded. A namespace is recorded before the role gets anything on it.
+func (s *TransformationSchemas) grantOne(ctx context.Context, slug string, sess *catalogSession, roleID, name string, exists, reserved bool, res *ReconcileResult) (bool, error) {
+	ns, err := s.ensureNamespace(ctx, sess, name, exists, res)
+	if err != nil || ns == nil {
+		return false, err
 	}
-	ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
-	if err != nil {
-		return false, fmt.Errorf("read namespace %q: %w", name, err)
-	}
-	if ns == nil {
-		s.withhold(ctx, res, name, "it vanished while being created")
-		return false, nil
-	}
-	if !markedForTransformations(ns) {
-		s.withhold(ctx, res, name, "it exists and wasn't made for transformations")
-		return false, nil
+	ok, err := s.admit(ctx, slug, sess, ns, name, reserved, res)
+	if err != nil || !ok {
+		return false, err
 	}
 	have, err := s.Catalog.RoleNamespaceGrants(ctx, sess.url, sess.token, ns.ID, roleID)
 	if err != nil {
@@ -445,6 +509,52 @@ func (s *TransformationSchemas) grantOne(ctx context.Context, sess *catalogSessi
 		return false, fmt.Errorf("grant on namespace %q: %w", name, err)
 	}
 	res.Granted = append(res.Granted, name)
+	return true, nil
+}
+
+// ensureNamespace creates a listed namespace, marked, if it doesn't exist,
+// and reads it. Nil: it is gone again (withheld).
+func (s *TransformationSchemas) ensureNamespace(ctx context.Context, sess *catalogSession, name string, exists bool, res *ReconcileResult) (*core.CatalogNamespace, error) {
+	if !exists {
+		err := s.Catalog.CreateNamespaceWithProperties(ctx, sess.url, sess.token, sess.warehouseID, name,
+			map[string]string{TransformationNamespaceMark: transformationNamespaceMarkValue})
+		switch {
+		case err == nil:
+			res.Created = append(res.Created, name)
+		case !errors.Is(err, core.ErrNamespaceExists):
+			return nil, fmt.Errorf("create namespace %q: %w", name, err)
+		}
+	}
+	ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
+	if err != nil {
+		return nil, fmt.Errorf("read namespace %q: %w", name, err)
+	}
+	if ns == nil {
+		s.withhold(ctx, res, name, "it vanished while being created")
+	}
+	return ns, nil
+}
+
+// admit decides whether a listed namespace was made for transformations: the
+// record decides, and its mark is put back where it was removed; a marked
+// namespace without a record is recorded.
+func (s *TransformationSchemas) admit(ctx context.Context, slug string, sess *catalogSession, ns *core.CatalogNamespace, name string, reserved bool, res *ReconcileResult) (bool, error) {
+	marked := markedForTransformations(ns)
+	switch {
+	case reserved && !marked:
+		if err := s.Catalog.SetNamespaceProperties(ctx, sess.url, sess.token, sess.warehouseID, name,
+			map[string]string{TransformationNamespaceMark: transformationNamespaceMarkValue}); err != nil {
+			return false, fmt.Errorf("mark namespace %q again: %w", name, err)
+		}
+		s.Logger.WarnContext(ctx, "transformation schema had lost its mark; set again", "namespace", name)
+	case marked && !reserved:
+		if err := s.reserve(ctx, slug, name); err != nil {
+			return false, err
+		}
+	case !marked:
+		s.withhold(ctx, res, name, "it exists and wasn't made for transformations")
+		return false, nil
+	}
 	return true, nil
 }
 
@@ -495,12 +605,15 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// importOnce takes the namespaces dbt wrote before the schemas setting existed
-// into the transformations' schemas, once per workspace.
+// importEarlier takes the namespaces dbt made itself into the transformations'
+// schemas. It runs on every pass.
 //
-// Before this setting dbt could create namespaces itself, so a machine has
-// some that no transformation lists. A namespace is taken over when nothing
-// but dbt can have written it:
+// dbt could create namespaces itself before this setting, and still can while
+// it runs with the worker's own client (workspace-gitops: catalogIdentity off,
+// container mode), so a machine has some that no transformation lists. A
+// namespace is taken over when nothing but dbt can have written it:
+//   - it isn't recorded or marked as made for transformations: one that was
+//     (a schema someone took off the list) is left alone;
 //   - no pipeline loads into it, and it holds none of dlt's own tables
 //     (_dlt_*), so it isn't a dataset, current or deleted;
 //   - it holds at least one table or view, and every one of them is named
@@ -508,34 +621,24 @@ func sortedKeys[V any](m map[string]V) []string {
 //     successful run (dbt's __dbt_tmp and __dbt_backup leftovers count as
 //     their model).
 //
-// It is added to the schemas of each transformation that built one of its
-// tables, and marked. Anything else stays as it is: an operator can still
-// list it by hand after marking it (docs/transformation-schemas.md).
-func (s *TransformationSchemas) importOnce(ctx context.Context, slug string, sess *catalogSession, res *ReconcileResult) error {
-	if s.Imports == nil {
-		return nil
-	}
-	done, err := s.Imports.TransformationSchemaImportDone(ctx, slug)
-	if err != nil || done {
-		return err
-	}
+// It is recorded, marked, and added to the schemas of each transformation
+// that built one of its tables. Anything else stays as it is: an operator can
+// still list it by hand after marking it (docs/transformation-schemas.md).
+func (s *TransformationSchemas) importEarlier(ctx context.Context, slug string, sess *catalogSession, res *ReconcileResult) error {
 	transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, slug)
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)
 	}
 	if len(transformations) == 0 {
 		// Nothing to give a namespace to, or the rows aren't read back from
-		// the repo yet (a new database): try again next pass.
+		// the repo yet (a new database).
 		return nil
 	}
 	add, err := s.importCandidates(ctx, slug, sess, transformations, res)
 	if err != nil {
 		return err
 	}
-	if err := s.addImported(ctx, slug, add); err != nil {
-		return err
-	}
-	return s.Imports.MarkTransformationSchemaImportDone(ctx, slug)
+	return s.addImported(ctx, slug, add)
 }
 
 // addImported adds the imported namespaces to their transformations and
@@ -579,24 +682,23 @@ func (s *TransformationSchemas) importCandidates(ctx context.Context, slug strin
 	}
 	pipelineNS := pipelineNamespaces(pipelines)
 	listed := transformationSchemaOwners(transformations, "")
+	reserved, err := s.reserved(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
 
 	add := make(map[TransformationID][]string)
 	for _, ns := range namespaces {
 		name := strings.ToLower(ns.Name)
-		if !importable(name, pipelineNS, listed) {
+		if !importable(name, pipelineNS, listed, reserved) {
 			continue
 		}
-		tables, err := s.Catalog.ListTabulars(ctx, sess.url, sess.token, sess.warehouseID, ns.Name)
+		owners, err := s.takeOver(ctx, slug, sess, ns.Name, built)
 		if err != nil {
-			return nil, fmt.Errorf("list tables of %q: %w", ns.Name, err)
+			return nil, err
 		}
-		owners := dbtOwners(tables, built)
 		if len(owners) == 0 {
 			continue
-		}
-		if err := s.Catalog.SetNamespaceProperties(ctx, sess.url, sess.token, sess.warehouseID, ns.Name,
-			map[string]string{TransformationNamespaceMark: transformationNamespaceMarkValue}); err != nil {
-			return nil, fmt.Errorf("mark namespace %q: %w", ns.Name, err)
 		}
 		for _, id := range owners {
 			add[id] = append(add[id], name)
@@ -606,12 +708,47 @@ func (s *TransformationSchemas) importCandidates(ctx context.Context, slug strin
 	return add, nil
 }
 
+// takeOver records and marks namespace name if dbt alone made it, returning
+// the transformations that did (nil: not taken).
+func (s *TransformationSchemas) takeOver(ctx context.Context, slug string, sess *catalogSession, name string, built map[string][]TransformationID) ([]TransformationID, error) {
+	owners, err := s.dbtMade(ctx, sess, name, built)
+	if err != nil || len(owners) == 0 {
+		return nil, err
+	}
+	if err := s.reserve(ctx, slug, strings.ToLower(name)); err != nil {
+		return nil, err
+	}
+	if err := s.Catalog.SetNamespaceProperties(ctx, sess.url, sess.token, sess.warehouseID, name,
+		map[string]string{TransformationNamespaceMark: transformationNamespaceMarkValue}); err != nil {
+		return nil, fmt.Errorf("mark namespace %q: %w", name, err)
+	}
+	return owners, nil
+}
+
+// dbtMade returns the transformations that made namespace name, or nil when
+// it is marked already or not dbt's alone (dbtOwners).
+func (s *TransformationSchemas) dbtMade(ctx context.Context, sess *catalogSession, name string, built map[string][]TransformationID) ([]TransformationID, error) {
+	full, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
+	if err != nil {
+		return nil, fmt.Errorf("read namespace %q: %w", name, err)
+	}
+	if full == nil || markedForTransformations(full) {
+		return nil, nil
+	}
+	tables, err := s.Catalog.ListTabulars(ctx, sess.url, sess.token, sess.warehouseID, name)
+	if err != nil {
+		return nil, fmt.Errorf("list tables of %q: %w", name, err)
+	}
+	return dbtOwners(tables, built), nil
+}
+
 // importable says whether the import may look at a namespace at all: not a
-// pipeline's, not listed already, and a name a transformation may list.
-func importable(name string, pipelineNS, listed map[string]string) bool {
+// pipeline's, not listed already, never made for transformations, and a name
+// a transformation may list.
+func importable(name string, pipelineNS, listed map[string]string, reserved map[string]bool) bool {
 	_, isPipeline := pipelineNS[name]
 	_, isListed := listed[name]
-	return !isPipeline && !isListed && name != "main" && schemaNamePattern.MatchString(name)
+	return !isPipeline && !isListed && !reserved[name] && name != "main" && schemaNamePattern.MatchString(name)
 }
 
 // builtRunsPerTransformation is how many recent runs the import reads per

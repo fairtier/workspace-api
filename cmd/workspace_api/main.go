@@ -1197,7 +1197,7 @@ func startTransformationSchemas(ctx context.Context, logger *slog.Logger, ws *wo
 		Tokens:          &casdoor.TokenProvider{Endpoint: ws.CasdoorIssuer},
 		Transformations: repo,
 		Pipelines:       repo,
-		Imports:         repo,
+		Reserved:        repo,
 		Mirror:          mirror,
 		Logger:          logger,
 	}

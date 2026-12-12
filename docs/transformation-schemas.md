@@ -48,17 +48,24 @@ older client can't wipe it), sent empty clears it.
 - Two transformations may list the same schema (one project split by
   selector).
 
-"Made for transformations" is the namespace property
-`fairtier.written-by=transformations`. The workspace sets it on every namespace
-it creates for a transformation, and on those the one-off import takes over.
-Only the catalog administrator, or a principal that may already modify that
-namespace, can set it.
+"Made for transformations" is recorded in two places. The database table
+`transformation_namespaces` holds every namespace the workspace created for a
+transformation or took over, and nothing is ever taken off it; it decides. The
+catalog carries the namespace property `fairtier.written-by=transformations`
+as well. dbt may change that property (its `modify` includes it), so the
+reconcile pass puts it back on a recorded namespace that lost it, and a marked
+namespace without a record (a database rebuilt from the repos) is recorded.
+Anyone who may create namespaces in the warehouse can create one already
+marked; that is the catalog administrator, writer service accounts and, while
+dbt still runs with the worker's own client, dbt (see below).
 
 The Console, the MCP tools and repo edits (adopt and import) refuse a clash with
-a readable message. The reconcile pass checks again and grants nothing on a
-clash, whatever reached the database (a hand edit, two saves at once): such a
-schema is logged as "transformation schema not granted", and a dbt run writing
-there fails with a 403 naming the namespace.
+a readable message. Pipeline and transformation saves through the API check and
+write under one lock, so two saves at once can't both take a name. The
+reconcile pass checks again and grants nothing on a clash, whatever reached the
+database (a hand edit, an adopted repo edit): such a schema is logged as
+"transformation schema not granted", and a dbt run writing there fails with a
+403 naming the namespace.
 
 ## What the catalog holds
 
@@ -86,20 +93,33 @@ dropped, which is why such a namespace stays closed to pipelines.
 All transformations run as one catalog account, so a project can write to the
 schemas another transformation lists. The setting bounds what dbt as a whole
 may write, not one transformation against another. dbt can also delete one of
-its own empty schemas or change its properties (the mark included); the next
-pass then creates it again or withholds it.
+its own empty schemas or change its properties; the next pass creates it again
+or puts the mark back.
+
+`create` on a namespace also lets dbt create namespaces **inside** it, which it
+then owns. Reconcile looks at top-level namespaces only, so such a child stays
+dbt's after its parent is taken off the list. Pipelines load only into
+top-level namespaces, so no pipeline data can land there.
+
+The catalog administrator's client (`lakekeeper-oidc`) is shown to the
+workspace's own users in the Console, so a user of the workspace can always
+change the catalog directly. These rules keep dbt code and packages, and
+mistakes, in bounds; they don't bound the workspace's own administrators.
 
 A workspace data user with `create` on the warehouse (a writer service account)
 can still create a namespace before a pipeline does. That is the same class of
 problem and not solved here.
 
-## One-off import of earlier namespaces
+## Import of namespaces dbt made itself
 
-Before this setting dbt created its namespaces itself, so an existing machine has
-some that no transformation lists. On the first reconcile pass that finds at
-least one transformation (then never again, `transformation_schema_imports`),
-a namespace is taken over when nothing but dbt can have written it:
+Before this setting dbt created its namespaces itself, and it still can while it
+runs with the worker's own client (workspace-gitops: `catalogIdentity` off in
+container mode), so a machine has some that no transformation lists. Every
+reconcile pass that finds at least one transformation takes such a namespace
+over when nothing but dbt can have written it:
 
+- it was never made for transformations (not recorded, not marked): a schema
+  someone took off a list doesn't come back;
 - no pipeline loads into it, and it holds none of dlt's tables (`_dlt_*`);
 - it holds at least one table or view, and every one is named like a model,
   seed or snapshot a transformation built in one of its last 50 successful runs
@@ -109,8 +129,8 @@ The match is by table name only, not by the schema the model was built in:
 before this setting dbt could already write to every namespace, so a name
 collision gains nothing that wasn't there.
 
-It is marked, added to the schemas of each transformation that built one of
-its tables, and the repo files are rewritten. Everything else is left alone (a
+It is recorded, marked, added to the schemas of each transformation that built
+one of its tables, and the repo files are rewritten. Everything else is left alone (a
 run writing there fails with a 403 naming it). To hand such a namespace to a
 transformation, an operator sets the property as the catalog administrator and
 then lists it:
@@ -121,4 +141,5 @@ POST <catalog>/catalog/v1/<warehouse-id>/namespaces/<name>/properties
 ```
 
 The migration (`000010_transformation_schemas`) is additive: an older binary
-ignores the column and the table.
+ignores the column and the table. Rolling back below it with its down migration
+drops the record; the marks in the catalog remain and are recorded again.

@@ -187,15 +187,17 @@ func (s *PipelineService) validateSave(ctx context.Context, customerSlug string,
 // dataset the pipeline doesn't already have is checked, so that a pipeline
 // caught in such a clash can still be paused or renamed.
 func (s *PipelineService) checkDatasetFree(ctx context.Context, customerSlug string, p *Pipeline, currentDataset string) error {
-	if s.Transformations == nil || dltDatasetFolder(p.DatasetName) == dltDatasetFolder(currentDataset) {
+	if dltDatasetFolder(p.DatasetName) == dltDatasetFolder(currentDataset) {
 		return nil
 	}
-	transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
-	if err != nil {
-		return fmt.Errorf("list transformations: %w", err)
-	}
-	if msg := datasetTransformationConflict(p.DatasetName, transformations); msg != "" {
-		return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+	if s.Transformations != nil {
+		transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return fmt.Errorf("list transformations: %w", err)
+		}
+		if msg := datasetTransformationConflict(p.DatasetName, transformations); msg != "" {
+			return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+		}
 	}
 	msg, err := s.Schemas.DatasetReserved(ctx, customerSlug, p.DatasetName)
 	if err != nil {
@@ -223,6 +225,9 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}
 	p.Enabled = true
 
+	// Check and write under one lock with transformation saves, so that a
+	// dataset and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
@@ -444,6 +449,9 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
+	// Check and write under one lock with transformation saves, so that a
+	// dataset and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	if err := s.validateSave(ctx, ws.Slug, p, existing.DatasetName); err != nil {
 		return nil, err
 	}

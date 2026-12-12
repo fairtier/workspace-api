@@ -245,6 +245,9 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	if err := s.validateTrigger(ctx, ws.Slug, t.TriggerAfterPipelineID); err != nil {
 		return nil, err
 	}
+	// Check and write under one lock with pipeline saves, so that a dataset
+	// and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	if err := s.validateSchemas(ctx, ws, t, nil); err != nil {
 		return nil, err
 	}
@@ -325,6 +328,9 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 
+	// Check and write under one lock with pipeline saves, so that a dataset
+	// and a schema of the same name can't both pass.
+	defer s.Schemas.LockSaves()()
 	if err := s.validateSchemas(ctx, ws, t, existing); err != nil {
 		return nil, err
 	}

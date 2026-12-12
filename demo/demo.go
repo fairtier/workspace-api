@@ -62,10 +62,12 @@ type Tier struct {
 }
 
 // latestYear/latestMonth is the most recent month mirrored into the demo
-// bucket, and the end of every range-based tier below. TLC publishes about two
-// months behind, one month at a time, so this moves — bumping it is the second
-// half of an operator running scripts/mirror-demo-datasets.sh in the platform
-// repo, whose LATEST_YM must hold the same month. Nothing discovers it at
+// bucket, and the end of every range-based tier below. TLC keeps publishing
+// (about two months behind), but the demo is deliberately not extended to
+// newer months: it is a test bed and a screenshot, not a dataset to keep
+// growing, so this does not move routinely. If it ever does, bumping it is the
+// second half of an operator running scripts/mirror-demo-datasets.sh in the
+// platform repo, whose LATEST_YM must hold the same month. Nothing discovers it at
 // runtime: the tiers name their files (see Tier), so the mirror and the loader
 // have to agree on a fixed end month rather than each finding its own.
 const (
@@ -108,14 +110,17 @@ func tripFiles(fromYear, fromMonth, toYear, toMonth int) []string {
 //
 // The trip tiers are windows ending at the latest published month rather than
 // at whole years, so "the demo" means recent data for as long as someone keeps
-// running the mirror. `full` starts in 2019 for the story, not the size: it is
-// the only tier that contains the COVID cliff.
+// running the mirror.
+//
+// There is no `full` tier (2019 onwards, ~330M rows) any more: it was never
+// mirrored, so it could only fail, and the demo is a test bed and a
+// screenshot rather than a dataset to keep growing. Do not add it back
+// without mirroring it first.
 var Tiers = map[string]Tier{
 	"sample":  {Name: "sample", Files: []string{"yellow_tripdata_sample.parquet"}, Rows: "~200k"},
 	"tiny":    {Name: "tiny", Files: []string{tripFile(latestYear, latestMonth)}, Rows: "~4M"},
 	"minimal": {Name: "minimal", Files: tripFiles(2025, 1, 2025, 12), Rows: "~48M"},
 	"default": {Name: "default", Files: tripFiles(2024, 1, latestYear, latestMonth), Rows: "~110M"},
-	"full":    {Name: "full", Files: tripFiles(2019, 1, latestYear, latestMonth), Rows: "~330M"},
 }
 
 // DefaultTier is used when the caller does not pick one. Set to "sample" from

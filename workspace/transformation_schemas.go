@@ -286,6 +286,40 @@ func (s *TransformationSchemas) CheckAdded(ctx context.Context, ws *Workspace, a
 	return nil
 }
 
+// DatasetReserved returns why a pipeline can't load into dataset because its
+// namespace was made for transformations, or "". Such a namespace stays
+// reserved after every transformation dropped it: the tables dbt made there
+// are still its own (Lakekeeper ownership), so a pipeline loading into them
+// would hand dbt the pipeline's data. Without a catalog configured it says
+// nothing; when the catalog can't be read it returns ErrCatalogUnavailable.
+func (s *TransformationSchemas) DatasetReserved(ctx context.Context, slug, dataset string) (string, error) {
+	if s == nil {
+		return "", nil
+	}
+	ws, err := s.Workspaces.GetWorkspace(ctx, slug)
+	if err != nil {
+		return "", fmt.Errorf("get workspace: %w", err)
+	}
+	sess, ok, err := s.session(ctx, ws)
+	if !ok {
+		return "", nil
+	}
+	if err != nil {
+		s.Logger.WarnContext(ctx, "transformation schemas: check a dataset against the catalog", "err", err)
+		return "", ErrCatalogUnavailable
+	}
+	name := dltDatasetFolder(dataset)
+	ns, err := s.Catalog.GetNamespace(ctx, sess.url, sess.token, sess.warehouseID, name)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "transformation schemas: read namespace", "namespace", name, "err", err)
+		return "", ErrCatalogUnavailable
+	}
+	if ns != nil && markedForTransformations(ns) {
+		return fmt.Sprintf("the schema %q was made for transformations, so a pipeline can't load into it; choose another dataset name", name), nil
+	}
+	return "", nil
+}
+
 func markedForTransformations(ns *core.CatalogNamespace) bool {
 	return ns.Properties[TransformationNamespaceMark] == transformationNamespaceMarkValue
 }

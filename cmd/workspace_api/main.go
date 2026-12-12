@@ -262,6 +262,8 @@ func run() error {
 	pipelineMirror.Transformations = repo
 
 	transformationSchemas := startTransformationSchemas(ctx, logger, ws, resolver, repo, transformationMirror)
+	pipelineSvc.Schemas = transformationSchemas
+	pipelineMirror.Schemas = transformationSchemas
 
 	transformationSvc := &workspace.TransformationService{
 		Workspaces:      resolver,

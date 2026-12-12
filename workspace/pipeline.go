@@ -168,7 +168,10 @@ type PipelineService struct {
 	// Transformations, when set, refuses a dataset that a transformation
 	// lists among its schemas (transformation_schemas.go). Optional.
 	Transformations TransformationLister
-	Logger          *slog.Logger
+	// Schemas refuses a dataset made for transformations and is told about
+	// saves (transformation_schemas.go). Nil: neither.
+	Schemas *TransformationSchemas
+	Logger  *slog.Logger
 }
 
 // validateSave is validateDefinition plus the checks that need the
@@ -192,6 +195,13 @@ func (s *PipelineService) checkDatasetFree(ctx context.Context, customerSlug str
 		return fmt.Errorf("list transformations: %w", err)
 	}
 	if msg := datasetTransformationConflict(p.DatasetName, transformations); msg != "" {
+		return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
+	}
+	msg, err := s.Schemas.DatasetReserved(ctx, customerSlug, p.DatasetName)
+	if err != nil {
+		return err
+	}
+	if msg != "" {
 		return &ErrInvalidSourceConfig{Field: datasetNameField, Msg: msg}
 	}
 	return nil
@@ -232,6 +242,7 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}); err != nil {
 		return nil, err
 	}
+	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return p, nil
 }
 
@@ -456,6 +467,9 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 // detached pipeline would keep running against a token the customer believes
 // they revoked.
 func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID, customerSlug string, p, existing *Pipeline, credentialsTouched bool) (*Pipeline, error) {
+	if dltDatasetFolder(p.DatasetName) != dltDatasetFolder(existing.DatasetName) {
+		s.Schemas.reconcileAfterSave(ctx, customerSlug)
+	}
 	if credentialsTouched && existing.CredentialsExternal {
 		s.reclaimCredentials(ctx, p.ID)
 	}

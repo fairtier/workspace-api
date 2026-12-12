@@ -76,6 +76,8 @@ type PipelineMirror struct {
 	// is a schema a transformation lists (transformation_schemas.go).
 	// Optional.
 	Transformations TransformationLister
+	// Schemas refuses a dataset made for transformations (nil: no check).
+	Schemas *TransformationSchemas
 	// OAuthClients mirrors PipelineService's serve-time injection for OAuth
 	// google_sheets credentials: the stored row lacks the client pair, but
 	// the worker needs it to refresh tokens, so the rendered credential file

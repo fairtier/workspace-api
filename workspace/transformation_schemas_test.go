@@ -51,6 +51,8 @@ func (c *fakeCatalog) add(name string, props map[string]string, tables ...string
 var errCatalogDown = errors.New("catalog down")
 
 func (c *fakeCatalog) GetWarehouseID(context.Context, string, string, string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.down {
 		return "", errCatalogDown
 	}
@@ -499,5 +501,46 @@ func TestPipelineService_RefusesTransformationSchema(t *testing.T) {
 	var inv *workspace.ErrInvalidSourceConfig
 	if !errors.As(err, &inv) || inv.Field != "dataset_name" || !strings.Contains(inv.Msg, `transformation "Pulse"`) {
 		t.Fatalf("error = %v, want a dataset_name refusal naming the transformation", err)
+	}
+}
+
+// A namespace made for transformations stays theirs after every
+// transformation dropped it: dbt still owns the tables in it.
+func TestPipelineService_RefusesNamespaceMadeForTransformations(t *testing.T) {
+	cat := &fakeCatalog{roles: map[string]string{}, namespaces: map[string]*fakeNamespace{}}
+	cat.namespaces["sales"] = &fakeNamespace{name: "sales", id: "ns-sales", props: map[string]string{workspace.TransformationNamespaceMark: "transformations"}, grants: map[string][]string{}}
+	cat.namespaces["raw"] = &fakeNamespace{name: "raw", id: "ns-raw", props: map[string]string{}, grants: map[string][]string{}}
+	cat.order = []string{"sales", "raw"}
+	var ts []workspace.Transformation
+	schemas := newSchemas(cat, &ts, nil, &fakeImports{}, nil)
+	passes := make(chan struct{}, 4)
+	workspace.SetAfterSave(schemas, func() { passes <- struct{}{} })
+	svc := &workspace.PipelineService{
+		Workspaces:      acmeCustomerReader(),
+		Pipelines:       &mockPipelineRepo{createPipelineFn: func(context.Context, *workspace.Pipeline) error { return nil }},
+		Transformations: memTransformations(&ts, nil),
+		Schemas:         schemas,
+		Logger:          slog.Default(),
+	}
+	create := func(dataset string) error {
+		_, err := svc.CreatePipeline(context.Background(), "u", &workspace.Pipeline{
+			Name: "p", SourceType: "sql_database", DatasetName: dataset,
+			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+		})
+		return err
+	}
+	var inv *workspace.ErrInvalidSourceConfig
+	if err := create("Sales"); !errors.As(err, &inv) || inv.Field != "dataset_name" || !strings.Contains(inv.Msg, "made for transformations") {
+		t.Fatalf("marked namespace: error = %v, want a dataset_name refusal", err)
+	}
+	if err := create("raw"); err != nil {
+		t.Fatalf("unmarked namespace: %v", err)
+	}
+	<-passes // a saved pipeline starts a reconcile pass
+	cat.mu.Lock()
+	cat.down = true
+	cat.mu.Unlock()
+	if err := create("other"); !errors.Is(err, workspace.ErrCatalogUnavailable) {
+		t.Fatalf("catalog down: error = %v, want ErrCatalogUnavailable", err)
 	}
 }

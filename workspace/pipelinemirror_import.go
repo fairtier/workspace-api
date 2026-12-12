@@ -89,18 +89,18 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		m.refuseImport(ctx, customerSlug, filePath, blobSHA, err.Error())
 		return false, nil
 	}
-	// A file someone wrote by hand may not take a transformation's schema. A
-	// rendered one is imported (refusing it would lose it, see
+	// A file someone wrote by hand may not take a schema a transformation
+	// lists. A rendered one is imported (refusing it would lose it, see
 	// checkImportedDataset); the catalog grants nothing to a clash either way.
-	if !strings.HasPrefix(content, pipelineFileHeader) {
-		reason, err := m.datasetTaken(ctx, customerSlug, p.DatasetName)
-		if err != nil {
-			return false, err
-		}
-		if reason != "" {
-			m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
-			return false, nil
-		}
+	// No file may load into a schema made for transformations: the header is
+	// only text, and no pipeline ever had such a dataset.
+	reason, err = m.importDatasetTaken(ctx, content, customerSlug, p.DatasetName)
+	if err != nil {
+		return false, err
+	}
+	if reason != "" {
+		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
+		return false, nil
 	}
 	// This process holds only the box's age PUBLIC key, so a credential file
 	// it finds beside the definition is one it can never re-render. Marking
@@ -122,6 +122,15 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
 	taken.add(p.ID, p.Name)
 	return true, nil
+}
+
+// importDatasetTaken is datasetTaken for a hand-written file and only the
+// reserved check for a rendered one.
+func (m *PipelineMirror) importDatasetTaken(ctx context.Context, content, customerSlug, dataset string) (string, error) {
+	if !strings.HasPrefix(content, pipelineFileHeader) {
+		return m.datasetTaken(ctx, customerSlug, dataset)
+	}
+	return m.Schemas.DatasetReserved(ctx, customerSlug, dataset)
 }
 
 // checkImportedDataset refuses a reserved dataset name in a file someone wrote

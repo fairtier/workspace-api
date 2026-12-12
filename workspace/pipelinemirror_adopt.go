@@ -154,16 +154,18 @@ func (m *PipelineMirror) adoptablePipeline(ctx context.Context, content string, 
 }
 
 // datasetTaken returns why a pipeline can't load into dataset because a
-// transformation lists it, or "".
+// transformation lists it or it was made for transformations, or "".
 func (m *PipelineMirror) datasetTaken(ctx context.Context, customerSlug, dataset string) (string, error) {
-	if m.Transformations == nil {
-		return "", nil
+	if m.Transformations != nil {
+		transformations, err := m.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return "", fmt.Errorf("list transformations: %w", err)
+		}
+		if msg := datasetTransformationConflict(dataset, transformations); msg != "" {
+			return msg, nil
+		}
 	}
-	transformations, err := m.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
-	if err != nil {
-		return "", fmt.Errorf("list transformations: %w", err)
-	}
-	return datasetTransformationConflict(dataset, transformations), nil
+	return m.Schemas.DatasetReserved(ctx, customerSlug, dataset)
 }
 
 // parseAdoptablePipeline strictly parses a foreign definition edit against

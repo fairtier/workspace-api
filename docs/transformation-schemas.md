@@ -38,7 +38,13 @@ older client can't wipe it), sent empty clears it.
 - A transformation may not list a namespace a **pipeline** loads into (its
   dataset, as dlt names the folder), nor a namespace that **exists and was not
   made for transformations**.
-- A pipeline may not use, as its dataset, a name a transformation lists.
+- A pipeline may not use, as its dataset, a name a transformation lists, nor
+  one whose namespace was made for transformations, even after every
+  transformation dropped it: the tables dbt made there are still dbt's own
+  (Lakekeeper ownership), so a pipeline loading into them would hand dbt its
+  data. This holds for API saves, adopted edits and imported files, rendered
+  ones included (the rendered-file header is only text). A save that needs the
+  check while the catalog can't be read fails as unavailable.
 - Two transformations may list the same schema (one project split by
   selector).
 
@@ -67,14 +73,21 @@ The role's **members** are not managed here: the machine's grant job makes the
 account dbt runs as the role's only member (workspace-gitops `charts/dlt`).
 
 Reconcile runs at startup, every `TRANSFORMATION_SCHEMAS_INTERVAL` (default
-`1h`), in the background after every transformation save or delete, and after
-an adopt pass took a transformation from the repo. It creates missing
+`1h`), in the background after every transformation save or delete and every
+pipeline create or dataset change, and after an adopt pass took a
+transformation from the repo. It creates missing
 namespaces, sets exactly `create`+`modify` for the role on listed ones, and
 removes every relation of the role from all other top-level namespaces.
 
 Taking a schema off the list stops dbt from creating tables there; the tables
 dbt already made there stay its own (Lakekeeper ownership) until they are
-dropped.
+dropped, which is why such a namespace stays closed to pipelines.
+
+All transformations run as one catalog account, so a project can write to the
+schemas another transformation lists. The setting bounds what dbt as a whole
+may write, not one transformation against another. dbt can also delete one of
+its own empty schemas or change its properties (the mark included); the next
+pass then creates it again or withholds it.
 
 A workspace data user with `create` on the warehouse (a writer service account)
 can still create a namespace before a pipeline does. That is the same class of
@@ -91,6 +104,10 @@ a namespace is taken over when nothing but dbt can have written it:
 - it holds at least one table or view, and every one is named like a model,
   seed or snapshot a transformation built in one of its last 50 successful runs
   (`__dbt_tmp` / `__dbt_backup` leftovers count as their model).
+
+The match is by table name only, not by the schema the model was built in:
+before this setting dbt could already write to every namespace, so a name
+collision gains nothing that wasn't there.
 
 It is marked, added to the schemas of each transformation that built one of
 its tables, and the repo files are rewritten. Everything else is left alone (a

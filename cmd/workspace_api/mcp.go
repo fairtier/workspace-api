@@ -158,6 +158,8 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	}
 	var oauth *mcpserver.OAuth
 	switch {
+	case cfg.oauthEnabled() && (ws.CasdoorIssuer == "" || ws.CasdoorOrg == ""):
+		logger.Error("MCP OAuth sign-in disabled: the workspace has no Casdoor issuer or organization")
 	case cfg.oauthEnabled():
 		oauth = &mcpserver.OAuth{
 			Tokens: core.ResourceTokenAuth{

@@ -81,6 +81,7 @@ func TestResourceTokenAuth(t *testing.T) {
 		"no organization":     with("owner", nil),
 		"service account":     with("sub", "admin/dlt-worker"),
 		"no subject":          with("sub", nil),
+		"DPoP-bound":          with("cnf", map[string]any{"jkt": "abc"}),
 		"unsigned alg none":   unsigned(good()),
 		"signed by another key": func() string {
 			_, otherSign := testJWKS(t)

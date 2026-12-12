@@ -147,3 +147,16 @@ func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
 		t.Errorf("resource = %v", on["resource"])
 	}
 }
+
+func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
+	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"} // no CasdoorOrg
+	_, mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s"},
+		slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws}, &workspace.MemoryAccessTokenStore{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+	mux := http.NewServeMux()
+	mount(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil))
+	if strings.Contains(rec.Body.String(), "authorization_servers") {
+		t.Errorf("OAuth advertised without an organization: %s", rec.Body)
+	}
+}

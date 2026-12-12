@@ -110,6 +110,12 @@ func (a ResourceTokenAuth) checkClaims(claims jwt.MapClaims) (string, error) {
 	if stringClaim(claims, "owner") != a.Organization {
 		return "", errors.New("token is not for a member of this workspace's organization")
 	}
+	// A sender-constrained token (DPoP, RFC 9449) is bound to a key this
+	// server does not check; accepting it as a plain bearer would drop the
+	// binding the client asked for.
+	if _, bound := claims["cnf"]; bound {
+		return "", errors.New("sender-constrained tokens are not supported")
+	}
 	return sub, nil
 }
 

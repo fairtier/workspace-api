@@ -147,6 +147,12 @@ func verifyOAuth(ctx context.Context, oauth *OAuth, token string) (*auth.TokenIn
 		return nil, errors.New("token verification is unavailable")
 	}
 	if !active {
+		// Usually a revoked token or a disabled person. Every token being
+		// inactive points at the introspection client instead: Casdoor
+		// checks the signature with that client's own cert.
+		if oauth.Logger != nil {
+			oauth.Logger.InfoContext(ctx, "MCP OAuth token is not active at the authorization server", "client", id.ClientID, "user", string(id.UserID))
+		}
 		return nil, fmt.Errorf("%w: token revoked or expired, or its account is disabled", auth.ErrInvalidToken)
 	}
 	return &auth.TokenInfo{

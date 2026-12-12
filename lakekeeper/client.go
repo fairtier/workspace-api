@@ -129,7 +129,10 @@ func (c *Client) CreateWarehouse(ctx context.Context, lakekeeperURL string, toke
 		return "", fmt.Errorf("create warehouse: create SDK client: %w", err)
 	}
 
-	storageProfile, storageCred := buildStorageConfig(s3)
+	storageProfile, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return "", fmt.Errorf("create warehouse: %w", err)
+	}
 
 	req := managementv1.NewCreateWarehouseRequest(storageProfile, name)
 	// Scope to the default project via the body field. It's marked deprecated
@@ -157,7 +160,10 @@ func (c *Client) UpdateWarehouseStorage(ctx context.Context, lakekeeperURL, toke
 		return fmt.Errorf("update warehouse storage: create SDK client: %w", err)
 	}
 
-	storageProfile, storageCred := buildStorageConfig(s3)
+	storageProfile, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return fmt.Errorf("update warehouse storage: %w", err)
+	}
 
 	req := managementv1.NewUpdateWarehouseStorageRequest(storageProfile)
 	req.SetStorageCredential(storageCred)
@@ -178,7 +184,10 @@ func (c *Client) UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, t
 		return fmt.Errorf("update warehouse credential: create SDK client: %w", err)
 	}
 
-	_, storageCred := buildStorageConfig(s3)
+	_, storageCred, err := buildStorageConfig(s3)
+	if err != nil {
+		return fmt.Errorf("update warehouse credential: %w", err)
+	}
 
 	req := managementv1.NewUpdateWarehouseCredentialRequest()
 	req.SetNewStorageCredential(storageCred)
@@ -190,26 +199,36 @@ func (c *Client) UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, t
 	return nil
 }
 
+// errRoleWithSTSEndpoint: such an endpoint stands in for R2, which has no roles,
+// and refuses a request that names one. Said here, where the setting is, and not
+// as a failed key at the first table.
+var errRoleWithSTSEndpoint = errors.New("an STS endpoint and an assume-role ARN cannot be used together")
+
 // buildStorageConfig creates the SDK storage profile and credential based on
 // the credential delegation mode.
-func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, managementv1.StorageCredential) {
+func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, managementv1.StorageCredential, error) {
+	if s3.STSEndpoint != "" && s3.AssumeRoleARN != "" {
+		return managementv1.StorageProfile{}, managementv1.StorageCredential{}, errRoleWithSTSEndpoint
+	}
 	stsEnabled, remoteSigningEnabled := resolveDelegationFlags(s3)
 
 	opts := s3ProfileOptions(s3, stsEnabled, remoteSigningEnabled)
 	profile := profilev1.NewS3Profile(s3.Bucket, s3.Region, opts...)
 
 	// Use cloudflare-r2 credential type when vending with R2 credentials.
-	isR2 := s3.CloudflareAPIToken != "" && s3.CloudflareAccountID != ""
+	// With an STS endpoint of its own R2 is like any other S3 storage, and the
+	// API token must not travel.
+	isR2 := s3.CloudflareAPIToken != "" && s3.CloudflareAccountID != "" && s3.STSEndpoint == ""
 	if isR2 && s3.CredentialDelegationMode == "vended" {
 		cred := credentialv1.NewS3CloudflareR2(
 			s3.AccessKeyID, s3.SecretAccessKey,
 			s3.CloudflareAccountID, s3.CloudflareAPIToken,
 		)
-		return profile, cred
+		return profile, cred, nil
 	}
 
 	cred := credentialv1.NewS3AccessKey(s3.AccessKeyID, s3.SecretAccessKey)
-	return profile, cred
+	return profile, cred, nil
 }
 
 // resolveDelegationFlags derives the STS/remote-signing flags from the S3
@@ -253,6 +272,9 @@ func s3ProfileOptions(s3 core.S3Config, stsEnabled, remoteSigningEnabled bool) [
 	}
 	if stsEnabled {
 		opts = append(opts, profilev1.WithS3STSEnabled())
+		if s3.STSEndpoint != "" {
+			opts = append(opts, profilev1.WithS3STSEndpoint(s3.STSEndpoint))
+		}
 	}
 	if s3.AssumeRoleARN != "" {
 		opts = append(opts, profilev1.WithS3AssumeRoleARN(s3.AssumeRoleARN))

@@ -895,29 +895,47 @@ var duckdbWriteHeads = map[string]bool{
 func duckdbQueryHead(q string) string {
 	for {
 		q = strings.TrimLeft(q, " \t\r\n\f\v(")
-		switch {
-		case strings.HasPrefix(q, "--"):
-			end := strings.IndexAny(q, "\r\n")
-			if end < 0 {
-				return ""
-			}
-			q = q[end+1:]
-		case strings.HasPrefix(q, "/*"):
-			end := blockCommentEnd(q)
-			if end < 0 {
-				return ""
-			}
-			q = q[end:]
-		default:
-			end := strings.IndexFunc(q, func(r rune) bool {
-				return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
-			})
-			if end < 0 {
-				end = len(q)
-			}
-			return strings.ToUpper(q[:end])
+		rest, isComment := skipComment(q)
+		if !isComment {
+			return leadingWord(q)
 		}
+		if rest == "" {
+			return ""
+		}
+		q = rest
 	}
+}
+
+// skipComment returns what follows the comment q starts with, and whether it
+// starts with one; "" for a comment that never ends.
+func skipComment(q string) (string, bool) {
+	switch {
+	case strings.HasPrefix(q, "--"):
+		end := strings.IndexAny(q, "\r\n")
+		if end < 0 {
+			return "", true
+		}
+		return q[end+1:], true
+	case strings.HasPrefix(q, "/*"):
+		end := blockCommentEnd(q)
+		if end < 0 {
+			return "", true
+		}
+		return q[end:], true
+	}
+	return q, false
+}
+
+// leadingWord is q's leading run of ASCII letters, digits and underscores,
+// upper-cased.
+func leadingWord(q string) string {
+	end := strings.IndexFunc(q, func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	})
+	if end < 0 {
+		end = len(q)
+	}
+	return strings.ToUpper(q[:end])
 }
 
 // blockCommentEnd is the index just past the block comment q starts with,

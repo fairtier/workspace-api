@@ -316,6 +316,28 @@ func TestValidateSourceConfig(t *testing.T) {
 			errSubstr:  "not a plain column name",
 		},
 
+		{
+			name:       "duckdb query that writes is refused",
+			sourceType: "duckdb",
+			raw:        json.RawMessage(`{"extension":"mysql","attach":"database=shop","tables":[{"name":"t","query":"INSERT INTO src.t VALUES (1)"}]}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  "tables[0].query must be a read (SELECT, WITH, FROM, VALUES, PIVOT, ...), not INSERT",
+		},
+		{
+			name:       "duckdb write behind comments and a parenthesis is refused",
+			sourceType: "duckdb",
+			raw:        json.RawMessage(`{"extension":"httpfs","tables":[{"name":"t","query":"-- export\n/* all */ ( copy (SELECT 1) TO 'x.csv'"}]}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  "not COPY",
+		},
+		{
+			name:       "duckdb reads in DuckDB's other forms pass",
+			sourceType: "duckdb",
+			raw:        json.RawMessage(`{"extension":"httpfs","tables":[{"name":"a","query":"-- c\nWITH x AS (SELECT 1) SELECT * FROM x;"},{"name":"b","query":"FROM read_csv('https://example.com/a.csv')"},{"name":"c","query":"VALUES (1)"},{"name":"d","query":"PIVOT (SELECT 1 AS k, 'a' AS c) ON c USING count(*)"},{"name":"e","query":"(SELECT 1) UNION ALL (SELECT 2)"},{"name":"f","query":"/* copy */ SELECT 'insert' AS created"},{"name":"g","query":"/* a /* x */ insert */ SELECT 1"},{"name":"h","query":"-- a\rSELECT\nload FROM t"}]}`),
+		},
+
 		// --- unknown source type ---
 		{
 			name:       "unknown source type",
@@ -726,4 +748,24 @@ func searchSubstr(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestDuckDBQueryHead(t *testing.T) {
+	cases := map[string]string{
+		"SELECT 1":                           "SELECT",
+		"  ((select 1))":                     "SELECT",
+		"-- c\n/* d */ insert INTO t":        "INSERT",
+		"/* a /* nested */ insert */ FROM t": "FROM",
+		"-- a\rload":                         "LOAD",
+		"set1":                               "SET1", // digits belong to the word
+		"/**/copy":                           "COPY",
+		"/* never closed":                    "",
+		"-- only a comment":                  "",
+		"":                                   "",
+	}
+	for q, want := range cases {
+		if got := duckdbQueryHead(q); got != want {
+			t.Errorf("duckdbQueryHead(%q) = %q, want %q", q, got, want)
+		}
+	}
 }

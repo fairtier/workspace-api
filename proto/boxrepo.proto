@@ -5,16 +5,18 @@ package boxrepo.v1;
 option go_package = "github.com/fairtier/workspace-api/proto/boxrepo/v1;boxrepov1";
 
 // BoxRepoService lets the Console read and edit customer-authored files in
-// the box's Gitea repos (Rill project, hosted dbt transformations). Central
-// proxies to the box Gitea REST API using the write-scoped token the box
-// deposited via boxcredential.v1.BoxCredentialService — it never holds box
-// admin credentials.
+// the workspace's git repos (Rill project, hosted dbt transformations). The
+// workspace API serves it next to the repos, calling the workspace's own Gitea
+// REST API with a write-scoped token; it never holds Gitea admin credentials.
 //
-// Saves are plain commits on the default branch; the box's snapshot sidecar
-// fast-forward-pulls them into the running app (Rill hot-reloads). Concurrent
-// edits surface as ABORTED (stale sha) — refresh and retry.
+// Saves are plain commits on the default branch; the Rill project's snapshot
+// sidecar fast-forward-pulls them into the running app, which reloads them.
+// Whether Rill accepted a saved file is a separate question:
+// dashboard.v1.DashboardService.GetChangeStatus. Concurrent edits surface as
+// ABORTED (stale sha) — refresh and retry.
 //
-// VM-substrate customers only (the shared substrate has no box Gitea).
+// Workspaces on their own machine only (the retired shared substrate had no
+// Gitea).
 // Requires JWT auth (available on the public port only).
 service BoxRepoService {
   // ListFiles returns the file tree of a box repo.
@@ -97,6 +99,9 @@ message PutFileRequest {
 message PutFileResponse {
   // New blob sha after the commit.
   string sha = 1;
+  // The commit the save made. Empty from a Gitea that does not report it.
+  // Pass it with sha to dashboard.v1.DashboardService.GetChangeStatus.
+  string commit_sha = 2;
 }
 
 message ListFileHistoryRequest {

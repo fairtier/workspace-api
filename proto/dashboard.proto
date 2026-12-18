@@ -1,0 +1,146 @@
+syntax = "proto3";
+
+package dashboard.v1;
+
+option go_package = "github.com/fairtier/workspace-api/proto/dashboard/v1;dashboardv1";
+
+// DashboardService answers what the workspace's dashboard engine (Rill) did
+// with a change to the workspace's "rill" git repository: did it load the
+// files, or reject them, and with which error.
+//
+// A save (BoxRepoService.PutFile) is a commit to the repo. The workspace's
+// Rill project is a separate clone that picks the commit up a few seconds
+// later and reloads it, so a successful save says nothing yet about whether
+// Rill accepted the file. GetChangeStatus asks Rill and reports its own
+// messages, unrewritten, with the file path and line where Rill gives one.
+//
+// Requests are keyed on a change set (a commit and the files it wrote, each
+// with the blob sha that commit gave it) and a target (which Rill instance to
+// ask), so multi-file commits and a separate published instance need no new
+// RPC.
+//
+// Requires JWT auth (available on the public port only).
+service DashboardService {
+  // GetChangeStatus reports what Rill did with each file of a change set.
+  //
+  // With wait_seconds > 0 it long-polls: it returns as soon as every file is
+  // in a final state (LOADED, REJECTED, SUPERSEDED, NOT_LOADED), or when the
+  // wait runs out with the state it has then. The server caps the wait at 25
+  // seconds; a client that needs longer (a model refresh can take minutes)
+  // calls again. Even wait_seconds = 0 takes about a second when the change
+  // looks finished, because "finished" is two observations a second apart.
+  rpc GetChangeStatus(GetChangeStatusRequest) returns (GetChangeStatusResponse) {}
+}
+
+// Target is which Rill instance is asked.
+enum Target {
+  // Treated as TARGET_EDITOR.
+  TARGET_UNSPECIFIED = 0;
+  // The editing instance: the one the workspace console's editor and Rill's
+  // own code editor show. Every save reaches it.
+  TARGET_EDITOR = 1;
+  // Reserved for the instance that serves published dashboards to viewers.
+  // Not served yet: answers UNIMPLEMENTED.
+  TARGET_VIEWER = 2;
+}
+
+// ChangeState is what Rill did with a file (or, on the response, with the
+// change set as a whole).
+enum ChangeState {
+  CHANGE_STATE_UNSPECIFIED = 0;
+  // Final. Rill parsed the file and every resource it defines, and every
+  // resource depending on those, reconciled without an error.
+  CHANGE_STATE_LOADED = 1;
+  // Final. Rill rejected the file: a parse error in it, or a reconcile error
+  // on a resource it defines or on one depending on those. The commit stays
+  // in the repo; problems say what to fix.
+  CHANGE_STATE_REJECTED = 2;
+  // Not final. The committed content is not on Rill's disk yet (the project
+  // clone pulls every few seconds).
+  CHANGE_STATE_PENDING_SYNC = 3;
+  // Not final, and it will not resolve on its own. Rill's project clone
+  // cannot take the commit: it holds edits of its own made in Rill's editor
+  // that are not committed yet, or its history has diverged from the repo.
+  // detail says which.
+  CHANGE_STATE_BLOCKED = 4;
+  // Not final. The content is on Rill's disk and Rill is still parsing or
+  // reconciling it (a model refresh can take minutes).
+  CHANGE_STATE_RECONCILING = 5;
+  // Final. The file changed in the repo again after this change; the newer
+  // change is the one to ask about.
+  CHANGE_STATE_SUPERSEDED = 6;
+  // Final. Rill has the file but loads nothing from it: no resource comes
+  // from it and it has no parse error (an ignored path, a file Rill does not
+  // parse, a support file).
+  CHANGE_STATE_NOT_LOADED = 7;
+  // Not final. Rill could not be asked: not configured for this workspace,
+  // starting, or unreachable. The save itself is unaffected.
+  CHANGE_STATE_UNAVAILABLE = 8;
+}
+
+// ChangedFile is one file a commit wrote.
+message ChangedFile {
+  // Path relative to the repo root, as BoxRepoService takes it.
+  string path = 1;
+  // The file's blob sha after the commit (PutFileResponse.sha).
+  string sha = 2;
+}
+
+message GetChangeStatusRequest {
+  // The commit that wrote the files (PutFileResponse.commit_sha). Optional;
+  // it is reported back in details when Rill's clone has not reached it.
+  string commit_sha = 1;
+  // The files the commit wrote; at least one, at most 50.
+  repeated ChangedFile files = 2;
+  Target target = 3;
+  // How long to wait for a final state; 0 answers at once. Capped at 25.
+  uint32 wait_seconds = 4;
+}
+
+// Problem is one message from Rill, passed through as Rill wrote it.
+message Problem {
+  // The repo path the message is about: the parse error's file, or the
+  // first file of the resource that failed.
+  string path = 1;
+  // 1-based line, when Rill reports one (parse errors only); 0 otherwise.
+  uint32 line = 2;
+  string message = 3;
+  // The resource the message is about, e.g. "rill.runtime.v1.MetricsView"
+  // and "orders"; empty for a parse error.
+  string resource_kind = 4;
+  string resource_name = 5;
+  // A warning does not make the file REJECTED.
+  bool warning = 6;
+}
+
+// AffectedResource is a resource the change touched: one the file defined
+// before or defines now, or one depending on those (transitively).
+message AffectedResource {
+  string kind = 1;
+  string name = 2;
+  // The repo path of the file the resource comes from (its first file).
+  string path = 3;
+  // LOADED, REJECTED, RECONCILING, or NOT_LOADED for a resource that no
+  // longer exists (the file stopped defining it, or a parse error removed it).
+  ChangeState state = 4;
+  // True when the resource comes from the asked file itself.
+  bool own = 5;
+}
+
+message FileStatus {
+  string path = 1;
+  string sha = 2;
+  ChangeState state = 3;
+  repeated Problem problems = 4;
+  repeated AffectedResource affected = 5;
+  // A sentence for a person, e.g. why the state is BLOCKED or UNAVAILABLE.
+  string detail = 6;
+}
+
+message GetChangeStatusResponse {
+  // The change set as a whole: the first of REJECTED, BLOCKED, UNAVAILABLE,
+  // PENDING_SYNC, RECONCILING, SUPERSEDED, NOT_LOADED, LOADED that any file
+  // is in.
+  ChangeState state = 1;
+  repeated FileStatus files = 2;
+}

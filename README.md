@@ -162,6 +162,30 @@ confusing but loses no data: the nightly backup deletes only files with its own
 names. A check in the worker would be a second copy of dlt's naming rules to
 keep in step.
 
+### The duckdb source's query
+
+A `duckdb` pipeline runs SQL the pipeline's author wrote, in the pipeline
+worker, against a database it reaches with the author's credentials. Three
+things stand around that query:
+
+- **Here, at save:** a query whose first word writes (`INSERT`, `COPY`,
+  `ATTACH`, `SET`, ...) is refused. It is early feedback, not a check that
+  could be trusted on its own.
+- **In the worker, before anything runs:** DuckDB parses the query and the
+  worker refuses everything but one read, including a `WITH` clause that
+  writes and the functions that write or run SQL from a string. Nothing
+  connects before that. Then the extensions are loaded, the source is
+  attached read-only, the worker's own storage keys are cleared from DuckDB,
+  and DuckDB is locked: no local file but its own spill, no other
+  extension, no setting a query could change back. The network stays open:
+  an `http(s)://` read reaches whatever the worker can reach.
+- **The database user.** The checks above are lists of what is known to
+  write today; an extension release can add a function the lists don't know
+  yet. The one thing that keeps the source unchanged whatever the query does
+  is a database user that can only read. Give a pipeline such a user,
+  granted only what it should load, and treat the checks as a guard in
+  front of it.
+
 ### Observability
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/gRPC collector and the service

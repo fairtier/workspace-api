@@ -753,7 +753,8 @@ var duckdbExtensionAllowlist = map[string]bool{
 	// extensions: ["gdrive", "pdf"], since DuckDB autoloads no community
 	// extension's functions.
 	"gdrive": true,
-	// Baked as an autoload helper for http(s) reads; allowlisted too so a
+	// The transport for http(s) and object-store reads: the worker loads it
+	// for every duckdb source (nothing autoloads there). Allowlisted too so a
 	// query-only pipeline may read remote csv/parquet/json directly.
 	"httpfs": true,
 }
@@ -877,6 +878,8 @@ func validateDuckDBTables(attach string, tables []duckdbTable) error {
 // and refuses anything but one read before it opens a connection, which also
 // covers a pipeline file committed straight to the repository. So the list
 // only has to be right about what it names; a read is never refused here.
+// Neither check is the security boundary: that is the database user the
+// pipeline connects as (README, "The duckdb source's query").
 var duckdbWriteHeads = map[string]bool{
 	"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
 	"CREATE": true, "DROP": true, "ALTER": true, "TRUNCATE": true,

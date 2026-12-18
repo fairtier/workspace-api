@@ -861,11 +861,59 @@ func validateDuckDBTables(attach string, tables []duckdbTable) error {
 		if attach == "" && tbl.Query == "" {
 			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("tables[%d].query", i), Msg: fmt.Sprintf("duckdb: tables[%d].query is required when no attach template is set", i)}
 		}
+		if head := duckdbQueryHead(tbl.Query); duckdbWriteHeads[head] {
+			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("tables[%d].query", i), Msg: fmt.Sprintf("duckdb: tables[%d].query must be a read (SELECT, WITH, FROM, VALUES, PIVOT, ...), not %s", i, head)}
+		}
 		if tbl.CursorColumn != "" && !duckdbIdentRe.MatchString(strings.ToLower(tbl.CursorColumn)) {
 			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("tables[%d].cursor_column", i), Msg: fmt.Sprintf("duckdb: tables[%d].cursor_column %q is not a plain column name", i, tbl.CursorColumn)}
 		}
 	}
 	return nil
+}
+
+// duckdbWriteHeads are statement keywords that never begin a read. A
+// duckdb-source query starting with one is refused at save. This is early
+// feedback, not the judge: the worker parses every query with DuckDB itself
+// and refuses anything but one read before it opens a connection, which also
+// covers a pipeline file committed straight to the repository. So the list
+// only has to be right about what it names; a read is never refused here.
+var duckdbWriteHeads = map[string]bool{
+	"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
+	"CREATE": true, "DROP": true, "ALTER": true, "TRUNCATE": true,
+	"COPY": true, "EXPORT": true, "IMPORT": true, "ATTACH": true,
+	"DETACH": true, "INSTALL": true, "LOAD": true, "SET": true,
+	"RESET": true, "PRAGMA": true, "CALL": true, "USE": true,
+	"VACUUM": true, "CHECKPOINT": true, "BEGIN": true, "COMMIT": true,
+	"ROLLBACK": true, "ABORT": true, "PREPARE": true, "EXECUTE": true,
+	"DEALLOCATE": true, "EXPLAIN": true, "COMMENT": true,
+}
+
+// duckdbQueryHead is the first keyword of a query, upper-cased, after
+// whitespace, comments and opening parentheses; "" when there is none.
+func duckdbQueryHead(q string) string {
+	for {
+		q = strings.TrimLeft(q, " \t\r\n(")
+		var rest string
+		var ok bool
+		switch {
+		case strings.HasPrefix(q, "--"):
+			_, rest, ok = strings.Cut(q, "\n")
+		case strings.HasPrefix(q, "/*"):
+			_, rest, ok = strings.Cut(q, "*/")
+		default:
+			end := strings.IndexFunc(q, func(r rune) bool {
+				return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+			})
+			if end < 0 {
+				end = len(q)
+			}
+			return strings.ToUpper(q[:end])
+		}
+		if !ok {
+			return ""
+		}
+		q = rest
+	}
 }
 
 // DuckDBExtensions is the allowlist, sorted, for anyone outside this package

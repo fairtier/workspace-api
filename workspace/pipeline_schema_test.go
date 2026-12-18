@@ -335,7 +335,7 @@ func TestValidateSourceConfig(t *testing.T) {
 		{
 			name:       "duckdb reads in DuckDB's other forms pass",
 			sourceType: "duckdb",
-			raw:        json.RawMessage(`{"extension":"httpfs","tables":[{"name":"a","query":"-- c\nWITH x AS (SELECT 1) SELECT * FROM x;"},{"name":"b","query":"FROM read_csv('https://example.com/a.csv')"},{"name":"c","query":"VALUES (1)"},{"name":"d","query":"PIVOT (SELECT 1 AS k, 'a' AS c) ON c USING count(*)"},{"name":"e","query":"(SELECT 1) UNION ALL (SELECT 2)"},{"name":"f","query":"/* copy */ SELECT 'insert' AS created"}]}`),
+			raw:        json.RawMessage(`{"extension":"httpfs","tables":[{"name":"a","query":"-- c\nWITH x AS (SELECT 1) SELECT * FROM x;"},{"name":"b","query":"FROM read_csv('https://example.com/a.csv')"},{"name":"c","query":"VALUES (1)"},{"name":"d","query":"PIVOT (SELECT 1 AS k, 'a' AS c) ON c USING count(*)"},{"name":"e","query":"(SELECT 1) UNION ALL (SELECT 2)"},{"name":"f","query":"/* copy */ SELECT 'insert' AS created"},{"name":"g","query":"/* a /* x */ insert */ SELECT 1"},{"name":"h","query":"-- a\rSELECT\nload FROM t"},{"name":"i","query":"-- a\r\nset1 AS (SELECT 1) SELECT 1"}]}`),
 		},
 
 		// --- unknown source type ---

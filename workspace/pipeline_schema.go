@@ -889,31 +889,55 @@ var duckdbWriteHeads = map[string]bool{
 }
 
 // duckdbQueryHead is the first keyword of a query, upper-cased, after
-// whitespace, comments and opening parentheses; "" when there is none.
+// whitespace, comments and opening parentheses; "" when there is none. It
+// skips comments the way DuckDB lexes them: a -- comment ends at \n or \r,
+// and block comments nest.
 func duckdbQueryHead(q string) string {
 	for {
-		q = strings.TrimLeft(q, " \t\r\n(")
-		var rest string
-		var ok bool
+		q = strings.TrimLeft(q, " \t\r\n\f\v(")
 		switch {
 		case strings.HasPrefix(q, "--"):
-			_, rest, ok = strings.Cut(q, "\n")
+			end := strings.IndexAny(q, "\r\n")
+			if end < 0 {
+				return ""
+			}
+			q = q[end+1:]
 		case strings.HasPrefix(q, "/*"):
-			_, rest, ok = strings.Cut(q, "*/")
+			end := blockCommentEnd(q)
+			if end < 0 {
+				return ""
+			}
+			q = q[end:]
 		default:
 			end := strings.IndexFunc(q, func(r rune) bool {
-				return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+				return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 			})
 			if end < 0 {
 				end = len(q)
 			}
 			return strings.ToUpper(q[:end])
 		}
-		if !ok {
-			return ""
-		}
-		q = rest
 	}
+}
+
+// blockCommentEnd is the index just past the block comment q starts with,
+// counting nested /* */ pairs; -1 when it never closes.
+func blockCommentEnd(q string) int {
+	depth := 0
+	for i := 0; i+1 < len(q); i++ {
+		switch q[i : i+2] {
+		case "/*":
+			depth++
+			i++
+		case "*/":
+			depth--
+			i++
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 // DuckDBExtensions is the allowlist, sorted, for anyone outside this package

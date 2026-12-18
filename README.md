@@ -175,13 +175,16 @@ things stand around that query:
   worker refuses everything but one read, including a `WITH` clause that
   writes and the functions that write or run SQL from a string. Nothing
   connects before that. Then the extensions are loaded, the source is
-  attached read-only, and DuckDB is locked: no local file but its own spill,
-  no other extension, no setting a query could change back.
+  attached read-only, the worker's own storage keys are cleared from DuckDB,
+  and DuckDB is locked: no local file but its own spill, no other
+  extension, no setting a query could change back. The network stays open:
+  an `http(s)://` read reaches whatever the worker can reach.
 - **The database user.** The checks above are lists of what is known to
   write today; an extension release can add a function the lists don't know
-  yet. The one thing that holds whatever the query does is a database user
-  that can only read. Give a pipeline such a user, granted only what it
-  should load, and treat the checks as a guard in front of it.
+  yet. The one thing that keeps the source unchanged whatever the query does
+  is a database user that can only read. Give a pipeline such a user,
+  granted only what it should load, and treat the checks as a guard in
+  front of it.
 
 ### Observability
 

@@ -23,12 +23,12 @@ import (
 //	WORKSPACE_API_URL  this API's public base URL, from which the MCP
 //	                   resource identifier (<url>/mcp) is derived. Defaults
 //	                   to https://api.<customer domain>.
-//	MCP_REQUIRE_READONLY_ENGINE=true
-//	                   refuse agent SQL when DuckFlight has no read-only
-//	                   session, instead of falling back to the lexical
-//	                   guard alone (off by default during the PoC; the
-//	                   recommended production setting once DuckFlight with
-//	                   read-only sessions is deployed)
+//	MCP_REQUIRE_READONLY_ENGINE=false
+//	                   let agent SQL fall back to the read-write engine
+//	                   behind the lexical guard alone when DuckFlight has no
+//	                   read-only session. Unset (or any other value), agent
+//	                   SQL is refused then: the guard is defence in depth,
+//	                   not a boundary.
 //	MCP_OAUTH_INTROSPECTION_CLIENT_ID / _SECRET
 //	                   a Casdoor client pair (tag it "dcr": introspection
 //	                   is all it needs) with which /mcp asks Casdoor whether
@@ -65,7 +65,7 @@ func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfi
 	return mcpConfig{
 		Enabled:               getenv("MCP_ENABLED") == "true",
 		APIURL:                strings.TrimSuffix(cmp.Or(getenv("WORKSPACE_API_URL"), "https://api."+ws.CustomerDomain), "/"),
-		RequireReadOnlyEngine: getenv("MCP_REQUIRE_READONLY_ENGINE") == "true",
+		RequireReadOnlyEngine: getenv("MCP_REQUIRE_READONLY_ENGINE") != "false",
 		IntrospectionURL: cmp.Or(strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_URL")),
 			strings.TrimSuffix(ws.CasdoorIssuer, "/")+"/api/login/oauth/introspect"),
 		// Trimmed: these come from Kubernetes Secrets (see loadStaticWorkspace).

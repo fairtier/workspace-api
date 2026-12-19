@@ -253,8 +253,8 @@ func (rules restAPIRules) checkEndpointTokenURL(ep *restAPIEndpoint) error {
 
 const restAPIUserinfoMessage = ` must not carry a user or password: put credentials in auth, as {"$secret": "<name>"} references`
 
-// checkRestAPIURL requires an absolute http(s) URL with no surrounding
-// whitespace and no user or password, and returns its origin. The value is
+// checkRestAPIURL requires an absolute http(s) URL of a public host with no
+// surrounding whitespace and no user or password, and returns its origin. The value is
 // never repeated in the message: a URL can carry a key in its query.
 func checkRestAPIURL(v any, field string) (string, error) {
 	s, _ := v.(string)
@@ -264,6 +264,12 @@ func checkRestAPIURL(v any, field string) (string, error) {
 	}
 	if restAPIHasUserinfo(s) {
 		return "", &ErrInvalidSourceConfig{Field: field, Msg: "rest_api: " + field + restAPIUserinfoMessage}
+	}
+	// The worker fetches it from inside the workspace (isPublicHTTPURL). An
+	// absolute endpoint path must be on this origin (checkRestAPIPath), so it
+	// needs no check of its own.
+	if !isPublicHTTPURL(s) {
+		return "", &ErrInvalidSourceConfig{Field: field, Msg: "rest_api: " + field + " must name a public host, not an address inside the workspace's own network"}
 	}
 	return o, nil
 }

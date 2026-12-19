@@ -65,7 +65,7 @@ const probeTimeout = 5 * time.Second
 // asked again on every statement.
 type ReadOnlySessions struct {
 	// Strict refuses agent SQL when the engine has no read-only session
-	// (MCP_REQUIRE_READONLY_ENGINE=true).
+	// (MCP_REQUIRE_READONLY_ENGINE unset or not "false", the default).
 	Strict bool
 	Prober duckflight.ReadOnlyProber
 	Logger *slog.Logger
@@ -164,10 +164,10 @@ func (r *ReadOnlySessions) record(endpoint string, mode AgentSQLMode, reason str
 	case (mode == AgentSQLGuardOnly || mode == AgentSQLRefused) && !st.downgraded:
 		st.downgraded = true
 		if r.Strict {
-			r.logger().Warn("the query engine has no read-only session; agent (MCP) SQL is REFUSED until it does (MCP_REQUIRE_READONLY_ENGINE=true)",
+			r.logger().Warn("the query engine has no read-only session; agent (MCP) SQL is REFUSED until it does (strict mode, the default; MCP_REQUIRE_READONLY_ENGINE=false would fall back)",
 				"reason", reason, "recheck", r.recheck().String())
 		} else {
-			r.logger().Warn("the query engine has no read-only session; agent (MCP) SQL falls back to read-write behind the lexical guard only. Deploy DuckFlight with read-only sessions, or set MCP_REQUIRE_READONLY_ENGINE=true to refuse instead",
+			r.logger().Warn("the query engine has no read-only session; agent (MCP) SQL falls back to read-write behind the lexical guard only. Deploy DuckFlight with read-only sessions, or unset MCP_REQUIRE_READONLY_ENGINE=false to refuse instead",
 				"reason", reason, "recheck", r.recheck().String())
 		}
 	}
@@ -194,7 +194,7 @@ func (r *ReadOnlySessions) execute(ctx context.Context, exec duckflight.Executor
 	}
 	if r.Strict {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
-			"agent SQL requires the query engine's read-only session (MCP_REQUIRE_READONLY_ENGINE=true), and it has none: %s", reason))
+			"agent SQL requires the query engine's read-only session (MCP_REQUIRE_READONLY_ENGINE is not \"false\"), and it has none: %s", reason))
 	}
 	if t.token == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(

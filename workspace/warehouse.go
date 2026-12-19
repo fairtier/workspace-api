@@ -143,25 +143,70 @@ func isPublicS3Host(host string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return !isInternalIP(ip)
 	}
+	// A trailing dot is the same name, fully qualified: "minio." is "minio".
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	// Single-label names ("minio", "localhost") and reserved internal
-	// suffixes only ever address the deployment's own network.
+	// suffixes only ever address the deployment's own network — Kubernetes
+	// service names included, which resolve short of the cluster domain
+	// ("minio.default.svc") through the pod's search list.
 	if !strings.Contains(host, ".") {
 		return false
 	}
-	for _, suffix := range []string{".localhost", ".local", ".internal"} {
+	for _, suffix := range []string{".localhost", ".local", ".internal", ".svc", ".home.arpa"} {
 		if strings.HasSuffix(host, suffix) {
+			return false
+		}
+	}
+	if strings.Contains(host, ".svc.") {
+		return false
+	}
+	// A public name ends in an alphabetic top-level domain. One that ends in
+	// digits or hex ("127.1", "0x7f.1", "0177.0.0.1") is an inet_aton
+	// spelling of an address, which a resolver turns into an IP the check
+	// above never saw.
+	return isAlphaTLD(host[strings.LastIndexByte(host, '.')+1:])
+}
+
+// isAlphaTLD reports whether a top-level domain label is a real one's shape:
+// letters only, or an internationalized (xn--) label.
+func isAlphaTLD(tld string) bool {
+	if strings.HasPrefix(tld, "xn--") {
+		return len(tld) > len("xn--")
+	}
+	if len(tld) < 2 {
+		return false
+	}
+	for _, c := range tld {
+		if c < 'a' || c > 'z' {
 			return false
 		}
 	}
 	return true
 }
 
+// sharedAddressSpace is 100.64.0.0/10 (RFC 6598): carrier-grade NAT, and the
+// range overlay networks such as Tailscale hand out — never a public endpoint.
+var sharedAddressSpace = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
 // isInternalIP reports whether ip cannot be a public S3 endpoint address:
-// loopback, RFC 1918 / unique-local, link-local (which covers the cloud
-// metadata service), multicast, or unspecified.
+// loopback, RFC 1918 / unique-local, shared (RFC 6598), link-local (which
+// covers the cloud metadata service), multicast, or unspecified.
 func isInternalIP(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() ||
+		sharedAddressSpace.Contains(ip)
+}
+
+// isPublicHTTPURL reports whether raw is an http(s) URL whose host is
+// plausibly public (isPublicS3Host): what a source's config may send the
+// worker to. A syntactic gate, like validateS3Endpoint: a public name that
+// resolves to a private address is the worker's egress policy's to stop.
+func isPublicHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	return isPublicS3Host(u.Hostname())
 }
 
 // resolveWarehouseS3 resolves the S3 config for a new warehouse: use customS3 if

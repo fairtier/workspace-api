@@ -874,3 +874,85 @@ func TestUserAuthCasdoorTokenKinds(t *testing.T) {
 		})
 	}
 }
+
+// TestBoxIssuerTrustRechecksCustomer: a cached keyfunc must not outlive the
+// box it belongs to. Once the CustomerChecker stops naming the slug (the box
+// was destroyed), its tokens are refused and the cached keyfunc — with the
+// JWKS refresh it runs — is dropped; a box that comes back is fetched anew.
+func TestBoxIssuerTrustRechecksCustomer(t *testing.T) {
+	boxJWKS, signBox := testJWKS(t)
+	centralJWKS, _ := testJWKS(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	const iss = "https://auth.customer-acme.fairtier.com"
+
+	checker := &fakeCustomerChecker{vmSlugs: map[string]bool{"acme": true}}
+	trust, fetches := testBoxTrust(t, "fairtier.com", checker, boxJWKS)
+	var refreshCtxs []context.Context
+	trust.newKeyfunc = func(ctx context.Context, _ string) (keyfunc.Keyfunc, error) {
+		*fetches++
+		refreshCtxs = append(refreshCtxs, ctx)
+		return boxJWKS, nil
+	}
+	interceptor := NewInternalAuthInterceptor(centralJWKS, trust, slog.Default())
+	next := func(ctx context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
+		return connect.NewResponse(&emptypb.Empty{}), nil
+	}
+	call := func() error {
+		req := connect.NewRequest(&emptypb.Empty{})
+		req.Header().Set("Authorization", "Bearer "+signBox(jwt.MapClaims{"sub": "admin/dlt-worker", "iss": iss, "exp": exp}))
+		_, err := interceptor(next)(context.Background(), req)
+		return err
+	}
+
+	if err := call(); err != nil {
+		t.Fatalf("live box: %v", err)
+	}
+	checker.vmSlugs["acme"] = false
+	if err := call(); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("destroyed box: err = %v, want Unauthenticated", err)
+	}
+	if refreshCtxs[0].Err() == nil {
+		t.Error("evicted keyfunc's refresh context was not cancelled")
+	}
+	checker.vmSlugs["acme"] = true
+	if err := call(); err != nil {
+		t.Fatalf("box back: %v", err)
+	}
+	if *fetches != 2 {
+		t.Errorf("JWKS keyfunc constructions = %d, want 2 (evicted, then fetched anew)", *fetches)
+	}
+}
+
+// TestRequireInternalApp: on a box every Casdoor application can mint a
+// client-credentials token its issuer signs — the data-platform users handed
+// out for BYO dbt/Rill included — so the internal API takes the worker's
+// application only.
+func TestRequireInternalApp(t *testing.T) {
+	boxJWKS, signBox := testJWKS(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	const iss = "https://auth.customer-acme.example.com"
+	trust := NewPinnedBoxTrust(iss, "acme", boxJWKS)
+	auth := NewInternalAuthInterceptor(boxJWKS, trust, slog.Default())
+	gate := RequireInternalApp("dlt-worker")
+	next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+		return connect.NewResponse(&emptypb.Empty{}), nil
+	}
+	call := func(sub string) error {
+		req := connect.NewRequest(&emptypb.Empty{})
+		req.Header().Set("Authorization", "Bearer "+signBox(jwt.MapClaims{"sub": sub, "iss": iss, "exp": exp}))
+		_, err := auth(gate(next))(context.Background(), req)
+		return err
+	}
+	if err := call("admin/dlt-worker"); err != nil {
+		t.Fatalf("worker refused: %v", err)
+	}
+	for _, sub := range []string{"admin/lk-acme-jane", "admin/rill-iceberg", "admin/duckflight", "admin/dlt-worker-x"} {
+		if err := call(sub); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("%s: err = %v, want PermissionDenied", sub, err)
+		}
+	}
+	// Without an authenticated caller in the context the gate denies too.
+	if _, err := gate(next)(context.Background(), connect.NewRequest(&emptypb.Empty{})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("no caller: err = %v, want PermissionDenied", err)
+	}
+}

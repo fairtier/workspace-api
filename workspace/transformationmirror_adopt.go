@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -182,6 +181,16 @@ func (m *TransformationMirror) fileSchemas(ctx context.Context, raw, current []s
 	return schemas, "", nil
 }
 
+// adoptableRepoAndTrigger is fileRepoAndTrigger for an edit of an existing
+// transformation, which also keeps its stored git credentials: a file that
+// moves repo_url to another host is refused rather than handed them.
+func (m *TransformationMirror) adoptableRepoAndTrigger(ctx context.Context, f transformationFile, current *Transformation) (PipelineID, string, error) {
+	if checkKeptGitCredentials(current, f.RepoURL) != nil {
+		return "", "the file moves repo_url to another host, and the stored git credentials stay with the old one; change it in the Console and enter them again", nil
+	}
+	return m.fileRepoAndTrigger(ctx, f, current.CustomerSlug)
+}
+
 // parseAdoptableTransformation strictly parses a foreign edit against the
 // current row. It returns the transformation to store, or nil with a
 // user-facing reason the edit cannot be adopted. A trigger pipeline lookup
@@ -194,18 +203,9 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	if f.ID != string(current.ID) {
 		return nil, "the file's id field does not match this transformation", nil
 	}
-	trigger := PipelineID(f.TriggerAfterPipeline)
-	if trigger != "" {
-		p, err := m.Pipelines.GetPipeline(ctx, trigger)
-		if errors.Is(err, ErrPipelineNotFound) {
-			return nil, "the file's trigger_after_pipeline does not exist", nil
-		}
-		if err != nil {
-			return nil, "", fmt.Errorf("get trigger pipeline: %w", err)
-		}
-		if p.CustomerSlug != current.CustomerSlug {
-			return nil, "the file's trigger_after_pipeline does not exist", nil
-		}
+	trigger, reason, err := m.adoptableRepoAndTrigger(ctx, f, current)
+	if err != nil || reason != "" {
+		return nil, reason, err
 	}
 	schemas, reason, err := m.fileSchemas(ctx, f.Schemas, current.Schemas, current.CustomerSlug)
 	if err != nil || reason != "" {

@@ -115,7 +115,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create otelconnect interceptor: %w", err)
 	}
-	authOpts := connect.WithInterceptors(otelInterceptor, core.NewAuthInterceptor(userAuth))
+	authOpts := connectHandlerOptions(otelInterceptor, core.NewAuthInterceptor(userAuth))
 
 	repo := &postgres.Repository{DB: db, Encryptor: enc}
 	resolver := &workspace.StaticResolver{Workspace: *ws}
@@ -437,8 +437,9 @@ func run() error {
 	internalMux := http.NewServeMux()
 	internalServers, serviceNames := buildInternalServers(pipelineSvc, sourceTestSvc, transformationSvc, workflowSvc)
 	server.RegisterWorkspaceInternal(internalMux, internalServers, internalOpts)
-	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...)))
-	internalMux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...)))
+	capped := connect.WithReadMaxBytes(server.ConnectReadMaxBytes)
+	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...), capped))
+	internalMux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...), capped))
 
 	startBackgroundSweeps(ctx, logger, backgroundSweeps{
 		Slug:                 ws.Slug,
@@ -465,13 +466,31 @@ func run() error {
 	h2cProtocols.SetHTTP1(true)
 	h2cProtocols.SetUnencryptedHTTP2(true)
 
-	httpServer := &http.Server{Addr: ":8080", Handler: corsHandler, Protocols: h2cProtocols}
+	httpServer := newHTTPServer(":8080", corsHandler, h2cProtocols)
 
 	internalPort := cmp.Or(os.Getenv("INTERNAL_PORT"), "8081")
 	tracedInternalMux := telemetry.InstrumentHandler(internalMux, "workspace-api-internal")
-	internalServer := &http.Server{Addr: ":" + internalPort, Handler: tracedInternalMux, Protocols: h2cProtocols}
+	internalServer := newHTTPServer(":"+internalPort, tracedInternalMux, h2cProtocols)
 
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
+}
+
+// connectHandlerOptions is every ConnectRPC handler's options: the
+// interceptors in order, and the request size cap (server.ConnectReadMaxBytes).
+func connectHandlerOptions(interceptors ...connect.Interceptor) connect.HandlerOption {
+	return connect.WithHandlerOptions(
+		connect.WithReadMaxBytes(server.ConnectReadMaxBytes),
+		connect.WithInterceptors(interceptors...),
+	)
+}
+
+// readHeaderTimeout bounds how long a client may take to send its request
+// headers, so idle half-open connections cannot pile up. It does not limit
+// bodies or responses: uploads and the notification stream run long.
+const readHeaderTimeout = 10 * time.Second
+
+func newHTTPServer(addr string, h http.Handler, protocols *http.Protocols) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, Protocols: protocols, ReadHeaderTimeout: readHeaderTimeout}
 }
 
 // wireRepoImport turns on hydration (control-plane/workspace-split Phase 3B).
@@ -817,7 +836,22 @@ func buildInternalOpts(_ context.Context, logger *slog.Logger, ws *workspace.Wor
 	}
 
 	boxTrust := core.NewPinnedBoxTrust(ws.CasdoorIssuer, ws.Slug, jwks)
-	return connect.WithInterceptors(otelInterceptor, core.NewInternalAuthInterceptor(jwks, boxTrust, logger)), nil
+	return connectHandlerOptions(otelInterceptor,
+		core.NewInternalAuthInterceptor(jwks, boxTrust, logger),
+		core.RequireInternalApp(internalWorkerApp(os.Getenv)),
+	), nil
+}
+
+// defaultInternalWorkerApp is the box Casdoor application of the dlt-worker,
+// as the workspace's GitOps tree names it.
+const defaultInternalWorkerApp = "dlt-worker"
+
+// internalWorkerApp is the one Casdoor application whose tokens the internal
+// API accepts (INTERNAL_WORKER_APP, default "dlt-worker"): any other
+// application of the box's Casdoor — a data-platform user's included — signs
+// with the same issuer, and would otherwise read every pipeline credential.
+func internalWorkerApp(getenv func(string) string) string {
+	return cmp.Or(strings.TrimSpace(getenv("INTERNAL_WORKER_APP")), defaultInternalWorkerApp)
 }
 
 // buildInternalServers bundles the worker-facing handlers plus the health/

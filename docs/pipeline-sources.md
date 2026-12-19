@@ -171,6 +171,11 @@ Both workspace-api and the worker also check, in code:
   `https://` URLs with no surrounding whitespace and no user or password in
   them; an endpoint's own `access_token_url` is on the origin of `base_url`
   or of `client.auth.access_token_url`;
+- (workspace-api only) those URLs name a public host, not an address inside
+  the workspace's own network: no private, loopback, link-local or shared
+  IP, no single-label, `.svc`, `.local` or `.internal` name, no numeric
+  spelling of an address (README, "Stored credentials and where a source
+  points");
 - every path dlt will request — a bare-string resource, a resource's name
   (dlt requests it when there is no path), the endpoint shorthand string,
   `endpoint.path` and `resource_defaults.endpoint.path` — has no control

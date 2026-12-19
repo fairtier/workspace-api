@@ -30,6 +30,17 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
+// ConnectReadMaxBytes caps one ConnectRPC request message on every handler
+// this binary mounts. Connect reads a whole message into memory before any
+// interceptor (authentication included) runs, so without a cap one
+// unauthenticated request can exhaust the process. The largest legitimate
+// messages are box repository file writes from the Console editor (dbt
+// models, Rill dashboards: text, typically a few KiB; the MCP write tool caps
+// content at 1 MiB) and pipeline definitions; file uploads stream over plain
+// HTTP with their own FILEDROP_MAX_BYTES and do not pass through here. 8 MiB
+// leaves a wide margin over all of them.
+const ConnectReadMaxBytes = 8 << 20
+
 // The workspace plane: the product services destined to run on the customer
 // box. Registration lives in this package — not in any one binary's main — so
 // the box-local cmd/workspace_api binary and the FairTier control plane mount
@@ -88,7 +99,9 @@ func RegisterWorkspacePlane(mux *http.ServeMux, s WorkspacePlaneServers, opts co
 	mustBePublicHandlers(s)
 	// Deliberately without opts: a health check that needs a JWT is useless to
 	// the operator asking whether auth itself is up.
-	mux.Handle(workspacehealthv1connect.NewHealthServiceHandler(s.Health))
+	// Unauthenticated by design, so capped like every other handler: the
+	// message is read before anything else runs.
+	mux.Handle(workspacehealthv1connect.NewHealthServiceHandler(s.Health, connect.WithReadMaxBytes(ConnectReadMaxBytes)))
 	mux.Handle(lakekeeperuserv1connect.NewLakekeeperUserServiceHandler(s.LakekeeperUsers, opts))
 	mux.Handle(warehousev1connect.NewWarehouseServiceHandler(s.Warehouses, opts))
 	mux.Handle(snapshotv1connect.NewSnapshotServiceHandler(s.Snapshots, opts))

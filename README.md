@@ -84,7 +84,10 @@ WORKSPACE_CASDOOR_ISSUER=https://auth.customer-acme.example.com \
 The service listens on `:8080` for API clients and on `:8081` (`INTERNAL_PORT`)
 for the local pipeline worker. **Only `:8080` is meant to be reachable from
 outside the host.** The internal port authenticates its callers, but it exists
-for co-located workers and should not be published.
+for co-located workers and should not be published. Its requests must carry a
+token of the worker's own Casdoor application (`INTERNAL_WORKER_APP`). Both
+ports read at most 8 MiB per ConnectRPC request; file uploads stream over plain
+HTTP under their own `FILEDROP_MAX_BYTES`.
 
 ### Configuration
 
@@ -112,11 +115,12 @@ for co-located workers and should not be published.
 | `BOX_AGE_PUBLIC_KEY` | | age recipient that pipeline credential files are encrypted to. |
 | `BOX_SNAPSHOT_TOKEN` | | Token for the snapshot sidecar. |
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
+| `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts. Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with. Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET`, `MCP_OAUTH_INTROSPECTION_URL` | | A Casdoor client pair (tagged `dcr`, signing with the same cert as the allowed clients) and the introspection endpoint with which `/mcp` confirms OAuth access tokens. Both credentials set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on OAuth sign-in for hosted MCP clients such as claude.ai; see [docs/mcp.md](./docs/mcp.md#oauth-sign-in-claudeai-and-other-hosted-clients). |
-| `MCP_REQUIRE_READONLY_ENGINE` | | `true` refuses agent (MCP) SQL when DuckFlight cannot give it a read-only session, instead of falling back to the lexical guard alone (logged as a warning). Off by default during the proof of concept; recommended `true` in production once DuckFlight with read-only sessions is deployed. |
+| `MCP_REQUIRE_READONLY_ENGINE` | | Agent (MCP) SQL is refused when DuckFlight cannot give it a read-only session (the default). `false` lets it fall back to the read-write engine behind the lexical guard alone, logged as a warning — only for a DuckFlight that predates read-only sessions. Before 0.44.0 the default was the fallback. |
 | `CORS_ALLOWED_ORIGINS` | | Comma-separated browser origins allowed to call the API (your Console's origin). Unset disables cross-origin browser access entirely. |
 | `FILEDROP_MAX_BYTES` | | Upload size ceiling for file drop. |
 | `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. |
@@ -164,6 +168,43 @@ repository itself, so it can load a file that was refused here. That is
 confusing but loses no data: the nightly backup deletes only files with its own
 names. A check in the worker would be a second copy of dlt's naming rules to
 keep in step.
+
+### Stored credentials and where a source points
+
+A pipeline's source credentials are write-only: no API returns them, and a save,
+a connection test or a file edited in the repository that leaves them blank
+keeps the stored ones. They are kept only while the source still sends them to
+the same place, so that whoever may edit a pipeline cannot aim its password at
+a server of their own. A change to these fields needs the credentials entered
+again:
+
+| Source | Fields |
+| --- | --- |
+| `rest_api` | its secrets are bound to the origins they were entered for; see [docs/pipeline-sources.md](./docs/pipeline-sources.md#credentials) |
+| `filesystem` | `bucket_url` |
+| `duckdb` | `attach`, the extensions and the tables' queries: a query can send what the engine holds (a DuckDB `secret`, the attached database) to a URL of its own |
+| `sql_database`, `google_sheets`, `file_upload` | none: the host is in the credential, or there is only one |
+
+Credentials this service cannot read (a `.credentials.age` file managed in the
+repository) count as present: a repository edit that moves one of these fields
+is refused, even when it re-encrypts the file too; make that change in the
+Console. The refusal keeps this service's copy of the pipeline; the pipeline
+worker runs the definitions in its own checkout, so on a workspace whose
+`pipelines` repository others can push to, guard that repository too.
+
+A transformation's stored git credentials are kept only while `repo_url`
+stays on the same host.
+
+The pipeline worker fetches what a source names from inside the workspace, so
+a `rest_api` URL (`client.base_url`, an OAuth `access_token_url`) and an
+`http(s)` `filesystem` `bucket_url` must name a public host: not an IP inside
+private, loopback, link-local or shared address space, not a single-label or
+`.svc`, `.local`, `.internal` name, and not a numeric spelling of an address.
+A `bucket_url` is one of `s3`, `s3a`, `r2`, `gs`, `gcs`, `az`, `abfs`, `abfss`,
+`http` or `https`; never `file://` or a path. A transformation's `repo_url` is
+empty (the workspace's own transformations repository) or `https://`. These
+are save-time checks on the text; a public name that resolves to a private
+address is for the worker's egress policy to stop.
 
 ### The duckdb source's query
 

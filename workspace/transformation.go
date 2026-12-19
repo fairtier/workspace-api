@@ -226,6 +226,70 @@ func (s *TransformationService) validateTrigger(ctx context.Context, customerSlu
 	return nil
 }
 
+// validateRepoURL accepts an empty repo_url (the workspace's own
+// transformations repository, which the worker reaches by its own in-cluster
+// address) or an https:// URL with a host. The worker clones it with the
+// transformation's git credentials, so nothing else: file:// or a bare path
+// would read the worker's own files, ssh and plain http would carry the token
+// elsewhere or in clear, and git's ext:: and option-like strings run commands.
+func validateRepoURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return &ErrInvalidTransformation{
+			Field: "repo_url",
+			Msg:   "repo_url must be an https:// git URL; leave it empty for the workspace's own transformations repository",
+		}
+	}
+	return nil
+}
+
+// checkKeptGitCredentials refuses to keep existing's stored git credentials
+// for repoURL when it is on another origin than existing's own repo_url: the
+// worker sends them with every git request to that host, and they are
+// write-only to whoever edits the transformation. Another repository on the
+// same host keeps them (the token's own scope decides what it reaches there),
+// and so does an empty repo_url: the workspace's own repository is cloned
+// with the workspace's credentials, never these.
+func checkKeptGitCredentials(existing *Transformation, repoURL string) error {
+	if repoURL == "" || isEmptyJSON(existing.GitCredentials) || repoOrigin(existing.RepoURL) == repoOrigin(repoURL) {
+		return nil
+	}
+	return &ErrInvalidTransformation{
+		Field: "git_credentials",
+		Msg:   "the stored git credentials can only be kept while repo_url stays on the same host; enter them again for the new repository",
+	}
+}
+
+// keepGitCredentials preserves existing's credentials in t unless t carries
+// new ones — and only while t's repo_url keeps their destination.
+func keepGitCredentials(existing, t *Transformation) error {
+	if !isEmptyJSON(t.GitCredentials) {
+		return nil
+	}
+	if err := checkKeptGitCredentials(existing, t.RepoURL); err != nil {
+		return err
+	}
+	t.GitCredentials = existing.GitCredentials
+	return nil
+}
+
+// repoOrigin is a repo URL's scheme, host and port, or "" for none.
+func repoOrigin(repoURL string) string {
+	o, _ := restAPIOrigin(repoURL)
+	return o
+}
+
+// validateRepoAndTrigger runs a save's repo_url and trigger checks.
+func (s *TransformationService) validateRepoAndTrigger(ctx context.Context, customerSlug string, t *Transformation) error {
+	if err := validateRepoURL(t.RepoURL); err != nil {
+		return err
+	}
+	return s.validateTrigger(ctx, customerSlug, t.TriggerAfterPipelineID)
+}
+
 // CreateTransformation creates a new transformation for the caller's ws.
 func (s *TransformationService) CreateTransformation(ctx context.Context, callerID core.UserID, t *Transformation) (*Transformation, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
@@ -242,7 +306,7 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	}
 	t.Enabled = true
 
-	if err := s.validateTrigger(ctx, ws.Slug, t.TriggerAfterPipelineID); err != nil {
+	if err := s.validateRepoAndTrigger(ctx, ws.Slug, t); err != nil {
 		return nil, err
 	}
 	// Check and write under one lock with pipeline saves, so that a dataset
@@ -327,7 +391,7 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		t.RepoRef = "main"
 	}
 
-	if err := s.validateTrigger(ctx, ws.Slug, t.TriggerAfterPipelineID); err != nil {
+	if err := s.validateRepoAndTrigger(ctx, ws.Slug, t); err != nil {
 		return nil, err
 	}
 
@@ -335,9 +399,8 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 
-	// Preserve existing credentials unless new ones were actually provided.
-	if isEmptyJSON(t.GitCredentials) {
-		t.GitCredentials = existing.GitCredentials
+	if err := keepGitCredentials(existing, t); err != nil {
+		return nil, err
 	}
 
 	if err := s.Transformations.UpdateTransformation(ctx, t); err != nil {

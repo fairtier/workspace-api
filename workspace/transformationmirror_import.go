@@ -116,7 +116,7 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 	if taken.names[f.Name] {
 		return nil, "another transformation already uses that name", nil
 	}
-	trigger, reason, err := m.importableTrigger(ctx, f.TriggerAfterPipeline, customerSlug)
+	trigger, reason, err := m.fileRepoAndTrigger(ctx, f, customerSlug)
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
@@ -158,6 +158,16 @@ func (m *TransformationMirror) importSchemas(ctx context.Context, content string
 		return nil, "the file's schemas are not valid: " + err.Error(), nil
 	}
 	return schemas, "", nil
+}
+
+// fileRepoAndTrigger checks the file's repo_url (validateRepoURL) and resolves
+// its trigger_after_pipeline, for the import and adopt paths alike: a file
+// edited in the repository is held to the rules a Console save is.
+func (m *TransformationMirror) fileRepoAndTrigger(ctx context.Context, f transformationFile, customerSlug string) (PipelineID, string, error) {
+	if validateRepoURL(f.RepoURL) != nil {
+		return "", "the file's repo_url is not an https:// URL", nil
+	}
+	return m.importableTrigger(ctx, f.TriggerAfterPipeline, customerSlug)
 }
 
 // importableTrigger resolves the file's trigger_after_pipeline. The pipeline

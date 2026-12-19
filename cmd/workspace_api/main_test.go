@@ -150,3 +150,22 @@ func TestConsoleUserAuth(t *testing.T) {
 		t.Errorf("consoleUserAuth() = issuer %q, organization %q, audiences %q", got.Issuer, got.Organization, got.Audiences)
 	}
 }
+
+func TestInternalWorkerApp(t *testing.T) {
+	get := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "INTERNAL_WORKER_APP" {
+				return v
+			}
+			return ""
+		}
+	}
+	// The default is the application the workspace GitOps tree creates for
+	// the dlt-worker, so a box that sets nothing keeps its worker.
+	if got := internalWorkerApp(get("")); got != "dlt-worker" {
+		t.Errorf("default = %q, want dlt-worker", got)
+	}
+	if got := internalWorkerApp(get(" my-worker ")); got != "my-worker" {
+		t.Errorf("override = %q, want my-worker", got)
+	}
+}

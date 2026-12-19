@@ -262,6 +262,40 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
+	t.Run("repo_url that is not https is refused", func(t *testing.T) {
+		repo, _, notifier, m, transformations := setup(t)
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_url: file:///var/run/secrets\nrepo_ref: main\nenabled: true\n")
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*transformations)[0]; got.RepoURL != "" {
+			t.Errorf("file:// repo_url must not be adopted: %+v", got)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "repo_url") {
+			t.Errorf("want a repo_url refusal notification, got %+v", notifier.notes)
+		}
+	})
+
+	// Stored git credentials go with every git request to repo_url's host,
+	// so an edit that moves the host must not keep them.
+	t.Run("repo_url moved to another host keeps no git credentials", func(t *testing.T) {
+		repo, _, notifier, m, transformations := setup(t)
+		(*transformations)[0].RepoURL = "https://github.com/acme/dbt.git"
+		(*transformations)[0].GitCredentials = []byte(`{"username":"x","token":"t"}`)
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_url: https://attacker.example.net/x.git\nrepo_ref: main\nenabled: true\n")
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*transformations)[0]; got.RepoURL != "https://github.com/acme/dbt.git" {
+			t.Errorf("moved repo_url must not be adopted with the stored credentials: %+v", got)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "repo_url") {
+			t.Errorf("want a repo_url refusal notification, got %+v", notifier.notes)
+		}
+	})
+
 	t.Run("foreign id is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
 		repo.tamper(path, "id: someone-else\nname: Evil\nrepo_ref: main\nenabled: true\n")

@@ -42,6 +42,25 @@ func TestValidateS3Endpoint(t *testing.T) {
 		"https://vault.internal",
 		"https://svc.ns.svc.cluster.local",
 		"https://box.localhost",
+		// Kubernetes service names short of the cluster domain.
+		"https://minio.default.svc",
+		"https://minio.default.svc.",
+		"https://minio.default.svc.cluster",
+		"https://MINIO.Default.SVC",
+		// A trailing dot does not make a single label public.
+		"https://minio.",
+		"https://localhost.",
+		// inet_aton spellings of internal addresses, which a resolver turns
+		// into an IP the IP check never saw.
+		"https://127.1",
+		"https://127.0.1",
+		"https://0x7f.1",
+		"https://0177.0.0.1",
+		"https://10.1",
+		"https://0x7f000001.x1",
+		// Shared address space (CGNAT, also used by overlay networks).
+		"https://100.64.0.1",
+		"https://[::ffff:127.0.0.1]",
 	}
 	for _, e := range invalid {
 		if err := validateS3Endpoint(e); !errors.Is(err, ErrInvalidS3Endpoint) {

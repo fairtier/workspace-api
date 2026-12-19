@@ -185,6 +185,13 @@ again:
 | `duckdb` | `attach`, the extensions and the tables' queries: a query can send what the engine holds (a DuckDB `secret`, the attached database) to a URL of its own |
 | `sql_database`, `google_sheets`, `file_upload` | none: the host is in the credential, or there is only one |
 
+Credentials this service cannot read (a `.credentials.age` file managed in the
+repository) count as present: a repository edit that moves one of these fields
+is refused, even when it re-encrypts the file too; make that change in the
+Console. The refusal keeps this service's copy of the pipeline; the pipeline
+worker runs the definitions in its own checkout, so on a workspace whose
+`pipelines` repository others can push to, guard that repository too.
+
 A transformation's stored git credentials are kept only while `repo_url`
 stays on the same host.
 

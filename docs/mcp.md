@@ -122,7 +122,7 @@ not evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 | `MCP_ENABLED` | `true` serves `/mcp`, its OAuth protected-resource metadata, and `access_token.v1.AccessTokenService`. Anything else (the default) serves none of them. |
 | `WORKSPACE_API_URL` | This API's public base URL. The MCP resource identifier is `<url>/mcp`. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | Optional. A DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`; agent SQL is sent with it. Without it, agent SQL uses `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` restricted by the read-only request header. See [read-only SQL](#read-only-sql). |
-| `MCP_REQUIRE_READONLY_ENGINE` | Unset (the default) or `true`: agent SQL is refused when DuckFlight cannot give it a read-only session. `false`: it falls back to the read-write engine behind the lexical guard alone. Leave it unset; `false` exists only for a DuckFlight that predates read-only sessions. Before 0.44.0 the fallback was the default. |
+| `MCP_REQUIRE_READONLY_ENGINE` | Unset (the default) or `true`: agent SQL is refused when DuckFlight cannot give it a read-only session. `false`: it falls back to the read-write engine behind the lexical guard alone. Leave it unset; `false` exists only for a DuckFlight that predates read-only sessions. Before 0.44.1 the fallback was the default. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | The OAuth clients whose tokens `/mcp` accepts, by client ID (the token's `azp`), separated by commas or spaces: the clients you registered on Casdoor for `/mcp`, for claude.ai `https://claude.ai/oauth/mcp-oauth-client-metadata`. Required for [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) together with the next two; see there why. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET` | Optional. A client pair of the workspace's Casdoor with which `/mcp` confirms OAuth access tokens (token introspection). Both set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients); unset, `/mcp` accepts access tokens (`ftw_…`) only and its metadata names no authorization server. Tag that Casdoor application `dcr`: introspection is all it needs, and an untagged one administers the organization's users. Give it the **same cert as the clients in `MCP_OAUTH_ALLOWED_CLIENTS`**: Casdoor checks a token's signature with the introspecting client's cert, so with another cert every token reads as inactive (logged as "not active at the authorization server" for every sign-in). |
 | `MCP_OAUTH_INTROSPECTION_URL` | Casdoor's introspection endpoint. Defaults to `<WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect`; where the API reaches Casdoor by another address (an in-cluster one, as `AUTH_JWKS_URL`), set it here. |
@@ -558,7 +558,7 @@ caller — and logs either "MCP agent SQL is engine-enforced read-only" or
 dedicated read-only token (`WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN`), and
 `MCP_REQUIRE_READONLY_ENGINE` left at its strict default, so a DuckFlight
 rollback or a configuration slip turns agent SQL off instead of quietly
-widening it. Since 0.44.0 that is the default; `false` is the opt-out for a
+widening it. Since 0.44.1 that is the default; `false` is the opt-out for a
 DuckFlight that predates read-only sessions.
 
 `go test -tags duckflight_e2e -run E2E -v ./duckflight/` checks all of this

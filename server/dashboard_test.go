@@ -35,7 +35,8 @@ func TestDashboardServer_GetChangeStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Msg.State != dashboardv1.ChangeState_CHANGE_STATE_UNAVAILABLE || resp.Msg.Files[0].Path != "metrics/m.yaml" || resp.Msg.Files[0].Detail == "" {
+		if resp.Msg.State != dashboardv1.ChangeState_CHANGE_STATE_UNAVAILABLE || resp.Msg.Files[0].Path != "metrics/m.yaml" || resp.Msg.Files[0].Detail == "" ||
+			resp.Msg.Files[0].UnavailableReason != dashboardv1.UnavailableReason_UNAVAILABLE_REASON_NOT_CONFIGURED {
 			t.Fatalf("got %+v", resp.Msg)
 		}
 	})
@@ -68,6 +69,14 @@ func TestChangeStateToProto_CoversEveryState(t *testing.T) {
 		}
 		if changeStateToProto(s).String() != "CHANGE_STATE_"+s.String() {
 			t.Errorf("%v maps to %v", s, changeStateToProto(s))
+		}
+	}
+}
+
+func TestUnavailableReasonToProto_CoversEveryReason(t *testing.T) {
+	for r := workspace.UnavailableNotConfigured; r <= workspace.UnavailableBusy; r++ {
+		if unavailableReasonToProto(r) == dashboardv1.UnavailableReason_UNAVAILABLE_REASON_UNSPECIFIED {
+			t.Errorf("reason %d has no proto value", r)
 		}
 	}
 }

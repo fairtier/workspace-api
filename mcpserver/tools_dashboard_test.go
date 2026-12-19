@@ -126,3 +126,34 @@ func TestMCP_GetRepoFileStatus(t *testing.T) {
 		t.Fatal("a secrets path is refused")
 	}
 }
+
+func TestMCP_RillStatusReasonAndPreExisting(t *testing.T) {
+	env := newTestEnv(t)
+	readPAT, _ := env.mintPAT(t, workspace.ScopeWorkspaceRead)
+	s := env.connect(t, readPAT)
+
+	env.fake.changeStatus = &dashboardv1.GetChangeStatusResponse{
+		State: dashboardv1.ChangeState_CHANGE_STATE_UNAVAILABLE,
+		Files: []*dashboardv1.FileStatus{{
+			Path: "m.yaml", Sha: "b2", State: dashboardv1.ChangeState_CHANGE_STATE_UNAVAILABLE,
+			UnavailableReason: dashboardv1.UnavailableReason_UNAVAILABLE_REASON_STARTING,
+		}},
+	}
+	out := decode[getRepoFileStatusOut](t, call(t, s, "get_repo_file_status", map[string]any{"path": "m.yaml", "sha": "b2"}).StructuredContent)
+	if out.Rill.Reason != "starting" || !strings.Contains(out.Rill.Next, "get_repo_file_status") {
+		t.Fatalf("got %+v", out.Rill)
+	}
+
+	env.fake.changeStatus = &dashboardv1.GetChangeStatusResponse{
+		State: dashboardv1.ChangeState_CHANGE_STATE_LOADED,
+		Files: []*dashboardv1.FileStatus{{
+			Path: "m.yaml", Sha: "b2", State: dashboardv1.ChangeState_CHANGE_STATE_LOADED,
+			Problems: []*dashboardv1.Problem{{Path: "d.yaml", Message: "old", ResourceKind: "rill.runtime.v1.Explore", ResourceName: "d", PreExisting: true}},
+			Affected: []*dashboardv1.AffectedResource{{Kind: "rill.runtime.v1.Explore", Name: "d", Path: "d.yaml", State: dashboardv1.ChangeState_CHANGE_STATE_REJECTED, PreExisting: true}},
+		}},
+	}
+	out = decode[getRepoFileStatusOut](t, call(t, s, "get_repo_file_status", map[string]any{"path": "m.yaml", "sha": "b2"}).StructuredContent)
+	if out.Rill.State != "loaded" || !out.Rill.Problems[0].PreExisting || !out.Rill.Affected[0].PreExisting {
+		t.Fatalf("got %+v", out.Rill)
+	}
+}

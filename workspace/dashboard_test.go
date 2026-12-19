@@ -18,7 +18,6 @@ import (
 type fakeRill struct {
 	file    func(now time.Time) (workspace.RillFile, error)
 	state   func(now time.Time) (workspace.RillProjectState, error)
-	at      []workspace.RillResourceName
 	clock   *fakeClock
 	stateNo int
 }
@@ -30,10 +29,6 @@ func (f *fakeRill) GetFile(context.Context, string) (workspace.RillFile, error) 
 func (f *fakeRill) ProjectState(context.Context) (workspace.RillProjectState, error) {
 	f.stateNo++
 	return f.state(f.clock.now)
-}
-
-func (f *fakeRill) ResourcesAt(context.Context, string) ([]workspace.RillResourceName, error) {
-	return f.at, nil
 }
 
 type fakeClock struct{ now time.Time }
@@ -143,6 +138,17 @@ func newHarness(file func(time.Time) (workspace.RillFile, error), state func(tim
 	}
 }
 
+// savedOver records the project as it was before the save (the pre-write
+// lookup), as BoxRepoService does around a commit.
+func (h *harness) savedOver(path string, before []workspace.RillResource) {
+	real := h.svc.NewRuntime
+	beforeRill := &fakeRill{clock: h.clock, file: onDisk, state: parsed(before)}
+	h.svc.NewRuntime = func(string) workspace.RillRuntime { return beforeRill }
+	after := h.svc.BeforeRepoWrite(context.Background(), "rill", path)
+	h.svc.NewRuntime = real
+	after(blobSHA(content))
+}
+
 func (h *harness) ask(t *testing.T, wait time.Duration) workspace.FileChangeStatus {
 	t.Helper()
 	st, err := h.svc.GetChangeStatus(context.Background(), "u1", workspace.ChangeRequest{
@@ -221,9 +227,7 @@ func TestChangeStatus_ParseErrorDeletesResources(t *testing.T) {
 	}
 	pe := workspace.RillParseError{Path: mvFile, Line: 7, Message: "yaml: line 7: mapping values are not allowed in this context"}
 	h := newHarness(onDisk, parsed(rs, pe))
-	h.rill.at = []workspace.RillResourceName{mvName} // what the file defined before the save
-	after := h.svc.BeforeRepoWrite(context.Background(), "rill", mvFile)
-	after(blobSHA(content))
+	h.savedOver(mvFile, project()) // the file defined the metrics view before the save
 
 	fs := h.ask(t, 20*time.Second)
 	if fs.State != workspace.ChangeRejected {
@@ -274,6 +278,7 @@ func TestChangeStatus_TransitiveDependentBroken(t *testing.T) {
 	rs := project()
 	rs[2].ReconcileError = `measure "revenue" not found`
 	h := newHarness(onDisk, parsed(rs))
+	h.savedOver(mvFile, project())
 	fs := h.ask(t, 20*time.Second)
 	if fs.State != workspace.ChangeRejected {
 		t.Fatalf("got %+v", fs)
@@ -409,11 +414,6 @@ type slowRill struct{ fakeRill }
 func (s *slowRill) ProjectState(ctx context.Context) (workspace.RillProjectState, error) {
 	<-ctx.Done()
 	return workspace.RillProjectState{}, ctx.Err()
-}
-
-func (s *slowRill) ResourcesAt(ctx context.Context, _ string) ([]workspace.RillResourceName, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
 }
 
 func TestChangeStatus_HungRillIsCutOff(t *testing.T) {
@@ -575,5 +575,84 @@ func TestBeforeRepoWrite_OnlyRill(t *testing.T) {
 	h.svc.EditorURL = ""
 	if h.svc.BeforeRepoWrite(context.Background(), "rill", mvFile) != nil {
 		t.Fatal("nothing to record without a Rill")
+	}
+}
+
+func TestChangeStatus_PreExistingDependentErrorDoesNotReject(t *testing.T) {
+	// The explore was broken, with this same error, before the save.
+	broken := func() []workspace.RillResource {
+		rs := project()
+		rs[1].ReconcileError = `dimension "zone" not found`
+		return rs
+	}
+	h := newHarness(onDisk, parsed(broken()))
+	h.savedOver(mvFile, broken())
+	fs := h.ask(t, 20*time.Second)
+	if fs.State != workspace.ChangeLoaded {
+		t.Fatalf("a dependent's old error is not this save's: %+v", fs)
+	}
+	if len(fs.Problems) != 1 || !fs.Problems[0].PreExisting || fs.Problems[0].ResourceName != exName.Name {
+		t.Fatalf("reported as pre-existing: %+v", fs.Problems)
+	}
+	var marked bool
+	for _, a := range fs.Affected {
+		marked = marked || (a.Name == exName && a.PreExisting && a.State == workspace.ChangeRejected)
+	}
+	if !marked {
+		t.Fatalf("affected marks it pre-existing: %+v", fs.Affected)
+	}
+}
+
+func TestChangeStatus_ChangedDependentErrorRejects(t *testing.T) {
+	before := project()
+	before[1].ReconcileError = `dimension "zone" not found`
+	after := project()
+	after[1].ReconcileError = `measure "revenue" not found`
+	h := newHarness(onDisk, parsed(after))
+	h.savedOver(mvFile, before)
+	if fs := h.ask(t, 20*time.Second); fs.State != workspace.ChangeRejected || fs.Problems[0].PreExisting {
+		t.Fatalf("a changed error is the save's: %+v", fs)
+	}
+}
+
+func TestChangeStatus_OwnErrorRejectsEvenIfItWasThereBefore(t *testing.T) {
+	broken := func() []workspace.RillResource {
+		rs := project()
+		rs[0].ReconcileError = `column "zonee" not found`
+		return rs
+	}
+	h := newHarness(onDisk, parsed(broken()))
+	h.savedOver(mvFile, broken())
+	if fs := h.ask(t, 20*time.Second); fs.State != workspace.ChangeRejected || fs.Problems[0].PreExisting {
+		t.Fatalf("the file's own error is still the file's: %+v", fs)
+	}
+}
+
+func TestChangeStatus_NoBeforeRecordSaysSo(t *testing.T) {
+	rs := project()
+	rs[1].ReconcileError = `dimension "zone" not found`
+	h := newHarness(onDisk, parsed(rs)) // no savedOver: as after an API restart
+	fs := h.ask(t, 20*time.Second)
+	if fs.State != workspace.ChangeLoaded || !strings.Contains(fs.Detail, "no record") || fs.Problems[0].PreExisting {
+		t.Fatalf("got %+v", fs)
+	}
+}
+
+func TestChangeStatus_UnavailableReasons(t *testing.T) {
+	h := newHarness(onDisk, func(time.Time) (workspace.RillProjectState, error) {
+		return workspace.RillProjectState{Initializing: true}, nil
+	})
+	if fs := h.ask(t, 0); fs.UnavailableReason != workspace.UnavailableStarting {
+		t.Fatalf("starting: %+v", fs)
+	}
+	h.svc.EditorURL = ""
+	if fs := h.ask(t, 0); fs.UnavailableReason != workspace.UnavailableNotConfigured {
+		t.Fatalf("not configured: %+v", fs)
+	}
+	h = newHarness(onDisk, func(time.Time) (workspace.RillProjectState, error) {
+		return workspace.RillProjectState{}, errors.New("refused")
+	})
+	if fs := h.ask(t, 0); fs.UnavailableReason != workspace.UnavailableUnreachable {
+		t.Fatalf("unreachable: %+v", fs)
 	}
 }

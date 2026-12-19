@@ -47,16 +47,16 @@ func (s *DashboardServer) GetChangeStatus(ctx context.Context, req *connect.Requ
 func changeStatusToProto(st *workspace.ChangeStatus) *dashboardv1.GetChangeStatusResponse {
 	out := &dashboardv1.GetChangeStatusResponse{State: changeStateToProto(st.State)}
 	for _, f := range st.Files {
-		pf := &dashboardv1.FileStatus{Path: f.Path, Sha: f.SHA, State: changeStateToProto(f.State), Detail: f.Detail}
+		pf := &dashboardv1.FileStatus{Path: f.Path, Sha: f.SHA, State: changeStateToProto(f.State), Detail: f.Detail, UnavailableReason: unavailableReasonToProto(f.UnavailableReason)}
 		for _, p := range f.Problems {
 			pf.Problems = append(pf.Problems, &dashboardv1.Problem{
 				Path: p.Path, Line: uint32(max(p.Line, 0)), Message: p.Message, //nolint:gosec // clamped
-				ResourceKind: p.ResourceKind, ResourceName: p.ResourceName, Warning: p.Warning,
+				ResourceKind: p.ResourceKind, ResourceName: p.ResourceName, Warning: p.Warning, PreExisting: p.PreExisting,
 			})
 		}
 		for _, a := range f.Affected {
 			pf.Affected = append(pf.Affected, &dashboardv1.AffectedResource{
-				Kind: a.Name.Kind, Name: a.Name.Name, Path: a.Path, State: changeStateToProto(a.State), Own: a.Own,
+				Kind: a.Name.Kind, Name: a.Name.Name, Path: a.Path, State: changeStateToProto(a.State), Own: a.Own, PreExisting: a.PreExisting,
 			})
 		}
 		out.Files = append(out.Files, pf)
@@ -85,4 +85,15 @@ func changeStateToProto(s workspace.ChangeState) dashboardv1.ChangeState {
 	default:
 		return dashboardv1.ChangeState_CHANGE_STATE_UNSPECIFIED
 	}
+}
+
+var unavailableReasons = map[workspace.UnavailableReason]dashboardv1.UnavailableReason{
+	workspace.UnavailableNotConfigured: dashboardv1.UnavailableReason_UNAVAILABLE_REASON_NOT_CONFIGURED,
+	workspace.UnavailableUnreachable:   dashboardv1.UnavailableReason_UNAVAILABLE_REASON_UNREACHABLE,
+	workspace.UnavailableStarting:      dashboardv1.UnavailableReason_UNAVAILABLE_REASON_STARTING,
+	workspace.UnavailableBusy:          dashboardv1.UnavailableReason_UNAVAILABLE_REASON_BUSY,
+}
+
+func unavailableReasonToProto(r workspace.UnavailableReason) dashboardv1.UnavailableReason {
+	return unavailableReasons[r] // UNSPECIFIED for anything unmapped
 }

@@ -32,8 +32,7 @@ Rill upgrade):
 | Call | Used for |
 |---|---|
 | `GET /v1/instances/default/files/entry?path=/<path>` | The file as on Rill's disk (`blob`) and its mtime (`updatedOn`). A missing file is a 500 with gRPC code 2, "no such file or directory". |
-| `GET /v1/instances/default/resources` | Every resource: `meta.filePaths`, `refs`, `version`, `reconcileStatus`, `reconcileError`; the `ProjectParser` with `parseErrors` (file, line, warning) and `meta.stateUpdatedOn`, which moves on every reparse; and `initializing` while Rill loads the project after a start. |
-| `GET /v1/instances/default/resources?path=/<path>` | The resources one file defines; read just before a save (below). |
+| `GET /v1/instances/default/resources` | Every resource (also read just before a save, below): `meta.filePaths`, `refs`, `version`, `reconcileStatus`, `reconcileError`; the `ProjectParser` with `parseErrors` (file, line, warning) and `meta.stateUpdatedOn`, which moves on every reparse; and `initializing` while Rill loads the project after a start. |
 
 Rill's paths are rooted (`/metrics/orders.yaml`); the API's are repo-relative.
 The project parser stays `RECONCILE_STATUS_RUNNING` for as long as Rill
@@ -63,18 +62,27 @@ for the published instance). Each file goes through four checks on every poll:
 3. **Settled.** Every *affected* resource is idle, with the same `version`
    in two observations at least a second apart; until then `RECONCILING`.
 4. **Verdict.** `REJECTED` on a parse error for the file (warnings do not
-   count) or a `reconcileError` on any affected resource; `NOT_LOADED` when
-   no resource lists the file and there is no parse error; else `LOADED`.
+   count), a reconcile error on a resource the file defines (now or before
+   the save), or a reconcile error on a dependent that the save caused — one
+   it did not have, word for word, before the save. A dependent's error it
+   already had is listed with `pre_existing` and does not reject: people and
+   agents read REJECTED as "my file is wrong". Then `NOT_LOADED` when no
+   resource lists the file and there is no parse error; else `LOADED`.
+   Without a record from before the save (the API restarted, or Rill could
+   not be asked at save time) dependents' errors cannot be told apart: they
+   do not reject, and the detail says their cause is unknown.
    `rill.yaml` configures the whole project: a save of it counts every
-   resource as affected, and while it does not parse, Rill v0.92.2 skips every
-   reparse and keeps the resources it had, so its parse error is reported as
-   a problem of every file asked about (all `REJECTED`).
+   resource as affected (none as its own, so every error is judged against
+   the record), and while it does not parse, Rill v0.92.2 skips every reparse
+   and keeps the resources it had, so its parse error is reported as a
+   problem of every file asked about (all `REJECTED`).
 
 **Affected resources** are the ones the file defines now, the ones it defined
 *before* the save, and every resource depending on those, transitively by
 `refs` (a canvas refers to its components, a component to a metrics view: two
 hops; inline canvas components live under the canvas's path). The "before" set
-is recorded with one `?path=` lookup started as the commit starts
+is recorded, together with every resource's reconcile error at that moment,
+by one full `/resources` listing started as the commit starts
 (`BoxRepoService.WriteObserver`), because a parse error deletes the file's
 resources, and their dependents are exactly what the save broke. The lookup
 runs beside the commit, so a slow or absent Rill never delays a save; the
@@ -83,15 +91,15 @@ lookup almost always sees the state before it (if the pull and Rill's reparse bo
 lookup still under way. The record is in memory (bounded, an hour); after an
 API restart a status check works from the current resources alone.
 
-A dependent that was already broken before the save also makes it
-`REJECTED`: the problem names that resource and its file, so it reads as
-"also affected", not as an error in the saved file.
-
 Rill's messages are passed through as Rill wrote them, with the file and the
 line where Rill gives one (parse errors); reconcile errors carry the resource
 instead.
 
 ## Waiting
+
+An `UNAVAILABLE` answer carries `unavailable_reason`: `NOT_CONFIGURED` and
+`UNREACHABLE` will not change by asking again soon; `STARTING` (Rill is loading
+the project) and `BUSY` (too many checks at once) will.
 
 `wait_seconds` long-polls: 500 ms polls for the first 5 s, then 1 s, until every
 file is final (`LOADED`, `REJECTED`, `SUPERSEDED`, `NOT_LOADED`) or the wait is

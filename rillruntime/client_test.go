@@ -163,18 +163,6 @@ func TestProjectState_ParseErrorDeletesResource(t *testing.T) {
 	}
 }
 
-func TestResourcesAt(t *testing.T) {
-	c := New(serve(t, loadFixture(t, "canvas_good")).URL)
-	names, err := c.ResourcesAt(context.Background(), "dashboards/pulse_canvas.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []workspace.RillResourceName{{Kind: kindCanvas, Name: "pulse_canvas"}, {Kind: kindComponent, Name: "pulse_canvas--component-0-0"}}
-	if !slices.Equal(names, want) {
-		t.Fatalf("got %v", names)
-	}
-}
-
 func TestGetFile(t *testing.T) {
 	c := New(serve(t, loadFixture(t, "good_save")).URL)
 	f, err := c.GetFile(context.Background(), mvPath)

@@ -263,16 +263,3 @@ func reconcileStatus(s string) workspace.RillReconcileStatus {
 		return workspace.RillReconcileUnknown
 	}
 }
-
-// ResourcesAt lists the resources that come from one file.
-func (c *Client) ResourcesAt(ctx context.Context, path string) ([]workspace.RillResourceName, error) {
-	var lr listResponse
-	if err := c.get(ctx, "/resources", url.Values{"path": {rillPath(path)}}, &lr); err != nil {
-		return nil, err
-	}
-	names := make([]workspace.RillResourceName, 0, len(lr.Resources))
-	for _, r := range lr.Resources {
-		names = append(names, r.Meta.Name.domain())
-	}
-	return names, nil
-}

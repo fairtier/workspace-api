@@ -93,8 +93,6 @@ type RillRuntime interface {
 	GetFile(ctx context.Context, path string) (RillFile, error)
 	// ProjectState lists every resource, the project parser included.
 	ProjectState(ctx context.Context) (RillProjectState, error)
-	// ResourcesAt lists the resources that come from one file.
-	ResourcesAt(ctx context.Context, path string) ([]RillResourceName, error)
 }
 
 // ProjectSyncStatus is the Rill project's snapshot sidecar's view of its git
@@ -178,6 +176,8 @@ type ChangeProblem struct {
 	ResourceKind string
 	ResourceName string
 	Warning      bool
+	// PreExisting: a dependent's error it already had before the save.
+	PreExisting bool
 }
 
 // AffectedResource is a resource a change touched.
@@ -187,6 +187,8 @@ type AffectedResource struct {
 	State ChangeState
 	// Own is true when the resource comes from the asked file itself.
 	Own bool
+	// PreExisting: REJECTED with the error it already had before the save.
+	PreExisting bool
 }
 
 // FileChangeStatus is what Rill did with one file.
@@ -197,7 +199,20 @@ type FileChangeStatus struct {
 	Problems []ChangeProblem
 	Affected []AffectedResource
 	Detail   string
+	// UnavailableReason says why, when State is ChangeUnavailable.
+	UnavailableReason UnavailableReason
 }
+
+// UnavailableReason says why Rill could not be asked; mirrors dashboard.v1.
+type UnavailableReason int
+
+const (
+	UnavailableUnspecified UnavailableReason = iota
+	UnavailableNotConfigured
+	UnavailableUnreachable
+	UnavailableStarting
+	UnavailableBusy
+)
 
 // ChangeStatus answers a ChangeRequest.
 type ChangeStatus struct {
@@ -276,9 +291,12 @@ type DashboardService struct {
 
 type priorKey struct{ path, sha string }
 
+// priorEntry is the project as it was just before a save: the resources the
+// file defined, and every resource's reconcile error then.
 type priorEntry struct {
-	names []RillResourceName
-	at    time.Time
+	names  []RillResourceName
+	errors map[RillResourceName]string
+	at     time.Time
 }
 
 var _ RepoWriteObserver = (*DashboardService)(nil)
@@ -316,7 +334,7 @@ func (s *DashboardService) logger() *slog.Logger {
 // commit, so a slow or absent Rill never delays a save: the commit only
 // reaches Rill's disk seconds later, when its clone pulls, so a lookup that
 // overlaps the commit still sees the state before it. A status check for the
-// path waits briefly for a lookup still under way (priorNames).
+// path waits briefly for a lookup still under way (priorRecord).
 func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path string) func(string) {
 	if repo != rillRepo || s.EditorURL == "" || s.NewRuntime == nil {
 		return nil
@@ -330,7 +348,7 @@ func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path strin
 	s.priorMu.Unlock()
 
 	type result struct {
-		names []RillResourceName
+		entry priorEntry
 		err   error
 	}
 	looked := make(chan result, 1)
@@ -338,8 +356,11 @@ func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path strin
 	rt := s.NewRuntime(s.EditorURL)
 	go func() {
 		defer cancel()
-		names, err := rt.ResourcesAt(lookupCtx, path)
-		looked <- result{names, err}
+		st, err := rt.ProjectState(lookupCtx)
+		if err == nil && st.Initializing {
+			err = errors.New("rill is initializing")
+		}
+		looked <- result{priorFrom(&st, path), err}
 	}()
 	return func(newSHA string) {
 		go func() {
@@ -348,7 +369,7 @@ func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path strin
 			case r.err != nil:
 				s.logger().Debug("dashboard status: could not record the resources before a write", "path", path, "error", r.err)
 			case newSHA != "":
-				s.rememberPrior(path, newSHA, r.names)
+				s.rememberPrior(path, newSHA, r.entry)
 			}
 			s.priorMu.Lock()
 			if s.pending[path] == recorded {
@@ -360,7 +381,21 @@ func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path strin
 	}
 }
 
-func (s *DashboardService) rememberPrior(path, sha string, names []RillResourceName) {
+// priorFrom keeps what a later check needs from the state before a save.
+func priorFrom(st *RillProjectState, path string) priorEntry {
+	e := priorEntry{errors: make(map[RillResourceName]string)}
+	for _, r := range st.Resources {
+		if slices.Contains(r.Paths, path) {
+			e.names = append(e.names, r.Name)
+		}
+		if r.ReconcileError != "" {
+			e.errors[r.Name] = r.ReconcileError
+		}
+	}
+	return e
+}
+
+func (s *DashboardService) rememberPrior(path, sha string, e priorEntry) {
 	s.priorMu.Lock()
 	defer s.priorMu.Unlock()
 	now := s.now()
@@ -382,12 +417,15 @@ func (s *DashboardService) rememberPrior(path, sha string, names []RillResourceN
 		}
 		delete(s.prior, oldest)
 	}
-	s.prior[priorKey{path, sha}] = priorEntry{names: names, at: now}
+	e.at = now
+	s.prior[priorKey{path, sha}] = e
 }
 
-// priorNames returns what the file defined before the save that produced
-// sha, waiting (bounded) for a pre-write lookup of the path still under way.
-func (s *DashboardService) priorNames(ctx context.Context, path, sha string) []RillResourceName {
+// priorRecord returns the project as it was before the save that produced
+// sha, waiting (bounded) for a pre-write lookup of the path still under way;
+// ok is false when there is none (an API restart, a failed lookup, a write
+// made elsewhere).
+func (s *DashboardService) priorRecord(ctx context.Context, path, sha string) (priorEntry, bool) {
 	s.priorMu.Lock()
 	pending := s.pending[path]
 	s.priorMu.Unlock()
@@ -404,9 +442,9 @@ func (s *DashboardService) priorNames(ctx context.Context, path, sha string) []R
 	defer s.priorMu.Unlock()
 	e, ok := s.prior[priorKey{path, sha}]
 	if !ok || s.now().Sub(e.at) > priorTTL {
-		return nil
+		return priorEntry{}, false
 	}
-	return e.names
+	return e, true
 }
 
 // acquire takes one of the concurrent-check slots.
@@ -434,7 +472,7 @@ func (s *DashboardService) GetChangeStatus(ctx context.Context, callerID core.Us
 	defer cancel()
 	release, err := s.acquire(ctx)
 	if err != nil {
-		return c.allFiles(ChangeUnavailable, "Too many status checks are running; try again shortly."), nil
+		return c.unavailable(UnavailableBusy, "Too many status checks are running; try again shortly."), nil
 	}
 	defer release()
 	return c.run(ctx, wait), nil
@@ -586,15 +624,15 @@ const (
 // file looked finished and needs the second observation to say so.
 func (c *changeCheck) observe(ctx context.Context) (*ChangeStatus, bool) {
 	if c.rt == nil {
-		return c.allFiles(ChangeUnavailable, detailNotConfigured), false
+		return c.unavailable(UnavailableNotConfigured, detailNotConfigured), false
 	}
 	state, err := c.rt.ProjectState(ctx)
 	if err != nil {
 		c.svc.logger().Debug("dashboard status: Rill unreachable", "error", err)
-		return c.allFiles(ChangeUnavailable, detailUnreachable), false
+		return c.unavailable(UnavailableUnreachable, detailUnreachable), false
 	}
 	if state.Initializing {
-		return c.allFiles(ChangeUnavailable, detailStarting), false
+		return c.unavailable(UnavailableStarting, detailStarting), false
 	}
 	c.sync, c.syncRead = nil, false
 	p := newProject(&state)
@@ -608,10 +646,11 @@ func (c *changeCheck) observe(ctx context.Context) (*ChangeStatus, bool) {
 	return overall(files), confirming
 }
 
-func (c *changeCheck) allFiles(state ChangeState, detail string) *ChangeStatus {
+// unavailable answers every file UNAVAILABLE for one reason.
+func (c *changeCheck) unavailable(reason UnavailableReason, detail string) *ChangeStatus {
 	files := make([]FileChangeStatus, len(c.req.Files))
 	for i, f := range c.req.Files {
-		files[i] = FileChangeStatus{Path: f.Path, SHA: f.SHA, State: state, Detail: detail}
+		files[i] = FileChangeStatus{Path: f.Path, SHA: f.SHA, State: ChangeUnavailable, Detail: detail, UnavailableReason: reason}
 	}
 	return overall(files)
 }
@@ -675,8 +714,8 @@ func (c *changeCheck) observeFile(ctx context.Context, i int, f ChangedFile, p *
 	// before the save (a parse error deletes them), and everything depending
 	// on either. rill.yaml configures the whole project, so it affects all.
 	current := p.definedBy(f.Path)
-	prior := c.svc.priorNames(ctx, f.Path, f.SHA)
-	seeds := append(slices.Clone(current), prior...)
+	prior, hasPrior := c.svc.priorRecord(ctx, f.Path, f.SHA)
+	seeds := append(slices.Clone(current), prior.names...)
 	if f.Path == rillYAML {
 		seeds = p.allNames()
 	}
@@ -701,7 +740,16 @@ func (c *changeCheck) observeFile(ctx context.Context, i int, f ChangedFile, p *
 	}
 
 	// 4. Verdict.
-	verdict(f.Path, len(current) > 0, affected, p, &out)
+	j := &judgement{
+		path: f.Path, definesNow: len(current) > 0, prior: prior, hasPrior: hasPrior,
+		own: make(map[RillResourceName]bool),
+	}
+	for _, n := range seeds {
+		if f.Path != rillYAML {
+			j.own[n] = true
+		}
+	}
+	j.verdict(affected, p, &out)
 	return out, false
 }
 
@@ -718,6 +766,7 @@ func (c *changeCheck) synced(ctx context.Context, f ChangedFile, out *FileChange
 	case err != nil:
 		out.State = ChangeUnavailable
 		out.Detail = detailUnreachable
+		out.UnavailableReason = UnavailableUnreachable
 		return file, false
 	}
 	return file, true
@@ -757,21 +806,39 @@ func (c *changeCheck) settle(i int, affected []RillResourceName, p *project, out
 	return false, true
 }
 
+// judgement is what a file's verdict is judged against: which resources are
+// its own (now or before the save), and the project before the save.
+type judgement struct {
+	path       string
+	definesNow bool
+	own        map[RillResourceName]bool
+	prior      priorEntry
+	hasPrior   bool
+}
+
 // verdict sets the final state from parse errors for the file and reconcile
 // errors on the affected resources, which it lists as problems: parse errors
 // first, then the resources in the order affected names them (the file's own
-// before their dependents).
-func verdict(path string, definesNow bool, affected []RillResourceName, p *project, out *FileChangeStatus) {
-	rejected := parseProblems(path, p, out)
-	rejected = reconcileProblems(path, affected, p, out) || rejected
+// before their dependents). A dependent's error counts only when the save
+// caused it: one it already had, word for word, before the save is reported
+// as pre-existing. Without a record from before the save, dependents' errors
+// cannot be told apart, so they do not reject and the detail says so.
+func (j *judgement) verdict(affected []RillResourceName, p *project, out *FileChangeStatus) {
+	rejected := parseProblems(j.path, p, out)
+	caused, unknown := j.reconcileProblems(affected, p, out)
+	rejected = rejected || caused
 	switch {
 	case rejected:
 		out.State = ChangeRejected
-	case !definesNow && len(out.Problems) == 0 && path != rillYAML:
+	case !j.definesNow && len(out.Problems) == 0 && j.path != rillYAML:
 		out.State = ChangeNotLoaded
 		out.Detail = "Rill has the file but loads nothing from it (an ignored path, or a file Rill does not read on its own)."
 	default:
 		out.State = ChangeLoaded
+	}
+	if unknown > 0 {
+		out.Detail = fmt.Sprintf("%d resources depending on this file have errors, and there is no record of them from before this save "+
+			"(the workspace API restarted, or Rill could not be asked then), so whether this save caused them is unknown.", unknown)
 	}
 }
 
@@ -790,24 +857,39 @@ func parseProblems(path string, p *project, out *FileChangeStatus) bool {
 }
 
 // reconcileProblems adds the affected resources' reconcile errors and
-// warnings; true if there is an error.
-func reconcileProblems(path string, affected []RillResourceName, p *project, out *FileChangeStatus) bool {
-	rejected := false
+// warnings. caused is true if an error counts against the file; unknown
+// counts dependents' errors with no record to judge them by.
+func (j *judgement) reconcileProblems(affected []RillResourceName, p *project, out *FileChangeStatus) (caused bool, unknown int) {
+	pre := make(map[RillResourceName]bool)
 	for _, n := range affected {
 		r, ok := p.byName[n]
 		if !ok {
 			continue
 		}
-		rp := firstPath(r, path)
+		rp := firstPath(r, j.path)
 		if r.ReconcileError != "" {
-			rejected = true
-			out.Problems = append(out.Problems, ChangeProblem{Path: rp, Message: r.ReconcileError, ResourceKind: n.Kind, ResourceName: n.Name})
+			prob := ChangeProblem{Path: rp, Message: r.ReconcileError, ResourceKind: n.Kind, ResourceName: n.Name}
+			switch {
+			case j.own[n]:
+				caused = true
+			case !j.hasPrior:
+				unknown++
+			case j.prior.errors[n] == r.ReconcileError:
+				prob.PreExisting = true
+				pre[n] = true
+			default:
+				caused = true
+			}
+			out.Problems = append(out.Problems, prob)
 		}
 		for _, w := range r.ReconcileWarnings {
 			out.Problems = append(out.Problems, ChangeProblem{Path: rp, Message: w, ResourceKind: n.Kind, ResourceName: n.Name, Warning: true})
 		}
 	}
-	return rejected
+	for i := range out.Affected {
+		out.Affected[i].PreExisting = pre[out.Affected[i].Name]
+	}
+	return caused, unknown
 }
 
 // superseded reports whether the file has changed in the repo since this save.

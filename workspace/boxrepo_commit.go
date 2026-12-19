@@ -48,21 +48,22 @@ func (s *BoxRepoService) PutFileCommit(ctx context.Context, callerID core.UserID
 	if message == "" {
 		message = fmt.Sprintf("Update %s via FairTier Console", filePath)
 	}
-	var after func(string)
+	var res RepoPutResult
 	if s.WriteObserver != nil {
-		after = s.WriteObserver.BeforeRepoWrite(ctx, repo, filePath)
+		if after := s.WriteObserver.BeforeRepoWrite(ctx, repo, filePath); after != nil {
+			// Deferred so a panicking client still releases it; "" when the
+			// commit failed.
+			defer func() { after(res.SHA) }()
+		}
 	}
 	author := resolveCommitAuthor(ctx, s.Users, callerID)
-	var res RepoPutResult
 	if c, ok := client.(RepoFileCommitter); ok {
 		res, err = c.PutContentsCommit(ctx, repo, filePath, content, sha, message, author)
 	} else {
 		res.SHA, err = client.PutContents(ctx, repo, filePath, content, sha, message, author)
 	}
-	if after != nil {
-		after(res.SHA) // "" when the commit failed
-	}
 	if err != nil {
+		res = RepoPutResult{}
 		return RepoPutResult{}, err
 	}
 	return res, nil

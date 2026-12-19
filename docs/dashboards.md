@@ -79,7 +79,7 @@ is recorded with one `?path=` lookup started as the commit starts
 resources, and their dependents are exactly what the save broke. The lookup
 runs beside the commit, so a slow or absent Rill never delays a save; the
 commit only reaches Rill's disk when its clone pulls, seconds later, so the
-lookup still sees the state before it. A status check waits up to 1.5 s for a
+lookup almost always sees the state before it (if the pull and Rill's reparse both beat the lookup, the "before" set is the new one: a parse error is still REJECTED, only the dependents of a renamed resource go unlisted). A status check waits up to 1.5 s for a
 lookup still under way. The record is in memory (bounded, an hour); after an
 API restart a status check works from the current resources alone.
 
@@ -98,7 +98,7 @@ file is final (`LOADED`, `REJECTED`, `SUPERSEDED`, `NOT_LOADED`) or the wait is
 over; the server caps it at 25 s, and the calls of the last observation
 are cut off a few seconds after that. A model refresh can take minutes, so a
 client that wants the end calls again; an agent calls `get_repo_file_status`.
-At most four checks run at once per API process; more wait for a slot. The
+At most four checks run at once per API process; more wait for a slot within their own deadline, then answer `UNAVAILABLE`. The
 snapshot sidecar is read at most once per observation, only when some file
 has not reached Rill.
 

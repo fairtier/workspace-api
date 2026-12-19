@@ -427,15 +427,16 @@ func (s *DashboardService) GetChangeStatus(ctx context.Context, callerID core.Us
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	wait := min(max(req.Wait, 0), MaxChangeWait)
-	// The cap holds for the calls too, not only between observations.
+	// The cap holds for the calls and for waiting on a slot too, not only
+	// between observations.
 	ctx, cancel := context.WithTimeout(ctx, wait+settleGap+fastPoll+callMargin)
 	defer cancel()
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return c.allFiles(ChangeUnavailable, "Too many status checks are running; try again shortly."), nil
+	}
+	defer release()
 	return c.run(ctx, wait), nil
 }
 

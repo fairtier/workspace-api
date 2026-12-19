@@ -100,6 +100,13 @@ new record keeps only the errors the previous record of the path also had, so
 an error a failed fix left in place stays REJECTED rather than turning into
 "already there". (If two saves of one path are seconds apart and their lookups
 finish out of order, the narrowing can miss; the cost is one error excused.)
+A record found to be taken late taints the records chained from it. Two limits
+are accepted: when the first save of a run has no record at all (its lookup
+timed out, Rill was starting, the API restarted, or an hour passed), the next
+save's record is the start of the chain and an error the first save caused
+reads as `pre_existing`; and within the hour, an error that appears on a
+dependent for another reason (its own file was edited) is not excused, so a
+save in that run reads `REJECTED` and names that resource.
 
 Rill's messages are passed through as Rill wrote them, with the file and the
 line where Rill gives one (parse errors); reconcile errors carry the resource

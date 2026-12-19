@@ -689,3 +689,21 @@ func TestChangeStatus_RecordTakenAfterRillReadTheSaveIsNotUsed(t *testing.T) {
 		t.Fatalf("a late record proves nothing: %+v", fs)
 	}
 }
+
+func TestChangeStatus_LateFirstRecordTaintsTheRun(t *testing.T) {
+	broken := project()
+	broken[1].ReconcileError = `measure "revenue" not found`
+	h := newHarness(onDisk, parsed(broken))
+	late := &fakeRill{clock: h.clock, file: onDisk, state: parsed(broken)}
+	real := h.svc.NewRuntime
+	h.svc.NewRuntime = func(string) workspace.RillRuntime { return late }
+	h.svc.BeforeRepoWrite(context.Background(), "rill", mvFile)(blobSHA(content))
+	h.svc.WaitRecorded(mvFile)
+	h.svc.NewRuntime = real
+	_ = h.ask(t, 20*time.Second) // the check of save 1 finds its record late
+	_ = h.clock.Sleep(context.Background(), time.Second)
+	h.savedOver(mvFile, broken) // save 2, chained from the late record
+	if fs := h.ask(t, 20*time.Second); fs.State == workspace.ChangeLoaded && fs.Problems[0].PreExisting {
+		t.Fatalf("a run started from a late record excuses nothing: %+v", fs)
+	}
+}

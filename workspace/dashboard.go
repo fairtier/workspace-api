@@ -303,7 +303,10 @@ type priorEntry struct {
 	// chained: errors were narrowed by an earlier record of the same path
 	// (see rememberPrior), whose own timing cannot be checked any more.
 	chained bool
-	at      time.Time
+	// late: a check found this record (or one it was chained from) taken
+	// after Rill had read the save; it excuses nothing, nor do its successors.
+	late bool
+	at   time.Time
 }
 
 var _ RepoWriteObserver = (*DashboardService)(nil)
@@ -429,7 +432,7 @@ func (s *DashboardService) rememberPrior(path, sha string, e priorEntry) {
 	// must not be excused as already there. So keep only errors that both
 	// records have.
 	if last, ok := s.lastPrior(path); ok {
-		e.errors, e.chained = commonErrors(e.errors, last.errors), true
+		e.errors, e.chained, e.late = commonErrors(e.errors, last.errors), true, last.late
 	}
 	e.at = now
 	s.prior[priorKey{path, sha}] = e
@@ -840,10 +843,25 @@ func (c *changeCheck) settle(i int, affected []RillResourceName, p *project, out
 // file (landed) may show the save's own errors, so it proves nothing.
 func (s *DashboardService) usablePrior(ctx context.Context, f ChangedFile, landed time.Time) (priorEntry, bool) {
 	prior, ok := s.priorRecord(ctx, f.Path, f.SHA)
-	if ok && !prior.chained && !prior.parserAt.Before(landed) {
+	if ok && !prior.late && !prior.chained && !prior.parserAt.Before(landed) {
+		s.markLate(f.Path, f.SHA)
+		prior.late = true
+	}
+	if ok && prior.late {
 		return priorEntry{names: prior.names}, false
 	}
 	return prior, ok
+}
+
+// markLate flags a record so that later records chained from it excuse
+// nothing either.
+func (s *DashboardService) markLate(path, sha string) {
+	s.priorMu.Lock()
+	defer s.priorMu.Unlock()
+	if e, ok := s.prior[priorKey{path, sha}]; ok {
+		e.late = true
+		s.prior[priorKey{path, sha}] = e
+	}
 }
 
 // ownSet marks the file's resources; rill.yaml owns none (it affects all).

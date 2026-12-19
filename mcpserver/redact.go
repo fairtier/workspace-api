@@ -81,8 +81,11 @@ func redactJSON(raw string) any {
 func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
+		if isSecretRef(t) {
+			return t
+		}
 		for k, val := range t {
-			if secretKeyRE.MatchString(k) && !isEmptyValue(val) {
+			if hidesSecret(k, val) {
 				t[k] = redacted
 				continue
 			}
@@ -99,6 +102,49 @@ func redactValue(v any) any {
 	default:
 		return v
 	}
+}
+
+// hidesSecret reports whether the value under key k is redacted whole: a
+// secret-named key with a value, unless that value is a secret reference or
+// a typed block whose secret fields are caught one level down.
+func hidesSecret(k string, val any) bool {
+	if !secretKeyRE.MatchString(k) || isEmptyValue(val) || isTypedBlock(val) {
+		return false
+	}
+	ref, ok := val.(map[string]any)
+	return !ok || !isSecretRef(ref)
+}
+
+// secretRefNameRE is the name a rest_api secret reference may use.
+var secretRefNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
+// isSecretRef reports whether obj is a rest_api secret reference,
+// {"$secret": "<name>"}: exactly that one key, its value a secret NAME. It is
+// shown as is — the name is what an agent needs to explain or edit the
+// config, and the value lives in the encrypted credentials no tool returns.
+// Anything else under "$secret" (a longer string, a nested value) is not a
+// reference and is redacted like any other secret-named key.
+func isSecretRef(obj map[string]any) bool {
+	if len(obj) != 1 {
+		return false
+	}
+	name, ok := obj["$secret"].(string)
+	return ok && secretRefNameRE.MatchString(name)
+}
+
+// isTypedBlock reports whether v is a typed configuration object, such as a
+// rest_api source's {"auth": {"type": "bearer", "token": ...}}. Its key names
+// a secret's category rather than holding one, and every secret field of
+// dlt's auth types (token, api_key, password, client_secret, access_token)
+// is caught by name one level down — so the block is walked, not hidden,
+// and the agent still sees which auth type and secret reference it uses.
+func isTypedBlock(v any) bool {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, typed := obj["type"].(string)
+	return typed
 }
 
 func isEmptyValue(v any) bool {

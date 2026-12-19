@@ -512,6 +512,9 @@ func TestMCP_SecretHygiene(t *testing.T) {
 	if !strings.Contains(got, "/orders") {
 		t.Errorf("get_pipeline dropped non-secret config: %s", got)
 	}
+	if !strings.Contains(got, `"code":"paginator_fallback"`) || !strings.Contains(got, `"resource":"orders"`) {
+		t.Errorf("get_pipeline dropped the run's warning: %s", got)
+	}
 
 	files := text(call(t, s, "list_repo_files", map[string]any{"repo": "transformations"}))
 	if strings.Contains(files, "profiles.yml") || strings.Contains(files, "deploy.pem") || !strings.Contains(files, "models/orders.sql") {

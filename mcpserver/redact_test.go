@@ -97,3 +97,43 @@ func TestRedactCutURL(t *testing.T) {
 		}
 	}
 }
+
+// A rest_api config names its secrets with {"$secret": "<name>"} references.
+// The name is no secret — the value lives in the encrypted credentials — and
+// an agent editing or explaining the config needs to see which secret goes
+// where, so references pass through while plain values under the same keys
+// are still redacted.
+func TestRedactJSONKeepsSecretReferences(t *testing.T) {
+	in := `{
+		"client": {
+			"base_url": "https://api.example.test/v1/",
+			"auth": {"type": "api_key", "name": "X-API-Key", "location": "header", "api_key": {"$secret": "api_key"}},
+			"headers": {"Authorization": {"$secret": "auth_header"}, "X-Token": "plain-t0ken"}
+		},
+		"resources": [{"name": "orders", "endpoint": {"path": "orders", "params": {"token": {"$secret": "token"}, "password": "hunter2"}}}],
+		"odd": {"$secret": "not a name!"},
+		"mixed": {"$secret": "api_key", "extra": "x"}
+	}`
+	out, err := json.Marshal(redactJSON(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, keep := range []string{
+		`"api_key":{"$secret":"api_key"}`,
+		`"Authorization":{"$secret":"auth_header"}`,
+		`"token":{"$secret":"token"}`,
+	} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("reference %s was not kept: %s", keep, got)
+		}
+	}
+	for _, leak := range []string{"plain-t0ken", "hunter2", "not a name!"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("leaked %q: %s", leak, got)
+		}
+	}
+	if !strings.Contains(got, `"mixed":{"$secret":"[redacted]","extra":"x"}`) {
+		t.Errorf("an object with more than the reference key must be redacted like any other: %s", got)
+	}
+}

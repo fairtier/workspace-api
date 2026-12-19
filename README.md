@@ -5,6 +5,8 @@ services that run against a single data workspace:
 
 - **Pipelines** — declarative [dlt](https://dlthub.com) ingestion into Iceberg
   tables, defined through the API and rendered to files in a git repository.
+  A `rest_api` source is a full dlt `RESTAPIConfig` with `{"$secret": …}`
+  references; see [docs/pipeline-sources.md](./docs/pipeline-sources.md).
 - **Transformations** — git-backed [dbt](https://www.getdbt.com) projects, with
   every run pinned to the commit it ran from. dbt writes only to the schemas
   its transformations list; see
@@ -58,7 +60,7 @@ Iceberg catalog, and it keeps working with no vendor service behind it.
 | `core/` | Shared plain types, error sentinels, and the caller-identity/auth-interceptor primitives both planes authenticate with. |
 | `proto/` | Service definitions plus their generated Go stubs. |
 | `postgres/` | The stores and the schema migrations. |
-| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md)). |
+| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md), [pipeline sources](./docs/pipeline-sources.md)). |
 | `telemetry/` | OpenTelemetry providers and the helpers adapters use to instrument outbound calls. |
 | `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/` | Adapters implementing the ports. |
 

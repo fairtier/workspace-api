@@ -157,6 +157,27 @@ message PipelineRun {
   int64 rows_loaded = 6;
   string error_message = 7;
   string created_at = 8;
+  // Things the run noticed that did not fail it but may make its result
+  // incomplete (for example, a resource that was loaded as a single page
+  // because no paginator could be detected). Empty for a clean run, and
+  // for runs reported before warnings existed.
+  repeated RunWarning warnings = 9;
+}
+
+// RunWarning is one warning a pipeline run reported. Clients show a known
+// code in their own words, with params filled in, and fall back to message
+// for a code they do not know.
+message RunWarning {
+  // Stable snake_case identifier of the kind of warning. A code's meaning
+  // and params never change; a new kind gets a new code. Known codes:
+  //   "paginator_fallback": a rest_api resource had no paginator, dlt could
+  //     not detect one and loaded a single page only. params: "resource"
+  //     (the resource name).
+  string code = 1;
+  // The worker's English description, complete on its own.
+  string message = 2;
+  // Values the code's description refers to, by name.
+  map<string, string> params = 3;
 }
 
 // --- Error details ---
@@ -377,6 +398,9 @@ message ReportPipelineRunRequest {
   int64 rows_loaded = 5;
   string error_message = 6;
   string run_id = 7; // Update existing run if set.
+  // Warnings of the run (see PipelineRun.warnings). Replaces any stored
+  // for the run; a worker that sends none leaves an empty list.
+  repeated RunWarning warnings = 8;
 }
 
 message ReportPipelineRunResponse {}

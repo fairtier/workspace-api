@@ -356,22 +356,15 @@ func (s *PipelineServer) TestSourceConnection(ctx context.Context, req *connect.
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("source_type is required"))
 	}
 
-	creds := json.RawMessage(req.Msg.SourceCredentials)
-	if len(creds) == 0 && req.Msg.PipelineId != "" {
-		// The edit form's "leave empty to keep": credentials are write-only,
-		// so a test of an existing pipeline has to reach for the stored ones
-		// rather than ask the user to retype a password to test it.
-		stored, err := s.SourceTests.PipelineCredentials(ctx, callerID, workspace.PipelineID(req.Msg.PipelineId))
-		if err != nil {
-			return nil, domainError(err)
-		}
-		creds = stored
-	}
-
+	// The edit form's "leave empty to keep": credentials are write-only, so a
+	// test of an existing pipeline names it, and the service fills in (for
+	// rest_api: merges in) the stored credentials rather than asking the user
+	// to retype a password to test it.
 	test, err := s.SourceTests.StartSourceTest(ctx, callerID, &workspace.SourceTest{
 		SourceType:        req.Msg.SourceType,
 		SourceConfig:      json.RawMessage(req.Msg.SourceConfig),
-		SourceCredentials: creds,
+		SourceCredentials: json.RawMessage(req.Msg.SourceCredentials),
+		PipelineID:        workspace.PipelineID(req.Msg.PipelineId),
 	})
 	if err != nil {
 		return nil, domainError(err)
@@ -531,6 +524,7 @@ func (s *PipelineServer) ReportPipelineRun(ctx context.Context, req *connect.Req
 		CompletedAt:  completedAt,
 		RowsLoaded:   req.Msg.RowsLoaded,
 		ErrorMessage: req.Msg.ErrorMessage,
+		Warnings:     runWarningsFromPB(req.Msg.Warnings),
 	}
 
 	if err := s.Service.ReportPipelineRun(ctx, callerSlug, run); err != nil {
@@ -579,7 +573,18 @@ func pipelineRunToPB(r *workspace.PipelineRun) *pipelinev1.PipelineRun {
 	if r.CompletedAt != nil {
 		pb.CompletedAt = r.CompletedAt.UTC().Format(time.RFC3339)
 	}
+	for _, w := range r.Warnings {
+		pb.Warnings = append(pb.Warnings, &pipelinev1.RunWarning{Code: w.Code, Message: w.Message, Params: w.Params})
+	}
 	return pb
+}
+
+func runWarningsFromPB(in []*pipelinev1.RunWarning) []workspace.RunWarning {
+	out := make([]workspace.RunWarning, 0, len(in))
+	for _, w := range in {
+		out = append(out, workspace.RunWarning{Code: w.GetCode(), Message: w.GetMessage(), Params: w.GetParams()})
+	}
+	return out
 }
 
 // jsonOrEmpty returns the raw JSON bytes from a string, defaulting to "{}".

@@ -61,6 +61,18 @@ type PipelineRun struct {
 	RowsLoaded   int64
 	ErrorMessage string
 	CreatedAt    time.Time
+	// Warnings are what the run noticed without failing: a result that may
+	// be incomplete. Never nil once read back; empty for a clean run.
+	Warnings []RunWarning
+}
+
+// RunWarning is one warning of a pipeline run. Code is a stable snake_case
+// identifier ("paginator_fallback"), Message the worker's English text and
+// Params the values the code's description refers to ({"resource": "users"}).
+type RunWarning struct {
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Params  map[string]string `json:"params,omitempty"`
 }
 
 // PipelineRepository persists pipeline configurations and run results.
@@ -231,9 +243,15 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
-	if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials); err != nil {
+	creds, err := resolveSourceCredentials(credentialRequest{
+		sourceType: p.SourceType,
+		config:     p.SourceConfig,
+		entered:    p.SourceCredentials,
+	})
+	if err != nil {
 		return nil, err
 	}
+	p.SourceCredentials = creds
 	if err := s.swapGoogleOAuthGrant(ctx, ws.Slug, p); err != nil {
 		return nil, err
 	}
@@ -423,7 +441,7 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
 		return err
 	}
-	return ValidateSourceConfig(p.SourceType, p.SourceConfig)
+	return validatePipelineSourceConfig(p)
 }
 
 // UpdatePipeline updates a pipeline, verifying ownership.
@@ -515,17 +533,35 @@ func (s *PipelineService) reclaimCredentials(ctx context.Context, id PipelineID)
 // A cleared pipeline is left credential-less on purpose: its runs then fail
 // on missing credentials, which is honest and recoverable, whereas keeping a
 // reference the customer asked to drop is neither.
+//
+// A rest_api pipeline goes through the same merge as every other credential
+// path (resolveSourceCredentials): entered secrets are merged per name into
+// the stored ones, so a clear leaves no value for the references its config
+// still makes and is refused until they are removed.
 func (s *PipelineService) resolveUpdateCredentials(ctx context.Context, customerSlug string, p, existing *Pipeline, opt updateOptions) error {
+	entered := p.SourceCredentials
+	req := credentialRequest{
+		sourceType:    p.SourceType,
+		config:        p.SourceConfig,
+		entered:       entered,
+		stored:        existing.SourceCredentials,
+		existing:      true,
+		storedUnknown: existing.CredentialsExternal,
+	}
 	if opt.clearCredentials {
-		p.SourceCredentials = nil
-		return nil
+		if p.SourceType != "rest_api" {
+			p.SourceCredentials = nil
+			return nil
+		}
+		req.stored, req.storedUnknown = nil, false
 	}
-	if isEmptyJSON(p.SourceCredentials) {
-		p.SourceCredentials = existing.SourceCredentials
-		return nil
-	}
-	if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials); err != nil {
+	creds, err := resolveSourceCredentials(req)
+	if err != nil {
 		return err
+	}
+	p.SourceCredentials = creds
+	if isEmptyJSON(entered) {
+		return nil
 	}
 	return s.swapGoogleOAuthGrant(ctx, customerSlug, p)
 }
@@ -900,6 +936,7 @@ func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug stri
 			return ErrPipelineNotFound
 		}
 	}
+	run.Warnings = normalizeRunWarnings(run.Warnings)
 	if run.ID != "" {
 		err := s.Pipelines.UpdatePipelineRun(ctx, run)
 		if errors.Is(err, ErrPipelineRunNotFound) {

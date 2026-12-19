@@ -32,7 +32,7 @@ A workspace, as the tools describe it to the agent:
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
 | `list_pipelines` | read | Pipelines with schedule, enabled flag and last run. |
-| `get_pipeline` | read | One pipeline's definition (source config with secrets redacted) and recent runs with errors. |
+| `get_pipeline` | read | One pipeline's definition (source config with secrets redacted) and recent runs with errors and warnings. |
 | `list_transformations` | read | Transformations with schedule, trigger and last run. |
 | `get_transformation` | read | One transformation and its recent runs: commit, model/test counts, errors. |
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause. |

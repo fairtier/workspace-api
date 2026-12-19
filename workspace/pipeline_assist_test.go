@@ -29,7 +29,7 @@ func acmeReader() *mockCustomerReader {
 }
 
 func TestPipelineAssistService_DraftPipeline(t *testing.T) {
-	validCfg := json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"charges","endpoint":"/charges"}]}`)
+	validCfg := json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"charges","endpoint":{"path":"charges"}}]}`)
 
 	t.Run("not configured when drafter nil", func(t *testing.T) {
 		svc := &workspace.PipelineAssistService{Workspaces: acmeReader()}
@@ -89,21 +89,51 @@ func TestPipelineAssistService_DraftPipeline(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid drafted config surfaces as validation error", func(t *testing.T) {
+	t.Run("invalid drafted config comes back with the error in the notes", func(t *testing.T) {
+		// A draft that would fail the save is neither dropped nor repaired:
+		// the person gets the model's config and the save's own error.
+		cfg := json.RawMessage(`{"client":{"base_url":"https://api.example.com/"},"resources":[{"name":"charges","endpoint":{"path":"charges:search"}}]}`)
 		svc := &workspace.PipelineAssistService{
 			Workspaces: acmeReader(),
 			Drafter: &mockDrafter{fn: func(context.Context, string) (*workspace.PipelineDraft, error) {
-				// rest_api without base_url is invalid
 				return &workspace.PipelineDraft{
-					SourceType:   "rest_api",
-					SourceConfig: json.RawMessage(`{"resources":[{"name":"x","endpoint":"/x"}]}`),
+					Name: "Charges", SourceType: "rest_api", DatasetName: "charges",
+					SourceConfig: cfg, Notes: "Uses bearer auth.",
 				}, nil
 			}},
 		}
-		_, err := svc.DraftPipeline(context.Background(), "u1", "load something")
-		var invalid *workspace.ErrInvalidSourceConfig
-		if !errors.As(err, &invalid) || invalid.Field != "base_url" {
-			t.Fatalf("want base_url validation error, got %v", err)
+		draft, err := svc.DraftPipeline(context.Background(), "u1", "load something")
+		if err != nil {
+			t.Fatalf("an invalid draft must come back, not fail: %v", err)
+		}
+		if string(draft.SourceConfig) != string(cfg) {
+			t.Errorf("draft config was changed: %s", draft.SourceConfig)
+		}
+		if !strings.HasPrefix(draft.Notes, "Uses bearer auth. ") ||
+			!strings.Contains(draft.Notes, "This draft does not pass validation yet: resources[0].endpoint.path") {
+			t.Errorf("notes do not carry the validation error: %q", draft.Notes)
+		}
+		if strings.Contains(draft.Notes, "charges:search") {
+			t.Errorf("notes echo the value: %q", draft.Notes)
+		}
+	})
+
+	t.Run("a draft merging without a primary key is noted against the pipeline disposition", func(t *testing.T) {
+		svc := &workspace.PipelineAssistService{
+			Workspaces: acmeReader(),
+			Drafter: &mockDrafter{fn: func(context.Context, string) (*workspace.PipelineDraft, error) {
+				return &workspace.PipelineDraft{
+					Name: "Users", SourceType: "rest_api", DatasetName: "users", WriteDisposition: "merge",
+					SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com/"},"resources":["users"]}`),
+				}, nil
+			}},
+		}
+		draft, err := svc.DraftPipeline(context.Background(), "u1", "upsert users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(draft.Notes, "primary_key") {
+			t.Errorf("notes = %q, want the merge key error", draft.Notes)
 		}
 	})
 

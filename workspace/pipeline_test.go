@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/fairtier/workspace-api/core"
@@ -374,6 +376,67 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 	})
 }
 
+// A rest_api save merges the secrets it carries into the stored ones,
+// through the service — create, update and a clear alike.
+func TestPipelineService_RestAPICredentials(t *testing.T) {
+	cfg := json.RawMessage(`{"client":{"base_url":"https://api.example.com/","auth":{"type":"api_key","name":"X-Key","location":"header","api_key":{"$secret":"api_key"}},"headers":{"X-Tenant-Token":{"$secret":"tenant"}}},"resources":["orders"]}`)
+	reader := &mockCustomerReader{getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+		return &workspace.Workspace{Slug: "acme"}, nil
+	}}
+	existing := &workspace.Pipeline{
+		ID: "pipe-1", CustomerSlug: "acme", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders",
+		SourceCredentials: json.RawMessage(`{"secrets":{"api_key":"k-old","tenant":"t-old"},"origins":["https://api.example.com"]}`),
+	}
+	var saved *workspace.Pipeline
+	svc := &workspace.PipelineService{
+		Workspaces: reader,
+		Pipelines: &mockPipelineRepo{
+			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+				c := *existing
+				return &c, nil
+			},
+			createPipelineFn: func(_ context.Context, p *workspace.Pipeline) error { saved = p; return nil },
+			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error { saved = p; return nil },
+		},
+		Logger: slog.Default(),
+	}
+
+	t.Run("update merges one re-entered secret", func(t *testing.T) {
+		p := &workspace.Pipeline{
+			ID: "pipe-1", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders",
+			SourceCredentials: json.RawMessage(`{"secrets":{"tenant":"t-new"}}`),
+		}
+		if _, err := svc.UpdatePipeline(context.Background(), "u1", p); err != nil {
+			t.Fatal(err)
+		}
+		want := `{"secrets":{"api_key":"k-old","tenant":"t-new"},"origins":["https://api.example.com"]}`
+		if string(saved.SourceCredentials) != want {
+			t.Fatalf("stored = %s, want %s", saved.SourceCredentials, want)
+		}
+	})
+
+	t.Run("create needs every referenced secret", func(t *testing.T) {
+		p := &workspace.Pipeline{
+			Name: "o", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders2",
+			SourceCredentials: json.RawMessage(`{"secrets":{"api_key":"k"}}`),
+		}
+		_, err := svc.CreatePipeline(context.Background(), "u1", p)
+		var invalid *workspace.ErrInvalidSourceCredentials
+		if !errors.As(err, &invalid) || invalid.Field != "secrets.tenant" {
+			t.Fatalf("err = %v, want a refusal on secrets.tenant", err)
+		}
+	})
+
+	t.Run("a clear is refused while the config references secrets", func(t *testing.T) {
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders"}
+		_, err := svc.UpdatePipeline(context.Background(), "u1", p, workspace.ClearCredentials())
+		var invalid *workspace.ErrInvalidSourceCredentials
+		if !errors.As(err, &invalid) || !strings.HasPrefix(invalid.Field, "secrets.") {
+			t.Fatalf("err = %v, want a refusal on a secret", err)
+		}
+	})
+}
+
 func TestPipelineService_DeletePipeline(t *testing.T) {
 	t.Run("deletes owned pipeline", func(t *testing.T) {
 		deleteCalled := false
@@ -710,6 +773,33 @@ func TestPipelineService_ReportPipelineRun(t *testing.T) {
 		}
 	})
 
+	// Warnings reach the store on both paths of the upsert: the worker may
+	// already have written the row (update) or not (create).
+	t.Run("warnings are stored on update and on create", func(t *testing.T) {
+		var updated, created []workspace.RunWarning
+		svc := &workspace.PipelineService{
+			Pipelines: &mockPipelineRepo{
+				updatePipelineRunFn: func(_ context.Context, run *workspace.PipelineRun) error {
+					updated = run.Warnings
+					return workspace.ErrPipelineRunNotFound
+				},
+				createPipelineRunFn: func(_ context.Context, run *workspace.PipelineRun) error {
+					created = run.Warnings
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		want := []workspace.RunWarning{{Code: "paginator_fallback", Message: "single page", Params: map[string]string{"resource": "users"}}}
+		run := &workspace.PipelineRun{ID: "run-1", PipelineID: "pipe-1", Status: "success", Warnings: want}
+		if err := svc.ReportPipelineRun(context.Background(), "", run); err != nil {
+			t.Fatalf("ReportPipelineRun() error = %v", err)
+		}
+		if !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(created, want) {
+			t.Errorf("update got %+v, create got %+v, want %+v on both", updated, created, want)
+		}
+	})
+
 	t.Run("caller slug on unknown pipeline propagates not found", func(t *testing.T) {
 		svc := &workspace.PipelineService{
 			Pipelines: &mockPipelineRepo{
@@ -741,12 +831,12 @@ func (f *fakeVersioner) VersionAt(context.Context, string, workspace.PipelineID,
 }
 
 func TestPipelineService_RestoreVersion(t *testing.T) {
-	existingCreds := json.RawMessage(`{"api_key":"secret"}`)
+	existingCreds := json.RawMessage(`{"secrets":{"api_key":"secret"},"origins":["https://example.com"]}`)
 	restored := &workspace.Pipeline{
 		ID:           "p1",
 		Name:         "Orders (yesterday)",
 		SourceType:   "rest_api",
-		SourceConfig: json.RawMessage(`{"base_url":"https://example.com","resources":[{"name":"orders","endpoint":"/orders"}]}`),
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com","auth":{"type":"bearer","token":{"$secret":"api_key"}}},"resources":[{"name":"orders","endpoint":{"path":"orders"}}]}`),
 		DatasetName:  "raw",
 		Enabled:      true,
 	}
@@ -864,7 +954,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"base_url":"https://x","resources":[{"name":"users","endpoint":"/users"}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
@@ -877,7 +967,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 	t.Run("update restores previous row on mirror failure", func(t *testing.T) {
 		existing := &workspace.Pipeline{
 			ID: "p1", CustomerSlug: "acme", Name: "old",
-			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"base_url":"https://old","resources":[{"name":"users","endpoint":"/users"}]}`),
+			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://old"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		}
 		var updates []string
 		svc := &workspace.PipelineService{
@@ -896,7 +986,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			ID: "p1", Name: "new",
-			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"base_url":"https://new","resources":[{"name":"users","endpoint":"/users"}]}`),
+			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
@@ -918,7 +1008,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"base_url":"https://x","resources":[{"name":"users","endpoint":"/users"}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if err != nil {
 			t.Fatalf("CreatePipeline: %v", err)
@@ -933,7 +1023,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 // a version restore: a reserved dataset is refused when it is being chosen, and
 // a pipeline that already has one can still be changed.
 func TestPipelineService_ReservedDataset(t *testing.T) {
-	cfg := json.RawMessage(`{"base_url":"https://example.com","resources":[{"name":"users","endpoint":"/users"}]}`)
+	cfg := json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`)
 	ctx := context.Background()
 	newService := func(current string) (*workspace.PipelineService, *[]workspace.Pipeline) {
 		var saved []workspace.Pipeline

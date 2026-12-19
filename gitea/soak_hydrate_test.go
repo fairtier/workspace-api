@@ -141,7 +141,7 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 		CustomerSlug:      "acme",
 		Name:              "Orders Sync",
 		SourceType:        "rest_api",
-		SourceConfig:      json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"posts","endpoint":"/posts"}]}`),
+		SourceConfig:      json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"posts","endpoint":{"path":"posts"}}]}`),
 		SourceCredentials: json.RawMessage(`{"api_key":"s3cr3t"}`),
 		DatasetName:       "raw",
 		Schedule:          "0 * * * *",

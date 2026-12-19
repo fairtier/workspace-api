@@ -64,9 +64,11 @@ type PipelineAssistService struct {
 	Logger  *slog.Logger
 }
 
-// DraftPipeline turns prompt into a validated PipelineDraft for the caller's
-// tenant. The drafted source_config is validated with ValidateSourceConfig, so
-// a malformed draft fails exactly like a malformed manual request.
+// DraftPipeline turns prompt into a PipelineDraft for the caller's tenant.
+// Every credential value is taken out of the draft first (scrubDraftSecrets).
+// The drafted source_config is then validated with the save's own validator,
+// and a draft that would fail it comes back with the error in its notes
+// (noteInvalidSourceConfig).
 func (s *PipelineAssistService) DraftPipeline(ctx context.Context, callerID core.UserID, prompt string) (_ *PipelineDraft, err error) {
 	defer func() { recordDraft(ctx, "pipeline", err) }()
 
@@ -90,22 +92,34 @@ func (s *PipelineAssistService) DraftPipeline(ctx context.Context, callerID core
 	if err != nil {
 		return nil, fmt.Errorf("draft pipeline: %w", err)
 	}
+	scrubDraftSecrets(draft, prompt)
 
 	if refusal := refusalDraft(draft); refusal != nil {
 		return refusal, nil
 	}
 
-	// The model must never produce credentials; defend against it regardless of
-	// the prompt by validating only the (non-sensitive) source_config here.
-	if err := ValidateSourceConfig(draft.SourceType, draft.SourceConfig); err != nil {
-		return nil, err
-	}
 	if draft.WriteDisposition == "" {
 		draft.WriteDisposition = "append"
 	}
+	noteInvalidSourceConfig(draft)
 	dropReservedDataset(draft)
 
 	return draft, nil
+}
+
+// noteInvalidSourceConfig validates the drafted source_config the way a save
+// will, and says in the notes what a save would refuse. The draft itself is
+// returned as the model wrote it — neither dropped, which would throw away a
+// mostly right config for one wrong field, nor quietly repaired, which would
+// hand the person a config nobody wrote. The form shows the notes above the
+// config, and the save reports the same error on the same field.
+func noteInvalidSourceConfig(draft *PipelineDraft) {
+	err := validateSourceConfig(draft.SourceType, draft.SourceConfig, draft.WriteDisposition, draft.MergeStrategy)
+	if err == nil {
+		return
+	}
+	msg := strings.TrimRight(strings.TrimPrefix(err.Error(), draft.SourceType+": "), ". ")
+	draft.Notes = strings.TrimSpace(draft.Notes + " This draft does not pass validation yet: " + msg + ". Fix it before saving.")
 }
 
 // dropReservedDataset empties a drafted dataset name the save would refuse and

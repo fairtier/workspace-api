@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgerrcode"
@@ -257,15 +259,20 @@ func (r *Repository) CreatePipelineRun(ctx context.Context, run *workspace.Pipel
 	if run.CreatedAt.IsZero() {
 		run.CreatedAt = time.Now()
 	}
+	warnings, err := runWarningsJSON(run.Warnings)
+	if err != nil {
+		return err
+	}
 	// A caller-supplied id is honoured so one run keeps one identity wherever
 	// it is recorded. On a box the dlt-worker writes the run row itself and
 	// then reports the same id back here; letting the column default mint a
 	// second uuid would show the customer two rows for one run.
-	err := r.DB.QueryRowContext(ctx,
-		`INSERT INTO pipeline_runs (id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at)
-		 VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8)
+	err = r.DB.QueryRowContext(ctx,
+		`INSERT INTO pipeline_runs (id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings)
+		 VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9)
 		 RETURNING id`,
 		nullUUID(run.ID), run.PipelineID, run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.CreatedAt,
+		warnings,
 	).Scan(&run.ID)
 	if err != nil {
 		return fmt.Errorf("postgres: create pipeline run: %w", err)
@@ -280,20 +287,22 @@ func (r *Repository) CreatePipelineRun(ctx context.Context, run *workspace.Pipel
 func (r *Repository) GetActiveRun(ctx context.Context, pipelineID workspace.PipelineID) (*workspace.PipelineRun, error) {
 	var run workspace.PipelineRun
 	var startedAt, completedAt sql.NullTime
+	var warnings []byte
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at
+		`SELECT id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings
 		 FROM pipeline_runs
 		 WHERE pipeline_id = $1 AND status IN ('pending', 'running')
 		 ORDER BY (status = 'pending') DESC, created_at ASC
 		 LIMIT 1`,
 		pipelineID,
-	).Scan(&run.ID, &run.PipelineID, &run.Status, &startedAt, &completedAt, &run.RowsLoaded, &run.ErrorMessage, &run.CreatedAt)
+	).Scan(&run.ID, &run.PipelineID, &run.Status, &startedAt, &completedAt, &run.RowsLoaded, &run.ErrorMessage, &run.CreatedAt, &warnings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get active run: %w", err)
 	}
+	run.Warnings = parseRunWarnings(run.ID, warnings)
 	if startedAt.Valid {
 		run.StartedAt = &startedAt.Time
 	}
@@ -303,14 +312,21 @@ func (r *Repository) GetActiveRun(ctx context.Context, pipelineID workspace.Pipe
 	return &run, nil
 }
 
+// UpdatePipelineRun records a report against a run row that already exists,
+// typically one the box dlt-worker wrote itself first. The report's warnings
+// replace the row's: a report is the run's whole account so far.
 func (r *Repository) UpdatePipelineRun(ctx context.Context, run *workspace.PipelineRun) error {
+	warnings, err := runWarningsJSON(run.Warnings)
+	if err != nil {
+		return err
+	}
 	res, err := r.DB.ExecContext(ctx,
 		`UPDATE pipeline_runs
 		 SET status = $1, started_at = COALESCE($2, started_at),
 		     completed_at = COALESCE($3, completed_at),
-		     rows_loaded = $4, error_message = $5
+		     rows_loaded = $4, error_message = $5, warnings = $8
 		 WHERE id = $6 AND pipeline_id = $7`,
-		run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.ID, run.PipelineID,
+		run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.ID, run.PipelineID, warnings,
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: update pipeline run: %w", err)
@@ -361,7 +377,7 @@ func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug stri
 
 func (r *Repository) ListRecentRuns(ctx context.Context, pipelineID workspace.PipelineID, limit int) ([]workspace.PipelineRun, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at
+		`SELECT id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings
 		 FROM pipeline_runs WHERE pipeline_id = $1 ORDER BY created_at DESC LIMIT $2`,
 		pipelineID, limit,
 	)
@@ -374,9 +390,11 @@ func (r *Repository) ListRecentRuns(ctx context.Context, pipelineID workspace.Pi
 	for rows.Next() {
 		var r workspace.PipelineRun
 		var startedAt, completedAt sql.NullTime
-		if err := rows.Scan(&r.ID, &r.PipelineID, &r.Status, &startedAt, &completedAt, &r.RowsLoaded, &r.ErrorMessage, &r.CreatedAt); err != nil {
+		var warnings []byte
+		if err := rows.Scan(&r.ID, &r.PipelineID, &r.Status, &startedAt, &completedAt, &r.RowsLoaded, &r.ErrorMessage, &r.CreatedAt, &warnings); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline run: %w", err)
 		}
+		r.Warnings = parseRunWarnings(r.ID, warnings)
 		if startedAt.Valid {
 			r.StartedAt = &startedAt.Time
 		}
@@ -386,6 +404,93 @@ func (r *Repository) ListRecentRuns(ctx context.Context, pipelineID workspace.Pi
 		runs = append(runs, r)
 	}
 	return runs, rows.Err()
+}
+
+// runWarningsJSON is the warnings column's value for a run: never NULL, an
+// empty array for none.
+func runWarningsJSON(ws []workspace.RunWarning) ([]byte, error) {
+	if ws == nil {
+		ws = []workspace.RunWarning{}
+	}
+	b, err := json.Marshal(ws)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: encode run warnings: %w", err)
+	}
+	return b, nil
+}
+
+// parseRunWarnings reads the warnings column back; never nil, and never an
+// error: the box dlt-worker writes the column itself, past the plane's
+// normalisation, and one odd entry must not fail reading the run. An entry
+// without a string code is skipped and logged; a scalar param is read as its
+// text, any other param dropped.
+func parseRunWarnings(runID string, b []byte) []workspace.RunWarning {
+	ws := []workspace.RunWarning{}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(b, &entries); err != nil {
+		if len(b) > 0 {
+			slog.Warn("postgres: run warnings are not a JSON array, read as none", "run_id", runID, "error", err)
+		}
+		return ws
+	}
+	for i, e := range entries {
+		w, ok := decodeRunWarning(e)
+		if !ok {
+			slog.Warn("postgres: skipped a run warning that cannot be read", "run_id", runID, "index", i)
+			continue
+		}
+		ws = append(ws, w)
+	}
+	return ws
+}
+
+func decodeRunWarning(raw json.RawMessage) (workspace.RunWarning, bool) {
+	var e struct {
+		Code    string                     `json:"code"`
+		Message string                     `json:"message"`
+		Params  map[string]json.RawMessage `json:"params"`
+	}
+	// A wrong type in message or params fails the whole decode; read the
+	// code alone then, so the warning still shows.
+	if err := json.Unmarshal(raw, &e); err != nil {
+		var codeOnly struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(raw, &codeOnly) != nil {
+			return workspace.RunWarning{}, false
+		}
+		e.Code, e.Message, e.Params = codeOnly.Code, "", nil
+	}
+	if e.Code == "" {
+		return workspace.RunWarning{}, false
+	}
+	w := workspace.RunWarning{Code: e.Code, Message: e.Message}
+	for k, v := range e.Params {
+		if text, ok := scalarText(v); ok {
+			if w.Params == nil {
+				w.Params = map[string]string{}
+			}
+			w.Params[k] = text
+		}
+	}
+	return w, true
+}
+
+// scalarText is a JSON scalar as text: a string's value, a number or bool as
+// written, null as "". Objects and arrays have none.
+func scalarText(v json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return s, true
+	}
+	t := strings.TrimSpace(string(v))
+	if t == "" || t[0] == '{' || t[0] == '[' {
+		return "", false
+	}
+	if t == "null" {
+		return "", true
+	}
+	return t, true
 }
 
 // isUniqueViolation checks if a PostgreSQL error is a unique constraint violation (23505).

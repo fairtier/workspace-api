@@ -48,12 +48,14 @@ enum Target {
 // change set as a whole).
 enum ChangeState {
   CHANGE_STATE_UNSPECIFIED = 0;
-  // Final. Rill parsed the file and every resource it defines, and every
-  // resource depending on those, reconciled without an error.
+  // Final. Rill parsed the file, every resource it defines reconciled
+  // without an error, and no resource depending on those has an error the
+  // save caused (one it already had is listed as pre_existing).
   CHANGE_STATE_LOADED = 1;
-  // Final. Rill rejected the file: a parse error in it, or a reconcile error
-  // on a resource it defines or on one depending on those. The commit stays
-  // in the repo; problems say what to fix.
+  // Final. Rill rejected the file: a parse error in it (or in rill.yaml), a
+  // reconcile error on a resource it defines, or a new or changed reconcile
+  // error on a resource depending on those. The commit stays in the repo;
+  // problems say what to fix.
   CHANGE_STATE_REJECTED = 2;
   // Not final. The committed content is not on Rill's disk yet (the project
   // clone pulls every few seconds).
@@ -111,6 +113,10 @@ message Problem {
   string resource_name = 5;
   // A warning does not make the file REJECTED.
   bool warning = 6;
+  // The resource had this same error before the save, so the save did not
+  // cause it and it does not make the file REJECTED. Only set for resources
+  // that depend on the file's, never for the file's own.
+  bool pre_existing = 7;
 }
 
 // AffectedResource is a resource the change touched: one the file defined
@@ -125,6 +131,9 @@ message AffectedResource {
   ChangeState state = 4;
   // True when the resource comes from the asked file itself.
   bool own = 5;
+  // REJECTED with the same error it had before the save (see
+  // Problem.pre_existing).
+  bool pre_existing = 6;
 }
 
 message FileStatus {
@@ -135,6 +144,22 @@ message FileStatus {
   repeated AffectedResource affected = 5;
   // A sentence for a person, e.g. why the state is BLOCKED or UNAVAILABLE.
   string detail = 6;
+  // Why the state is UNAVAILABLE; UNSPECIFIED for every other state. Only
+  // STARTING and BUSY are worth asking again soon.
+  UnavailableReason unavailable_reason = 7;
+}
+
+// UnavailableReason says why Rill could not be asked.
+enum UnavailableReason {
+  UNAVAILABLE_REASON_UNSPECIFIED = 0;
+  // The workspace has no address for its Rill configured.
+  UNAVAILABLE_REASON_NOT_CONFIGURED = 1;
+  // Rill did not answer.
+  UNAVAILABLE_REASON_UNREACHABLE = 2;
+  // Rill is starting and loading the project; ask again shortly.
+  UNAVAILABLE_REASON_STARTING = 3;
+  // Too many status checks are running at once; ask again shortly.
+  UNAVAILABLE_REASON_BUSY = 4;
 }
 
 message GetChangeStatusResponse {

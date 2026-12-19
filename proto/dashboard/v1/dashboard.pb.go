@@ -82,12 +82,14 @@ type ChangeState int32
 
 const (
 	ChangeState_CHANGE_STATE_UNSPECIFIED ChangeState = 0
-	// Final. Rill parsed the file and every resource it defines, and every
-	// resource depending on those, reconciled without an error.
+	// Final. Rill parsed the file, every resource it defines reconciled
+	// without an error, and no resource depending on those has an error the
+	// save caused (one it already had is listed as pre_existing).
 	ChangeState_CHANGE_STATE_LOADED ChangeState = 1
-	// Final. Rill rejected the file: a parse error in it, or a reconcile error
-	// on a resource it defines or on one depending on those. The commit stays
-	// in the repo; problems say what to fix.
+	// Final. Rill rejected the file: a parse error in it (or in rill.yaml), a
+	// reconcile error on a resource it defines, or a new or changed reconcile
+	// error on a resource depending on those. The commit stays in the repo;
+	// problems say what to fix.
 	ChangeState_CHANGE_STATE_REJECTED ChangeState = 2
 	// Not final. The committed content is not on Rill's disk yet (the project
 	// clone pulls every few seconds).
@@ -163,6 +165,66 @@ func (x ChangeState) Number() protoreflect.EnumNumber {
 // Deprecated: Use ChangeState.Descriptor instead.
 func (ChangeState) EnumDescriptor() ([]byte, []int) {
 	return file_dashboard_proto_rawDescGZIP(), []int{1}
+}
+
+// UnavailableReason says why Rill could not be asked.
+type UnavailableReason int32
+
+const (
+	UnavailableReason_UNAVAILABLE_REASON_UNSPECIFIED UnavailableReason = 0
+	// The workspace has no address for its Rill configured.
+	UnavailableReason_UNAVAILABLE_REASON_NOT_CONFIGURED UnavailableReason = 1
+	// Rill did not answer.
+	UnavailableReason_UNAVAILABLE_REASON_UNREACHABLE UnavailableReason = 2
+	// Rill is starting and loading the project; ask again shortly.
+	UnavailableReason_UNAVAILABLE_REASON_STARTING UnavailableReason = 3
+	// Too many status checks are running at once; ask again shortly.
+	UnavailableReason_UNAVAILABLE_REASON_BUSY UnavailableReason = 4
+)
+
+// Enum value maps for UnavailableReason.
+var (
+	UnavailableReason_name = map[int32]string{
+		0: "UNAVAILABLE_REASON_UNSPECIFIED",
+		1: "UNAVAILABLE_REASON_NOT_CONFIGURED",
+		2: "UNAVAILABLE_REASON_UNREACHABLE",
+		3: "UNAVAILABLE_REASON_STARTING",
+		4: "UNAVAILABLE_REASON_BUSY",
+	}
+	UnavailableReason_value = map[string]int32{
+		"UNAVAILABLE_REASON_UNSPECIFIED":    0,
+		"UNAVAILABLE_REASON_NOT_CONFIGURED": 1,
+		"UNAVAILABLE_REASON_UNREACHABLE":    2,
+		"UNAVAILABLE_REASON_STARTING":       3,
+		"UNAVAILABLE_REASON_BUSY":           4,
+	}
+)
+
+func (x UnavailableReason) Enum() *UnavailableReason {
+	p := new(UnavailableReason)
+	*p = x
+	return p
+}
+
+func (x UnavailableReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UnavailableReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_dashboard_proto_enumTypes[2].Descriptor()
+}
+
+func (UnavailableReason) Type() protoreflect.EnumType {
+	return &file_dashboard_proto_enumTypes[2]
+}
+
+func (x UnavailableReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UnavailableReason.Descriptor instead.
+func (UnavailableReason) EnumDescriptor() ([]byte, []int) {
+	return file_dashboard_proto_rawDescGZIP(), []int{2}
 }
 
 // ChangedFile is one file a commit wrote.
@@ -306,7 +368,11 @@ type Problem struct {
 	ResourceKind string `protobuf:"bytes,4,opt,name=resource_kind,json=resourceKind,proto3" json:"resource_kind,omitempty"`
 	ResourceName string `protobuf:"bytes,5,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
 	// A warning does not make the file REJECTED.
-	Warning       bool `protobuf:"varint,6,opt,name=warning,proto3" json:"warning,omitempty"`
+	Warning bool `protobuf:"varint,6,opt,name=warning,proto3" json:"warning,omitempty"`
+	// The resource had this same error before the save, so the save did not
+	// cause it and it does not make the file REJECTED. Only set for resources
+	// that depend on the file's, never for the file's own.
+	PreExisting   bool `protobuf:"varint,7,opt,name=pre_existing,json=preExisting,proto3" json:"pre_existing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -383,6 +449,13 @@ func (x *Problem) GetWarning() bool {
 	return false
 }
 
+func (x *Problem) GetPreExisting() bool {
+	if x != nil {
+		return x.PreExisting
+	}
+	return false
+}
+
 // AffectedResource is a resource the change touched: one the file defined
 // before or defines now, or one depending on those (transitively).
 type AffectedResource struct {
@@ -395,7 +468,10 @@ type AffectedResource struct {
 	// longer exists (the file stopped defining it, or a parse error removed it).
 	State ChangeState `protobuf:"varint,4,opt,name=state,proto3,enum=dashboard.v1.ChangeState" json:"state,omitempty"`
 	// True when the resource comes from the asked file itself.
-	Own           bool `protobuf:"varint,5,opt,name=own,proto3" json:"own,omitempty"`
+	Own bool `protobuf:"varint,5,opt,name=own,proto3" json:"own,omitempty"`
+	// REJECTED with the same error it had before the save (see
+	// Problem.pre_existing).
+	PreExisting   bool `protobuf:"varint,6,opt,name=pre_existing,json=preExisting,proto3" json:"pre_existing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -465,6 +541,13 @@ func (x *AffectedResource) GetOwn() bool {
 	return false
 }
 
+func (x *AffectedResource) GetPreExisting() bool {
+	if x != nil {
+		return x.PreExisting
+	}
+	return false
+}
+
 type FileStatus struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Path     string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -473,9 +556,12 @@ type FileStatus struct {
 	Problems []*Problem             `protobuf:"bytes,4,rep,name=problems,proto3" json:"problems,omitempty"`
 	Affected []*AffectedResource    `protobuf:"bytes,5,rep,name=affected,proto3" json:"affected,omitempty"`
 	// A sentence for a person, e.g. why the state is BLOCKED or UNAVAILABLE.
-	Detail        string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
+	// Why the state is UNAVAILABLE; UNSPECIFIED for every other state. Only
+	// STARTING and BUSY are worth asking again soon.
+	UnavailableReason UnavailableReason `protobuf:"varint,7,opt,name=unavailable_reason,json=unavailableReason,proto3,enum=dashboard.v1.UnavailableReason" json:"unavailable_reason,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *FileStatus) Reset() {
@@ -550,6 +636,13 @@ func (x *FileStatus) GetDetail() string {
 	return ""
 }
 
+func (x *FileStatus) GetUnavailableReason() UnavailableReason {
+	if x != nil {
+		return x.UnavailableReason
+	}
+	return UnavailableReason_UNAVAILABLE_REASON_UNSPECIFIED
+}
+
 type GetChangeStatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The change set as a whole: the first of REJECTED, BLOCKED, UNAVAILABLE,
@@ -618,20 +711,22 @@ const file_dashboard_proto_rawDesc = "" +
 	"commit_sha\x18\x01 \x01(\tR\tcommitSha\x12/\n" +
 	"\x05files\x18\x02 \x03(\v2\x19.dashboard.v1.ChangedFileR\x05files\x12,\n" +
 	"\x06target\x18\x03 \x01(\x0e2\x14.dashboard.v1.TargetR\x06target\x12!\n" +
-	"\fwait_seconds\x18\x04 \x01(\rR\vwaitSeconds\"\xaf\x01\n" +
+	"\fwait_seconds\x18\x04 \x01(\rR\vwaitSeconds\"\xd2\x01\n" +
 	"\aProblem\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\rR\x04line\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12#\n" +
 	"\rresource_kind\x18\x04 \x01(\tR\fresourceKind\x12#\n" +
 	"\rresource_name\x18\x05 \x01(\tR\fresourceName\x12\x18\n" +
-	"\awarning\x18\x06 \x01(\bR\awarning\"\x91\x01\n" +
+	"\awarning\x18\x06 \x01(\bR\awarning\x12!\n" +
+	"\fpre_existing\x18\a \x01(\bR\vpreExisting\"\xb4\x01\n" +
 	"\x10AffectedResource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12/\n" +
 	"\x05state\x18\x04 \x01(\x0e2\x19.dashboard.v1.ChangeStateR\x05state\x12\x10\n" +
-	"\x03own\x18\x05 \x01(\bR\x03own\"\xea\x01\n" +
+	"\x03own\x18\x05 \x01(\bR\x03own\x12!\n" +
+	"\fpre_existing\x18\x06 \x01(\bR\vpreExisting\"\xba\x02\n" +
 	"\n" +
 	"FileStatus\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x10\n" +
@@ -639,7 +734,8 @@ const file_dashboard_proto_rawDesc = "" +
 	"\x05state\x18\x03 \x01(\x0e2\x19.dashboard.v1.ChangeStateR\x05state\x121\n" +
 	"\bproblems\x18\x04 \x03(\v2\x15.dashboard.v1.ProblemR\bproblems\x12:\n" +
 	"\baffected\x18\x05 \x03(\v2\x1e.dashboard.v1.AffectedResourceR\baffected\x12\x16\n" +
-	"\x06detail\x18\x06 \x01(\tR\x06detail\"z\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\x12N\n" +
+	"\x12unavailable_reason\x18\a \x01(\x0e2\x1f.dashboard.v1.UnavailableReasonR\x11unavailableReason\"z\n" +
 	"\x17GetChangeStatusResponse\x12/\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x19.dashboard.v1.ChangeStateR\x05state\x12.\n" +
 	"\x05files\x18\x02 \x03(\v2\x18.dashboard.v1.FileStatusR\x05files*F\n" +
@@ -656,7 +752,13 @@ const file_dashboard_proto_rawDesc = "" +
 	"\x18CHANGE_STATE_RECONCILING\x10\x05\x12\x1b\n" +
 	"\x17CHANGE_STATE_SUPERSEDED\x10\x06\x12\x1b\n" +
 	"\x17CHANGE_STATE_NOT_LOADED\x10\a\x12\x1c\n" +
-	"\x18CHANGE_STATE_UNAVAILABLE\x10\b2t\n" +
+	"\x18CHANGE_STATE_UNAVAILABLE\x10\b*\xc0\x01\n" +
+	"\x11UnavailableReason\x12\"\n" +
+	"\x1eUNAVAILABLE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
+	"!UNAVAILABLE_REASON_NOT_CONFIGURED\x10\x01\x12\"\n" +
+	"\x1eUNAVAILABLE_REASON_UNREACHABLE\x10\x02\x12\x1f\n" +
+	"\x1bUNAVAILABLE_REASON_STARTING\x10\x03\x12\x1b\n" +
+	"\x17UNAVAILABLE_REASON_BUSY\x10\x042t\n" +
 	"\x10DashboardService\x12`\n" +
 	"\x0fGetChangeStatus\x12$.dashboard.v1.GetChangeStatusRequest\x1a%.dashboard.v1.GetChangeStatusResponse\"\x00BBZ@github.com/fairtier/workspace-api/proto/dashboard/v1;dashboardv1b\x06proto3"
 
@@ -672,34 +774,36 @@ func file_dashboard_proto_rawDescGZIP() []byte {
 	return file_dashboard_proto_rawDescData
 }
 
-var file_dashboard_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_dashboard_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_dashboard_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_dashboard_proto_goTypes = []any{
 	(Target)(0),                     // 0: dashboard.v1.Target
 	(ChangeState)(0),                // 1: dashboard.v1.ChangeState
-	(*ChangedFile)(nil),             // 2: dashboard.v1.ChangedFile
-	(*GetChangeStatusRequest)(nil),  // 3: dashboard.v1.GetChangeStatusRequest
-	(*Problem)(nil),                 // 4: dashboard.v1.Problem
-	(*AffectedResource)(nil),        // 5: dashboard.v1.AffectedResource
-	(*FileStatus)(nil),              // 6: dashboard.v1.FileStatus
-	(*GetChangeStatusResponse)(nil), // 7: dashboard.v1.GetChangeStatusResponse
+	(UnavailableReason)(0),          // 2: dashboard.v1.UnavailableReason
+	(*ChangedFile)(nil),             // 3: dashboard.v1.ChangedFile
+	(*GetChangeStatusRequest)(nil),  // 4: dashboard.v1.GetChangeStatusRequest
+	(*Problem)(nil),                 // 5: dashboard.v1.Problem
+	(*AffectedResource)(nil),        // 6: dashboard.v1.AffectedResource
+	(*FileStatus)(nil),              // 7: dashboard.v1.FileStatus
+	(*GetChangeStatusResponse)(nil), // 8: dashboard.v1.GetChangeStatusResponse
 }
 var file_dashboard_proto_depIdxs = []int32{
-	2, // 0: dashboard.v1.GetChangeStatusRequest.files:type_name -> dashboard.v1.ChangedFile
-	0, // 1: dashboard.v1.GetChangeStatusRequest.target:type_name -> dashboard.v1.Target
-	1, // 2: dashboard.v1.AffectedResource.state:type_name -> dashboard.v1.ChangeState
-	1, // 3: dashboard.v1.FileStatus.state:type_name -> dashboard.v1.ChangeState
-	4, // 4: dashboard.v1.FileStatus.problems:type_name -> dashboard.v1.Problem
-	5, // 5: dashboard.v1.FileStatus.affected:type_name -> dashboard.v1.AffectedResource
-	1, // 6: dashboard.v1.GetChangeStatusResponse.state:type_name -> dashboard.v1.ChangeState
-	6, // 7: dashboard.v1.GetChangeStatusResponse.files:type_name -> dashboard.v1.FileStatus
-	3, // 8: dashboard.v1.DashboardService.GetChangeStatus:input_type -> dashboard.v1.GetChangeStatusRequest
-	7, // 9: dashboard.v1.DashboardService.GetChangeStatus:output_type -> dashboard.v1.GetChangeStatusResponse
-	9, // [9:10] is the sub-list for method output_type
-	8, // [8:9] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	3,  // 0: dashboard.v1.GetChangeStatusRequest.files:type_name -> dashboard.v1.ChangedFile
+	0,  // 1: dashboard.v1.GetChangeStatusRequest.target:type_name -> dashboard.v1.Target
+	1,  // 2: dashboard.v1.AffectedResource.state:type_name -> dashboard.v1.ChangeState
+	1,  // 3: dashboard.v1.FileStatus.state:type_name -> dashboard.v1.ChangeState
+	5,  // 4: dashboard.v1.FileStatus.problems:type_name -> dashboard.v1.Problem
+	6,  // 5: dashboard.v1.FileStatus.affected:type_name -> dashboard.v1.AffectedResource
+	2,  // 6: dashboard.v1.FileStatus.unavailable_reason:type_name -> dashboard.v1.UnavailableReason
+	1,  // 7: dashboard.v1.GetChangeStatusResponse.state:type_name -> dashboard.v1.ChangeState
+	7,  // 8: dashboard.v1.GetChangeStatusResponse.files:type_name -> dashboard.v1.FileStatus
+	4,  // 9: dashboard.v1.DashboardService.GetChangeStatus:input_type -> dashboard.v1.GetChangeStatusRequest
+	8,  // 10: dashboard.v1.DashboardService.GetChangeStatus:output_type -> dashboard.v1.GetChangeStatusResponse
+	10, // [10:11] is the sub-list for method output_type
+	9,  // [9:10] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_dashboard_proto_init() }
@@ -712,7 +816,7 @@ func file_dashboard_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dashboard_proto_rawDesc), len(file_dashboard_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,

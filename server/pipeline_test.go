@@ -283,6 +283,21 @@ func TestPipelineRunToPB(t *testing.T) {
 		}
 	})
 
+	t.Run("warnings are passed on", func(t *testing.T) {
+		r := &workspace.PipelineRun{
+			ID: "run-3", PipelineID: "pipe-1", Status: "success",
+			Warnings: []workspace.RunWarning{{Code: "paginator_fallback", Message: "single page", Params: map[string]string{"resource": "users"}}},
+		}
+		pb := pipelineRunToPB(r)
+		if len(pb.Warnings) != 1 || pb.Warnings[0].Code != "paginator_fallback" || pb.Warnings[0].Message != "single page" || pb.Warnings[0].Params["resource"] != "users" {
+			t.Errorf("Warnings = %v", pb.Warnings)
+		}
+		back := runWarningsFromPB(pb.Warnings)
+		if len(back) != 1 || back[0].Params["resource"] != "users" {
+			t.Errorf("runWarningsFromPB = %+v", back)
+		}
+	})
+
 	t.Run("nil times produce empty strings", func(t *testing.T) {
 		now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 

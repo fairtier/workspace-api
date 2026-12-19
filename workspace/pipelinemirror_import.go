@@ -108,6 +108,19 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	// credential edit reclaims ownership the usual way.
 	_, hasCredentials := st.ageTree[credentialPathFor(filePath)]
 	p.CredentialsExternal = hasCredentials
+	// Through the one credential path all the same: with nothing entered and
+	// nothing readable it keeps the (absent) row value, and the worker checks
+	// a rest_api pipeline's references and origins before every run. Refusing
+	// here instead would lose a rendered file (checkImportedDataset).
+	creds, err := resolveSourceCredentials(credentialRequest{
+		sourceType: p.SourceType, config: p.SourceConfig,
+		existing: true, storedUnknown: true,
+	})
+	if err != nil {
+		m.refuseImport(ctx, customerSlug, filePath, blobSHA, refusalReason(p.SourceType, err))
+		return false, nil
+	}
+	p.SourceCredentials = creds
 
 	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
 		if errors.Is(err, ErrPipelineAlreadyExists) {
@@ -195,8 +208,8 @@ func parseImportablePipeline(content, customerSlug string, taken importedSet[Pip
 		return nil, "the file's source_config cannot be read"
 	}
 	restoreFileUpload(p)
-	if err := ValidateSourceConfig(p.SourceType, p.SourceConfig); err != nil {
-		return nil, "the file's source_config is not valid for its source type"
+	if err := validatePipelineSourceConfig(p); err != nil {
+		return nil, "the file's source_config is not valid: " + refusalReason(p.SourceType, err)
 	}
 	p.CustomerSlug = customerSlug
 	// The repo carries no creation time, and reconstructing one from git

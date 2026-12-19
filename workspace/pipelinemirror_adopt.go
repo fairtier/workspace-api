@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -191,17 +192,39 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	if err != nil {
 		return nil, "the file's source_config cannot be read"
 	}
-	if err := ValidateSourceConfig(adopted.SourceType, adopted.SourceConfig); err != nil {
-		return nil, "the file's source_config is not valid for this source type"
+	if err := validatePipelineSourceConfig(adopted); err != nil {
+		return nil, "its source_config is not valid: " + refusalReason(adopted.SourceType, err)
 	}
 	if err := validateNewDatasetName(adopted.DatasetName, current.DatasetName); err != nil {
 		return nil, err.Error()
 	}
+	// A repo edit enters no secrets, so it keeps the stored ones — merged,
+	// pruned and origin-bound exactly as a Console save without secrets
+	// would be: a file that points base_url at another host is refused here
+	// rather than handed the secrets typed in for the old one.
+	creds, err := resolveSourceCredentials(credentialRequest{
+		sourceType:    adopted.SourceType,
+		config:        adopted.SourceConfig,
+		stored:        current.SourceCredentials,
+		existing:      true,
+		storedUnknown: current.CredentialsExternal,
+	})
+	if err != nil {
+		return nil, "its credentials do not fit the new source_config: " + refusalReason(adopted.SourceType, err)
+	}
 	adopted.CustomerSlug = current.CustomerSlug
-	adopted.SourceCredentials = current.SourceCredentials
+	adopted.SourceCredentials = creds
 	adopted.CreatedAt = current.CreatedAt
 	adopted.CredentialsExternal = current.CredentialsExternal
 	return adopted, ""
+}
+
+// refusalReason words a validation error for a notification body that
+// wraps it in a sentence: without the "<source type>: " prefix the message
+// carries for the API, and without a closing period.
+func refusalReason(sourceType string, err error) string {
+	msg := strings.TrimPrefix(err.Error(), sourceType+": ")
+	return strings.TrimRight(msg, ". ")
 }
 
 // refuseAdoption records the refused sha (once-per-commit notification

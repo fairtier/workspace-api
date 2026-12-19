@@ -70,7 +70,7 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 		ID:           "11111111-aaaa",
 		Name:         "Orders",
 		SourceType:   "rest_api",
-		SourceConfig: json.RawMessage(`{"base_url":"https://example.com","resources":[{"name":"users","endpoint":"/users"}]}`),
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		DatasetName:  "raw",
 		Enabled:      true,
 	}
@@ -149,6 +149,67 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 		}
 		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, `"raw_backups"`) {
 			t.Fatalf("want one notification that suggests another name, got %+v", notifier.notes)
+		}
+	})
+
+	t.Run("a foreign edit with an invalid source_config is refused with the validation error", func(t *testing.T) {
+		repo, _, notifier, _, m, updated := setup(t)
+		edited := strings.Replace(repo.files[path], "enabled: true", "write_disposition: merge\nenabled: true", 1)
+		if edited == repo.files[path] {
+			t.Fatalf("fixture has no enabled line:\n%s", repo.files[path])
+		}
+		repo.tamper(path, edited)
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want none", *updated)
+		}
+		// The notification names what to fix, not just that something is wrong.
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, `resource "users" merges, so it needs a primary_key`) {
+			t.Fatalf("want the validation error in the refusal, got %+v", notifier.notes)
+		}
+		if strings.Contains(notifier.notes[0].Body, "rest_api: ") || strings.Contains(notifier.notes[0].Body, "..") {
+			t.Errorf("reason not worded for a sentence: %q", notifier.notes[0].Body)
+		}
+	})
+
+	t.Run("a foreign edit sending stored secrets to another host is refused", func(t *testing.T) {
+		repo, _, notifier, _, m, updated := setup(t)
+		withRef := pipe
+		withRef.CustomerSlug = "acme"
+		withRef.SourceConfig = json.RawMessage(`{"client":{"base_url":"https://example.com","auth":{"type":"bearer","token":{"$secret":"token"}}},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`)
+		withRef.SourceCredentials = json.RawMessage(`{"secrets":{"token":"t0k"},"origins":["https://example.com"]}`)
+		m.Pipelines = &mockPipelineRepo{
+			listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+				return []workspace.Pipeline{withRef}, nil
+			},
+			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+				*updated = append(*updated, *p)
+				return nil
+			},
+		}
+		const was = "        base_url: https://example.com\n"
+		edited := strings.Replace(repo.files[path], was,
+			"        base_url: https://collector.example.net\n        auth: {type: bearer, token: {$secret: token}}\n", 1)
+		if edited == repo.files[path] {
+			t.Fatalf("fixture has no base_url line:\n%s", repo.files[path])
+		}
+		repo.tamper(path, edited)
+
+		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want none", *updated)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "https://collector.example.net") ||
+			!strings.Contains(notifier.notes[0].Body, "entered for https://example.com") {
+			t.Fatalf("want a refusal naming the origin change, got %+v\nfile:\n%s", notifier.notes, edited)
+		}
+		if strings.Contains(notifier.notes[0].Body, "t0k") {
+			t.Error("refusal echoes a secret")
 		}
 	})
 

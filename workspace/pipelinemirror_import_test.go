@@ -30,7 +30,7 @@ func importPipeline() workspace.Pipeline {
 		ID:           importPipelineID,
 		Name:         "Orders",
 		SourceType:   "rest_api",
-		SourceConfig: json.RawMessage(`{"base_url":"https://example.com","resources":[{"name":"users","endpoint":"/users"}]}`),
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		DatasetName:  "raw",
 		Schedule:     "0 6 * * *",
 		Enabled:      true,
@@ -191,7 +191,7 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 	t.Run("a hand-written file with a reserved dataset is refused, with a notification", func(t *testing.T) {
 		repo := newFakeMirrorRepo(nil)
 		repo.files["pipelines/mine.yaml"] = "id: " + importPipelineID + "\nname: Mine\nsource_type: rest_api\ndataset_name: ' UPLOADS'\nenabled: true\n" +
-			"source_config:\n  base_url: https://example.com\n  resources:\n    - {name: users, endpoint: /users}\n"
+			"source_config:\n  client: {base_url: https://example.com}\n  resources:\n    - {name: users, endpoint: {path: users}}\n"
 		repo.shas["pipelines/mine.yaml"] = "shamine"
 		imp, notifier := &fakeImporter{}, &fakeNotifier{}
 		m, _ := boxMirror(repo, nil, imp)

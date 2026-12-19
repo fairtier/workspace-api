@@ -29,8 +29,8 @@ func TestDrafter_DraftPipeline(t *testing.T) {
 	caller := &fakeCaller{raw: `{
 		"name": "Stripe", "source_type": "rest_api", "dataset_name": "stripe",
 		"schedule": "0 3 * * *", "write_disposition": "append", "merge_strategy": "",
-		"source_config": "{\"base_url\":\"https://api.stripe.com\"}",
-		"notes": "Provide your API key."
+		"source_config": "{\"client\":{\"base_url\":\"https://api.stripe.com/v1/\",\"auth\":{\"type\":\"bearer\",\"token\":{\"$secret\":\"api_key\"}}},\"resources\":[\"charges\"]}",
+		"notes": "Enter your Stripe secret key as api_key."
 	}`}
 	d := NewDrafter(caller, nil)
 
@@ -41,7 +41,7 @@ func TestDrafter_DraftPipeline(t *testing.T) {
 	if draft.Name != "Stripe" || draft.SourceType != "rest_api" || draft.Schedule != "0 3 * * *" {
 		t.Fatalf("bad mapping: %+v", draft)
 	}
-	if string(draft.SourceConfig) != `{"base_url":"https://api.stripe.com"}` {
+	if string(draft.SourceConfig) != `{"client":{"base_url":"https://api.stripe.com/v1/","auth":{"type":"bearer","token":{"$secret":"api_key"}}},"resources":["charges"]}` {
 		t.Fatalf("source config not passed through raw: %s", draft.SourceConfig)
 	}
 	if caller.got.Schema == nil || caller.got.System == "" || caller.got.Prompt != "load stripe" {
@@ -372,5 +372,38 @@ func TestPipelineDraftPromptAdvertisesGDrive(t *testing.T) {
 		if !strings.Contains(tc.text, "gdrive://id:") {
 			t.Errorf("%s does not teach id addressing, the only form drive.file can resolve", tc.name)
 		}
+	}
+}
+
+// The rest_api example in the draft schema is what the model copies; it has
+// to be a config the save accepts, $secret references and all.
+func TestRestAPIDraftExampleValidates(t *testing.T) {
+	if err := workspace.ValidateSourceConfig("rest_api", json.RawMessage(restAPIDraftExample)); err != nil {
+		t.Fatalf("the drafter's rest_api example is refused by the validator: %v", err)
+	}
+	desc := pipelineDraftSchema["properties"].(map[string]any)["source_config"].(map[string]any)["description"].(string)
+	if !strings.Contains(desc, restAPIDraftExample) {
+		t.Error("the source_config description does not carry the validated example")
+	}
+}
+
+// TestPipelineDraftPromptTeachesSecretReferences guards the rest_api rule a
+// draft is most likely to break: a credential is a {"$secret": "<name>"}
+// reference, required on every auth secret field and on secret-named headers
+// and params — and never a value or a {placeholder}.
+func TestPipelineDraftPromptTeachesSecretReferences(t *testing.T) {
+	for _, want := range []string{
+		`{"$secret": "<name>"}`,
+		`"token"`, `"api_key"`, `"password"`, `"client_secret"`,
+		`"authorization"`, `"key"`, `"secret"`,
+		"single_page", "resource_defaults", "insert-only",
+		"notes",
+	} {
+		if !strings.Contains(pipelineDraftSystemPrompt, want) {
+			t.Errorf("system prompt does not mention %s", want)
+		}
+	}
+	if strings.Contains(pipelineDraftSystemPrompt, `"auto"`) && !strings.Contains(pipelineDraftSystemPrompt, `Never "auto"`) {
+		t.Error("system prompt offers the auto paginator")
 	}
 }

@@ -15,64 +15,20 @@ func TestValidateSourceConfig(t *testing.T) {
 		wantCfgErr bool // expect *ErrInvalidSourceConfig
 		errSubstr  string
 	}{
-		// --- rest_api ---
+		// --- rest_api --- (the format's own cases: restapi_source_test.go and
+		// the shared corpus in testdata/rest_api)
 		{
 			name:       "rest_api valid minimal",
 			sourceType: "rest_api",
+			raw:        json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+		},
+		{
+			name:       "rest_api old shape is refused",
+			sourceType: "rest_api",
 			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"users","endpoint":"/users"}]}`),
-		},
-		{
-			name:       "rest_api valid with optional fields",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"users","endpoint":"/users"}],"write_disposition":"merge","incremental":{"cursor_path":"updated_at"}}`),
-		},
-		{
-			name:       "rest_api missing base_url",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"resources":[{"name":"users","endpoint":"/users"}]}`),
 			wantErr:    true,
 			wantCfgErr: true,
-			errSubstr:  "base_url is required",
-		},
-		{
-			name:       "rest_api empty resources",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[]}`),
-			wantErr:    true,
-			wantCfgErr: true,
-			errSubstr:  "at least one entry",
-		},
-		{
-			name:       "rest_api resource missing name",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"endpoint":"/users"}]}`),
-			wantErr:    true,
-			wantCfgErr: true,
-			errSubstr:  "resources[0].name is required",
-		},
-		{
-			name:       "rest_api resource missing endpoint",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"users"}]}`),
-			wantErr:    true,
-			wantCfgErr: true,
-			errSubstr:  "resources[0].endpoint is required",
-		},
-		{
-			name:       "rest_api invalid write_disposition",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"u","endpoint":"/u"}],"write_disposition":"upsert"}`),
-			wantErr:    true,
-			wantCfgErr: true,
-			errSubstr:  "write_disposition must be",
-		},
-		{
-			name:       "rest_api incremental without cursor_path",
-			sourceType: "rest_api",
-			raw:        json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"u","endpoint":"/u"}],"incremental":{}}`),
-			wantErr:    true,
-			wantCfgErr: true,
-			errSubstr:  "cursor_path is required",
+			errSubstr:  "old source_config format (top-level base_url)",
 		},
 		{
 			name:       "rest_api empty config",
@@ -386,9 +342,15 @@ func TestValidateSourceCredentials(t *testing.T) {
 			raw:        json.RawMessage(`{}`),
 		},
 		{
-			name:       "rest_api creds with api_key",
+			name:       "rest_api creds with secrets",
+			sourceType: "rest_api",
+			raw:        json.RawMessage(`{"secrets":{"api_key":"secret123"}}`),
+		},
+		{
+			name:       "rest_api old creds are refused",
 			sourceType: "rest_api",
 			raw:        json.RawMessage(`{"api_key":"secret123"}`),
+			wantErr:    true,
 		},
 
 		// --- sql_database ---

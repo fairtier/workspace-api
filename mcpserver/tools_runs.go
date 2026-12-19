@@ -11,7 +11,7 @@ import (
 
 const listPipelinesDesc = `List the workspace's pipelines: declarative dlt ingestion jobs that load a source (REST API, SQL database, files, Google Sheets, ...) into Iceberg tables in the namespace named by dataset_name. Shows each pipeline's schedule (cron, empty = manual only), whether it is enabled, and its last run's status.`
 
-const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded and error messages. Use this to diagnose a failing pipeline. Credentials are never returned.`
+const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned.`
 
 const triggerPipelineDesc = `Queue a run of one pipeline now, outside its schedule. The run is picked up by the workspace's worker within seconds and executes asynchronously: this returns the queued run immediately; poll get_pipeline to follow it. If a run is already queued or running, that run is returned instead of a new one. A run fetches from the pipeline's source and writes to its tables (with write_disposition "replace", replacing their contents).`
 
@@ -48,13 +48,14 @@ type pipelineDetail struct {
 }
 
 type pipelineRun struct {
-	ID           string `json:"id"`
-	Status       string `json:"status"`
-	CreatedAt    string `json:"created_at"`
-	StartedAt    string `json:"started_at,omitempty"`
-	CompletedAt  string `json:"completed_at,omitempty"`
-	RowsLoaded   int64  `json:"rows_loaded"`
-	ErrorMessage string `json:"error_message,omitempty"`
+	ID           string       `json:"id"`
+	Status       string       `json:"status"`
+	CreatedAt    string       `json:"created_at"`
+	StartedAt    string       `json:"started_at,omitempty"`
+	CompletedAt  string       `json:"completed_at,omitempty"`
+	RowsLoaded   int64        `json:"rows_loaded"`
+	ErrorMessage string       `json:"error_message,omitempty"`
+	Warnings     []runWarning `json:"warnings,omitempty"`
 }
 
 type listPipelinesOut struct {
@@ -84,7 +85,40 @@ func pipelineRunOf(r *pipelinev1.PipelineRun) pipelineRun {
 	return pipelineRun{
 		ID: r.Id, Status: r.Status, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt,
 		RowsLoaded: r.RowsLoaded, ErrorMessage: truncate(redactString(r.ErrorMessage), maxErrorMessageLen),
+		Warnings: runWarningsOf(r.Warnings),
 	}
+}
+
+// runWarning is one warning of a run: a stable code, the worker's English
+// text and the values it refers to.
+type runWarning struct {
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Params  map[string]string `json:"params,omitempty"`
+}
+
+// runWarningsOf passes a run's warnings on, redacted like its error message:
+// the text comes from the worker, and a URL in it may carry a credential.
+func runWarningsOf(in []*pipelinev1.RunWarning) []runWarning {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]runWarning, 0, len(in))
+	for _, w := range in {
+		var params map[string]string
+		if len(w.GetParams()) > 0 {
+			params = make(map[string]string, len(w.GetParams()))
+			for k, v := range w.GetParams() {
+				params[k] = truncate(redactString(v), maxErrorMessageLen)
+			}
+		}
+		out = append(out, runWarning{
+			Code:    w.GetCode(),
+			Message: truncate(redactString(w.GetMessage()), maxErrorMessageLen),
+			Params:  params,
+		})
+	}
+	return out
 }
 
 func listPipelines(ctx context.Context, b Backends, _ struct{}) (listPipelinesOut, error) {

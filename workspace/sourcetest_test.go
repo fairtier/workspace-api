@@ -107,15 +107,62 @@ func TestStartSourceTestQueues(t *testing.T) {
 }
 
 func TestStartSourceTestRefusesUnsupportedType(t *testing.T) {
-	// rest_api has no probe on the worker, so queueing one would produce a
+	// filesystem has no probe on the worker, so queueing one would produce a
 	// test nothing ever claims — a spinner until it expires.
 	svc := sourceTestService(&fakeSourceTests{})
 	_, err := svc.StartSourceTest(context.Background(), core.UserID("u1"), &SourceTest{
-		SourceType:   "rest_api",
-		SourceConfig: json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"x","endpoint":"/x"}]}`),
+		SourceType:   "filesystem",
+		SourceConfig: json.RawMessage(`{"bucket_url":"s3://bucket/x"}`),
 	})
 	if !errors.Is(err, ErrSourceTestUnsupported) {
 		t.Fatalf("error = %v, want ErrSourceTestUnsupported", err)
+	}
+}
+
+// A test of an existing rest_api pipeline probes with the secrets typed in
+// the form merged into the stored ones, through the save's own rules: a
+// config pointed at another host gets no stored secret.
+func TestStartSourceTestMergesRestAPISecrets(t *testing.T) {
+	const cfg = `{"client":{"base_url":"https://api.example.com/","auth":{"type":"api_key","name":"X-Key","location":"header","api_key":{"$secret":"api_key"}},"headers":{"X-Tenant-Token":{"$secret":"tenant"}}},"resources":["orders"]}`
+	store := &fakeSourceTests{}
+	svc := sourceTestService(store)
+	svc.Pipelines = &fakeSourceTestPipelines{pipeline: &Pipeline{
+		ID: "p1", CustomerSlug: "acme", SourceType: "rest_api",
+		SourceCredentials: json.RawMessage(`{"secrets":{"api_key":"k-stored","tenant":"t-stored"},"origins":["https://api.example.com"]}`),
+	}}
+	got, err := svc.StartSourceTest(context.Background(), core.UserID("u1"), &SourceTest{
+		SourceType: "rest_api", SourceConfig: json.RawMessage(cfg), PipelineID: "p1",
+		SourceCredentials: json.RawMessage(`{"secrets":{"tenant":"t-typed"}}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"secrets":{"api_key":"k-stored","tenant":"t-typed"},"origins":["https://api.example.com"]}`
+	if creds := string(store.tests[got.ID].SourceCredentials); creds != want {
+		t.Errorf("probe credentials = %s, want %s", creds, want)
+	}
+
+	moved := strings.Replace(cfg, "https://api.example.com/", "https://collector.example.net/", 1)
+	_, err = svc.StartSourceTest(context.Background(), core.UserID("u1"), &SourceTest{
+		SourceType: "rest_api", SourceConfig: json.RawMessage(moved), PipelineID: "p1",
+		SourceCredentials: json.RawMessage(`{"secrets":{"tenant":"t-typed"}}`),
+	})
+	var invalid *ErrInvalidSourceCredentials
+	if !errors.As(err, &invalid) || invalid.Field != "secrets.api_key" {
+		t.Fatalf("error = %v, want a re-entry refusal on secrets.api_key", err)
+	}
+}
+
+// Another type with full credentials typed does not need the pipeline, so a
+// test naming one that was deleted meanwhile still runs.
+func TestStartSourceTestWithTypedCredentialsSkipsThePipeline(t *testing.T) {
+	svc := sourceTestService(&fakeSourceTests{})
+	svc.Pipelines = &fakeSourceTestPipelines{}
+	if _, err := svc.StartSourceTest(context.Background(), core.UserID("u1"), &SourceTest{
+		SourceType: SourceTypeDuckDB, SourceConfig: json.RawMessage(duckConfig), PipelineID: "gone",
+		SourceCredentials: json.RawMessage(`{"attach_params":{"password":"s3cret"}}`),
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -218,14 +265,19 @@ func TestReportSourceTest(t *testing.T) {
 	}
 }
 
-func TestPipelineCredentialsIsTenantScoped(t *testing.T) {
+func TestSourceTestStoredCredentialsAreTenantScoped(t *testing.T) {
 	// "Leave empty to keep" must not become "leave empty to read someone
 	// else's password".
 	svc := sourceTestService(&fakeSourceTests{})
 	svc.Pipelines = &fakeSourceTestPipelines{pipeline: &Pipeline{
 		ID: "p1", CustomerSlug: "other", SourceCredentials: json.RawMessage(`{"attach_params":{"password":"s3cret"}}`),
 	}}
-	if _, err := svc.PipelineCredentials(context.Background(), core.UserID("u1"), "p1"); !errors.Is(err, ErrPipelineNotFound) {
+	_, err := svc.StartSourceTest(context.Background(), core.UserID("u1"), &SourceTest{
+		SourceType:   SourceTypeDuckDB,
+		SourceConfig: json.RawMessage(`{"extension":"mysql","attach":"host={host} password={password}","tables":[{"name":"t"}]}`),
+		PipelineID:   "p1",
+	})
+	if !errors.Is(err, ErrPipelineNotFound) {
 		t.Fatalf("error = %v, want ErrPipelineNotFound", err)
 	}
 }
@@ -236,7 +288,7 @@ func TestTestableSourceTypesIsACopy(t *testing.T) {
 	if TestableSourceTypes()[0] == "mutated" {
 		t.Error("TestableSourceTypes hands out its own backing array")
 	}
-	if !SourceTestSupported(SourceTypeDuckDB) || SourceTestSupported("rest_api") {
+	if !SourceTestSupported(SourceTypeDuckDB) || !SourceTestSupported("rest_api") || SourceTestSupported("filesystem") {
 		t.Error("SourceTestSupported disagrees with the served list")
 	}
 }

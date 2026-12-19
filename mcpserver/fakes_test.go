@@ -137,7 +137,14 @@ func (f *fakeWorkspace) GetPipeline(ctx context.Context, req *connect.Request[pi
 			Id: "p1", Name: "orders", SourceType: "rest_api", DatasetName: "sales",
 			SourceConfig: `{"base_url":"https://user:hunter2@api.example.test","headers":{"Authorization":"Bearer sk-live-123"},"resources":[{"name":"orders","endpoint":"/orders"}]}`,
 		},
-		RecentRuns:     []*pipelinev1.PipelineRun{{Id: "r1", Status: "failed", ErrorMessage: "connect postgresql://app:s3cret@db.example.test/x: refused"}},
+		RecentRuns: []*pipelinev1.PipelineRun{
+			{Id: "r1", Status: "failed", ErrorMessage: "connect postgresql://app:s3cret@db.example.test/x: refused"},
+			{Id: "r0", Status: "success", Warnings: []*pipelinev1.RunWarning{{
+				Code:    "paginator_fallback",
+				Message: "Resource orders loaded a single page from https://app:s3cret@api.example.test/orders",
+				Params:  map[string]string{"resource": "orders"},
+			}}},
+		},
 		HasCredentials: true,
 	}), nil
 }

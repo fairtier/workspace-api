@@ -72,12 +72,15 @@ type SourceTest struct {
 	// rest by the store, and are never returned to a user-facing caller.
 	SourceConfig      json.RawMessage
 	SourceCredentials json.RawMessage
-	Status            string
-	Message           string
-	Details           []string
-	CreatedAt         time.Time
-	CompletedAt       *time.Time
-	ExpiresAt         time.Time
+	// PipelineID, on a request, names the existing pipeline whose stored
+	// credentials fill in what the form left blank. Input only: not stored.
+	PipelineID  PipelineID
+	Status      string
+	Message     string
+	Details     []string
+	CreatedAt   time.Time
+	CompletedAt *time.Time
+	ExpiresAt   time.Time
 }
 
 // SourceTestStore persists source tests. Every method is tenant-scoped by
@@ -133,19 +136,21 @@ func (s *SourceTestService) StartSourceTest(ctx context.Context, callerID core.U
 		return nil, err
 	}
 
+	creds, err := s.testCredentials(ctx, ws.Slug, in)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	t := &SourceTest{
 		ID:                uuid.NewString(),
 		CustomerSlug:      ws.Slug,
 		SourceType:        in.SourceType,
 		SourceConfig:      in.SourceConfig,
-		SourceCredentials: in.SourceCredentials,
+		SourceCredentials: creds,
 		Status:            SourceTestPending,
 		CreatedAt:         now,
 		ExpiresAt:         now.Add(sourceTestTTL),
-	}
-	if err := ValidateSourceCredentials(t.SourceType, t.SourceConfig, t.SourceCredentials); err != nil {
-		return nil, err
 	}
 	if err := s.Tests.CreateSourceTest(ctx, t); err != nil {
 		return nil, fmt.Errorf("create source test: %w", err)
@@ -154,26 +159,38 @@ func (s *SourceTestService) StartSourceTest(ctx context.Context, callerID core.U
 	return t, nil
 }
 
-// PipelineCredentials returns a pipeline's stored source credentials, for a
-// test whose form left them blank. It is a separate step from StartSourceTest
-// so the ownership check lives with the pipeline it protects: a pipeline id
-// from another workspace resolves to nothing rather than to its credentials.
-func (s *SourceTestService) PipelineCredentials(ctx context.Context, callerID core.UserID, id PipelineID) (json.RawMessage, error) {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
-	if err != nil {
-		return nil, fmt.Errorf("get customer: %w", err)
+// testCredentials resolves the credentials a test probes with, the same way
+// a save of that pipeline would (resolveSourceCredentials): what the form
+// left blank comes from the pipeline's stored credentials, and for rest_api
+// the entered secrets are merged into the stored ones per name — and a
+// config pointed at another origin gets no stored secret at all.
+//
+// The pipeline lookup is tenant-scoped here, with the credentials it
+// protects: a pipeline id from another workspace resolves to nothing.
+func (s *SourceTestService) testCredentials(ctx context.Context, customerSlug string, in *SourceTest) (json.RawMessage, error) {
+	req := credentialRequest{
+		sourceType: in.SourceType,
+		config:     in.SourceConfig,
+		entered:    in.SourceCredentials,
+		checkKept:  true,
 	}
-	if s.Pipelines == nil {
-		return nil, ErrPipelineNotFound
+	// Only a rest_api test merges entered secrets into stored ones; any other
+	// type reaches for the stored credentials only when the form left them
+	// blank, and then a test naming a since-deleted pipeline still runs.
+	if in.PipelineID != "" && (in.SourceType == "rest_api" || isEmptyJSON(in.SourceCredentials)) {
+		if s.Pipelines == nil {
+			return nil, ErrPipelineNotFound
+		}
+		p, err := s.Pipelines.GetPipeline(ctx, in.PipelineID)
+		if err != nil {
+			return nil, err
+		}
+		if p.CustomerSlug != customerSlug {
+			return nil, ErrPipelineNotFound
+		}
+		req.stored, req.existing = p.SourceCredentials, true
 	}
-	p, err := s.Pipelines.GetPipeline(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if p.CustomerSlug != ws.Slug {
-		return nil, ErrPipelineNotFound
-	}
-	return p.SourceCredentials, nil
+	return resolveSourceCredentials(req)
 }
 
 // GetSourceTest returns one test of the caller's workspace, without its
@@ -261,7 +278,7 @@ func SweepExpiredSourceTests(ctx context.Context, tests SourceTestStore, interva
 // carries it, and the Console shows a Test button for the intersection of what
 // it has a form for and what this box says it can probe. Adding a probe is
 // then a worker change plus this line, and never a Console release.
-var testableSourceTypes = []string{SourceTypeDuckDB, "sql_database"}
+var testableSourceTypes = []string{SourceTypeDuckDB, "sql_database", "rest_api"}
 
 // SourceTestSupported reports whether the worker has a probe for a source type.
 func SourceTestSupported(sourceType string) bool {

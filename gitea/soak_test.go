@@ -383,7 +383,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 		p := &workspace.Pipeline{
 			Name:         "Orders Sync",
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"posts","endpoint":"/posts"}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"posts","endpoint":{"path":"posts"}}]}`),
 			DatasetName:  "raw",
 			Schedule:     "0 * * * *",
 		}
@@ -412,7 +412,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 		doomed := &workspace.Pipeline{
 			Name:         "Doomed",
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"base_url":"https://api.example.com","resources":[{"name":"x","endpoint":"/x"}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"x","endpoint":{"path":"x"}}]}`),
 			DatasetName:  "raw",
 		}
 		created, err := deadSvc.CreatePipeline(ctx, "user-1", doomed)

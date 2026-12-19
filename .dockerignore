@@ -1,5 +1,5 @@
 # Keep the build context to what the binary actually needs: Go sources plus the
-# embedded assets under demo/ and postgres/migrations/.
+# embedded assets under demo/, postgres/migrations/ and workspace/restapischema/.
 .git
 .github
 .idea

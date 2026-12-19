@@ -110,6 +110,24 @@ jobs:
           buf generate
           git diff --exit-code -- proto
 
+  rest-api-schema:
+    name: rest_api schema drift
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The vendored schema and corpus must match dlt-worker at the commit
+      # DLT_WORKER_VERSION in the Makefile names: re-fetch and fail on any
+      # diff. `git add -N` registers newly vendored files so `git diff` sees
+      # additions too (the script replaces the corpus whole, covering
+      # removals).
+      - name: Check the vendored schema and corpus match the pin
+        run: |
+          make rest-api-schema
+          git add -N workspace/restapischema workspace/testdata/rest_api
+          git diff --exit-code -- workspace/restapischema workspace/testdata/rest_api
+
   govulncheck:
     name: Vulnerability scan
     runs-on: ubuntu-latest

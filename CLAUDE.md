@@ -10,7 +10,10 @@ queries, warehouses, snapshots, notifications, repository editing).
 Feature notes live in `docs/` (e.g. `docs/workflows.md` for the workflow
 model, the workflow file format and the worker contract;
 `docs/transformation-schemas.md` for what dbt may write in the catalog;
-`docs/dashboards.md` for how a save to the `rill` repo is checked against Rill). Pipelines,
+`docs/dashboards.md` for how a save to the `rill` repo is checked against Rill;
+`docs/pipeline-sources.md` for the rest_api source format, its `$secret`
+references and the origin binding of its credentials — its JSON Schema is
+generated in dlt-worker and vendored, never edited here). Pipelines,
 transformations and workflows are all mirrored to the box's git repos and
 adopted back (`workspace/*mirror*.go`); workflow files name steps by the
 targets' file slugs, never ids — keep the mirror and the API on the one

@@ -27,6 +27,14 @@ func NewDrafter(caller StructuredCaller, logger *slog.Logger) *Drafter {
 	return &Drafter{Caller: caller, Logger: logger}
 }
 
+// restAPIDraftExample is the rest_api config the draft schema shows the model.
+// A test validates it, so the example can never teach a shape the save
+// refuses.
+const restAPIDraftExample = `{"client": {"base_url": "https://api.example.com/v1/", "auth": {"type": "bearer", "token": {"$secret": "token"}}, ` +
+	`"paginator": {"type": "cursor", "cursor_path": "next_cursor", "cursor_param": "cursor"}}, ` +
+	`"resources": [{"name": "orders", "primary_key": "id", "endpoint": {"path": "orders", "data_selector": "data"}}, ` +
+	`{"name": "order_items", "endpoint": {"path": "orders/{resources.orders.id}/items"}}]}`
+
 // pipelineDraftSchema is the JSON schema the model output is constrained to.
 // source_config is a JSON object encoded as a string so it can carry any of
 // the supported dlt source shapes; it is validated against the real source
@@ -66,12 +74,15 @@ var pipelineDraftSchema = map[string]any{
 		},
 		"merge_strategy": map[string]any{
 			"type":        "string",
-			"description": "Empty string, or \"upsert\" when write_disposition is merge.",
+			"description": "Empty string, or \"upsert\" when write_disposition is merge (rest_api also takes \"insert-only\").",
 		},
 		"source_config": map[string]any{
 			"type": "string",
 			"description": "A JSON object (encoded as a string) holding the non-sensitive dlt source config for source_type. " +
-				"rest_api requires base_url and a resources array of {name, endpoint}. " +
+				"rest_api is a dlt RESTAPIConfig: {\"client\": {\"base_url\", \"auth\"?, \"paginator\"?, \"headers\"?}, \"resources\": [...], \"resource_defaults\"?} and nothing else at the top level; " +
+				"each resource is {\"name\", \"primary_key\"?, \"write_disposition\"?, \"endpoint\": {\"path\", \"params\"?, \"data_selector\"?, \"paginator\"?, \"incremental\"?}}. " +
+				"Every credential is a {\"$secret\": \"<name>\"} reference, never a value (see the rules). " +
+				"Example: " + restAPIDraftExample + ". " +
 				"sql_database may set tables or tables_config. " +
 				"filesystem requires bucket_url and may set file_glob. " +
 				"google_sheets requires spreadsheet_url_or_id and may set range_names (sheet tabs, A1 ranges, or named ranges; omit to load every tab). " +
@@ -80,7 +91,7 @@ var pipelineDraftSchema = map[string]any{
 		},
 		"notes": map[string]any{
 			"type":        "string",
-			"description": "One or two sentences explaining the draft and any assumptions, plus which credentials the user still needs to provide.",
+			"description": "One or two sentences explaining the draft and any assumptions, plus which credentials the user still needs to provide (for rest_api: the name of every $secret reference and what to enter for it).",
 		},
 		"unsupported_reason": map[string]any{
 			"type":        "string",
@@ -127,6 +138,31 @@ Rules:
   user names directly is still google_sheets.
 - Fill source_config with the NON-SENSITIVE configuration only.
 - NEVER invent or include credentials of any kind (API keys, tokens, passwords, connection strings, access keys). The user supplies those separately.
+- rest_api credentials are references, not values. Wherever the API needs a credential,
+  write {"$secret": "<name>"} (name: a letter or _, then letters, digits or _), and list
+  each name in notes so the user knows what to enter. This is REQUIRED for the secret
+  field of every auth type — bearer "token", api_key "api_key", http_basic "password",
+  oauth2_client_credentials "client_secret" — and for any header or query param whose
+  name is "authorization" or contains "key", "token", "secret" or "password". A plain
+  string there is refused. Never put a reference in base_url, a resource name, a path,
+  data_selector, a paginator field, primary_key or write_disposition, and never use
+  "{placeholder}" strings for credentials: braces in a path mean
+  {resources.<parent>.<field>}, a value taken from another resource.
+- If the user pasted a credential (a token, key or password) into the request, never copy
+  it into any field, URL or the notes: write the reference instead and tell the user, by
+  name, to enter the value in the credentials field. Values found in a draft are removed.
+- rest_api auth types: {"type": "bearer", "token": ...};
+  {"type": "api_key", "name": "<header or param name>", "location": "header" or "query", "api_key": ...};
+  {"type": "http_basic", "username": "<user>", "password": ...};
+  {"type": "oauth2_client_credentials", "access_token_url": "...", "client_id": "...", "client_secret": ...}.
+- rest_api paginator: set one explicitly on client or endpoint — single_page when the API
+  does not page, otherwise page_number, offset, cursor, json_link or header_link with the
+  fields the API's docs name. Never "auto" and never "json_response".
+- rest_api write disposition: the pipeline's write_disposition applies to every resource;
+  set a resource's own write_disposition only where it must differ. Never put
+  write_disposition in resource_defaults. A resource that merges needs a primary_key, and
+  merge_strategy may only be upsert or insert-only. Do not use processing_steps,
+  table_format, file_format or a session.
 - Prefer sensible defaults: write_disposition "append" unless the user implies upserts or a full refresh.
 - Keep dataset_name lowercase snake_case. Never use "backups", "uploads" or a name starting with
   "_dlt_": the workspace stores its own files there. Add a prefix instead, such as raw_backups.

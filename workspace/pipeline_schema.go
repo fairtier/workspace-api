@@ -30,11 +30,29 @@ type ErrInvalidSourceCredentials struct {
 
 func (e *ErrInvalidSourceCredentials) Error() string { return e.Msg }
 
-// ValidateSourceConfig validates sourceConfig JSON for the given source type.
+// ValidateSourceConfig validates sourceConfig JSON for the given source type,
+// outside any pipeline: a rest_api config is checked without the
+// pipeline-level write disposition the worker injects (a connection test has
+// none). Saves go through validatePipelineSourceConfig.
 func ValidateSourceConfig(sourceType string, raw json.RawMessage) error {
+	return validateSourceConfig(sourceType, raw, "", "")
+}
+
+// validatePipelineSourceConfig validates a pipeline's source_config as a run
+// will see it, with its write_disposition and merge_strategy.
+func validatePipelineSourceConfig(p *Pipeline) error {
+	return validateSourceConfig(p.SourceType, p.SourceConfig, p.WriteDisposition, p.MergeStrategy)
+}
+
+func validateSourceConfig(sourceType string, raw json.RawMessage, writeDisposition, mergeStrategy string) error {
+	if sourceType != "rest_api" {
+		if err := checkNoCredentialKeys(sourceType, raw); err != nil {
+			return err
+		}
+	}
 	switch sourceType {
 	case "rest_api":
-		return validateRestAPIConfig(raw)
+		return validateRestAPISourceConfig(raw, writeDisposition, mergeStrategy)
 	case "sql_database":
 		return validateSQLDatabaseConfig(raw)
 	case "filesystem":
@@ -60,7 +78,7 @@ func ValidateSourceConfig(sourceType string, raw json.RawMessage) error {
 func ValidateSourceCredentials(sourceType string, config, raw json.RawMessage) error {
 	switch sourceType {
 	case "rest_api":
-		return validateRestAPICreds(raw)
+		return validateRestAPICredentialsShape(raw, false)
 	case "sql_database":
 		return validateSQLDatabaseCreds(raw)
 	case "filesystem":
@@ -85,97 +103,11 @@ func isEmptyJSON(raw json.RawMessage) bool {
 	return s == "{}" || s == "null"
 }
 
-// --- rest_api ---
-
-type restAPIConfig struct {
-	BaseURL          string             `json:"base_url"`
-	Resources        []restAPIResource  `json:"resources"`
-	Params           json.RawMessage    `json:"params"`
-	Paginator        json.RawMessage    `json:"paginator"`
-	PrimaryKey       json.RawMessage    `json:"primary_key"`
-	WriteDisposition string             `json:"write_disposition"`
-	Incremental      *incrementalConfig `json:"incremental"`
-}
-
-type restAPIResource struct {
-	Name     string `json:"name"`
-	Endpoint string `json:"endpoint"`
-}
+// --- sql_database ---
 
 type incrementalConfig struct {
 	CursorPath string `json:"cursor_path"`
 }
-
-func validateRestAPIConfig(raw json.RawMessage) error {
-	if isEmptyJSON(raw) {
-		return &ErrInvalidSourceConfig{Field: "source_config", Msg: "rest_api: sourceConfig is required"}
-	}
-	var cfg restAPIConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return &ErrInvalidSourceConfig{Field: "source_config", Msg: fmt.Sprintf("rest_api: invalid sourceConfig JSON: %v", err)}
-	}
-	if cfg.BaseURL == "" {
-		return &ErrInvalidSourceConfig{Field: "base_url", Msg: "rest_api: base_url is required"}
-	}
-	if len(cfg.Resources) == 0 {
-		return &ErrInvalidSourceConfig{Field: "resources", Msg: "rest_api: resources must contain at least one entry"}
-	}
-	if err := validateRestAPIResources(cfg.Resources); err != nil {
-		return err
-	}
-	if err := validateRestAPIWriteDisposition(cfg.WriteDisposition); err != nil {
-		return err
-	}
-	if cfg.Incremental != nil && cfg.Incremental.CursorPath == "" {
-		return &ErrInvalidSourceConfig{Field: "incremental.cursor_path", Msg: "rest_api: incremental.cursor_path is required when incremental is set"}
-	}
-	return nil
-}
-
-// validateRestAPIResources checks that every rest_api resource has a name and endpoint.
-func validateRestAPIResources(resources []restAPIResource) error {
-	for i, r := range resources {
-		if r.Name == "" {
-			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("resources[%d].name", i), Msg: fmt.Sprintf("rest_api: resources[%d].name is required", i)}
-		}
-		if r.Endpoint == "" {
-			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("resources[%d].endpoint", i), Msg: fmt.Sprintf("rest_api: resources[%d].endpoint is required", i)}
-		}
-	}
-	return nil
-}
-
-// validateRestAPIWriteDisposition checks the optional rest_api write_disposition value.
-func validateRestAPIWriteDisposition(writeDisposition string) error {
-	if writeDisposition == "" {
-		return nil
-	}
-	switch writeDisposition {
-	case "append", "replace", "merge":
-		return nil
-	default:
-		return &ErrInvalidSourceConfig{Field: "write_disposition", Msg: fmt.Sprintf("rest_api: write_disposition must be append, replace, or merge; got %q", writeDisposition)}
-	}
-}
-
-type restAPICreds struct {
-	Auth    json.RawMessage `json:"auth"`
-	APIKey  string          `json:"api_key"`
-	Headers json.RawMessage `json:"headers"`
-}
-
-func validateRestAPICreds(raw json.RawMessage) error {
-	if isEmptyJSON(raw) {
-		return nil // all fields optional
-	}
-	var creds restAPICreds
-	if err := json.Unmarshal(raw, &creds); err != nil {
-		return &ErrInvalidSourceCredentials{Field: "source_credentials", Msg: fmt.Sprintf("rest_api: invalid sourceCredentials JSON: %v", err)}
-	}
-	return nil
-}
-
-// --- sql_database ---
 
 type sqlDatabaseConfig struct {
 	Tables       []string              `json:"tables"`

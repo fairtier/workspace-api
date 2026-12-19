@@ -28,8 +28,9 @@ type RepoFileCommitter interface {
 // which Rill resources a file defined before the write: a parse error in the
 // new content deletes them, and their dependents are what the write breaks.
 //
-// It must not fail or noticeably delay the save; an implementation bounds its
-// own work and gives up quietly.
+// afterCommit is always called, with "" when the commit failed. It must not
+// fail or delay the save; an implementation runs its work beside the commit
+// and gives up quietly.
 type RepoWriteObserver interface {
 	BeforeRepoWrite(ctx context.Context, repo, path string) (afterCommit func(newSHA string))
 }
@@ -58,11 +59,11 @@ func (s *BoxRepoService) PutFileCommit(ctx context.Context, callerID core.UserID
 	} else {
 		res.SHA, err = client.PutContents(ctx, repo, filePath, content, sha, message, author)
 	}
+	if after != nil {
+		after(res.SHA) // "" when the commit failed
+	}
 	if err != nil {
 		return RepoPutResult{}, err
-	}
-	if after != nil {
-		after(res.SHA)
 	}
 	return res, nil
 }

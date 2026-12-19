@@ -51,28 +51,37 @@ for the published instance). Each file goes through four checks on every poll:
    `GET /debug/sync-status` says whether it can pull at all — `dirty` (edits
    made in Rill's own editor, not committed), `ahead` (committed, not pushed) or
    `diverged` make it `BLOCKED`.
-2. **Parsed.** The parser's `stateUpdatedOn` is at or after the file's mtime,
-   or the mtime is 2 s old. Rill's watcher flushes after 250 ms, so a file the
+2. **Parsed.** The parser's `stateUpdatedOn` is at or after the file's mtime.
+   For a file that defines no resource, before the save or now, a 2 s old
+   mtime also counts: Rill's watcher flushes after 250 ms, so such a file the
    parser has not reread by then is one Rill does not parse (an
-   `ignore_paths` entry, a skill's support file, `/.github/`) — without the 2 s
-   rule it would wait forever. Whether a file is parsed is not decided by its
+   `ignore_paths` entry, a skill's support file, `/.github/`) — without the
+   rule it would wait forever. A file that does define resources is waited
+   for however long the parser lags, since judging its old resources would
+   report a stale verdict. Whether a file is parsed is not decided by its
    extension: Rill parses `skills/<name>/SKILL.md`, for one.
 3. **Settled.** Every *affected* resource is idle, with the same `version`
    in two observations at least a second apart; until then `RECONCILING`.
 4. **Verdict.** `REJECTED` on a parse error for the file (warnings do not
    count) or a `reconcileError` on any affected resource; `NOT_LOADED` when
    no resource lists the file and there is no parse error; else `LOADED`.
-   `rill.yaml` defines no resource and is `LOADED` when it parses.
+   `rill.yaml` configures the whole project: a save of it counts every
+   resource as affected, and while it does not parse, Rill v0.92.2 skips every
+   reparse and keeps the resources it had, so its parse error is reported as
+   a problem of every file asked about (all `REJECTED`).
 
 **Affected resources** are the ones the file defines now, the ones it defined
 *before* the save, and every resource depending on those, transitively by
 `refs` (a canvas refers to its components, a component to a metrics view: two
 hops; inline canvas components live under the canvas's path). The "before" set
-is recorded with one `?path=` lookup just before the commit
+is recorded with one `?path=` lookup started as the commit starts
 (`BoxRepoService.WriteObserver`), because a parse error deletes the file's
-resources, and their dependents are exactly what the save broke. The record
-is in memory (bounded, an hour); after an API restart a status check works
-from the current resources alone.
+resources, and their dependents are exactly what the save broke. The lookup
+runs beside the commit, so a slow or absent Rill never delays a save; the
+commit only reaches Rill's disk when its clone pulls, seconds later, so the
+lookup still sees the state before it. A status check waits up to 1.5 s for a
+lookup still under way. The record is in memory (bounded, an hour); after an
+API restart a status check works from the current resources alone.
 
 A dependent that was already broken before the save also makes it
 `REJECTED`: the problem names that resource and its file, so it reads as
@@ -86,15 +95,19 @@ instead.
 
 `wait_seconds` long-polls: 500 ms polls for the first 5 s, then 1 s, until every
 file is final (`LOADED`, `REJECTED`, `SUPERSEDED`, `NOT_LOADED`) or the wait is
-over; the server caps it at 25 s. A model refresh can take minutes, so a
-client that wants the end calls again. The Console re-polls with 20 s waits
-for about three minutes; an agent calls `get_repo_file_status`.
+over; the server caps it at 25 s, and the calls of the last observation
+are cut off a few seconds after that. A model refresh can take minutes, so a
+client that wants the end calls again; an agent calls `get_repo_file_status`.
+At most four checks run at once per API process; more wait for a slot. The
+snapshot sidecar is read at most once per observation, only when some file
+has not reached Rill.
 
 ## What the viewer sees
 
 The published dashboards are a second Rill instance (`rill start --preview`)
 on its own clone. It runs with `rill.stage_changes=true` (set by the
-workspace's deployment), Rill's production default: a metrics view or
-explore that fails validation keeps serving its last valid spec to viewers,
-where Rill Developer's default would blank it. The editing instance keeps
+workspace's deployment), Rill's production default: a metrics view that
+fails validation keeps serving its last valid spec to viewers, an explore
+keeps its own while its metrics view is valid, and a canvas is served
+best-effort, where Rill Developer's default would blank them. The editing instance keeps
 Rill Developer's behaviour, so the editor shows the error.

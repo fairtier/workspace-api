@@ -16,6 +16,13 @@ func (c *committingRepoClient) PutContentsCommit(_ context.Context, _, _, _, _, 
 	return workspace.RepoPutResult{SHA: "blob2", CommitSHA: "commit2"}, nil
 }
 
+// failingRepoClient is a Gitea whose writes fail.
+type failingRepoClient struct{ committingRepoClient }
+
+func (*failingRepoClient) PutContentsCommit(context.Context, string, string, string, string, string, *workspace.CommitAuthor) (workspace.RepoPutResult, error) {
+	return workspace.RepoPutResult{}, workspace.ErrRepoFileChanged
+}
+
 type recordingObserver struct {
 	before []string
 	after  []string
@@ -71,6 +78,19 @@ func TestPutFileCommit(t *testing.T) {
 		}
 		if len(obs.before) != 0 {
 			t.Fatal("observer called for a refused write")
+		}
+	})
+
+	t.Run("a failed commit tells the observer with an empty sha", func(t *testing.T) {
+		svc := boxRepoService(boxCustomer(), store, &fakeRepoClient{})
+		svc.NewClient = func(string, string, string) workspace.RepoFileClient { return &failingRepoClient{} }
+		obs := &recordingObserver{}
+		svc.WriteObserver = obs
+		if _, err := svc.PutFileCommit(context.Background(), "u1", "rill", "metrics/m.yaml", "x", "old", ""); err == nil {
+			t.Fatal("want the commit error")
+		}
+		if len(obs.after) != 1 || obs.after[0] != "" {
+			t.Fatalf("after saw %v", obs.after)
 		}
 	})
 }

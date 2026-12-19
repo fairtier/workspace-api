@@ -324,18 +324,122 @@ func TestChangeStatus_VersionMovesMeansNotSettled(t *testing.T) {
 	}
 }
 
-func TestChangeStatus_NotParsedYetThenIgnored(t *testing.T) {
-	// The parser has not run since the file landed: an ignored path. Until
-	// parseGrace passes, it may still be coming.
+func TestChangeStatus_ParserLagNeverTakenAsRead(t *testing.T) {
+	// The parser has not run since the file landed, and the file defines
+	// resources: Rill does parse it, so the stale resources must not be judged.
 	state := func(time.Time) (workspace.RillProjectState, error) {
 		return workspace.RillProjectState{ParserUpdatedOn: t0.Add(-time.Minute), Resources: project()}, nil
+	}
+	h := newHarness(onDisk, state)
+	if fs := h.ask(t, 20*time.Second); fs.State != workspace.ChangeReconciling {
+		t.Fatalf("got %+v", fs)
+	}
+}
+
+func TestChangeStatus_IgnoredAfterGrace(t *testing.T) {
+	// The file defines nothing and the parser never rereads it: an ignored
+	// path, taken as read once parseGrace has passed.
+	state := func(time.Time) (workspace.RillProjectState, error) {
+		return workspace.RillProjectState{ParserUpdatedOn: t0.Add(-time.Minute), Resources: project()[1:]}, nil
 	}
 	h := newHarness(onDisk, state)
 	if fs := h.ask(t, 0); fs.State != workspace.ChangeReconciling {
 		t.Fatalf("inside the grace: %+v", fs)
 	}
-	if fs := h.ask(t, 20*time.Second); fs.State == workspace.ChangeReconciling {
+	if fs := h.ask(t, 20*time.Second); fs.State != workspace.ChangeNotLoaded {
 		t.Fatalf("after the grace: %+v", fs)
+	}
+}
+
+func TestChangeStatus_BrokenRillYAMLRejectsEveryFile(t *testing.T) {
+	// Rill skips every reparse while rill.yaml does not parse; the resources
+	// it reports are the old, healthy ones.
+	pe := workspace.RillParseError{Path: "rill.yaml", Line: 3, Message: "yaml: bad olap_connector"}
+	h := newHarness(onDisk, parsed(project(), pe))
+	fs := h.ask(t, 20*time.Second)
+	if fs.State != workspace.ChangeRejected || fs.Problems[0].Path != "rill.yaml" {
+		t.Fatalf("got %+v", fs)
+	}
+}
+
+func TestChangeStatus_RillYAMLWaitsForTheWholeProject(t *testing.T) {
+	// A rill.yaml change re-reconciles everything; one resource still runs.
+	rs := project()
+	rs[3].Status = workspace.RillReconcileRunning
+	h := newHarness(onDisk, parsed(rs))
+	st, err := h.svc.GetChangeStatus(context.Background(), "u1", workspace.ChangeRequest{
+		Files: []workspace.ChangedFile{{Path: "rill.yaml", SHA: blobSHA(content)}},
+		Wait:  20 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != workspace.ChangeReconciling || len(st.Files[0].Affected) != 4 {
+		t.Fatalf("got %+v", st.Files[0])
+	}
+}
+
+func TestChangeStatus_SidecarReadOncePerObservation(t *testing.T) {
+	h := newHarness(func(time.Time) (workspace.RillFile, error) { return workspace.RillFile{Blob: "old"}, nil }, parsed(project()))
+	h.svc.Snapshots = &workspace.StaticBoxCredentials{Slug: "acme", SnapshotToken: "tok"}
+	sc := &countingSync{}
+	h.svc.SyncStatus = sc
+	files := make([]workspace.ChangedFile, 10)
+	for i := range files {
+		files[i] = workspace.ChangedFile{Path: fmt.Sprintf("metrics/m%d.yaml", i), SHA: blobSHA(content)}
+	}
+	if _, err := h.svc.GetChangeStatus(context.Background(), "u1", workspace.ChangeRequest{Files: files}); err != nil {
+		t.Fatal(err)
+	}
+	if sc.n != 1 {
+		t.Fatalf("sidecar read %d times in one observation", sc.n)
+	}
+}
+
+type countingSync struct{ n int }
+
+func (c *countingSync) SyncStatus(context.Context, string, string) (workspace.ProjectSyncStatus, error) {
+	c.n++
+	return workspace.ProjectSyncStatus{State: "behind"}, nil
+}
+
+// slowRill hangs on every call until its context ends.
+type slowRill struct{ fakeRill }
+
+func (s *slowRill) ProjectState(ctx context.Context) (workspace.RillProjectState, error) {
+	<-ctx.Done()
+	return workspace.RillProjectState{}, ctx.Err()
+}
+
+func (s *slowRill) ResourcesAt(ctx context.Context, _ string) ([]workspace.RillResourceName, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestChangeStatus_HungRillIsCutOff(t *testing.T) {
+	h := newHarness(onDisk, parsed(project()))
+	h.svc.Now, h.svc.Sleep = nil, nil // real clock: the cut-off is a real context deadline
+	slow := &slowRill{}
+	h.svc.NewRuntime = func(string) workspace.RillRuntime { return slow }
+	start := time.Now()
+	fs := h.ask(t, 0)
+	if fs.State != workspace.ChangeUnavailable {
+		t.Fatalf("got %+v", fs)
+	}
+	if took := time.Since(start); took > 6*time.Second {
+		t.Fatalf("a hung Rill held the call for %s", took)
+	}
+}
+
+func TestBeforeRepoWrite_HungRillDoesNotDelaySave(t *testing.T) {
+	h := newHarness(onDisk, parsed(project()))
+	slow := &slowRill{}
+	h.svc.NewRuntime = func(string) workspace.RillRuntime { return slow }
+	start := time.Now()
+	after := h.svc.BeforeRepoWrite(context.Background(), "rill", mvFile)
+	after("")
+	if took := time.Since(start); took > 100*time.Millisecond {
+		t.Fatalf("the pre-write lookup delayed the save by %s", took)
 	}
 }
 

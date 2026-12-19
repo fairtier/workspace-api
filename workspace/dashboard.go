@@ -227,12 +227,22 @@ const (
 	// priorLookupTimeout bounds the pre-write lookup so a slow Rill never
 	// slows a save.
 	priorLookupTimeout = 1500 * time.Millisecond
-	priorCap           = 256
-	priorTTL           = time.Hour
+	// maxConcurrentChecks bounds the status checks running at once; each
+	// polls Rill every 500 ms.
+	maxConcurrentChecks = 4
+	// callMargin is how long past its wait a check may take for the calls of
+	// its last observation.
+	callMargin = 3 * time.Second
+	priorCap   = 256
+	priorTTL   = time.Hour
 )
 
 // rillRepo is the repo whose files Rill loads.
 const rillRepo = "rill"
+
+// rillYAML is the project file. While it does not parse, Rill skips every
+// reparse and keeps the resources it had, so its parse error is every file's.
+const rillYAML = "rill.yaml"
 
 // DashboardService answers whether Rill loaded a change to the rill repo.
 type DashboardService struct {
@@ -256,6 +266,12 @@ type DashboardService struct {
 
 	priorMu sync.Mutex
 	prior   map[priorKey]priorEntry
+	// pending holds the pre-write lookups still running, by path; closed
+	// when the lookup's result is recorded (or given up).
+	pending map[string]chan struct{}
+
+	slotsOnce sync.Once
+	slots     chan struct{}
 }
 
 type priorKey struct{ path, sha string }
@@ -296,19 +312,52 @@ func (s *DashboardService) logger() *slog.Logger {
 }
 
 // BeforeRepoWrite records which Rill resources a rill-repo file defines just
-// before it is overwritten (RepoWriteObserver).
+// before it is overwritten (RepoWriteObserver). The lookup runs beside the
+// commit, so a slow or absent Rill never delays a save: the commit only
+// reaches Rill's disk seconds later, when its clone pulls, so a lookup that
+// overlaps the commit still sees the state before it. A status check for the
+// path waits briefly for a lookup still under way (priorNames).
 func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path string) func(string) {
 	if repo != rillRepo || s.EditorURL == "" || s.NewRuntime == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, priorLookupTimeout)
-	defer cancel()
-	names, err := s.NewRuntime(s.EditorURL).ResourcesAt(ctx, path)
-	if err != nil {
-		s.logger().Debug("dashboard status: could not record the resources before a write", "path", path, "error", err)
-		return nil
+	recorded := make(chan struct{})
+	s.priorMu.Lock()
+	if s.pending == nil {
+		s.pending = make(map[string]chan struct{})
 	}
-	return func(newSHA string) { s.rememberPrior(path, newSHA, names) }
+	s.pending[path] = recorded
+	s.priorMu.Unlock()
+
+	type result struct {
+		names []RillResourceName
+		err   error
+	}
+	looked := make(chan result, 1)
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), priorLookupTimeout)
+	rt := s.NewRuntime(s.EditorURL)
+	go func() {
+		defer cancel()
+		names, err := rt.ResourcesAt(lookupCtx, path)
+		looked <- result{names, err}
+	}()
+	return func(newSHA string) {
+		go func() {
+			r := <-looked
+			switch {
+			case r.err != nil:
+				s.logger().Debug("dashboard status: could not record the resources before a write", "path", path, "error", r.err)
+			case newSHA != "":
+				s.rememberPrior(path, newSHA, r.names)
+			}
+			s.priorMu.Lock()
+			if s.pending[path] == recorded {
+				delete(s.pending, path)
+			}
+			s.priorMu.Unlock()
+			close(recorded)
+		}()
+	}
 }
 
 func (s *DashboardService) rememberPrior(path, sha string, names []RillResourceName) {
@@ -336,10 +385,39 @@ func (s *DashboardService) rememberPrior(path, sha string, names []RillResourceN
 	s.prior[priorKey{path, sha}] = priorEntry{names: names, at: now}
 }
 
-func (s *DashboardService) priorNames(path, sha string) []RillResourceName {
+// priorNames returns what the file defined before the save that produced
+// sha, waiting (bounded) for a pre-write lookup of the path still under way.
+func (s *DashboardService) priorNames(ctx context.Context, path, sha string) []RillResourceName {
+	s.priorMu.Lock()
+	pending := s.pending[path]
+	s.priorMu.Unlock()
+	if pending != nil {
+		t := time.NewTimer(priorLookupTimeout)
+		select {
+		case <-pending:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+		t.Stop()
+	}
 	s.priorMu.Lock()
 	defer s.priorMu.Unlock()
-	return s.prior[priorKey{path, sha}].names
+	e, ok := s.prior[priorKey{path, sha}]
+	if !ok || s.now().Sub(e.at) > priorTTL {
+		return nil
+	}
+	return e.names
+}
+
+// acquire takes one of the concurrent-check slots.
+func (s *DashboardService) acquire(ctx context.Context) (release func(), err error) {
+	s.slotsOnce.Do(func() { s.slots = make(chan struct{}, maxConcurrentChecks) })
+	select {
+	case s.slots <- struct{}{}:
+		return func() { <-s.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // GetChangeStatus reports what Rill did with each file of a change set,
@@ -349,7 +427,16 @@ func (s *DashboardService) GetChangeStatus(ctx context.Context, callerID core.Us
 	if err != nil {
 		return nil, err
 	}
-	return c.run(ctx, min(max(req.Wait, 0), MaxChangeWait)), nil
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	wait := min(max(req.Wait, 0), MaxChangeWait)
+	// The cap holds for the calls too, not only between observations.
+	ctx, cancel := context.WithTimeout(ctx, wait+settleGap+fastPoll+callMargin)
+	defer cancel()
+	return c.run(ctx, wait), nil
 }
 
 func (s *DashboardService) newCheck(ctx context.Context, callerID core.UserID, req ChangeRequest) (*changeCheck, error) {
@@ -380,17 +467,30 @@ func (s *DashboardService) newCheck(ctx context.Context, callerID core.UserID, r
 func (c *changeCheck) run(ctx context.Context, wait time.Duration) *ChangeStatus {
 	start := c.svc.now()
 	deadline := start.Add(wait)
+	var last *ChangeStatus
 	for {
 		status, confirming := c.observe(ctx)
+		if ctx.Err() != nil && last != nil {
+			// Cut off mid-observation: the previous one is the answer.
+			return last
+		}
+		last = status
 		now := c.svc.now()
-		overdue := !now.Before(deadline) && (!confirming || now.Sub(deadline) > settleGap+fastPoll)
-		if status.allFinal() || ctx.Err() != nil || c.rt == nil || overdue {
+		if c.done(ctx, status, now, deadline, confirming) {
 			return status
 		}
 		if err := c.svc.sleep(ctx, pollInterval(now.Sub(start), deadline.Sub(now), confirming)); err != nil {
 			return status // a cancelled wait answers with what it has
 		}
 	}
+}
+
+// done reports whether to answer now: every file final, the call ended, no
+// Rill to ask, or past the deadline with no confirmation under way (or one
+// that has had its gap).
+func (c *changeCheck) done(ctx context.Context, status *ChangeStatus, now, deadline time.Time, confirming bool) bool {
+	overdue := !now.Before(deadline) && (!confirming || now.Sub(deadline) > settleGap+fastPoll)
+	return status.allFinal() || ctx.Err() != nil || c.rt == nil || overdue
 }
 
 // pollInterval is fastPoll for the first fastPhase and slowPoll after, cut
@@ -461,6 +561,9 @@ type changeCheck struct {
 	req      ChangeRequest
 	rt       RillRuntime
 	obs      []*settleObs
+	// sync is the sidecar's status, read at most once per observation.
+	sync     *ProjectSyncStatus
+	syncRead bool
 }
 
 // settleObs is the observation a later one is compared with to call a
@@ -492,6 +595,7 @@ func (c *changeCheck) observe(ctx context.Context) (*ChangeStatus, bool) {
 	if state.Initializing {
 		return c.allFiles(ChangeUnavailable, detailStarting), false
 	}
+	c.sync, c.syncRead = nil, false
 	p := newProject(&state)
 	files := make([]FileChangeStatus, len(c.req.Files))
 	confirming := false
@@ -536,6 +640,15 @@ func newProject(st *RillProjectState) *project {
 	return p
 }
 
+// allNames lists every resource.
+func (p *project) allNames() []RillResourceName {
+	out := make([]RillResourceName, 0, len(p.Resources))
+	for _, r := range p.Resources {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
 // definedBy lists the resources that come from a file now.
 func (p *project) definedBy(path string) []RillResourceName {
 	var out []RillResourceName
@@ -557,20 +670,30 @@ func (c *changeCheck) observeFile(ctx context.Context, i int, f ChangedFile, p *
 		return out, false
 	}
 
-	// 2. Parsed: the parser ran after the file landed, or long enough has
-	// passed that Rill is not going to parse it.
-	if p.ParserUpdatedOn.Before(file.UpdatedOn) && c.svc.now().Sub(file.UpdatedOn) < parseGrace {
+	// The affected resources: the file's resources now, those it defined
+	// before the save (a parse error deletes them), and everything depending
+	// on either. rill.yaml configures the whole project, so it affects all.
+	current := p.definedBy(f.Path)
+	prior := c.svc.priorNames(ctx, f.Path, f.SHA)
+	seeds := append(slices.Clone(current), prior...)
+	if f.Path == rillYAML {
+		seeds = p.allNames()
+	}
+
+	// 2. Parsed: the parser ran after the file landed. A file that defines
+	// nothing, before or now, may be one Rill never parses (an ignored path,
+	// a support file): after parseGrace it is taken as read. A file Rill does
+	// parse is waited for, however long the parser lags.
+	if p.ParserUpdatedOn.Before(file.UpdatedOn) &&
+		(len(seeds) > 0 || f.Path == rillYAML || c.svc.now().Sub(file.UpdatedOn) < parseGrace) {
 		c.obs[i] = nil
 		out.State = ChangeReconciling
 		out.Detail = "Rill is reading the file."
 		return out, false
 	}
 
-	// 3. Settled. The affected resources are the file's resources now, those
-	// it defined before the save (a parse error deletes them), and everything
-	// depending on either.
-	current := p.definedBy(f.Path)
-	affected := withDependents(append(current, c.svc.priorNames(f.Path, f.SHA)...), p.Resources)
+	// 3. Settled.
+	affected := withDependents(seeds, p.Resources)
 	out.Affected = affectedList(affected, p.byName, f.Path)
 	if confirming, settled := c.settle(i, affected, p, &out); !settled {
 		return out, confirming
@@ -643,7 +766,7 @@ func verdict(path string, definesNow bool, affected []RillResourceName, p *proje
 	switch {
 	case rejected:
 		out.State = ChangeRejected
-	case !definesNow && len(out.Problems) == 0 && path != "rill.yaml":
+	case !definesNow && len(out.Problems) == 0 && path != rillYAML:
 		out.State = ChangeNotLoaded
 		out.Detail = "Rill has the file but loads nothing from it (an ignored path, or a file Rill does not read on its own)."
 	default:
@@ -651,11 +774,13 @@ func verdict(path string, definesNow bool, affected []RillResourceName, p *proje
 	}
 }
 
-// parseProblems adds the file's parse errors; true if one is not a warning.
+// parseProblems adds the file's parse errors, and rill.yaml's errors for any
+// file (Rill v0.92.2 skips every reparse while rill.yaml does not parse, so
+// the resources it reports are stale); true if one is not a warning.
 func parseProblems(path string, p *project, out *FileChangeStatus) bool {
 	rejected := false
 	for _, pe := range p.ParseErrors {
-		if pe.Path == path {
+		if pe.Path == path || (pe.Path == rillYAML && !pe.Warning) {
 			out.Problems = append(out.Problems, ChangeProblem{Path: pe.Path, Line: pe.Line, Message: pe.Message, Warning: pe.Warning})
 			rejected = rejected || !pe.Warning
 		}
@@ -721,9 +846,6 @@ func (c *changeCheck) pendingSync(ctx context.Context, out *FileChangeStatus) {
 	if d, blocked := blockedDetail[st.State]; blocked {
 		out.State = ChangeBlocked
 		out.Detail = d
-		if st.LastError != "" {
-			out.Detail += " Last sync error: " + st.LastError
-		}
 		return
 	}
 	if c.req.CommitSHA != "" && st.Head != "" && st.Head != c.req.CommitSHA {
@@ -732,6 +854,13 @@ func (c *changeCheck) pendingSync(ctx context.Context, out *FileChangeStatus) {
 }
 
 func (c *changeCheck) syncStatus(ctx context.Context) (ProjectSyncStatus, bool) {
+	if c.syncRead {
+		if c.sync == nil {
+			return ProjectSyncStatus{}, false
+		}
+		return *c.sync, true
+	}
+	c.syncRead = true
 	if c.svc.SyncStatus == nil || c.svc.Snapshots == nil {
 		return ProjectSyncStatus{}, false
 	}
@@ -744,6 +873,7 @@ func (c *changeCheck) syncStatus(ctx context.Context) (ProjectSyncStatus, bool) 
 		c.svc.logger().Debug("dashboard status: snapshot sidecar unreachable", "error", err)
 		return ProjectSyncStatus{}, false
 	}
+	c.sync = &st
 	return st, true
 }
 

@@ -211,6 +211,29 @@ func validateFilesystemConfig(raw json.RawMessage) error {
 	if cfg.BucketURL == "" {
 		return &ErrInvalidSourceConfig{Field: "bucket_url", Msg: "filesystem: bucket_url is required"}
 	}
+	return validateBucketURL(cfg.BucketURL)
+}
+
+// bucketURLSchemes are the object stores a filesystem source may read. Not
+// file:// or a bare path: the worker would read its own container's files
+// (its credentials and the workspace's checkouts among them), nor any other
+// fsspec protocol nobody has a form for.
+var bucketURLSchemes = map[string]bool{
+	"s3": true, "s3a": true, "r2": true, "gs": true, "gcs": true,
+	"az": true, "abfs": true, "abfss": true, "http": true, "https": true,
+}
+
+// validateBucketURL refuses a bucket_url outside bucketURLSchemes, and an
+// http(s) one that addresses the workspace's own network.
+func validateBucketURL(bucketURL string) error {
+	scheme, _, ok := strings.Cut(bucketURL, "://")
+	scheme = strings.ToLower(scheme)
+	if !ok || !bucketURLSchemes[scheme] {
+		return &ErrInvalidSourceConfig{Field: "bucket_url", Msg: "filesystem: bucket_url must be an object-store URL (s3://, gs://, az://, r2:// …) or a public http(s) URL"}
+	}
+	if (scheme == "http" || scheme == "https") && !isPublicHTTPURL(bucketURL) {
+		return &ErrInvalidSourceConfig{Field: "bucket_url", Msg: "filesystem: an http(s) bucket_url must name a public host, not an address inside the workspace's own network"}
+	}
 	return nil
 }
 

@@ -547,6 +547,7 @@ func (s *PipelineService) resolveUpdateCredentials(ctx context.Context, customer
 		stored:        existing.SourceCredentials,
 		existing:      true,
 		storedUnknown: existing.CredentialsExternal,
+		from:          existing,
 	}
 	if opt.clearCredentials {
 		if p.SourceType != "rest_api" {

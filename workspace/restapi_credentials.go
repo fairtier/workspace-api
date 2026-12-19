@@ -146,6 +146,10 @@ type credentialRequest struct {
 	// checkKept validates credentials kept from stored too (a connection
 	// test), not only entered ones.
 	checkKept bool
+	// from is the pipeline the stored credentials belong to, as stored, when
+	// there is one: kept credentials of a type other than rest_api must keep
+	// its destination (checkStoredCredentialReuse).
+	from *Pipeline
 }
 
 // resolveSourceCredentials returns the credentials to store (or probe with)
@@ -158,6 +162,11 @@ func resolveSourceCredentials(req credentialRequest) (json.RawMessage, error) {
 	kept := isEmptyJSON(creds) && req.existing
 	if kept {
 		creds = req.stored
+	}
+	if kept && req.from != nil {
+		if err := checkStoredCredentialReuse(req.from, req.storedUnknown, req.sourceType, req.config); err != nil {
+			return nil, err
+		}
 	}
 	if kept && !req.checkKept {
 		return creds, nil

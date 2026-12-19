@@ -34,11 +34,18 @@ func TestLoadMCPConfig(t *testing.T) {
 	if loadMCPConfig(env(map[string]string{"MCP_ENABLED": "1"}), ws).Enabled {
 		t.Error(`MCP_ENABLED=1 enabled it; only "true" does`)
 	}
-	if cfg.RequireReadOnlyEngine {
-		t.Error("MCP_REQUIRE_READONLY_ENGINE is on by default")
+	// Strict is the default: the lexical guard alone is not a boundary, so
+	// falling back to it takes an explicit "false".
+	if !cfg.RequireReadOnlyEngine {
+		t.Error("MCP_REQUIRE_READONLY_ENGINE is off by default")
 	}
-	if !loadMCPConfig(env(map[string]string{"MCP_REQUIRE_READONLY_ENGINE": "true"}), ws).RequireReadOnlyEngine {
-		t.Error("MCP_REQUIRE_READONLY_ENGINE=true did not turn strict mode on")
+	for _, v := range []string{"true", "", "0", "no", "False"} {
+		if !loadMCPConfig(env(map[string]string{"MCP_REQUIRE_READONLY_ENGINE": v}), ws).RequireReadOnlyEngine {
+			t.Errorf("MCP_REQUIRE_READONLY_ENGINE=%q turned strict mode off; only \"false\" does", v)
+		}
+	}
+	if loadMCPConfig(env(map[string]string{"MCP_REQUIRE_READONLY_ENGINE": "false"}), ws).RequireReadOnlyEngine {
+		t.Error("MCP_REQUIRE_READONLY_ENGINE=false did not turn strict mode off")
 	}
 }
 

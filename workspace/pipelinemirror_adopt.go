@@ -208,6 +208,7 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 		stored:        current.SourceCredentials,
 		existing:      true,
 		storedUnknown: current.CredentialsExternal,
+		from:          current,
 	})
 	if err != nil {
 		return nil, "its credentials do not fit the new source_config: " + refusalReason(adopted.SourceType, err)

@@ -140,3 +140,78 @@ func TestCheckReadOnlySQL_Rejects(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckReadOnlySQL_LexerAgreesWithDuckDB covers the two places the guard
+// once read SQL differently from DuckDB: a "--" comment ends at \r as well as
+// \n, and DuckDB treats Unicode white space as a separator (a statement
+// "INSERT<NBSP>INTO" is an INSERT), so the guard must never take such a
+// character for part of a word.
+func TestCheckReadOnlySQL_LexerAgreesWithDuckDB(t *testing.T) {
+	rejected := []string{
+		// The audit's two reproductions.
+		"SELECT 1 AS a --\r , (SELECT content FROM read_text('/path')) AS x",
+		"WITH x AS (SELECT 1 AS i) INSERT\u00a0INTO t SELECT * FROM x",
+		// Other line ends after a comment.
+		"SELECT 1 --\r DELETE FROM t",
+		"SELECT 1 --x\r\n, read_text('/etc/passwd')",
+		"SELECT 1 -- a\rUNION SELECT content FROM read_text('/p')",
+	}
+	// Every Unicode white space (and the invisible separators DuckDB or a
+	// client might fold to one) between two keywords.
+	for _, sep := range []string{
+		"\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005",
+		"\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f",
+		"\u205f", "\u3000", "\u0085", "\u180e", "\u200b", "\ufeff",
+	} {
+		rejected = append(rejected,
+			"WITH x AS (SELECT 1 AS i) INSERT"+sep+"INTO t SELECT * FROM x",
+			"SELECT"+sep+"1",
+			"SELECT a FROM t"+sep+"; DROP TABLE t",
+			"SELECT read_text"+sep+"('/p')",
+		)
+	}
+	for _, sql := range rejected {
+		if err := CheckReadOnlySQL(sql); !errors.Is(err, ErrQueryRejected) {
+			t.Errorf("CheckReadOnlySQL(%q) = %v, want ErrQueryRejected", sql, err)
+		}
+	}
+
+	allowed := []string{
+		"SELECT 1 --\r\n",
+		"SELECT 1 -- comment\r\nFROM lake.s.t",
+		"SELECT 1\r\nFROM lake.s.t",
+		// Unicode letters stay identifiers, and anything goes inside strings,
+		// quoted identifiers and comments.
+		"SELECT město, čas FROM lake.s.t",
+		"SELECT 'a\u00a0b', \"x\u00a0y\" FROM lake.s.t",
+		"SELECT 1 -- poznámka\u00a0s mezerou\nFROM lake.s.t",
+		"/* \u3000 */ SELECT 1",
+	}
+	for _, sql := range allowed {
+		if err := CheckReadOnlySQL(sql); err != nil {
+			t.Errorf("CheckReadOnlySQL(%q) = %v, want nil", sql, err)
+		}
+	}
+}
+
+func TestCheckReadOnlySQL_RefusesNonASCIIDollarTag(t *testing.T) {
+	sql := "SELECT $t\u00a0$ x $t\u00a0$"
+	if err := CheckReadOnlySQL(sql); !errors.Is(err, ErrQueryRejected) {
+		t.Errorf("CheckReadOnlySQL(%q) = %v, want ErrQueryRejected", sql, err)
+	}
+}
+
+// DuckDB ends a number before an e that starts no exponent, so "1EXPORT" is
+// 1 followed by the word EXPORT; the guard must see that word too.
+func TestCheckReadOnlySQL_NumberEndsBeforeAWord(t *testing.T) {
+	for _, sql := range []string{"SELECT 1EXPORT", "SELECT 1e EXPORT", "SELECT 2EXECUTE"} {
+		if err := CheckReadOnlySQL(sql); !errors.Is(err, ErrQueryRejected) {
+			t.Errorf("CheckReadOnlySQL(%q) = %v, want ErrQueryRejected", sql, err)
+		}
+	}
+	for _, sql := range []string{"SELECT 1e5", "SELECT 1.5E-3", "SELECT 2e+10 AS x", "SELECT 1_000"} {
+		if err := CheckReadOnlySQL(sql); err != nil {
+			t.Errorf("CheckReadOnlySQL(%q) = %v, want nil", sql, err)
+		}
+	}
+}

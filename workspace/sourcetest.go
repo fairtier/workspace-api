@@ -188,7 +188,7 @@ func (s *SourceTestService) testCredentials(ctx context.Context, customerSlug st
 		if p.CustomerSlug != customerSlug {
 			return nil, ErrPipelineNotFound
 		}
-		req.stored, req.existing = p.SourceCredentials, true
+		req.stored, req.existing, req.from = p.SourceCredentials, true, p
 	}
 	return resolveSourceCredentials(req)
 }

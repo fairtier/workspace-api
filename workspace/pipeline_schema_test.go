@@ -731,3 +731,60 @@ func TestDuckDBQueryHead(t *testing.T) {
 		}
 	}
 }
+
+// The worker fetches what a source's config names from inside the
+// workspace, so a URL there must not address the workspace's own network.
+func TestValidateSourceConfigRefusesInternalURLs(t *testing.T) {
+	rest := func(base string) json.RawMessage {
+		return json.RawMessage(`{"client":{"base_url":"` + base + `"},"resources":["items"]}`)
+	}
+	fs := func(bucket string) json.RawMessage { return json.RawMessage(`{"bucket_url":"` + bucket + `"}`) }
+
+	ok := []struct {
+		typ string
+		raw json.RawMessage
+	}{
+		{"rest_api", rest("https://api.example.com/v1")},
+		{"rest_api", rest("http://api.example.com")},
+		{"filesystem", fs("s3://my-bucket/prefix")},
+		{"filesystem", fs("s3a://my-bucket")},
+		{"filesystem", fs("r2://my-bucket")},
+		{"filesystem", fs("gs://my-bucket")},
+		{"filesystem", fs("gcs://my-bucket")},
+		{"filesystem", fs("az://container")},
+		{"filesystem", fs("abfs://container")},
+		{"filesystem", fs("abfss://container")},
+		{"filesystem", fs("https://data.example.com/files/")},
+	}
+	for _, c := range ok {
+		if err := ValidateSourceConfig(c.typ, c.raw); err != nil {
+			t.Errorf("ValidateSourceConfig(%s, %s) = %v, want nil", c.typ, c.raw, err)
+		}
+	}
+
+	bad := []struct {
+		typ string
+		raw json.RawMessage
+	}{
+		{"rest_api", rest("http://169.254.169.254/latest/meta-data")},
+		{"rest_api", rest("http://workspace-api:8081")},
+		{"rest_api", rest("http://lakekeeper.fairtier-system.svc.cluster.local:8181")},
+		{"rest_api", rest("http://minio.default.svc:9000")},
+		{"rest_api", rest("http://127.1/")},
+		{"rest_api", rest("http://10.43.0.10")},
+		{"rest_api", rest("ftp://api.example.com")},
+		{"rest_api", rest("api.example.com")},
+		{"filesystem", fs("http://169.254.169.254/")},
+		{"filesystem", fs("https://minio.default.svc/bucket")},
+		{"filesystem", fs("file:///etc")},
+		{"filesystem", fs("/var/run/secrets")},
+		{"filesystem", fs("memory://x")},
+		{"filesystem", fs("sftp://host/x")},
+	}
+	for _, c := range bad {
+		var invalid *ErrInvalidSourceConfig
+		if err := ValidateSourceConfig(c.typ, c.raw); !errors.As(err, &invalid) {
+			t.Errorf("ValidateSourceConfig(%s, %s) = %v, want ErrInvalidSourceConfig", c.typ, c.raw, err)
+		}
+	}
+}

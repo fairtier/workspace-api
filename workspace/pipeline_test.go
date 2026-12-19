@@ -189,6 +189,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 	existing := &workspace.Pipeline{
 		ID:                "pipe-1",
 		CustomerSlug:      "acme",
+		SourceType:        "sql_database",
 		SourceCredentials: existingCreds,
 	}
 
@@ -307,6 +308,62 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		}
 		if len(updated.SourceCredentials) != 0 {
 			t.Errorf("SourceCredentials = %s, want empty", updated.SourceCredentials)
+		}
+	})
+
+	// Write-only credentials must not follow an edited destination: keeping
+	// a bucket's keys while bucket_url moves to another store hands them to
+	// that store.
+	t.Run("refuses kept creds when the destination moves", func(t *testing.T) {
+		stored := &workspace.Pipeline{
+			ID: "pipe-1", CustomerSlug: "acme", SourceType: "filesystem", DatasetName: "files",
+			SourceConfig:      json.RawMessage(`{"bucket_url":"s3://mine","file_glob":"*.csv"}`),
+			SourceCredentials: json.RawMessage(`{"access_key_id":"a","secret_access_key":"b"}`),
+		}
+		for _, tc := range []struct {
+			name    string
+			config  string
+			wantErr bool
+		}{
+			{"same bucket", `{"bucket_url":"s3://mine","file_glob":"*.parquet"}`, false},
+			{"other bucket", `{"bucket_url":"s3://theirs","file_glob":"*.csv"}`, true},
+			{"other host", `{"bucket_url":"https://attacker.example.net/","file_glob":"*.csv"}`, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var updated *workspace.Pipeline
+				svc := &workspace.PipelineService{
+					Workspaces: newCustomerReader(),
+					Pipelines: &mockPipelineRepo{
+						getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+							cp := *stored
+							return &cp, nil
+						},
+						updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+							updated = p
+							return nil
+						},
+					},
+					Logger: slog.Default(),
+				}
+				p := &workspace.Pipeline{ID: "pipe-1", SourceType: "filesystem", DatasetName: "files", SourceConfig: json.RawMessage(tc.config)}
+				_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
+				var credErr *workspace.ErrInvalidSourceCredentials
+				if tc.wantErr {
+					if !errors.As(err, &credErr) {
+						t.Fatalf("UpdatePipeline() error = %v, want ErrInvalidSourceCredentials", err)
+					}
+					if updated != nil {
+						t.Error("the pipeline was saved with the moved destination")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("UpdatePipeline() error = %v", err)
+				}
+				if string(updated.SourceCredentials) != string(stored.SourceCredentials) {
+					t.Errorf("SourceCredentials = %s, want the stored ones", updated.SourceCredentials)
+				}
+			})
 		}
 	})
 
@@ -954,7 +1011,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
@@ -967,7 +1024,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 	t.Run("update restores previous row on mirror failure", func(t *testing.T) {
 		existing := &workspace.Pipeline{
 			ID: "p1", CustomerSlug: "acme", Name: "old",
-			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://old"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://old.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		}
 		var updates []string
 		svc := &workspace.PipelineService{
@@ -986,7 +1043,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			ID: "p1", Name: "new",
-			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
@@ -1008,7 +1065,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
-			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if err != nil {
 			t.Fatalf("CreatePipeline: %v", err)

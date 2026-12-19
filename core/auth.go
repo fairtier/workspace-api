@@ -9,6 +9,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -400,7 +401,14 @@ type BoxIssuerTrust struct {
 	newKeyfunc func(ctx context.Context, jwksURL string) (keyfunc.Keyfunc, error)
 
 	mu    sync.Mutex
-	cache map[string]keyfunc.Keyfunc // issuer -> keyfunc; positive entries only
+	cache map[string]boxKeyfunc // issuer -> keyfunc; positive entries only
+}
+
+// boxKeyfunc is a cached box keyfunc and the cancel of the context its JWKS
+// refresh runs under, so evicting the entry also stops the refresh.
+type boxKeyfunc struct {
+	kf     keyfunc.Keyfunc
+	cancel context.CancelFunc
 }
 
 // NewBoxIssuerTrust builds the box trust anchor for the given base domain
@@ -420,7 +428,7 @@ func NewBoxIssuerTrust(ctx context.Context, baseDomain string, customers Custome
 		newKeyfunc: func(ctx context.Context, jwksURL string) (keyfunc.Keyfunc, error) {
 			return keyfunc.NewDefaultCtx(ctx, []string{jwksURL})
 		},
-		cache: map[string]keyfunc.Keyfunc{},
+		cache: map[string]boxKeyfunc{},
 	}
 }
 
@@ -438,36 +446,55 @@ func (b *BoxIssuerTrust) slugForIssuer(iss string) string {
 }
 
 // keyfuncFor returns the (cached) keyfunc validating tokens from the given
-// issuer. The CustomerChecker gate runs before any JWKS fetch; failures are
-// not cached so a box that was just provisioned heals on the next call.
+// issuer. The CustomerChecker gate runs on every call, before the cache: a
+// box that is no longer a VM customer (destroyed, or moved off its own
+// machine) must stop authenticating at once, not when this process restarts,
+// so a negative answer also evicts the cached keyfunc and stops its JWKS
+// refresh. Only the keyfunc is cached; failures are not, so a box that was
+// just provisioned heals on the next call.
 func (b *BoxIssuerTrust) keyfuncFor(ctx context.Context, iss, slug string) (keyfunc.Keyfunc, error) {
-	b.mu.Lock()
-	kf, ok := b.cache[iss]
-	b.mu.Unlock()
-	if ok {
-		return kf, nil
-	}
-
 	isVM, err := b.customers.IsVMCustomer(ctx, slug)
 	if err != nil {
 		return nil, err
 	}
 	if !isVM {
+		b.evict(iss)
 		return nil, errors.New("unknown box issuer")
 	}
 
-	kf, err = b.newKeyfunc(b.ctx, iss+"/.well-known/jwks")
+	b.mu.Lock()
+	entry, ok := b.cache[iss]
+	b.mu.Unlock()
+	if ok {
+		return entry.kf, nil
+	}
+
+	refreshCtx, cancel := context.WithCancel(b.ctx)
+	kf, err := b.newKeyfunc(refreshCtx, iss+"/.well-known/jwks")
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if existing, ok := b.cache[iss]; ok {
-		return existing, nil
+		cancel()
+		return existing.kf, nil
 	}
-	b.cache[iss] = kf
+	b.cache[iss] = boxKeyfunc{kf: kf, cancel: cancel}
 	return kf, nil
+}
+
+// evict drops iss's cached keyfunc, if any, and stops its JWKS refresh.
+func (b *BoxIssuerTrust) evict(iss string) {
+	b.mu.Lock()
+	entry, ok := b.cache[iss]
+	delete(b.cache, iss)
+	b.mu.Unlock()
+	if ok {
+		entry.cancel()
+	}
 }
 
 // boxTrust is the trust anchor for box-issued internal tokens: it recognizes a
@@ -538,6 +565,26 @@ func NewInternalAuthInterceptor(jwks keyfunc.Keyfunc, box boxTrust, logger *slog
 					"procedure", req.Spec().Procedure, "slug", caller.Slug, "app", caller.App)
 			}
 			return next(context.WithValue(ctx, internalCallerKey, caller), req)
+		}
+	}
+}
+
+// RequireInternalApp admits only internal callers whose service-account
+// application is app. It runs after NewInternalAuthInterceptor, on a box's
+// internal API: there every application of the box's Casdoor can mint a
+// client-credentials token the pinned issuer signs — the Lakekeeper
+// data-platform users handed to customers for BYO dbt/Rill among them — and
+// the worker RPCs hand out source and git credentials. The issuer binds the
+// tenant; this binds the caller to the worker. (The control plane's
+// BoxIssuerTrust keeps the app advisory: there, one box is one tenant.)
+func RequireInternalApp(app string) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			if caller := InternalCallerFromContext(ctx); caller.App != app {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					fmt.Errorf("the internal API serves the %q application only", app))
+			}
+			return next(ctx, req)
 		}
 	}
 }

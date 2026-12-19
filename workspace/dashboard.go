@@ -296,7 +296,14 @@ type priorKey struct{ path, sha string }
 type priorEntry struct {
 	names  []RillResourceName
 	errors map[RillResourceName]string
-	at     time.Time
+	// parserAt is the parser's stateUpdatedOn when the record was taken: at
+	// or after the saved file landed in Rill, the record may already show
+	// the save's own errors, so it is not used to excuse any.
+	parserAt time.Time
+	// chained: errors were narrowed by an earlier record of the same path
+	// (see rememberPrior), whose own timing cannot be checked any more.
+	chained bool
+	at      time.Time
 }
 
 var _ RepoWriteObserver = (*DashboardService)(nil)
@@ -383,7 +390,7 @@ func (s *DashboardService) BeforeRepoWrite(ctx context.Context, repo, path strin
 
 // priorFrom keeps what a later check needs from the state before a save.
 func priorFrom(st *RillProjectState, path string) priorEntry {
-	e := priorEntry{errors: make(map[RillResourceName]string)}
+	e := priorEntry{errors: make(map[RillResourceName]string), parserAt: st.ParserUpdatedOn}
 	for _, r := range st.Resources {
 		if slices.Contains(r.Paths, path) {
 			e.names = append(e.names, r.Name)
@@ -417,8 +424,37 @@ func (s *DashboardService) rememberPrior(path, sha string, e priorEntry) {
 		}
 		delete(s.prior, oldest)
 	}
+	// A run of saves to one path is judged against the state before the
+	// first: an error the previous save caused is in this record too, and
+	// must not be excused as already there. So keep only errors that both
+	// records have.
+	if last, ok := s.lastPrior(path); ok {
+		e.errors, e.chained = commonErrors(e.errors, last.errors), true
+	}
 	e.at = now
 	s.prior[priorKey{path, sha}] = e
+}
+
+func commonErrors(a, b map[RillResourceName]string) map[RillResourceName]string {
+	kept := make(map[RillResourceName]string)
+	for n, msg := range a {
+		if b[n] == msg {
+			kept[n] = msg
+		}
+	}
+	return kept
+}
+
+// lastPrior is the newest live record for path; the caller holds priorMu.
+func (s *DashboardService) lastPrior(path string) (priorEntry, bool) {
+	var last priorEntry
+	found := false
+	for k, e := range s.prior {
+		if k.path == path && (!found || e.at.After(last.at)) {
+			last, found = e, true
+		}
+	}
+	return last, found
 }
 
 // priorRecord returns the project as it was before the save that produced
@@ -714,7 +750,7 @@ func (c *changeCheck) observeFile(ctx context.Context, i int, f ChangedFile, p *
 	// before the save (a parse error deletes them), and everything depending
 	// on either. rill.yaml configures the whole project, so it affects all.
 	current := p.definedBy(f.Path)
-	prior, hasPrior := c.svc.priorRecord(ctx, f.Path, f.SHA)
+	prior, hasPrior := c.svc.usablePrior(ctx, f, file.UpdatedOn)
 	seeds := append(slices.Clone(current), prior.names...)
 	if f.Path == rillYAML {
 		seeds = p.allNames()
@@ -734,21 +770,14 @@ func (c *changeCheck) observeFile(ctx context.Context, i int, f ChangedFile, p *
 
 	// 3. Settled.
 	affected := withDependents(seeds, p.Resources)
-	out.Affected = affectedList(affected, p.byName, f.Path)
+	own := ownSet(f.Path, seeds)
+	out.Affected = affectedList(affected, p.byName, f.Path, own)
 	if confirming, settled := c.settle(i, affected, p, &out); !settled {
 		return out, confirming
 	}
 
 	// 4. Verdict.
-	j := &judgement{
-		path: f.Path, definesNow: len(current) > 0, prior: prior, hasPrior: hasPrior,
-		own: make(map[RillResourceName]bool),
-	}
-	for _, n := range seeds {
-		if f.Path != rillYAML {
-			j.own[n] = true
-		}
-	}
+	j := &judgement{path: f.Path, definesNow: len(current) > 0, prior: prior, hasPrior: hasPrior, own: own}
 	j.verdict(affected, p, &out)
 	return out, false
 }
@@ -806,6 +835,28 @@ func (c *changeCheck) settle(i int, affected []RillResourceName, p *project, out
 	return false, true
 }
 
+// usablePrior is the record from before the save, if there is one that can
+// tell old errors from new: one taken after Rill had already read the saved
+// file (landed) may show the save's own errors, so it proves nothing.
+func (s *DashboardService) usablePrior(ctx context.Context, f ChangedFile, landed time.Time) (priorEntry, bool) {
+	prior, ok := s.priorRecord(ctx, f.Path, f.SHA)
+	if ok && !prior.chained && !prior.parserAt.Before(landed) {
+		return priorEntry{names: prior.names}, false
+	}
+	return prior, ok
+}
+
+// ownSet marks the file's resources; rill.yaml owns none (it affects all).
+func ownSet(path string, seeds []RillResourceName) map[RillResourceName]bool {
+	own := make(map[RillResourceName]bool)
+	if path != rillYAML {
+		for _, n := range seeds {
+			own[n] = true
+		}
+	}
+	return own
+}
+
 // judgement is what a file's verdict is judged against: which resources are
 // its own (now or before the save), and the project before the save.
 type judgement struct {
@@ -830,15 +881,19 @@ func (j *judgement) verdict(affected []RillResourceName, p *project, out *FileCh
 	switch {
 	case rejected:
 		out.State = ChangeRejected
-	case !j.definesNow && len(out.Problems) == 0 && j.path != rillYAML:
+	case !j.definesNow && !slices.ContainsFunc(out.Problems, func(p ChangeProblem) bool { return !p.PreExisting }) && j.path != rillYAML:
 		out.State = ChangeNotLoaded
 		out.Detail = "Rill has the file but loads nothing from it (an ignored path, or a file Rill does not read on its own)."
 	default:
 		out.State = ChangeLoaded
 	}
 	if unknown > 0 {
-		out.Detail = fmt.Sprintf("%d resources depending on this file have errors, and there is no record of them from before this save "+
-			"(the workspace API restarted, or Rill could not be asked then), so whether this save caused them is unknown.", unknown)
+		what := fmt.Sprintf("%d resources depending on this file have errors", unknown)
+		if unknown == 1 {
+			what = "A resource depending on this file has an error"
+		}
+		out.Detail = what + ", and there is no usable record from before this save " +
+			"(the workspace API restarted, or Rill could not be asked in time), so whether this save caused it is unknown."
 	}
 }
 
@@ -996,7 +1051,9 @@ func withDependents(seeds []RillResourceName, all []RillResource) []RillResource
 // affectedList reports each affected resource's state. One that no longer
 // exists is reported NOT_LOADED at the asked path: it can only be a resource
 // the file defined before the save.
-func affectedList(names []RillResourceName, byName map[RillResourceName]*RillResource, path string) []AffectedResource {
+// affectedList says how each affected resource stands; own marks the file's
+// resources, now or before the save.
+func affectedList(names []RillResourceName, byName map[RillResourceName]*RillResource, path string, own map[RillResourceName]bool) []AffectedResource {
 	out := make([]AffectedResource, 0, len(names))
 	for _, n := range names {
 		r, ok := byName[n]
@@ -1004,7 +1061,7 @@ func affectedList(names []RillResourceName, byName map[RillResourceName]*RillRes
 			out = append(out, AffectedResource{Name: n, Path: path, State: ChangeNotLoaded, Own: true})
 			continue
 		}
-		a := AffectedResource{Name: n, Path: firstPath(r, path), Own: slices.Contains(r.Paths, path)}
+		a := AffectedResource{Name: n, Path: firstPath(r, path), Own: own[n] || slices.Contains(r.Paths, path)}
 		switch {
 		case r.Status != RillReconcileIdle:
 			a.State = ChangeReconciling

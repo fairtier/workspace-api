@@ -110,8 +110,12 @@ func onDisk(_ time.Time) (workspace.RillFile, error) {
 }
 
 func parsed(rs []workspace.RillResource, errs ...workspace.RillParseError) func(time.Time) (workspace.RillProjectState, error) {
+	return parsedAt(t0.Add(300*time.Millisecond), rs, errs...)
+}
+
+func parsedAt(at time.Time, rs []workspace.RillResource, errs ...workspace.RillParseError) func(time.Time) (workspace.RillProjectState, error) {
 	return func(time.Time) (workspace.RillProjectState, error) {
-		return workspace.RillProjectState{ParserUpdatedOn: t0.Add(300 * time.Millisecond), Resources: rs, ParseErrors: errs}, nil
+		return workspace.RillProjectState{ParserUpdatedOn: at, Resources: rs, ParseErrors: errs}, nil
 	}
 }
 
@@ -142,11 +146,12 @@ func newHarness(file func(time.Time) (workspace.RillFile, error), state func(tim
 // lookup), as BoxRepoService does around a commit.
 func (h *harness) savedOver(path string, before []workspace.RillResource) {
 	real := h.svc.NewRuntime
-	beforeRill := &fakeRill{clock: h.clock, file: onDisk, state: parsed(before)}
+	beforeRill := &fakeRill{clock: h.clock, file: onDisk, state: parsedAt(t0.Add(-time.Second), before)}
 	h.svc.NewRuntime = func(string) workspace.RillRuntime { return beforeRill }
 	after := h.svc.BeforeRepoWrite(context.Background(), "rill", path)
 	h.svc.NewRuntime = real
 	after(blobSHA(content))
+	h.svc.WaitRecorded(path)
 }
 
 func (h *harness) ask(t *testing.T, wait time.Duration) workspace.FileChangeStatus {
@@ -633,7 +638,7 @@ func TestChangeStatus_NoBeforeRecordSaysSo(t *testing.T) {
 	rs[1].ReconcileError = `dimension "zone" not found`
 	h := newHarness(onDisk, parsed(rs)) // no savedOver: as after an API restart
 	fs := h.ask(t, 20*time.Second)
-	if fs.State != workspace.ChangeLoaded || !strings.Contains(fs.Detail, "no record") || fs.Problems[0].PreExisting {
+	if fs.State != workspace.ChangeLoaded || !strings.Contains(fs.Detail, "no usable record") || fs.Problems[0].PreExisting {
 		t.Fatalf("got %+v", fs)
 	}
 }
@@ -654,5 +659,33 @@ func TestChangeStatus_UnavailableReasons(t *testing.T) {
 	})
 	if fs := h.ask(t, 0); fs.UnavailableReason != workspace.UnavailableUnreachable {
 		t.Fatalf("unreachable: %+v", fs)
+	}
+}
+
+func TestChangeStatus_SecondBadSaveStaysRejected(t *testing.T) {
+	clean := project()
+	broken := project()
+	broken[1].ReconcileError = `measure "revenue" not found`
+	h := newHarness(onDisk, parsed(broken))
+	h.savedOver(mvFile, clean)  // save 1 broke the explore
+	h.savedOver(mvFile, broken) // save 2, a failed fix, starts from that
+	if fs := h.ask(t, 20*time.Second); fs.State != workspace.ChangeRejected || fs.Problems[0].PreExisting {
+		t.Fatalf("the error came from this run of saves: %+v", fs)
+	}
+}
+
+func TestChangeStatus_RecordTakenAfterRillReadTheSaveIsNotUsed(t *testing.T) {
+	broken := project()
+	broken[1].ReconcileError = `measure "revenue" not found`
+	h := newHarness(onDisk, parsed(broken))
+	// The lookup lost the race: Rill had already read the save.
+	beforeRill := &fakeRill{clock: h.clock, file: onDisk, state: parsed(broken)}
+	real := h.svc.NewRuntime
+	h.svc.NewRuntime = func(string) workspace.RillRuntime { return beforeRill }
+	h.svc.BeforeRepoWrite(context.Background(), "rill", mvFile)(blobSHA(content))
+	h.svc.NewRuntime = real
+	fs := h.ask(t, 20*time.Second)
+	if fs.Problems[0].PreExisting || !strings.Contains(fs.Detail, "no usable record") {
+		t.Fatalf("a late record proves nothing: %+v", fs)
 	}
 }

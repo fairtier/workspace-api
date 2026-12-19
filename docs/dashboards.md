@@ -87,9 +87,19 @@ by one full `/resources` listing started as the commit starts
 resources, and their dependents are exactly what the save broke. The lookup
 runs beside the commit, so a slow or absent Rill never delays a save; the
 commit only reaches Rill's disk when its clone pulls, seconds later, so the
-lookup almost always sees the state before it (if the pull and Rill's reparse both beat the lookup, the "before" set is the new one: a parse error is still REJECTED, only the dependents of a renamed resource go unlisted). A status check waits up to 1.5 s for a
-lookup still under way. The record is in memory (bounded, an hour); after an
-API restart a status check works from the current resources alone.
+lookup almost always sees the state before it. If the pull and Rill's reparse
+both beat the lookup (the parser's `stateUpdatedOn` is at or after the file's
+`updatedOn`), the record is not used to excuse errors: the check proceeds as
+without one, and only the dependents of a renamed resource go unlisted. A
+status check waits up to 1.5 s for a lookup still under way. The record is in
+memory (bounded, an hour); after an API restart a status check works from the
+current resources alone, and says so when a dependent has an error.
+
+A run of saves to one file is judged against the state before the first: each
+new record keeps only the errors the previous record of the path also had, so
+an error a failed fix left in place stays REJECTED rather than turning into
+"already there". (If two saves of one path are seconds apart and their lookups
+finish out of order, the narrowing can miss; the cost is one error excused.)
 
 Rill's messages are passed through as Rill wrote them, with the file and the
 line where Rill gives one (parse errors); reconcile errors carry the resource

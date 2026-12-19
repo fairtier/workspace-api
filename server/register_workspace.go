@@ -14,6 +14,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/boxcredential/v1/boxcredentialv1connect"
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/connection/v1/connectionv1connect"
+	"github.com/fairtier/workspace-api/proto/dashboard/v1/dashboardv1connect"
 	"github.com/fairtier/workspace-api/proto/demo/v1/demov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
 	"github.com/fairtier/workspace-api/proto/notification/v1/notificationv1connect"
@@ -68,6 +69,10 @@ type WorkspacePlaneServers struct {
 	// tokens for the MCP endpoint. Optional: nil does not mount the service
 	// (a deployment that does not serve /mcp has no use for the tokens).
 	AccessTokens *AccessTokenServer
+	// Dashboards answers whether the workspace's Rill loaded a change to the
+	// rill repo. Optional: nil does not mount the service, and a Console
+	// then reports a save without checking it.
+	Dashboards *DashboardServer
 }
 
 // RegisterWorkspacePlane mounts the workspace plane's Connect services on the
@@ -106,6 +111,9 @@ func RegisterWorkspacePlane(mux *http.ServeMux, s WorkspacePlaneServers, opts co
 	}
 	if s.AccessTokens != nil {
 		mux.Handle(accesstokenv1connect.NewAccessTokenServiceHandler(s.AccessTokens, opts))
+	}
+	if s.Dashboards != nil {
+		mux.Handle(dashboardv1connect.NewDashboardServiceHandler(s.Dashboards, opts))
 	}
 }
 

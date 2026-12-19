@@ -83,7 +83,7 @@ type NotificationBackend interface {
 }
 
 // Backends are the services the tools call. All are required except
-// SQLSafety.
+// Dashboards and SQLSafety.
 type Backends struct {
 	Query           QueryBackend
 	Pipelines       PipelineBackend
@@ -91,6 +91,8 @@ type Backends struct {
 	Workflows       WorkflowBackend
 	Repos           RepoBackend
 	Notifications   NotificationBackend
+	// Dashboards, optional, checks whether Rill loaded a rill-repo write.
+	Dashboards DashboardBackend
 	// SQLSafety reports what keeps the Query backend's SQL read-only, for
 	// workspace_status. Nil reports "unknown".
 	SQLSafety func(context.Context) SQLSafety

@@ -208,7 +208,10 @@ type BoxRepoService struct {
 	// NewMirrorClient builds the push-mirror client for a box (in production
 	// the same gitea.Client type behind a second interface).
 	NewMirrorClient func(baseURL, username, token string) RepoMirrorClient
-	Logger          *slog.Logger
+	// WriteObserver, optional, is told about each PutFile before it commits
+	// (the dashboard status check; see RepoWriteObserver).
+	WriteObserver RepoWriteObserver
+	Logger        *slog.Logger
 }
 
 // ListFiles returns the customer-authored file tree of repo, hiding dotfiles
@@ -244,19 +247,11 @@ func (s *BoxRepoService) GetFile(ctx context.Context, callerID core.UserID, repo
 	return client.GetContents(ctx, repo, filePath)
 }
 
-// PutFile creates or updates one file as a commit on the default branch.
+// PutFile creates or updates one file as a commit on the default branch and
+// returns the new blob sha (PutFileCommit also reports the commit).
 func (s *BoxRepoService) PutFile(ctx context.Context, callerID core.UserID, repo, filePath, content, sha, message string) (string, error) {
-	client, err := s.clientFor(ctx, callerID, repo)
-	if err != nil {
-		return "", err
-	}
-	if err := validateRepoPath(filePath); err != nil {
-		return "", err
-	}
-	if message == "" {
-		message = fmt.Sprintf("Update %s via FairTier Console", filePath)
-	}
-	return client.PutContents(ctx, repo, filePath, content, sha, message, resolveCommitAuthor(ctx, s.Users, callerID))
+	res, err := s.PutFileCommit(ctx, callerID, repo, filePath, content, sha, message)
+	return res.SHA, err
 }
 
 // DeleteFile removes one file as a commit on the default branch, guarded by

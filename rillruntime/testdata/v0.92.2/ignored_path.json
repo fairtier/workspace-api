@@ -1,0 +1,923 @@
+{
+ "all": {
+  "initializing": false,
+  "nextPageToken": "",
+  "resources": [
+   {
+    "canvas": {
+     "spec": {
+      "aiPrompts": [],
+      "allowCustomTimeRange": true,
+      "annotations": {},
+      "banner": "",
+      "defaultPreset": null,
+      "displayName": "Pulse canvas",
+      "embeddedTheme": null,
+      "filtersEnabled": true,
+      "gapX": 0,
+      "gapY": 0,
+      "maxWidth": 0,
+      "pinnedFilters": [],
+      "requiredFilters": [],
+      "rows": [
+       {
+        "conditionExpression": "",
+        "heightUnit": "",
+        "items": [
+         {
+          "component": "pulse_canvas--component-0-0",
+          "conditionExpression": "",
+          "definedInCanvas": true,
+          "params": null,
+          "width": 12,
+          "widthUnit": ""
+         }
+        ],
+        "tabGroup": null
+       }
+      ],
+      "securityRules": [],
+      "theme": "",
+      "timeRanges": [],
+      "timeZones": [],
+      "variables": []
+     },
+     "state": {
+      "dataRefreshedOn": "2026-12-18T23:41:43.269659435Z",
+      "validSpec": {
+       "aiPrompts": [],
+       "allowCustomTimeRange": true,
+       "annotations": {},
+       "banner": "",
+       "defaultPreset": null,
+       "displayName": "Pulse canvas",
+       "embeddedTheme": null,
+       "filtersEnabled": true,
+       "gapX": 0,
+       "gapY": 0,
+       "maxWidth": 0,
+       "pinnedFilters": [],
+       "requiredFilters": [],
+       "rows": [
+        {
+         "conditionExpression": "",
+         "heightUnit": "",
+         "items": [
+          {
+           "component": "pulse_canvas--component-0-0",
+           "conditionExpression": "",
+           "definedInCanvas": true,
+           "params": null,
+           "width": 12,
+           "widthUnit": ""
+          }
+         ],
+         "tabGroup": null
+        }
+       ],
+       "securityRules": [],
+       "theme": "",
+       "timeRanges": [],
+       "timeZones": [],
+       "variables": []
+      }
+     }
+    },
+    "meta": {
+     "createdOn": "2026-12-18T23:42:05.204458634Z",
+     "filePaths": [
+      "/dashboards/pulse_canvas.yaml"
+     ],
+     "hidden": false,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.Canvas",
+      "name": "pulse_canvas"
+     },
+     "owner": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_IDLE",
+     "reconcileWarnings": [],
+     "refs": [
+      {
+       "kind": "rill.runtime.v1.Component",
+       "name": "pulse_canvas--component-0-0"
+      }
+     ],
+     "specUpdatedOn": "2026-12-18T23:42:05.204459014Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:42:13.206142175Z",
+     "stateVersion": "6",
+     "tags": [],
+     "version": "6"
+    }
+   },
+   {
+    "component": {
+     "spec": {
+      "conditionExpression": "",
+      "definedInCanvas": true,
+      "description": "",
+      "displayName": "",
+      "input": [],
+      "output": null,
+      "params": [],
+      "renderer": "kpi_grid",
+      "rendererProperties": {
+       "measures": [
+        "trips",
+        "revenue"
+       ],
+       "metrics_view": "taxi_pulse"
+      }
+     },
+     "state": {
+      "dataRefreshedOn": "2026-12-18T23:41:43.269659435Z",
+      "validSpec": {
+       "conditionExpression": "",
+       "definedInCanvas": true,
+       "description": "",
+       "displayName": "",
+       "input": [],
+       "output": null,
+       "params": [],
+       "renderer": "kpi_grid",
+       "rendererProperties": {
+        "measures": [
+         "trips",
+         "revenue"
+        ],
+        "metrics_view": "taxi_pulse"
+       }
+      }
+     }
+    },
+    "meta": {
+     "createdOn": "2026-12-18T23:42:05.204690421Z",
+     "filePaths": [
+      "/dashboards/pulse_canvas.yaml"
+     ],
+     "hidden": false,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.Component",
+      "name": "pulse_canvas--component-0-0"
+     },
+     "owner": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_IDLE",
+     "reconcileWarnings": [],
+     "refs": [
+      {
+       "kind": "rill.runtime.v1.MetricsView",
+       "name": "taxi_pulse"
+      }
+     ],
+     "specUpdatedOn": "2026-12-18T23:42:05.204690795Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:42:13.204702166Z",
+     "stateVersion": "6",
+     "tags": [],
+     "version": "6"
+    }
+   },
+   {
+    "explore": {
+     "spec": {
+      "aiPrompts": [],
+      "allowCustomTimeRange": true,
+      "banner": "",
+      "defaultPreset": null,
+      "definedInMetricsView": false,
+      "description": "",
+      "dimensions": [],
+      "dimensionsSelector": {
+       "all": true,
+       "invert": false
+      },
+      "displayName": "NYC Taxi Pulse",
+      "embeddedTheme": null,
+      "embedsHidePivot": false,
+      "lockTimeZone": false,
+      "measures": [],
+      "measuresSelector": {
+       "all": true,
+       "invert": false
+      },
+      "metricsView": "taxi_pulse",
+      "securityRules": [],
+      "theme": "",
+      "timeRanges": [],
+      "timeZones": []
+     },
+     "state": {
+      "dataRefreshedOn": "2026-12-18T23:41:43.269659435Z",
+      "validSpec": {
+       "aiPrompts": [],
+       "allowCustomTimeRange": true,
+       "banner": "",
+       "defaultPreset": null,
+       "definedInMetricsView": false,
+       "description": "",
+       "dimensions": [
+        "pickup_date",
+        "pickup_borough",
+        "pickup_zone"
+       ],
+       "dimensionsSelector": null,
+       "displayName": "NYC Taxi Pulse",
+       "embeddedTheme": null,
+       "embedsHidePivot": false,
+       "lockTimeZone": false,
+       "measures": [
+        "trips",
+        "revenue",
+        "avg_fare",
+        "avg_tip_ratio",
+        "avg_speed_mph"
+       ],
+       "measuresSelector": null,
+       "metricsView": "taxi_pulse",
+       "securityRules": [],
+       "theme": "",
+       "timeRanges": [],
+       "timeZones": []
+      }
+     }
+    },
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.243539540Z",
+     "filePaths": [
+      "/dashboards/taxi_pulse.yaml"
+     ],
+     "hidden": false,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.Explore",
+      "name": "taxi_pulse"
+     },
+     "owner": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_IDLE",
+     "reconcileWarnings": [],
+     "refs": [
+      {
+       "kind": "rill.runtime.v1.MetricsView",
+       "name": "taxi_pulse"
+      }
+     ],
+     "specUpdatedOn": "2026-12-18T23:41:22.243539949Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:42:13.204628319Z",
+     "stateVersion": "15",
+     "tags": [],
+     "version": "15"
+    }
+   },
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:42:01.317569413Z",
+     "filePaths": [
+      "/metrics/taxi_pulse.yaml"
+     ],
+     "hidden": false,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.MetricsView",
+      "name": "taxi_pulse"
+     },
+     "owner": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_IDLE",
+     "reconcileWarnings": [],
+     "refs": [
+      {
+       "kind": "rill.runtime.v1.Model",
+       "name": "daily_zone"
+      }
+     ],
+     "specUpdatedOn": "2026-12-18T23:42:13.116989883Z",
+     "specVersion": "5",
+     "stateUpdatedOn": "2026-12-18T23:42:13.196605346Z",
+     "stateVersion": "6",
+     "tags": [],
+     "version": "10"
+    },
+    "metricsView": {
+     "spec": {
+      "aiInstructions": "",
+      "annotations": [],
+      "cacheKeySql": "",
+      "cacheKeyTtlSeconds": "0",
+      "cacheTimestampsTtlSeconds": "0",
+      "connector": "duckdb",
+      "dataTimeRange": "",
+      "database": "",
+      "databaseSchema": "",
+      "description": "",
+      "dimensions": [
+       {
+        "column": "pickup_date",
+        "dataType": null,
+        "description": "",
+        "displayName": "Pickup Date",
+        "expression": "",
+        "lookupDefaultExpression": "",
+        "lookupKeyColumn": "",
+        "lookupTable": "",
+        "lookupValueColumn": "",
+        "name": "pickup_date",
+        "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+        "tags": [],
+        "type": "DIMENSION_TYPE_UNSPECIFIED",
+        "unnest": false,
+        "uri": ""
+       },
+       {
+        "column": "pickup_borough",
+        "dataType": null,
+        "description": "",
+        "displayName": "Pickup Borough",
+        "expression": "",
+        "lookupDefaultExpression": "",
+        "lookupKeyColumn": "",
+        "lookupTable": "",
+        "lookupValueColumn": "",
+        "name": "pickup_borough",
+        "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+        "tags": [],
+        "type": "DIMENSION_TYPE_UNSPECIFIED",
+        "unnest": false,
+        "uri": ""
+       },
+       {
+        "column": "pickup_zone",
+        "dataType": null,
+        "description": "",
+        "displayName": "Pickup Zone",
+        "expression": "",
+        "lookupDefaultExpression": "",
+        "lookupKeyColumn": "",
+        "lookupTable": "",
+        "lookupValueColumn": "",
+        "name": "pickup_zone",
+        "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+        "tags": [],
+        "type": "DIMENSION_TYPE_UNSPECIFIED",
+        "unnest": false,
+        "uri": ""
+       }
+      ],
+      "displayName": "NYC Taxi Pulse",
+      "firstDayOfWeek": 0,
+      "firstMonthOfYear": 0,
+      "maxQueryTimeRange": "",
+      "measures": [
+       {
+        "dataType": null,
+        "description": "",
+        "displayName": "Trips",
+        "exactExpression": "",
+        "expression": "sum(trips)",
+        "formatD3": "",
+        "formatD3Locale": null,
+        "formatPreset": "humanize",
+        "lowerIsBetter": false,
+        "name": "trips",
+        "perDimensions": [],
+        "referencedMeasures": [],
+        "requiredDimensions": [],
+        "tags": [],
+        "treatNullsAs": "",
+        "type": "MEASURE_TYPE_SIMPLE",
+        "validPercentOfTotal": false,
+        "window": null
+       },
+       {
+        "dataType": null,
+        "description": "",
+        "displayName": "Revenue",
+        "exactExpression": "",
+        "expression": "sum(revenue)",
+        "formatD3": "",
+        "formatD3Locale": null,
+        "formatPreset": "currency_usd",
+        "lowerIsBetter": false,
+        "name": "revenue",
+        "perDimensions": [],
+        "referencedMeasures": [],
+        "requiredDimensions": [],
+        "tags": [],
+        "treatNullsAs": "",
+        "type": "MEASURE_TYPE_SIMPLE",
+        "validPercentOfTotal": false,
+        "window": null
+       },
+       {
+        "dataType": null,
+        "description": "",
+        "displayName": "Avg Fare",
+        "exactExpression": "",
+        "expression": "sum(revenue) / sum(trips)",
+        "formatD3": "",
+        "formatD3Locale": null,
+        "formatPreset": "currency_usd",
+        "lowerIsBetter": false,
+        "name": "avg_fare",
+        "perDimensions": [],
+        "referencedMeasures": [],
+        "requiredDimensions": [],
+        "tags": [],
+        "treatNullsAs": "",
+        "type": "MEASURE_TYPE_SIMPLE",
+        "validPercentOfTotal": false,
+        "window": null
+       },
+       {
+        "dataType": null,
+        "description": "",
+        "displayName": "Avg Tip Ratio",
+        "exactExpression": "",
+        "expression": "avg(avg_tip_ratio)",
+        "formatD3": "",
+        "formatD3Locale": null,
+        "formatPreset": "percentage",
+        "lowerIsBetter": false,
+        "name": "avg_tip_ratio",
+        "perDimensions": [],
+        "referencedMeasures": [],
+        "requiredDimensions": [],
+        "tags": [],
+        "treatNullsAs": "",
+        "type": "MEASURE_TYPE_SIMPLE",
+        "validPercentOfTotal": false,
+        "window": null
+       },
+       {
+        "dataType": null,
+        "description": "",
+        "displayName": "Avg Speed Mph",
+        "exactExpression": "",
+        "expression": "avg(avg_speed_mph)",
+        "formatD3": "",
+        "formatD3Locale": null,
+        "formatPreset": "",
+        "lowerIsBetter": false,
+        "name": "avg_speed_mph",
+        "perDimensions": [],
+        "referencedMeasures": [],
+        "requiredDimensions": [],
+        "tags": [],
+        "treatNullsAs": "",
+        "type": "MEASURE_TYPE_SIMPLE",
+        "validPercentOfTotal": false,
+        "window": null
+       }
+      ],
+      "model": "daily_zone",
+      "parent": "",
+      "parentDimensions": null,
+      "parentMeasures": null,
+      "queryAttributes": {},
+      "rollups": [],
+      "securityRules": [],
+      "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+      "table": "",
+      "timeDimension": "pickup_date",
+      "timeGrains": [],
+      "watermarkExpression": ""
+     },
+     "state": {
+      "dataRefreshedOn": "2026-12-18T23:41:43.269659435Z",
+      "streaming": false,
+      "validSpec": {
+       "aiInstructions": "",
+       "annotations": [],
+       "cacheKeySql": "",
+       "cacheKeyTtlSeconds": "0",
+       "cacheTimestampsTtlSeconds": "0",
+       "connector": "duckdb",
+       "dataTimeRange": "",
+       "database": "",
+       "databaseSchema": "",
+       "description": "",
+       "dimensions": [
+        {
+         "column": "pickup_date",
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_DATE",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "DATE",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Pickup Date",
+         "expression": "",
+         "lookupDefaultExpression": "",
+         "lookupKeyColumn": "",
+         "lookupTable": "",
+         "lookupValueColumn": "",
+         "name": "pickup_date",
+         "smallestTimeGrain": "TIME_GRAIN_DAY",
+         "tags": [],
+         "type": "DIMENSION_TYPE_TIME",
+         "unnest": false,
+         "uri": ""
+        },
+        {
+         "column": "pickup_borough",
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_STRING",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "VARCHAR",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Pickup Borough",
+         "expression": "",
+         "lookupDefaultExpression": "",
+         "lookupKeyColumn": "",
+         "lookupTable": "",
+         "lookupValueColumn": "",
+         "name": "pickup_borough",
+         "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+         "tags": [],
+         "type": "DIMENSION_TYPE_CATEGORICAL",
+         "unnest": false,
+         "uri": ""
+        },
+        {
+         "column": "pickup_zone",
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_STRING",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "VARCHAR",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Pickup Zone",
+         "expression": "",
+         "lookupDefaultExpression": "",
+         "lookupKeyColumn": "",
+         "lookupTable": "",
+         "lookupValueColumn": "",
+         "name": "pickup_zone",
+         "smallestTimeGrain": "TIME_GRAIN_UNSPECIFIED",
+         "tags": [],
+         "type": "DIMENSION_TYPE_CATEGORICAL",
+         "unnest": false,
+         "uri": ""
+        }
+       ],
+       "displayName": "NYC Taxi Pulse",
+       "firstDayOfWeek": 0,
+       "firstMonthOfYear": 0,
+       "maxQueryTimeRange": "",
+       "measures": [
+        {
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_INT128",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "HUGEINT",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Trips",
+         "exactExpression": "",
+         "expression": "sum(trips)",
+         "formatD3": "",
+         "formatD3Locale": null,
+         "formatPreset": "humanize",
+         "lowerIsBetter": false,
+         "name": "trips",
+         "perDimensions": [],
+         "referencedMeasures": [],
+         "requiredDimensions": [],
+         "tags": [],
+         "treatNullsAs": "",
+         "type": "MEASURE_TYPE_SIMPLE",
+         "validPercentOfTotal": false,
+         "window": null
+        },
+        {
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_DECIMAL",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "DECIMAL(38,1)",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Revenue",
+         "exactExpression": "",
+         "expression": "sum(revenue)",
+         "formatD3": "",
+         "formatD3Locale": null,
+         "formatPreset": "currency_usd",
+         "lowerIsBetter": false,
+         "name": "revenue",
+         "perDimensions": [],
+         "referencedMeasures": [],
+         "requiredDimensions": [],
+         "tags": [],
+         "treatNullsAs": "",
+         "type": "MEASURE_TYPE_SIMPLE",
+         "validPercentOfTotal": false,
+         "window": null
+        },
+        {
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_FLOAT64",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "DOUBLE",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Avg Fare",
+         "exactExpression": "",
+         "expression": "sum(revenue) / sum(trips)",
+         "formatD3": "",
+         "formatD3Locale": null,
+         "formatPreset": "currency_usd",
+         "lowerIsBetter": false,
+         "name": "avg_fare",
+         "perDimensions": [],
+         "referencedMeasures": [],
+         "requiredDimensions": [],
+         "tags": [],
+         "treatNullsAs": "",
+         "type": "MEASURE_TYPE_SIMPLE",
+         "validPercentOfTotal": false,
+         "window": null
+        },
+        {
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_FLOAT64",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "DOUBLE",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Avg Tip Ratio",
+         "exactExpression": "",
+         "expression": "avg(avg_tip_ratio)",
+         "formatD3": "",
+         "formatD3Locale": null,
+         "formatPreset": "percentage",
+         "lowerIsBetter": false,
+         "name": "avg_tip_ratio",
+         "perDimensions": [],
+         "referencedMeasures": [],
+         "requiredDimensions": [],
+         "tags": [],
+         "treatNullsAs": "",
+         "type": "MEASURE_TYPE_SIMPLE",
+         "validPercentOfTotal": false,
+         "window": null
+        },
+        {
+         "dataType": {
+          "arrayElementType": null,
+          "code": "CODE_FLOAT64",
+          "mapType": null,
+          "nullable": true,
+          "rawType": "DOUBLE",
+          "structType": null
+         },
+         "description": "",
+         "displayName": "Avg Speed Mph",
+         "exactExpression": "",
+         "expression": "avg(avg_speed_mph)",
+         "formatD3": "",
+         "formatD3Locale": null,
+         "formatPreset": "",
+         "lowerIsBetter": false,
+         "name": "avg_speed_mph",
+         "perDimensions": [],
+         "referencedMeasures": [],
+         "requiredDimensions": [],
+         "tags": [],
+         "treatNullsAs": "",
+         "type": "MEASURE_TYPE_SIMPLE",
+         "validPercentOfTotal": false,
+         "window": null
+        }
+       ],
+       "model": "daily_zone",
+       "parent": "",
+       "parentDimensions": null,
+       "parentMeasures": null,
+       "queryAttributes": {},
+       "rollups": [],
+       "securityRules": [],
+       "smallestTimeGrain": "TIME_GRAIN_DAY",
+       "table": "daily_zone",
+       "timeDimension": "pickup_date",
+       "timeGrains": [],
+       "watermarkExpression": ""
+      }
+     }
+    }
+   },
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.244281996Z",
+     "filePaths": [
+      "/models/daily_zone.sql"
+     ],
+     "hidden": false,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.Model",
+      "name": "daily_zone"
+     },
+     "owner": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_IDLE",
+     "reconcileWarnings": [],
+     "refs": [],
+     "specUpdatedOn": "2026-12-18T23:41:22.244282379Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:41:43.269736948Z",
+     "stateVersion": "2",
+     "tags": [],
+     "version": "2"
+    },
+    "model": {
+     "spec": {
+      "changeMode": "MODEL_CHANGE_MODE_RESET",
+      "definedAsSource": false,
+      "incremental": false,
+      "incrementalStateResolver": "",
+      "incrementalStateResolverProperties": null,
+      "inputConnector": "duckdb",
+      "inputProperties": {
+       "sql": "-- Local stand-in for the warehouse model, for recording fixtures.\nselect\n  (date '2026-01-01' + (i % 30)::int) as pickup_date,\n  case i % 3 when 0 then 'Manhattan' when 1 then 'Brooklyn' else 'Queens' end as pickup_borough,\n  'zone_' || (i % 7) as pickup_zone,\n  (i % 50) + 1 as trips,\n  ((i % 50) + 1) * 12.5 as revenue,\n  0.15 as avg_tip_ratio,\n  11.0 as avg_speed_mph\nfrom range(600) t(i)"
+      },
+      "outputConnector": "duckdb",
+      "outputProperties": null,
+      "partitionsConcurrencyLimit": 0,
+      "partitionsResolver": "",
+      "partitionsResolverProperties": null,
+      "partitionsWatermarkField": "",
+      "refreshSchedule": {
+       "cron": "",
+       "disable": false,
+       "refUpdate": true,
+       "tickerSeconds": 0,
+       "timeZone": ""
+      },
+      "retryIfErrorMatches": [],
+      "stageConnector": "",
+      "stageProperties": null,
+      "tests": [],
+      "timeoutSeconds": 0,
+      "trigger": false,
+      "triggerFull": false,
+      "triggerPartitions": false
+     },
+     "state": {
+      "bytesTotal": "0",
+      "executorConnector": "duckdb",
+      "incrementalState": null,
+      "incrementalStateSchema": null,
+      "latestExecutionDurationMs": "19134",
+      "partitionsHaveErrors": false,
+      "partitionsModelId": "",
+      "refreshedOn": "2026-12-18T23:41:43.269659435Z",
+      "refsHash": "d41d8cd98f00b204e9800998ecf8427e",
+      "resultConnector": "duckdb",
+      "resultProperties": {
+       "table": "daily_zone",
+       "used_model_name": true,
+       "view": true
+      },
+      "resultTable": "daily_zone",
+      "rowsTotal": "600",
+      "specHash": "de04dd48c944a54df818c24d16387454",
+      "testErrors": [],
+      "testHash": "",
+      "testWarnings": [],
+      "totalExecutionDurationMs": "19134",
+      "warnings": []
+     }
+    }
+   },
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.168218805Z",
+     "filePaths": [],
+     "hidden": true,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_RUNNING",
+     "reconcileWarnings": [],
+     "refs": [],
+     "specUpdatedOn": "2026-12-18T23:41:22.168221335Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:42:13.116838316Z",
+     "stateVersion": "13",
+     "tags": [],
+     "version": "13"
+    },
+    "projectParser": {
+     "spec": {},
+     "state": {
+      "currentCommitOn": null,
+      "currentCommitSha": "",
+      "parseErrors": [],
+      "watching": true
+     }
+    }
+   }
+  ]
+ },
+ "file:/notes/scratch.yaml": {
+  "body": {
+   "blob": "type: metrics_view\nthis: is ignored\n",
+   "updatedOn": "2026-12-18T23:42:16.693082969Z"
+  },
+  "status": 200
+ },
+ "parser": {
+  "initializing": false,
+  "nextPageToken": "",
+  "resources": [
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.168218805Z",
+     "filePaths": [],
+     "hidden": true,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_RUNNING",
+     "reconcileWarnings": [],
+     "refs": [],
+     "specUpdatedOn": "2026-12-18T23:41:22.168221335Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:42:13.116838316Z",
+     "stateVersion": "13",
+     "tags": [],
+     "version": "13"
+    },
+    "projectParser": {
+     "spec": {},
+     "state": {
+      "currentCommitOn": null,
+      "currentCommitSha": "",
+      "parseErrors": [],
+      "watching": true
+     }
+    }
+   }
+  ]
+ },
+ "path:/notes/scratch.yaml": {
+  "initializing": false,
+  "nextPageToken": "",
+  "resources": []
+ }
+}

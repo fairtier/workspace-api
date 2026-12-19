@@ -15,6 +15,7 @@ import (
 
 	"github.com/fairtier/workspace-api/core"
 	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
+	dashboardv1 "github.com/fairtier/workspace-api/proto/dashboard/v1"
 	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
@@ -39,6 +40,10 @@ type fakeWorkspace struct {
 	// SQLSafety reports (zero = the backend reports nothing).
 	queryErr error
 	safety   SQLSafety
+	// changeStatus is what GetChangeStatus answers (nil = LOADED); statuses
+	// records every request.
+	changeStatus *dashboardv1.GetChangeStatusResponse
+	statuses     []*dashboardv1.GetChangeStatusRequest
 }
 
 func (f *fakeWorkspace) record(ctx context.Context, call string) error {
@@ -66,7 +71,7 @@ func (f *fakeWorkspace) called(call string) bool {
 
 func (f *fakeWorkspace) backends() Backends {
 	return Backends{
-		Query: f, Pipelines: f, Transformations: f, Workflows: f, Repos: f, Notifications: f,
+		Query: f, Pipelines: f, Transformations: f, Workflows: f, Repos: f, Notifications: f, Dashboards: f,
 		SQLSafety: func(context.Context) SQLSafety {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -191,7 +196,7 @@ func (f *fakeWorkspace) PutFile(ctx context.Context, req *connect.Request[boxrep
 	f.mu.Lock()
 	f.puts = append(f.puts, req.Msg)
 	f.mu.Unlock()
-	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: "b2"}), nil
+	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: "b2", CommitSha: "c2"}), nil
 }
 
 func (f *fakeWorkspace) ListNotifications(ctx context.Context, _ *connect.Request[notificationv1.ListNotificationsRequest]) (*connect.Response[notificationv1.ListNotificationsResponse], error) {

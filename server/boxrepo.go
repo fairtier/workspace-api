@@ -58,11 +58,11 @@ func (s *BoxRepoServer) PutFile(ctx context.Context, req *connect.Request[boxrep
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	sha, err := s.Service.PutFile(ctx, callerID, req.Msg.Repo, req.Msg.Path, req.Msg.Content, req.Msg.Sha, req.Msg.Message)
+	res, err := s.Service.PutFileCommit(ctx, callerID, req.Msg.Repo, req.Msg.Path, req.Msg.Content, req.Msg.Sha, req.Msg.Message)
 	if err != nil {
 		return nil, boxRepoError(err)
 	}
-	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: sha}), nil
+	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: res.SHA, CommitSha: res.CommitSHA}), nil
 }
 
 // ListFileHistory returns the newest-first commit history of one file.

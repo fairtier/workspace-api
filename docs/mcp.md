@@ -40,13 +40,14 @@ A workspace, as the tools describe it to the agent:
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
 | `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`) or `rill`. |
 | `read_repo_file` | read | One file's content and blob sha (files up to 256 KB). |
+| `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `trigger_pipeline` | write | Queue a pipeline run now (a run already queued or running is returned instead). |
 | `trigger_transformation` | write | Queue a transformation run now. |
 | `trigger_workflow` | write | Queue a workflow run now (an already-pending run is returned instead). |
 | `create_workflow` | write | Create a workflow from steps that reference existing pipeline/transformation ids. |
 | `update_workflow` | write | Change name, description, schedule, enabled flag or the whole step list; omitted fields are kept. |
-| `write_repo_file` | write | Commit one file to `transformations` or `rill` (pass the sha from `read_repo_file` to update). |
+| `write_repo_file` | write | Commit one file to `transformations` or `rill` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. |
 
 Every tool calls the same API handlers the Console calls, as the person the
 token belongs to, so what a tool can reach is exactly what that person can reach

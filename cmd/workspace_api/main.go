@@ -357,6 +357,7 @@ func run() error {
 
 	pipelineServer := &server.PipelineServer{Service: pipelineSvc, FileDrop: fileDropSvc, SourceTests: sourceTestSvc}
 	boxRepoServer := &server.BoxRepoServer{Service: boxRepoSvc}
+	dashboardServer := buildDashboards(logger, resolver, boxRepoSvc, boxCreds)
 	notificationServer := &server.NotificationServer{Service: notificationSvc}
 	workflowServer := &server.WorkflowServer{Service: workflowSvc}
 
@@ -375,6 +376,7 @@ func run() error {
 			Workflows:       workflowServer,
 			Repos:           boxRepoServer,
 			Notifications:   notificationServer,
+			Dashboards:      dashboardServer,
 			SQLSafety:       sqlSafety(mcpQuery),
 		}, corsAllowedOrigins())
 	go logAgentSQLMode(ctx, mcpCfg, logger, mcpQuery, ws)
@@ -411,6 +413,7 @@ func run() error {
 			Logger: logger,
 		},
 		AccessTokens: accessTokenServer,
+		Dashboards:   dashboardServer,
 	}, authOpts)
 	mountMCP(mux)
 	// With googleOAuth nil the OAuth pair below answers 501 before touching

@@ -1,0 +1,78 @@
+{
+ "all": {
+  "initializing": true,
+  "nextPageToken": "",
+  "resources": [
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.168218805Z",
+     "filePaths": [],
+     "hidden": true,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_RUNNING",
+     "reconcileWarnings": [],
+     "refs": [],
+     "specUpdatedOn": "2026-12-18T23:41:22.168221335Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:41:22.168221572Z",
+     "stateVersion": "1",
+     "tags": [],
+     "version": "1"
+    },
+    "projectParser": {
+     "spec": {},
+     "state": {
+      "currentCommitOn": null,
+      "currentCommitSha": "",
+      "parseErrors": [],
+      "watching": false
+     }
+    }
+   }
+  ]
+ },
+ "parser": {
+  "initializing": true,
+  "nextPageToken": "",
+  "resources": [
+   {
+    "meta": {
+     "createdOn": "2026-12-18T23:41:22.168218805Z",
+     "filePaths": [],
+     "hidden": true,
+     "metadata": {},
+     "name": {
+      "kind": "rill.runtime.v1.ProjectParser",
+      "name": "parser"
+     },
+     "reconcileError": "",
+     "reconcileOn": null,
+     "reconcileStatus": "RECONCILE_STATUS_RUNNING",
+     "reconcileWarnings": [],
+     "refs": [],
+     "specUpdatedOn": "2026-12-18T23:41:22.168221335Z",
+     "specVersion": "1",
+     "stateUpdatedOn": "2026-12-18T23:41:22.168221572Z",
+     "stateVersion": "1",
+     "tags": [],
+     "version": "1"
+    },
+    "projectParser": {
+     "spec": {},
+     "state": {
+      "currentCommitOn": null,
+      "currentCommitSha": "",
+      "parseErrors": [],
+      "watching": false
+     }
+    }
+   }
+  ]
+ }
+}

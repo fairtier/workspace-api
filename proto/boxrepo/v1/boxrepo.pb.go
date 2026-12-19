@@ -350,7 +350,10 @@ func (x *PutFileRequest) GetMessage() string {
 type PutFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New blob sha after the commit.
-	Sha           string `protobuf:"bytes,1,opt,name=sha,proto3" json:"sha,omitempty"`
+	Sha string `protobuf:"bytes,1,opt,name=sha,proto3" json:"sha,omitempty"`
+	// The commit the save made. Empty from a Gitea that does not report it.
+	// Pass it with sha to dashboard.v1.DashboardService.GetChangeStatus.
+	CommitSha     string `protobuf:"bytes,2,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -388,6 +391,13 @@ func (*PutFileResponse) Descriptor() ([]byte, []int) {
 func (x *PutFileResponse) GetSha() string {
 	if x != nil {
 		return x.Sha
+	}
+	return ""
+}
+
+func (x *PutFileResponse) GetCommitSha() string {
+	if x != nil {
+		return x.CommitSha
 	}
 	return ""
 }
@@ -1084,9 +1094,11 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\tR\acontent\x12\x10\n" +
 	"\x03sha\x18\x04 \x01(\tR\x03sha\x12\x18\n" +
-	"\amessage\x18\x05 \x01(\tR\amessage\"#\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"B\n" +
 	"\x0fPutFileResponse\x12\x10\n" +
-	"\x03sha\x18\x01 \x01(\tR\x03sha\"@\n" +
+	"\x03sha\x18\x01 \x01(\tR\x03sha\x12\x1d\n" +
+	"\n" +
+	"commit_sha\x18\x02 \x01(\tR\tcommitSha\"@\n" +
 	"\x16ListFileHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x90\x01\n" +

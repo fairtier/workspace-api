@@ -20,7 +20,7 @@ const readRepoFileDesc = `Read one file from one of the workspace's git reposito
 
 const writeRepoFileDesc = `Create or update one file in one of the workspace's git repositories, as a commit on the default branch. ` + reposNote + `
 
-To update an existing file, pass the sha read_repo_file returned: the write is refused if the file changed since (read it again and merge). Omit sha only to create a new file. The workspace picks up the change on its own: transformations use the new commit on their next run; Rill reloads dashboards. Commit messages are recorded with the credential that made them.`
+To update an existing file, pass the sha read_repo_file returned: the write is refused if the file changed since (read it again and merge). Omit sha only to create a new file. The workspace picks up the change on its own: transformations use the new commit on their next run. A write to the rill repository waits up to 20 seconds for Rill to load it and returns Rill's verdict in "rill" (see get_repo_file_status for the states): a rejected file is still committed, and the result says so with Rill's own messages and lines — fix it and write again with the new sha. Commit messages are recorded with the credential that made them.`
 
 const listNotificationsDesc = `List the workspace's recent notifications, newest first: pipeline and transformation failures, completed loads and other events the Console shows in its bell, with the unread count. A quick way to see what went wrong recently.`
 
@@ -88,8 +88,11 @@ type writeRepoFileIn struct {
 }
 
 type writeRepoFileOut struct {
-	Path string `json:"path"`
-	Sha  string `json:"sha"`
+	Path      string `json:"path"`
+	Sha       string `json:"sha"`
+	CommitSha string `json:"commit_sha,omitempty"`
+	// Rill is Rill's verdict on a write to the rill repository.
+	Rill *rillStatusOut `json:"rill,omitempty"`
 }
 
 func writeRepoFile(ctx context.Context, b Backends, in writeRepoFileIn) (writeRepoFileOut, error) {
@@ -109,7 +112,19 @@ func writeRepoFile(ctx context.Context, b Backends, in writeRepoFileIn) (writeRe
 	if err != nil {
 		return writeRepoFileOut{}, err
 	}
-	return writeRepoFileOut{Path: in.Path, Sha: resp.Msg.Sha}, nil
+	out := writeRepoFileOut{Path: in.Path, Sha: resp.Msg.Sha, CommitSha: resp.Msg.CommitSha}
+	if in.Repo == "rill" && b.Dashboards != nil {
+		// The write already succeeded; a failed check only says so.
+		st, err := rillStatus(ctx, b.Dashboards, in.Path, resp.Msg.Sha, resp.Msg.CommitSha, writeStatusWait)
+		if err != nil {
+			st = rillStatusOut{
+				State: "unknown", Detail: truncate(redactString("could not check whether Rill loaded it: "+err.Error()), maxErrorMessageLen),
+				Next: "The file is committed. Try get_repo_file_status later.",
+			}
+		}
+		out.Rill = &st
+	}
+	return out, nil
 }
 
 type notification struct {

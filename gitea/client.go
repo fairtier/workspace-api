@@ -293,12 +293,22 @@ type putContentsResponse struct {
 	Content struct {
 		SHA string `json:"sha"`
 	} `json:"content"`
+	Commit struct {
+		SHA string `json:"sha"`
+	} `json:"commit"`
 }
 
 // PutContents creates (sha == "") or updates (sha == current blob sha) a file
 // as a plain commit on the default branch — never a force push, so the box
 // sidecar's fast-forward pull always applies it.
 func (c *Client) PutContents(ctx context.Context, repo, filePath, content, sha, message string, author *workspace.CommitAuthor) (string, error) {
+	res, err := c.PutContentsCommit(ctx, repo, filePath, content, sha, message, author)
+	return res.SHA, err
+}
+
+// PutContentsCommit is PutContents that also reports the commit it made
+// (workspace.RepoFileCommitter).
+func (c *Client) PutContentsCommit(ctx context.Context, repo, filePath, content, sha, message string, author *workspace.CommitAuthor) (workspace.RepoPutResult, error) {
 	method := http.MethodPost // create
 	if sha != "" {
 		method = http.MethodPut // update, guarded by the blob sha
@@ -312,9 +322,9 @@ func (c *Client) PutContents(ctx context.Context, repo, filePath, content, sha, 
 	var pr putContentsResponse
 	path := fmt.Sprintf("/api/v1/repos/%s/%s/contents/%s", Owner, url.PathEscape(repo), escapePath(filePath))
 	if err := c.do(ctx, method, path, body, &pr); err != nil {
-		return "", err
+		return workspace.RepoPutResult{}, err
 	}
-	return pr.Content.SHA, nil
+	return workspace.RepoPutResult{SHA: pr.Content.SHA, CommitSHA: pr.Commit.SHA}, nil
 }
 
 type deleteContentsRequest struct {

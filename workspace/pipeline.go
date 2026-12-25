@@ -243,6 +243,11 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
+	if p.SourceType == "sql_database" {
+		if p.SourceConfig, err = defaultSQLDatabaseBackend(p.SourceConfig); err != nil {
+			return nil, err
+		}
+	}
 	creds, err := resolveSourceCredentials(credentialRequest{
 		sourceType: p.SourceType,
 		config:     p.SourceConfig,

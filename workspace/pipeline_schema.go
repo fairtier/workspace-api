@@ -121,6 +121,51 @@ type incrementalConfig struct {
 type sqlDatabaseConfig struct {
 	Tables       []string              `json:"tables"`
 	TablesConfig []sqlDatabaseTableCfg `json:"tables_config"`
+	Backend      json.RawMessage       `json:"backend"`
+}
+
+// The sql_database backends the pipeline worker reads rows with (dlt-worker
+// from 0.27.0). An absent or null backend means sqlalchemy, permanently: a
+// table keeps the column types its first backend gave it, so the meaning of
+// "absent" can never move under an existing pipeline. New pipelines are
+// created with pyarrow instead (defaultSQLDatabaseBackend).
+const (
+	SQLDatabaseBackendSQLAlchemy = "sqlalchemy"
+	SQLDatabaseBackendPyArrow    = "pyarrow"
+)
+
+func validateSQLDatabaseBackend(raw json.RawMessage) error {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	var backend string
+	if err := json.Unmarshal(raw, &backend); err != nil ||
+		(backend != SQLDatabaseBackendSQLAlchemy && backend != SQLDatabaseBackendPyArrow) {
+		return &ErrInvalidSourceConfig{
+			Field: "backend",
+			Msg:   fmt.Sprintf("sql_database: backend must be %q or %q (or absent, which means %q), not %s", SQLDatabaseBackendSQLAlchemy, SQLDatabaseBackendPyArrow, SQLDatabaseBackendSQLAlchemy, raw),
+		}
+	}
+	return nil
+}
+
+// defaultSQLDatabaseBackend gives a new sql_database pipeline the pyarrow
+// backend when its config names none. Only creation does this: an existing
+// pipeline without one keeps sqlalchemy. raw must already have passed
+// validateSQLDatabaseConfig. The values are kept; the config comes back
+// compacted, its top-level keys in sorted order.
+func defaultSQLDatabaseBackend(raw json.RawMessage) (json.RawMessage, error) {
+	cfg := map[string]json.RawMessage{}
+	if !isEmptyJSON(raw) {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("sql_database: decode sourceConfig: %w", err)
+		}
+	}
+	if b, ok := cfg["backend"]; ok && strings.TrimSpace(string(b)) != "null" {
+		return raw, nil
+	}
+	cfg["backend"] = json.RawMessage(`"` + SQLDatabaseBackendPyArrow + `"`)
+	return json.Marshal(cfg)
 }
 
 type sqlDatabaseTableCfg struct {
@@ -135,6 +180,9 @@ func validateSQLDatabaseConfig(raw json.RawMessage) error {
 	var cfg sqlDatabaseConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return &ErrInvalidSourceConfig{Field: "source_config", Msg: fmt.Sprintf("sql_database: invalid sourceConfig JSON: %v", err)}
+	}
+	if err := validateSQLDatabaseBackend(cfg.Backend); err != nil {
+		return err
 	}
 	for i, tc := range cfg.TablesConfig {
 		if tc.Name == "" {

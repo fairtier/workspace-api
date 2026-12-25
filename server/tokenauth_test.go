@@ -1,0 +1,380 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/fairtier/workspace-api/core"
+	accesstokenv1 "github.com/fairtier/workspace-api/proto/access_token/v1"
+	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
+	assistv1 "github.com/fairtier/workspace-api/proto/assist/v1"
+	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
+	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
+	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
+	lakekeeperuserv1 "github.com/fairtier/workspace-api/proto/lakekeeper_user/v1"
+	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
+	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
+	"github.com/fairtier/workspace-api/proto/notification/v1/notificationv1connect"
+	oauthclientv1 "github.com/fairtier/workspace-api/proto/oauthclient/v1"
+	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
+	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
+	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
+	pipelineassistv1 "github.com/fairtier/workspace-api/proto/pipeline_assist/v1"
+	"github.com/fairtier/workspace-api/workspace"
+)
+
+// seen records who the handler behind the interceptor was called as.
+type seen struct {
+	user  core.UserID
+	token *workspace.AccessToken
+	calls int
+}
+
+func (s *seen) record(ctx context.Context) {
+	s.calls++
+	s.user = core.UserIDFromContext(ctx)
+	s.token = AccessTokenFromContext(ctx)
+}
+
+type recordingPipelines struct {
+	pipelinev1connect.UnimplementedPipelineServiceHandler
+	seen *seen
+}
+
+func (h recordingPipelines) ListPipelines(ctx context.Context, _ *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error) {
+	h.seen.record(ctx)
+	return connect.NewResponse(&pipelinev1.ListPipelinesResponse{}), nil
+}
+
+type recordingBoxRepo struct {
+	boxrepov1connect.UnimplementedBoxRepoServiceHandler
+	seen *seen
+}
+
+func (h recordingBoxRepo) GetPushMirror(ctx context.Context, _ *connect.Request[boxrepov1.GetPushMirrorRequest]) (*connect.Response[boxrepov1.GetPushMirrorResponse], error) {
+	h.seen.record(ctx)
+	return connect.NewResponse(&boxrepov1.GetPushMirrorResponse{}), nil
+}
+
+func (h recordingBoxRepo) SetPushMirror(ctx context.Context, _ *connect.Request[boxrepov1.SetPushMirrorRequest]) (*connect.Response[boxrepov1.SetPushMirrorResponse], error) {
+	h.seen.record(ctx)
+	return connect.NewResponse(&boxrepov1.SetPushMirrorResponse{}), nil
+}
+
+type recordingNotifications struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+	seen *seen
+}
+
+func (h recordingNotifications) StreamNotifications(ctx context.Context, _ *connect.Request[notificationv1.StreamNotificationsRequest], _ *connect.ServerStream[notificationv1.Notification]) error {
+	h.seen.record(ctx)
+	return nil
+}
+
+type tokenAuthEnv struct {
+	url    string
+	svc    *workspace.AccessTokenService
+	dir    *workspace.StaticMemberDirectory
+	seen   *seen
+	signIn func(sub string) string
+	client *http.Client
+}
+
+// newTokenAuthEnv mounts a few services behind NewWorkspaceAuthInterceptor:
+// recording handlers where the interceptor's decision is what is under test,
+// and the real refusing handlers with nil services (they must refuse before
+// touching one).
+func newTokenAuthEnv(t *testing.T, withTokens bool) *tokenAuthEnv {
+	t.Helper()
+	jwks, sign := testJWKS(t)
+	dir := &workspace.StaticMemberDirectory{Members: []workspace.Member{
+		{Subject: "customer-acme/alice", Name: "alice"},
+		{Subject: "customer-acme/bob", Name: "bob"},
+	}}
+	svc := &workspace.AccessTokenService{
+		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: "customer-acme"}},
+		Tokens:     &workspace.MemoryAccessTokenStore{},
+		Members:    dir,
+	}
+	var tokens AccessTokenAuthenticator
+	if withTokens {
+		tokens = svc
+	}
+	opts := connect.WithInterceptors(NewWorkspaceAuthInterceptor(
+		core.UserAuth{JWKS: jwks, Issuer: patTestIssuer, Audiences: []string{"console-client"}}, tokens))
+	s := &seen{}
+	mux := http.NewServeMux()
+	mux.Handle(pipelinev1connect.NewPipelineServiceHandler(recordingPipelines{seen: s}, opts))
+	mux.Handle(boxrepov1connect.NewBoxRepoServiceHandler(recordingBoxRepo{seen: s}, opts))
+	mux.Handle(notificationv1connect.NewNotificationServiceHandler(recordingNotifications{seen: s}, opts))
+	mux.Handle(accesstokenv1connect.NewAccessTokenServiceHandler(&AccessTokenServer{Service: svc}, opts))
+	mux.Handle(lakekeeperuserv1connect.NewLakekeeperUserServiceHandler(&LakekeeperUserServer{}, opts))
+	mux.Handle(oauthclientv1connect.NewOAuthClientServiceHandler(&OAuthClientServer{}, opts))
+	mux.Handle(assistv1connect.NewAssistServiceHandler(assistv1connect.UnimplementedAssistServiceHandler{}, opts))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &tokenAuthEnv{
+		url: srv.URL, svc: svc, dir: dir, seen: s, client: srv.Client(),
+		signIn: func(sub string) string {
+			return sign(jwt.MapClaims{
+				"sub": sub, "iss": patTestIssuer, "aud": "console-client", "tokenType": "access-token",
+				"exp": time.Now().Add(time.Hour).Unix(),
+			})
+		},
+	}
+}
+
+func (e *tokenAuthEnv) mint(t *testing.T, owner core.UserID, scopes ...string) (*workspace.AccessToken, string) {
+	t.Helper()
+	tok, secret, err := e.svc.CreateAccessToken(context.Background(), owner, workspace.CreateAccessTokenInput{Name: "ci", Scopes: scopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok, secret
+}
+
+func wantCode(t *testing.T, what string, err error, want connect.Code) {
+	t.Helper()
+	if want == 0 {
+		if err != nil {
+			t.Errorf("%s: %v, want success", what, err)
+		}
+		return
+	}
+	if got := connect.CodeOf(err); err == nil || got != want {
+		t.Errorf("%s: err = %v (%v), want %v", what, err, got, want)
+	}
+}
+
+func TestWorkspaceAuth_ManageTokenActsAsItsOwner(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	tok, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+
+	_, err := pipelines.ListPipelines(context.Background(), withBearer(&pipelinev1.ListPipelinesRequest{}, secret))
+	wantCode(t, "ListPipelines with a manage token", err, 0)
+	if env.seen.user != "customer-acme/alice" || env.seen.token == nil || env.seen.token.ID != tok.ID {
+		t.Errorf("handler ran as %q with token %+v, want alice's token %s", env.seen.user, env.seen.token, tok.ID)
+	}
+
+	// A sign-in still works the way it did, and carries no token.
+	_, err = pipelines.ListPipelines(context.Background(), withBearer(&pipelinev1.ListPipelinesRequest{}, env.signIn("customer-acme/bob")))
+	wantCode(t, "ListPipelines with a sign-in", err, 0)
+	if env.seen.user != "customer-acme/bob" || env.seen.token != nil {
+		t.Errorf("sign-in: handler ran as %q with token %+v", env.seen.user, env.seen.token)
+	}
+
+	// Streams are authenticated the same way.
+	stream, err := notificationv1connect.NewNotificationServiceClient(env.client, env.url).
+		StreamNotifications(context.Background(), withBearer(&notificationv1.StreamNotificationsRequest{}, secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stream.Receive() {
+	}
+	wantCode(t, "StreamNotifications with a manage token", stream.Err(), 0)
+	if env.seen.token == nil || env.seen.token.ID != tok.ID {
+		t.Errorf("stream: handler saw token %+v", env.seen.token)
+	}
+}
+
+func TestWorkspaceAuth_AgentTokensStayOnMCP(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+	for _, scope := range []string{workspace.ScopeWorkspaceRead, workspace.ScopeWorkspaceWrite} {
+		_, secret := env.mint(t, "customer-acme/alice", scope)
+		_, err := pipelines.ListPipelines(context.Background(), withBearer(&pipelinev1.ListPipelinesRequest{}, secret))
+		wantCode(t, scope+" token on the API", err, connect.CodePermissionDenied)
+	}
+	if env.seen.calls != 0 {
+		t.Errorf("an agent token reached a handler %d times", env.seen.calls)
+	}
+}
+
+func TestWorkspaceAuth_RefusesBadTokens(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	ctx := context.Background()
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+
+	revoked, revokedSecret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	if err := env.svc.RevokeAccessToken(ctx, "customer-acme/alice", revoked.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, bobSecret := env.mint(t, "customer-acme/bob", workspace.ScopeWorkspaceManage)
+	env.dir.Members = env.dir.Members[:1] // bob leaves the workspace
+
+	for name, bearer := range map[string]string{
+		"unknown":       "ftw_" + strings.Repeat("ab", 32),
+		"revoked":       revokedSecret,
+		"owner removed": bobSecret,
+		"malformed":     "ftw_nothex",
+	} {
+		_, err := pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, bearer))
+		wantCode(t, name, err, connect.CodeUnauthenticated)
+	}
+
+	// The member list being unreachable is not a removal: retryable.
+	_, aliceSecret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	env.svc.Members = failingDirectory{}
+	_, err := pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, aliceSecret))
+	wantCode(t, "member list down", err, connect.CodeUnavailable)
+
+	if env.seen.calls != 0 {
+		t.Errorf("a refused token reached a handler %d times", env.seen.calls)
+	}
+}
+
+type failingDirectory struct{}
+
+func (failingDirectory) GetMember(context.Context, core.UserID) (*workspace.Member, error) {
+	return nil, errors.New("casdoor down")
+}
+
+func TestWorkspaceAuth_NoTokenServiceRefusesTokens(t *testing.T) {
+	env := newTokenAuthEnv(t, false)
+	_, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	_, err := pipelinev1connect.NewPipelineServiceClient(env.client, env.url).
+		ListPipelines(context.Background(), withBearer(&pipelinev1.ListPipelinesRequest{}, secret))
+	wantCode(t, "manage token without a token service", err, connect.CodeUnauthenticated)
+}
+
+// The RPCs no token may call: minting, revoking or granting, sending the
+// repository elsewhere, replacing the OAuth app, and spending inference.
+func TestWorkspaceAuth_ManageTokenRefusals(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	ctx := context.Background()
+	_, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+
+	tokens := accesstokenv1connect.NewAccessTokenServiceClient(env.client, env.url)
+	_, err := tokens.CreateAccessToken(ctx, withBearer(&accesstokenv1.CreateAccessTokenRequest{Name: "next", Scopes: []string{workspace.ScopeWorkspaceManage}}, secret))
+	wantCode(t, "CreateAccessToken", err, connect.CodePermissionDenied)
+	_, err = tokens.ListAccessTokens(ctx, withBearer(&accesstokenv1.ListAccessTokensRequest{}, secret))
+	wantCode(t, "ListAccessTokens", err, connect.CodePermissionDenied)
+	_, err = tokens.RevokeWorkspaceAccessToken(ctx, withBearer(&accesstokenv1.RevokeWorkspaceAccessTokenRequest{Id: "x"}, secret))
+	wantCode(t, "RevokeWorkspaceAccessToken", err, connect.CodePermissionDenied)
+
+	users := lakekeeperuserv1connect.NewLakekeeperUserServiceClient(env.client, env.url)
+	_, err = users.AddUser(ctx, withBearer(&lakekeeperuserv1.AddUserRequest{Name: "x", Role: "admin", WarehouseName: "w"}, secret))
+	wantCode(t, "AddUser", err, connect.CodePermissionDenied)
+	_, err = users.ListUsers(ctx, withBearer(&lakekeeperuserv1.ListUsersRequest{}, secret))
+	wantCode(t, "ListUsers", err, connect.CodePermissionDenied)
+
+	repos := boxrepov1connect.NewBoxRepoServiceClient(env.client, env.url)
+	_, err = repos.SetPushMirror(ctx, withBearer(&boxrepov1.SetPushMirrorRequest{Repo: "rill", RemoteUrl: "https://example.test/x.git"}, secret))
+	wantCode(t, "SetPushMirror", err, connect.CodePermissionDenied)
+	_, err = repos.GetPushMirror(ctx, withBearer(&boxrepov1.GetPushMirrorRequest{Repo: "rill"}, secret))
+	wantCode(t, "GetPushMirror", err, 0)
+
+	oauth := oauthclientv1connect.NewOAuthClientServiceClient(env.client, env.url)
+	_, err = oauth.SetOAuthClient(ctx, withBearer(&oauthclientv1.SetOAuthClientRequest{ClientId: "id", ClientSecret: "s"}, secret))
+	wantCode(t, "SetOAuthClient", err, connect.CodePermissionDenied)
+
+	assist := assistv1connect.NewAssistServiceClient(env.client, env.url)
+	_, err = assist.DraftSql(ctx, withBearer(&assistv1.DraftSqlRequest{}, secret))
+	wantCode(t, "DraftSql", err, connect.CodePermissionDenied)
+
+	if env.seen.calls != 1 { // GetPushMirror only
+		t.Errorf("handlers ran %d times, want 1 (GetPushMirror)", env.seen.calls)
+	}
+}
+
+// The refusing handlers refuse a token themselves, whatever the interceptor
+// let through: a wiring mistake must not reopen them.
+func TestRefusingHandlersRefuseTokensThemselves(t *testing.T) {
+	ctx := ContextWithAccessToken(context.Background(), &workspace.AccessToken{
+		ID: "t", UserSub: "customer-acme/alice", Scopes: []string{workspace.ScopeWorkspaceManage},
+	})
+	_, err := (&AccessTokenServer{}).CreateAccessToken(ctx, connect.NewRequest(&accesstokenv1.CreateAccessTokenRequest{}))
+	wantCode(t, "AccessTokenServer.CreateAccessToken", err, connect.CodePermissionDenied)
+	_, err = (&LakekeeperUserServer{}).AddUser(ctx, connect.NewRequest(&lakekeeperuserv1.AddUserRequest{Name: "x", Role: "admin", WarehouseName: "w"}))
+	wantCode(t, "LakekeeperUserServer.AddUser", err, connect.CodePermissionDenied)
+	_, err = (&LakekeeperUserServer{}).RemoveUser(ctx, connect.NewRequest(&lakekeeperuserv1.RemoveUserRequest{UserId: "x"}))
+	wantCode(t, "LakekeeperUserServer.RemoveUser", err, connect.CodePermissionDenied)
+	_, err = (&LakekeeperUserServer{}).ListUsers(ctx, connect.NewRequest(&lakekeeperuserv1.ListUsersRequest{}))
+	wantCode(t, "LakekeeperUserServer.ListUsers", err, connect.CodePermissionDenied)
+	_, err = (&BoxRepoServer{}).SetPushMirror(ctx, connect.NewRequest(&boxrepov1.SetPushMirrorRequest{}))
+	wantCode(t, "BoxRepoServer.SetPushMirror", err, connect.CodePermissionDenied)
+	_, err = (&OAuthClientServer{}).SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{}))
+	wantCode(t, "OAuthClientServer.SetOAuthClient", err, connect.CodePermissionDenied)
+	_, err = (&AssistServer{}).DraftSql(ctx, connect.NewRequest(&assistv1.DraftSqlRequest{}))
+	wantCode(t, "AssistServer.DraftSql", err, connect.CodePermissionDenied)
+	_, err = (&PipelineAssistServer{}).DraftPipeline(ctx, connect.NewRequest(&pipelineassistv1.DraftPipelineRequest{}))
+	wantCode(t, "PipelineAssistServer.DraftPipeline", err, connect.CodePermissionDenied)
+
+	// A token-shaped bearer is refused even with no token in the context.
+	req := connect.NewRequest(&boxrepov1.SetPushMirrorRequest{})
+	req.Header().Set("Authorization", "Bearer ftw_"+strings.Repeat("ab", 32))
+	_, err = (&BoxRepoServer{}).SetPushMirror(core.ContextWithUserID(context.Background(), "customer-acme/alice"), req)
+	wantCode(t, "SetPushMirror with a token bearer", err, connect.CodePermissionDenied)
+}
+
+// Every RPC of the public workspace services is classified: allowed for a
+// manage token, or refused on purpose. A new RPC — also one added to a
+// service whose other RPCs are allowed — fails this test until someone
+// decides which, so the allowlist cannot silently grow.
+func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
+	// Not on the public mux behind the interceptor: the health check takes
+	// no credential, and BoxCredentialService is served on the internal mux.
+	skip := []string{"workspace_health.v1.", "boxcredential.v1."}
+	var procedures []string
+	protoregistry.GlobalFiles.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		opts, _ := fd.Options().(*descriptorpb.FileOptions)
+		if !strings.HasPrefix(opts.GetGoPackage(), "github.com/fairtier/workspace-api/proto/") {
+			return true
+		}
+		for i := range fd.Services().Len() {
+			sd := fd.Services().Get(i)
+			name := string(sd.FullName())
+			if slices.ContainsFunc(skip, func(p string) bool { return strings.HasPrefix(name, p) }) {
+				continue
+			}
+			for j := range sd.Methods().Len() {
+				procedures = append(procedures, "/"+name+"/"+string(sd.Methods().Get(j).Name()))
+			}
+		}
+		return true
+	})
+	if len(procedures) < 70 {
+		t.Fatalf("found only %d workspace RPCs; the registry walk is broken", len(procedures))
+	}
+	for _, p := range procedures {
+		allowed, refused := AccessTokenMayCall(p), procedureMatches(accessTokenRefused, p)
+		switch {
+		case allowed && refused:
+			t.Errorf("%s is both allowed and refused", p)
+		case !allowed && !refused:
+			t.Errorf("%s is neither allowed nor refused for a workspace:manage token: add it to accessTokenRPCs or accessTokenRefused", p)
+		}
+	}
+	// A typo on the allowlist would refuse the RPC it meant (fail-safe),
+	// but it would also leave the real one looking deliberately classified.
+	for p := range accessTokenRPCs {
+		if !slices.Contains(procedures, p) {
+			t.Errorf("accessTokenRPCs names %s, which no workspace service has", p)
+		}
+	}
+	for _, p := range []string{
+		pipelinev1connect.PipelineServiceGetPipelineConfigsProcedure,
+		pipelinev1connect.PipelineServiceReportPipelineRunProcedure,
+		accesstokenv1connect.AccessTokenServiceCreateAccessTokenProcedure,
+		lakekeeperuserv1connect.LakekeeperUserServiceAddUserProcedure,
+		boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
+		oauthclientv1connect.OAuthClientServiceSetOAuthClientProcedure,
+	} {
+		if AccessTokenMayCall(p) {
+			t.Errorf("%s is allowed for a token", p)
+		}
+	}
+}

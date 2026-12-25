@@ -17,6 +17,9 @@ type LakekeeperUserServer struct {
 }
 
 func (s *LakekeeperUserServer) AddUser(ctx context.Context, req *connect.Request[lakekeeperuserv1.AddUserRequest]) (*connect.Response[lakekeeperuserv1.AddUserResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	if req.Msg.Name == "" || req.Msg.Role == "" || req.Msg.WarehouseName == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name, role, and warehouse_name are required"))
 	}
@@ -44,6 +47,9 @@ func (s *LakekeeperUserServer) AddUser(ctx context.Context, req *connect.Request
 }
 
 func (s *LakekeeperUserServer) RemoveUser(ctx context.Context, req *connect.Request[lakekeeperuserv1.RemoveUserRequest]) (*connect.Response[lakekeeperuserv1.RemoveUserResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	if req.Msg.UserId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user_id is required"))
 	}
@@ -60,7 +66,10 @@ func (s *LakekeeperUserServer) RemoveUser(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(&lakekeeperuserv1.RemoveUserResponse{}), nil
 }
 
-func (s *LakekeeperUserServer) ListUsers(ctx context.Context, _ *connect.Request[lakekeeperuserv1.ListUsersRequest]) (*connect.Response[lakekeeperuserv1.ListUsersResponse], error) {
+func (s *LakekeeperUserServer) ListUsers(ctx context.Context, req *connect.Request[lakekeeperuserv1.ListUsersRequest]) (*connect.Response[lakekeeperuserv1.ListUsersResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))

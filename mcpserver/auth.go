@@ -112,6 +112,12 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 		// discarding a token that may be perfectly good.
 		return nil, errors.New("access token verification is unavailable")
 	}
+	// A manage token is a machine's credential for the ConnectRPC API, and
+	// never an agent's: /mcp refuses it outright rather than serving it
+	// with no tools.
+	if t.HasScope(workspace.ScopeWorkspaceManage) {
+		return nil, fmt.Errorf("%w: a workspace:manage token is for the API, not /mcp; create a workspace:read or workspace:write token", auth.ErrInvalidToken)
+	}
 	caller := Caller{
 		UserID: t.UserSub,
 		// No profile claims: the token row is not an identity document.

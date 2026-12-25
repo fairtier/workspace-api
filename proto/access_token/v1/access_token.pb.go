@@ -83,8 +83,10 @@ type CreateAccessTokenRequest struct {
 	// A label for the person's own benefit ("laptop claude code"). Required,
 	// at most 100 characters.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Scopes to grant: "workspace:read" and/or "workspace:write". Required (at
-	// least one). "workspace:write" implies "workspace:read".
+	// Scopes to grant: "workspace:read" and/or "workspace:write" (for /mcp), or
+	// "workspace:manage" alone (for this API). Required (at least one).
+	// "workspace:write" implies "workspace:read"; "workspace:manage" cannot be
+	// combined with either.
 	Scopes []string `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	// Lifetime in days. 0 means the default (90); the maximum is 365.
 	ExpiresInDays int32 `protobuf:"varint,3,opt,name=expires_in_days,json=expiresInDays,proto3" json:"expires_in_days,omitempty"`

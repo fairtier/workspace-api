@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -18,20 +17,18 @@ import (
 // sign-in-token-only surface through which a person mints, lists and revokes
 // their workspace access tokens.
 //
-// A PAT must never reach these handlers. Today it cannot — the auth
-// interceptor on the public mux verifies JWTs only, and the /mcp endpoint that
-// does accept PATs exposes no token tools — but "a leaked token cannot mint
-// its own successor" is the property this whole surface rests on, so each
-// handler also refuses a PAT-shaped bearer itself rather than trusting the
-// mux wiring to stay that way.
+// A PAT must never reach these handlers. The auth interceptor refuses every
+// access token on this service (it is not in accessTokenRPCs), and /mcp
+// exposes no token tools — but "a leaked token cannot mint its own successor"
+// is the property this whole surface rests on, so each handler also refuses a
+// PAT itself rather than trusting the mux wiring to stay that way.
 type AccessTokenServer struct {
 	Service *workspace.AccessTokenService
 }
 
 // caller returns the authenticated interactive user, refusing PAT bearers.
 func (s *AccessTokenServer) caller(ctx context.Context, h interface{ Header() http.Header }) (core.UserID, error) {
-	bearer, _ := strings.CutPrefix(h.Header().Get("Authorization"), "Bearer ")
-	if workspace.LooksLikeAccessToken(bearer) {
+	if err := refuseAccessToken(ctx, h.Header()); err != nil {
 		return "", connect.NewError(connect.CodePermissionDenied, errors.New("access tokens cannot manage access tokens; sign in interactively"))
 	}
 	callerID := core.UserIDFromContext(ctx)

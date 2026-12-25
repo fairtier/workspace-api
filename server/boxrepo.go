@@ -107,6 +107,11 @@ func (s *BoxRepoServer) GetFileAtRef(ctx context.Context, req *connect.Request[b
 // customer's own remote. The remote credential passes through to the box's
 // Gitea and is never persisted centrally.
 func (s *BoxRepoServer) SetPushMirror(ctx context.Context, req *connect.Request[boxrepov1.SetPushMirrorRequest]) (*connect.Response[boxrepov1.SetPushMirrorResponse], error) {
+	// A mirror sends the whole repository wherever it points: a person's
+	// act, never a token's.
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))

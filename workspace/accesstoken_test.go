@@ -118,6 +118,8 @@ func TestCreateAccessToken_Validation(t *testing.T) {
 		{"blank name", CreateAccessTokenInput{Name: "   ", Scopes: []string{ScopeWorkspaceRead}}},
 		{"long name", CreateAccessTokenInput{Name: strings.Repeat("x", 101), Scopes: []string{ScopeWorkspaceRead}}},
 		{"no scopes", CreateAccessTokenInput{Name: "n"}},
+		{"manage with read", CreateAccessTokenInput{Name: "n", Scopes: []string{ScopeWorkspaceManage, ScopeWorkspaceRead}}},
+		{"manage with write", CreateAccessTokenInput{Name: "n", Scopes: []string{ScopeWorkspaceWrite, ScopeWorkspaceManage}}},
 		{"unknown scope", CreateAccessTokenInput{Name: "n", Scopes: []string{"admin"}}},
 		{"over a year", CreateAccessTokenInput{Name: "n", Scopes: []string{ScopeWorkspaceRead}, Lifetime: 366 * 24 * time.Hour}},
 		{"negative", CreateAccessTokenInput{Name: "n", Scopes: []string{ScopeWorkspaceRead}, Lifetime: -time.Hour}},
@@ -146,6 +148,32 @@ func TestCreateAccessToken_ScopesAndLifetime(t *testing.T) {
 	}
 	if want := clock.Now().Add(365 * 24 * time.Hour); !tok.ExpiresAt.Equal(want) {
 		t.Errorf("expires_at = %v, want %v", tok.ExpiresAt, want)
+	}
+}
+
+// A manage token carries manage alone, and manage implies neither agent
+// scope: the one credential is never good on both /mcp and the API.
+func TestCreateAccessToken_ManageStandsAlone(t *testing.T) {
+	svc, _, _ := newPATService(t)
+	tok, _, err := svc.CreateAccessToken(context.Background(), patAlice, CreateAccessTokenInput{
+		Name: "terraform", Scopes: []string{ScopeWorkspaceManage, ScopeWorkspaceManage},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{ScopeWorkspaceManage}; !slices.Equal(tok.Scopes, want) {
+		t.Errorf("scopes = %v, want %v", tok.Scopes, want)
+	}
+	if tok.HasScope(ScopeWorkspaceRead) || tok.HasScope(ScopeWorkspaceWrite) || !tok.HasScope(ScopeWorkspaceManage) {
+		t.Errorf("manage token scopes read as read=%v write=%v manage=%v",
+			tok.HasScope(ScopeWorkspaceRead), tok.HasScope(ScopeWorkspaceWrite), tok.HasScope(ScopeWorkspaceManage))
+	}
+	write, _, err := svc.CreateAccessToken(context.Background(), patAlice, CreateAccessTokenInput{Name: "agent", Scopes: []string{ScopeWorkspaceWrite}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if write.HasScope(ScopeWorkspaceManage) {
+		t.Error("a write token reads as manage")
 	}
 }
 

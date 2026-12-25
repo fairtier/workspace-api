@@ -17,16 +17,28 @@ import (
 )
 
 // Workspace access tokens (PATs): long-lived, revocable bearer credentials a
-// person mints for a non-interactive client of their own — today an MCP client
-// such as a coding agent. A token acts as the person who minted it, within its
-// scopes. It is accepted only by the /mcp endpoint; the ConnectRPC services
-// keep authenticating interactive sign-in tokens alone.
+// person mints for a non-interactive client of their own. A token acts as the
+// person who minted it, within its scopes, and its scopes also decide where it
+// is accepted:
+//
+//   - workspace:read and workspace:write are for an agent, and only /mcp
+//     accepts them;
+//   - workspace:manage is for a machine (a script, CI, an IaC run), and only
+//     the ConnectRPC API accepts it — never /mcp, and never the RPCs that
+//     manage tokens, users or roles, or that hand the workspace's data or
+//     identity to somewhere else (server.accessTokenRPCs lists them).
+//
+// Either way no token can mint, revoke or grant: that takes a person's
+// interactive sign-in.
 
 // Access token scopes. Write implies read: a token that may trigger a
 // pipeline but not look at it would be useless to the agent holding it.
+// Manage stands alone: a token carries it or the agent scopes, never both, so
+// that the one credential is never valid on both surfaces.
 const (
-	ScopeWorkspaceRead  = "workspace:read"
-	ScopeWorkspaceWrite = "workspace:write"
+	ScopeWorkspaceRead   = "workspace:read"
+	ScopeWorkspaceWrite  = "workspace:write"
+	ScopeWorkspaceManage = "workspace:manage"
 )
 
 // AccessTokenPrefix marks a workspace access token's plaintext. It makes a
@@ -516,17 +528,26 @@ func validateAccessTokenInput(in CreateAccessTokenInput) (string, []string, time
 
 func normalizeScopes(in []string) ([]string, error) {
 	if len(in) == 0 {
-		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "at least one scope is required (workspace:read, workspace:write)"}
+		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "at least one scope is required (workspace:read, workspace:write or workspace:manage)"}
 	}
-	write := false
+	write, manage, agent := false, false, false
 	for _, s := range in {
 		switch s {
 		case ScopeWorkspaceRead:
+			agent = true
 		case ScopeWorkspaceWrite:
-			write = true
+			agent, write = true, true
+		case ScopeWorkspaceManage:
+			manage = true
 		default:
-			return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: fmt.Sprintf("unknown scope %q (want workspace:read or workspace:write)", s)}
+			return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: fmt.Sprintf("unknown scope %q (want workspace:read, workspace:write or workspace:manage)", s)}
 		}
+	}
+	if manage && agent {
+		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "workspace:manage cannot be combined with workspace:read or workspace:write: a token is either for the API or for /mcp"}
+	}
+	if manage {
+		return []string{ScopeWorkspaceManage}, nil
 	}
 	// Write implies read, and storing the implication explicitly keeps every
 	// reader of the column honest without knowing the rule.

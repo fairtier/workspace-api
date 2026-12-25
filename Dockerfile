@@ -3,10 +3,10 @@
 ############################
 # The Go toolchain is written literally in the builder FROM below, not held in
 # an ARG: Dependabot's docker ecosystem cannot bump a version interpolated from
-# a build argument, and with the literal tag it proposes each new Go patch.
+# a build argument, and with the literal tag it proposes the newest Go release.
 # Go 1.27.5 carries security fixes to encoding/json, mime/multipart and
 # net/http, which this server uses. Keep it equal to `toolchain go1.27.5` in
-# go.mod: Dependabot's gomod ecosystem does not move `go`/`toolchain`, so finish
+# go.mod: Dependabot's gomod ecosystem does not bump `go`/`toolchain` on its own, so finish
 # a Dependabot bump of this FROM by raising the toolchain line in the same PR
 # (CI resolves its toolchain from go.mod, so until then it tests on the older
 # patch). The `go 1.27.0` directive stays the minimum, so library consumers are

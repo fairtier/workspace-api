@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -100,6 +101,59 @@ func inputSchema[In any]() *jsonschema.Schema {
 	return s
 }
 
+// outputSchema is the schema the SDK would infer for Out, with every object
+// left open to properties it does not list. The SDK closes each struct
+// (additionalProperties: false), and a client checks a result against the
+// tools/list it fetched when its session began: a field a later release adds
+// to a result would then fail every call of a session older than the
+// release. Results grow by adding fields (docs/mcp.md), so they declare what
+// they have, not what they will never have. Inputs stay closed.
+func outputSchema[Out any]() *jsonschema.Schema {
+	rt := reflect.TypeFor[Out]()
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	s, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+	if err != nil {
+		panic(fmt.Sprintf("output schema for %v: %v", rt, err))
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		panic(fmt.Sprintf("output schema for %v: %v", rt, err))
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		panic(fmt.Sprintf("output schema for %v: %v", rt, err))
+	}
+	raw, err = json.Marshal(openObjects(tree))
+	if err != nil {
+		panic(fmt.Sprintf("output schema for %v: %v", rt, err))
+	}
+	open := new(jsonschema.Schema)
+	if err := json.Unmarshal(raw, open); err != nil {
+		panic(fmt.Sprintf("output schema for %v: %v", rt, err))
+	}
+	return open
+}
+
+// openObjects drops every "additionalProperties": false in a schema tree.
+func openObjects(v any) any {
+	switch n := v.(type) {
+	case map[string]any:
+		if ap, ok := n["additionalProperties"].(bool); ok && !ap {
+			delete(n, "additionalProperties")
+		}
+		for k, c := range n {
+			n[k] = openObjects(c)
+		}
+	case []any:
+		for i, c := range n {
+			n[i] = openObjects(c)
+		}
+	}
+	return v
+}
+
 const writeScopeNote = "\n\nRequires an access token with the workspace:write scope."
 
 func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write bool, h handlerFunc[In, Out]) tool {
@@ -107,7 +161,7 @@ func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write boo
 		name:  name,
 		write: write,
 		register: func(s *mcp.Server, b Backends) {
-			mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann, InputSchema: inputSchema[In]()},
+			mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann, InputSchema: inputSchema[In](), OutputSchema: outputSchema[Out]()},
 				func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 					var zero Out
 					ctx, err := callContext(ctx, req, write)

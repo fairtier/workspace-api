@@ -647,6 +647,19 @@ disabled person. That is the only Casdoor version it was tried with.
   and OAuth access tokens issued for `<api>/mcp` (see
   [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients)), nothing
   else. The endpoint never issues tokens itself.
+- **Tool schemas: inputs closed, outputs open.** An input schema allows no
+  property it does not list, so a call with a misspelt or invented argument is
+  refused rather than half-applied. An output schema lists what a result has
+  but allows more (no `additionalProperties: false` anywhere in it). A client
+  fetches `tools/list` once, when its session begins, and checks every
+  structured result against that copy, while results grow by adding fields in
+  a later release (`deletion_pending`, `unresolved_connection`, ...). With
+  closed outputs, every session older than the release failed each call of
+  the changed tool with "Structured content does not match the tool's output
+  schema" until it reconnected. So a result may only gain fields: removing or
+  retyping one is a breaking change for such sessions.
+  `TestMCP_OutputSchemasStayOpen` walks every tool's output schema and fails
+  on a closed object.
 - **Origin.** A request that carries an `Origin` header must come from
   `CORS_ALLOWED_ORIGINS`, or it is refused with `403` before authentication.
   Native clients send no `Origin` and are unaffected.

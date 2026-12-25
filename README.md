@@ -279,7 +279,11 @@ of the old one, run history included, behind the same mass-deletion guard
 and the same refusal while something references the old name: a move of a
 transformation a workflow runs goes through in one sweep only when the same
 commit changes the step. A copy is a second resource. The new one takes the
-file's display name once the old one no longer holds it (on the next sweep).
+file's display name once the old one no longer holds it, in the same sweep
+for a plain move (docs/workflows.md has the details). While the old one's
+deletion is held or refused, both exist and both run. The startup converge
+now renders transformation and workflow files too, so a box restart rewrites
+a file whose edit was refused, as a save does.
 
 A pipeline's display name can be anything the Console accepts. dlt does not
 see it: dlt keeps a pipeline's working directory, the load state it restores

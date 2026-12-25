@@ -116,6 +116,9 @@ type WorkflowMirror struct {
 	// skips dedupes refusal reports for files that have no render row to
 	// carry a refused sha (new files, renames, duplicates).
 	skips importSkips
+	// pendingDisplay are imported workflows waiting for their file's display
+	// name.
+	pendingDisplay pendingDisplayNames
 }
 
 // workflowFile is the YAML shape of one workflow definition. The file names

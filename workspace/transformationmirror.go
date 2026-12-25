@@ -118,6 +118,9 @@ type TransformationMirror struct {
 	// deletionSkips dedupes the held and refused deletion notifications:
 	// transformationsDir → the held set, a file path → its dependants.
 	deletionSkips importSkips
+	// pendingDisplay are imported transformations waiting for their file's
+	// display name.
+	pendingDisplay pendingDisplayNames
 }
 
 // transformationFile is the rendered YAML shape of one transformation

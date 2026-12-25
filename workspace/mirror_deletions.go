@@ -226,15 +226,19 @@ func withWorkflowRepoFiles(ctx context.Context, r WorkflowDefinitionRenderReader
 	return nil
 }
 
-// deferredRenderSHA is the blob sha an import records for its file: the
-// file's, or none when the import could not take all of it yet (a display
-// name another resource still holds, typically the one whose file a move
-// removed in the same commit). Recorded as none, the file reads as a foreign
-// edit on the next pass, which takes the rest once the other resource is
-// gone, or refuses it and says why.
-func deferredRenderSHA(blobSHA string, deferred bool) string {
-	if deferred {
-		return ""
+// pendingDisplayNames are the display names imports could not take yet:
+// resource id → the display name its file carries, held by another resource
+// when the file was imported (typically the one whose file a move removed in
+// the same commit, deleted only after the import). The deletion pass gives
+// them out once they are free (applyPendingDisplayNames), quietly: the file
+// already says so. In memory, so a restart forgets one still held (the
+// resource keeps its name as its display name, and the next render says so).
+// Used under HoldSaves only.
+type pendingDisplayNames map[string]string
+
+func (p *pendingDisplayNames) set(id, display string) {
+	if *p == nil {
+		*p = pendingDisplayNames{}
 	}
-	return blobSHA
+	(*p)[id] = display
 }

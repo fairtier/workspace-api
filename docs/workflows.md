@@ -157,9 +157,13 @@ just imported):
   code (0.60.0): the path is the identity, so a move creates a workflow under
   the new name and deletes the old one with its run history, and a copy
   creates a second one. An `id:` line the file still carries is not followed.
-  When the old workflow still holds the file's display name at the import, the
-  new one shows its name until the next sweep reads the file again; a copy
-  whose display name stays taken is refused that once, with a notification.
+  The import runs before the deletion, so while the old workflow still holds
+  the file's display name the new one shows its name; the same sweep gives
+  it the display name once the old one is deleted (a copy: once the original
+  is deleted or renamed). That wait is in memory: a restart, or a save that
+  renders the file meanwhile, leaves the name as the display name. While the
+  old workflow's deletion is held, both exist and both run on their
+  schedule.
 - **A removed file** deletes the workflow and its run history, as
   `DeleteWorkflow` does, with a notification — never when the repository
   lists no files at all (a reset or unreadable repo, not anyone's intent).

@@ -832,19 +832,16 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 			t.Fatalf("the moved file must be a new workflow named by its path: %+v", got)
 		}
 		// The display name was still the deleted workflow's when the file was
-		// imported; the next pass takes it.
-		if got.DisplayName != "night" {
-			t.Errorf("display name on import = %q, want the name while Nightly holds it", got.DisplayName)
+		// imported; the same pass gives it out after the deletion.
+		if got.DisplayName != "Nightly" {
+			t.Errorf("display name = %q, want Nightly", got.DisplayName)
 		}
+		fx.adopt(t)
+		fx.sync(t)
 		want := []string{"Workflow added from your repo", "Workflow deleted from your repo"}
 		if titles := titles(fx.notes.notes); !slices.Equal(titles, want) {
 			t.Errorf("notifications = %v, want %v", titles, want)
 		}
-		fx.adopt(t)
-		if got := fx.stored(t); got.DisplayName != "Nightly" {
-			t.Errorf("display name after the next pass = %q, want Nightly", got.DisplayName)
-		}
-		fx.sync(t)
 		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{moved}) {
 			t.Errorf("files = %v", got)
 		}
@@ -871,7 +868,7 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 	})
 
-	t.Run("a copy is a new workflow; its display name is refused while taken", func(t *testing.T) {
+	t.Run("a copy is a new workflow, shown by its name while the display name is taken", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 		fx.repo.files["workflows/copy.yaml"] = fx.repo.files[nightlyPath]
@@ -882,12 +879,28 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		if len(fx.store.workflows) != 2 {
 			t.Fatalf("store holds %d workflows, want 2", len(fx.store.workflows))
 		}
-		want := []string{"Workflow added from your repo", "Workflow file edit could not be applied"}
+		want := []string{"Workflow added from your repo"}
 		if got := titles(fx.notes.notes); !slices.Equal(got, want) {
 			t.Errorf("notifications = %v, want %v", got, want)
 		}
-		if !strings.Contains(fx.notes.notes[1].Body, "display name") {
-			t.Errorf("refusal = %q", fx.notes.notes[1].Body)
+		// The original deleted in the Console frees it for the copy.
+		var orig, copied *workspace.Workflow
+		for _, w := range fx.store.workflows {
+			if w.Name == "nightly" {
+				orig = w
+			} else {
+				copied = w
+			}
+		}
+		if copied.DisplayName != "copy" {
+			t.Fatalf("copy shows %q, want its name", copied.DisplayName)
+		}
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", orig.ID); err != nil {
+			t.Fatal(err)
+		}
+		fx.adopt(t)
+		if copied = fx.store.workflows[copied.ID]; copied.DisplayName != "Nightly" {
+			t.Errorf("copy shows %q once Nightly is free, want Nightly", copied.DisplayName)
 		}
 	})
 }

@@ -122,7 +122,39 @@ func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string
 	if err := m.guardMassDeletion(ctx, customerSlug, st); err != nil {
 		return err
 	}
-	return m.deleteMissing(ctx, st)
+	if err := m.deleteMissing(ctx, st); err != nil {
+		return err
+	}
+	return m.applyPendingDisplayNames(ctx)
+}
+
+// applyPendingDisplayNames gives each imported workflow waiting for its
+// file's display name that name, once no other workflow holds it.
+func (m *WorkflowMirror) applyPendingDisplayNames(ctx context.Context) error {
+	for id, display := range m.pendingDisplay {
+		w, err := m.Workflows.GetWorkflow(ctx, WorkflowID(id))
+		if errors.Is(err, ErrWorkflowNotFound) {
+			delete(m.pendingDisplay, id)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("get workflow %s: %w", id, err)
+		}
+		if w.DisplayName != w.Name {
+			delete(m.pendingDisplay, id) // renamed since, in the Console or the file
+			continue
+		}
+		w.DisplayName, w.UpdatedAt = display, time.Now()
+		err = m.Workflows.UpdateWorkflow(ctx, w)
+		if errors.Is(err, ErrWorkflowAlreadyExists) {
+			continue // still held: the next pass tries again
+		}
+		if err != nil {
+			return fmt.Errorf("give %s its display name: %w", id, err)
+		}
+		delete(m.pendingDisplay, id)
+	}
+	return nil
 }
 
 // deleteMissing deletes the workflows whose file is gone and not held.
@@ -258,7 +290,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	}
-	deferDisplay := st.takeDisplayName(w, name)
+	wanted := st.takeDisplayName(w, name)
 	w.CreatedAt = time.Now()
 	w.UpdatedAt = w.CreatedAt
 	if err := m.Importer.ImportWorkflow(ctx, w); err != nil {
@@ -269,7 +301,10 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 		return fmt.Errorf("import %s: %w", filePath, err)
 	}
 	recordAdoption(ctx, planeWorkflows, outcomeImported, attrRepoPath.String(filePath), attrWorkflowID.String(string(id)))
-	m.recordDefinitionRender(ctx, id, filePath, deferredRenderSHA(blobSHA, deferDisplay))
+	m.recordDefinitionRender(ctx, id, filePath, blobSHA)
+	if wanted != "" {
+		m.pendingDisplay.set(string(id), wanted)
+	}
 	st.byID[id] = w
 	m.notify(ctx, customerSlug, "Workflow added from your repo",
 		fmt.Sprintf("%s was added outside the Console; the workflow %q has been created from it.", filePath, w.DisplayName),
@@ -317,15 +352,15 @@ func (st *workflowAdoptState) importID(f *workflowFile) (WorkflowID, bool) {
 
 // takeDisplayName gives a new workflow the name as its display name when
 // another workflow holds the file's (display names are unique, as names were
-// before migration 000018), and reports whether the file's is to be taken
-// on a later pass (deferredRenderSHA).
-func (st *workflowAdoptState) takeDisplayName(w *Workflow, name string) bool {
-	if !st.displayNameTaken(w.DisplayName) {
-		return false
+// before migration 000018), and returns the file's, to give out once it is
+// free (pendingDisplayNames), or "".
+func (st *workflowAdoptState) takeDisplayName(w *Workflow, name string) string {
+	if !st.displayNameTaken(w.DisplayName) || w.DisplayName == name {
+		return ""
 	}
-	deferred := w.DisplayName != name
+	wanted := w.DisplayName
 	w.DisplayName = name
-	return deferred
+	return wanted
 }
 
 func (st *workflowAdoptState) nameTaken(name string) bool {

@@ -85,12 +85,8 @@ func TestReleaseB_MovedTransformationIsCreateAndDelete(t *testing.T) {
 	if moved.ID == marts.ID || moved.TriggerAfterPipelineID != orders.ID {
 		t.Fatalf("moved = %+v, want a new transformation run after orders", moved)
 	}
-	if moved.DisplayName != "marts-v2" {
-		t.Errorf("display name on import = %q, want the name while Marts was still taken", moved.DisplayName)
-	}
-	f.sweep(t)
-	if moved, _ = f.r.GetTransformationByName(ctx, f.slug, "marts-v2"); moved.DisplayName != "Marts" {
-		t.Errorf("display name after the next sweep = %q, want Marts", moved.DisplayName)
+	if moved.DisplayName != "Marts" {
+		t.Errorf("display name = %q, want Marts, given out after the deletion in the same sweep", moved.DisplayName)
 	}
 	w, err := f.r.GetWorkflowByName(ctx, f.slug, "nightly")
 	if err != nil || len(w.Steps) != 1 || w.Steps[0].TransformationID != moved.ID {
@@ -121,6 +117,52 @@ func TestReleaseB_MovedTransformationStillReferenced(t *testing.T) {
 	}
 	if n := f.notes.titled("Transformation file removed, but the transformation is still in use"); n != 1 {
 		t.Errorf("refusal notified %d times, want once", n)
+	}
+
+	// The step moved on: the old one goes, and the new one takes the
+	// display name the old one held, without a notification about an edit.
+	repo["workflows/nightly.yaml"] = strings.Replace(repo["workflows/nightly.yaml"], "transformation: marts\n", "transformation: marts-v2\n", 1)
+	f.sweep(t)
+	f.sweep(t)
+	if _, err := f.r.GetTransformation(ctx, marts.ID); !errors.Is(err, workspace.ErrTransformationNotFound) {
+		t.Fatalf("old transformation: err = %v, want deleted", err)
+	}
+	if moved, _ := f.r.GetTransformationByName(ctx, f.slug, "marts-v2"); moved.DisplayName != "marts" {
+		t.Errorf("display name = %q, want marts", moved.DisplayName)
+	}
+	if n := f.notes.titled("Transformation file edit could not be applied"); n != 0 {
+		t.Errorf("a move was reported as a refused edit %d times", n)
+	}
+}
+
+// A save before any sweep adopts first: the moved workflow keeps its display
+// name in the database and in the file, and nothing reads as drift.
+func TestReleaseB_SaveRightAfterAMove(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "relbsave")
+	orders := f.pipeline(t, "orders")
+	w := f.workflow(t, "nightly", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(orders.ID)))
+	w.DisplayName, w.UpdatedAt = "Nightly", time.Now()
+	if err := f.r.UpdateWorkflow(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	f.render(t)
+
+	repo := f.git.repo("transformations")
+	repo["workflows/night.yaml"] = repo["workflows/nightly.yaml"]
+	delete(repo, "workflows/nightly.yaml")
+	if err := f.flows.SyncCustomer(ctx, f.slug, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.r.GetWorkflowByName(ctx, f.slug, "night")
+	if err != nil || got.DisplayName != "Nightly" {
+		t.Fatalf("moved workflow = %+v, %v; want display name Nightly", got, err)
+	}
+	if c := repo["workflows/night.yaml"]; !strings.Contains(c, "display_name: Nightly\n") {
+		t.Errorf("file after the save:\n%s", c)
+	}
+	if n := f.notes.titled("Workflow file changed outside the Console"); n != 0 {
+		t.Errorf("the move read as drift %d times", n)
 	}
 }
 

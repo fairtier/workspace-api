@@ -99,7 +99,10 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 	}
 	recordAdoption(ctx, planeTransformations, outcomeImported,
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)))
-	m.recordDefinitionRender(ctx, t.ID, filePath, deferredRenderSHA(blobSHA, t.displayDeferred))
+	m.recordDefinitionRender(ctx, t.ID, filePath, blobSHA)
+	if t.wantedDisplayName != "" {
+		m.pendingDisplay.set(string(t.ID), t.wantedDisplayName)
+	}
 	taken.add(t.ID, t.Name)
 	trackedNames[t.Name] = true
 	taken.displayNames[t.DisplayName] = true
@@ -137,10 +140,12 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 
 	// Display names are unique (as names were before migration 000018): one
 	// already taken, or none, shows the name instead; a taken one is tried
-	// again on the next pass (deferredRenderSHA).
-	displayName, deferred := f.displayName(), false
+	// again after this pass's deletions (pendingDisplayNames).
+	displayName, wanted := f.displayName(), ""
 	if displayName == "" || taken.displayNames[displayName] {
-		deferred = displayName != "" && displayName != name
+		if displayName != name {
+			wanted = displayName
+		}
 		displayName = name
 	}
 	t := &Transformation{
@@ -156,7 +161,7 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		DBTSelector:              f.DBTSelector,
 		Enabled:                  f.Enabled,
 		Schemas:                  schemas,
-		displayDeferred:          deferred,
+		wantedDisplayName:        wanted,
 	}
 	// The repo carries no creation time, and reconstructing one from git
 	// history would cost a call per file for a display-only field.

@@ -109,6 +109,11 @@ var (
 	transformationRunDuration, _ = meter.Float64Histogram("workspace.transformation.run.duration",
 		metric.WithDescription("Wall-clock duration of a reported transformation run."),
 		metric.WithUnit("s"))
+	// transformationRunsStuck is pipelineRunsStuck's twin: runs whose worker
+	// never reported a result, failed by the sweep.
+	transformationRunsStuck, _ = meter.Int64Counter("workspace.transformation.runs.stuck_failed",
+		metric.WithDescription("Transformation runs failed by the sweep after sitting in 'running' past the timeout."),
+		metric.WithUnit("{run}"))
 
 	// repoSyncDuration times a full converge. This sits on the request path
 	// of every save, so its tail latency is the Console's.

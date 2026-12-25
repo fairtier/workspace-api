@@ -296,6 +296,62 @@ func (r *Repository) ListRecentTransformationRuns(ctx context.Context, id worksp
 	return runs, rows.Err()
 }
 
+// FailStuckTransformationRuns marks transformation runs orphaned in
+// "running" past olderThan as "failed" and returns them. Staleness is
+// measured from the later of started_at and created_at, as for pipeline runs
+// (FailStuckRunningRuns): a run Run-now queued hours before the worker got
+// to it carries an old created_at, but the worker stamps started_at when it
+// really begins. A non-empty customerSlug scopes the sweep to that
+// workspace's transformations (transformation_runs carries no slug of its
+// own, so the scope goes through the join). See
+// workspace.TransformationStuckRunSweeper.
+func (r *Repository) FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error) {
+	cutoff := time.Now().Add(-olderThan)
+	rows, err := r.DB.QueryContext(ctx,
+		`UPDATE transformation_runs r
+		    SET status = 'failed',
+		        completed_at = now(),
+		        error_message = $3
+		   FROM transformations t
+		  WHERE t.id = r.transformation_id
+		    AND r.status = 'running'
+		    AND GREATEST(r.started_at, r.created_at) < $1
+		    AND ($2 = '' OR t.customer_slug = $2)
+		RETURNING r.id, r.transformation_id, r.status, r.started_at, r.completed_at, r.commit_sha,
+		          r.models_total, r.models_failed, r.tests_total, r.tests_failed, r.model_results,
+		          r.error_message, r.created_at`,
+		cutoff, customerSlug, message,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: fail stuck transformation runs: %w", err)
+	}
+	defer rows.Close()
+
+	var runs []workspace.TransformationRun
+	for rows.Next() {
+		var run workspace.TransformationRun
+		var startedAt, completedAt sql.NullTime
+		var modelResults []byte
+		if err := rows.Scan(&run.ID, &run.TransformationID, &run.Status, &startedAt, &completedAt,
+			&run.CommitSHA, &run.ModelsTotal, &run.ModelsFailed, &run.TestsTotal, &run.TestsFailed,
+			&modelResults, &run.ErrorMessage, &run.CreatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: scan stuck transformation run: %w", err)
+		}
+		if startedAt.Valid {
+			run.StartedAt = &startedAt.Time
+		}
+		if completedAt.Valid {
+			run.CompletedAt = &completedAt.Time
+		}
+		run.ModelResults = modelResults
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: fail stuck transformation runs: %w", err)
+	}
+	return runs, nil
+}
+
 // GetPendingTransformationRun returns the oldest run still in "pending", or
 // (nil, nil) when none is queued.
 func (r *Repository) GetPendingTransformationRun(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error) {

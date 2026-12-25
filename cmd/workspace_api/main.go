@@ -449,6 +449,7 @@ func run() error {
 		TransformationMirror: transformationMirror,
 		WorkflowMirror:       workflowMirror,
 		Workflows:            workflowSvc,
+		Transformations:      transformationSvc,
 	})
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
@@ -524,11 +525,12 @@ type backgroundSweeps struct {
 	TransformationMirror *workspace.TransformationMirror
 	WorkflowMirror       *workspace.WorkflowMirror
 	Workflows            *workspace.WorkflowService
+	Transformations      *workspace.TransformationService
 }
 
 // startBackgroundSweeps launches the sweeps that run in the central
 // platform-worker today; this binary is single-replica on the box, so it
-// hosts them itself. The stuck-run sweep is scoped to the box's own slug: every other box write
+// hosts them itself. The stuck-run sweeps are scoped to the box's own slug: every other box write
 // path is slug-gated in depth, and this keeps a mispointed PG_DSN from
 // failing another tenant's in-flight runs.
 func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroundSweeps) {
@@ -556,6 +558,16 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 	}
 	go workflowSweeper.Run(ctx, workflowInterval)
 
+	if timeout := transformationStuckRunTimeout(logger); timeout > 0 {
+		transformationSweeper := &workspace.TransformationStuckRunSweeper{
+			Service: s.Transformations,
+			Slug:    s.Slug,
+			Timeout: timeout,
+			Logger:  logger,
+		}
+		go transformationSweeper.Run(ctx, loadDurationEnv("TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+	}
+
 	timeout := stuckRunTimeout(logger)
 	if timeout == 0 {
 		return
@@ -567,6 +579,24 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Logger:  logger,
 	}
 	go stuckSweeper.Run(ctx, loadDurationEnv("PIPELINE_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+}
+
+// transformationStuckRunTimeout resolves the transformation stuck-run sweep's
+// timeout; 0 means do not run it. A dbt run is one attempt under the
+// worker's TRANSFORMATION_RUN_TIMEOUT_SECONDS (read here under that name and
+// with the worker's default), so the sweep waits that plus StuckRunGrace;
+// TRANSFORMATION_RUN_STUCK_TIMEOUT can lengthen it, never shorten it. The
+// worker always runs dbt in a supervised subprocess, so PIPELINE_SUBPROCESS
+// does not apply here.
+func transformationStuckRunTimeout(logger *slog.Logger) time.Duration {
+	limit := time.Duration(loadIntEnv(logger, "TRANSFORMATION_RUN_TIMEOUT_SECONDS",
+		int(workspace.DefaultTransformationRunTimeout/time.Second))) * time.Second
+	timeout, warning := workspace.StuckRunTimeoutFor(workspace.TransformationWorkerRunLimits(limit),
+		loadDurationEnv("TRANSFORMATION_RUN_STUCK_TIMEOUT", 0))
+	if warning != "" {
+		logger.Warn("transformation stuck-run sweep: "+warning, "run_timeout", limit)
+	}
+	return timeout
 }
 
 // workflowStuckPolicy resolves the workflow sweep's policy. A step is a
@@ -596,7 +626,7 @@ func stuckRunTimeout(logger *slog.Logger) time.Duration {
 	limits := workerRunLimits(logger)
 	timeout, warning := workspace.StuckRunTimeoutFor(limits, loadDurationEnv("PIPELINE_RUN_STUCK_TIMEOUT", 0))
 	if warning != "" {
-		logger.Warn(warning, "attempt_timeout", limits.AttemptTimeout,
+		logger.Warn("pipeline stuck-run sweep: "+warning, "attempt_timeout", limits.AttemptTimeout,
 			"max_retries", limits.MaxRetries, "retry_base_delay", limits.RetryBaseDelay)
 	}
 	return timeout

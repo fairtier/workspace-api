@@ -100,6 +100,12 @@ type TransformationRepository interface {
 	// GetPendingTransformationRun returns the oldest queued run, or (nil,
 	// nil) when none is queued. Keeps manual triggers idempotent.
 	GetPendingTransformationRun(ctx context.Context, id TransformationID) (*TransformationRun, error)
+	// FailStuckTransformationRuns marks every run stuck in "running" longer
+	// than olderThan (measured from the later of started_at and created_at)
+	// as "failed" with message as its error, and returns the runs it
+	// failed. A non-empty customerSlug restricts it to that workspace's
+	// transformations; empty sweeps all workspaces.
+	FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]TransformationRun, error)
 }
 
 // PipelineReader is the narrow pipeline lookup the transformation service

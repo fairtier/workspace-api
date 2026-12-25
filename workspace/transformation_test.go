@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/workspace"
@@ -24,6 +25,14 @@ type mockTransformationRepo struct {
 	updateTransformationRunFn       func(ctx context.Context, run *workspace.TransformationRun) error
 	listRecentTransformationRunsFn  func(ctx context.Context, id workspace.TransformationID, limit int) ([]workspace.TransformationRun, error)
 	getPendingTransformationRunFn   func(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error)
+	failStuckTransformationRunsFn   func(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error)
+}
+
+func (m *mockTransformationRepo) FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error) {
+	if m.failStuckTransformationRunsFn == nil {
+		return nil, nil
+	}
+	return m.failStuckTransformationRunsFn(ctx, customerSlug, olderThan, message)
 }
 
 func (m *mockTransformationRepo) GetPendingTransformationRun(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error) {

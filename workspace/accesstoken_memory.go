@@ -27,6 +27,9 @@ func (m *MemoryAccessTokenStore) CreateAccessToken(_ context.Context, t *AccessT
 	defer m.mu.Unlock()
 	m.seq++
 	t.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", m.seq)
+	if t.OwnerKind == "" {
+		t.OwnerKind = TokenOwnedByPerson
+	}
 	t.CreatedAt = time.Now().UTC().Add(time.Duration(m.seq) * time.Microsecond)
 	m.tokens = append(m.tokens, cloneAccessToken(*t))
 	return nil
@@ -37,7 +40,7 @@ func (m *MemoryAccessTokenStore) ListAccessTokens(_ context.Context, customerSlu
 	defer m.mu.Unlock()
 	var out []AccessToken
 	for _, t := range slices.Backward(m.tokens) {
-		if t.CustomerSlug == customerSlug && t.UserSub == userSub {
+		if t.CustomerSlug == customerSlug && t.UserSub == userSub && !t.WorkspaceOwned() {
 			out = append(out, cloneAccessToken(t))
 		}
 	}
@@ -70,7 +73,7 @@ func (m *MemoryAccessTokenStore) ListWorkspaceAccessTokens(_ context.Context, cu
 
 func (m *MemoryAccessTokenStore) RevokeAccessToken(_ context.Context, customerSlug string, userSub core.UserID, id string, at time.Time) error {
 	return m.revoke(func(t *AccessToken) bool {
-		return t.ID == id && t.CustomerSlug == customerSlug && t.UserSub == userSub
+		return t.ID == id && t.CustomerSlug == customerSlug && t.UserSub == userSub && !t.WorkspaceOwned()
 	}, at, RevokedByOwner)
 }
 
@@ -86,7 +89,7 @@ func (m *MemoryAccessTokenStore) RevokeOwnerAccessTokens(_ context.Context, cust
 	n := 0
 	for i := range m.tokens {
 		t := &m.tokens[i]
-		if t.CustomerSlug == customerSlug && t.UserSub == userSub && t.RevokedAt == nil {
+		if t.CustomerSlug == customerSlug && t.UserSub == userSub && t.RevokedAt == nil && !t.WorkspaceOwned() {
 			t.RevokedAt, t.RevokedReason = &at, reason
 			n++
 		}

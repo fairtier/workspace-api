@@ -61,6 +61,29 @@ func (s *AccessTokenServer) CreateAccessToken(ctx context.Context, req *connect.
 	}), nil
 }
 
+func (s *AccessTokenServer) CreateWorkspaceAccessToken(ctx context.Context, req *connect.Request[accesstokenv1.CreateWorkspaceAccessTokenRequest]) (*connect.Response[accesstokenv1.CreateWorkspaceAccessTokenResponse], error) {
+	callerID, err := s.caller(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	days := req.Msg.ExpiresInDays
+	if days < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expires_in_days must not be negative"))
+	}
+	t, secret, err := s.Service.CreateWorkspaceAccessToken(ctx, callerID, workspace.CreateAccessTokenInput{
+		Name:     req.Msg.Name,
+		Scopes:   req.Msg.Scopes,
+		Lifetime: time.Duration(days) * 24 * time.Hour,
+	})
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&accesstokenv1.CreateWorkspaceAccessTokenResponse{
+		Token:  accessTokenToPB(t),
+		Secret: secret,
+	}), nil
+}
+
 func (s *AccessTokenServer) ListAccessTokens(ctx context.Context, req *connect.Request[accesstokenv1.ListAccessTokensRequest]) (*connect.Response[accesstokenv1.ListAccessTokensResponse], error) {
 	callerID, err := s.caller(ctx, req)
 	if err != nil {
@@ -138,6 +161,10 @@ func accessTokenToPB(t *workspace.AccessToken) *accesstokenv1.AccessToken {
 		Scopes:    t.Scopes,
 		CreatedAt: t.CreatedAt.UTC().Format(time.RFC3339),
 		ExpiresAt: t.ExpiresAt.UTC().Format(time.RFC3339),
+		OwnerKind: accesstokenv1.AccessTokenOwner_ACCESS_TOKEN_OWNER_PERSON,
+	}
+	if t.WorkspaceOwned() {
+		pb.OwnerKind = accesstokenv1.AccessTokenOwner_ACCESS_TOKEN_OWNER_WORKSPACE
 	}
 	if t.LastUsedAt != nil {
 		pb.LastUsedAt = t.LastUsedAt.UTC().Format(time.RFC3339)

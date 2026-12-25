@@ -21,6 +21,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// AccessTokenOwner says who a token belongs to.
+type AccessTokenOwner int32
+
+const (
+	// Not reported (a server older than owner kinds): a person's token.
+	AccessTokenOwner_ACCESS_TOKEN_OWNER_UNSPECIFIED AccessTokenOwner = 0
+	// The person who created it; it acts as them and ends when they leave.
+	AccessTokenOwner_ACCESS_TOKEN_OWNER_PERSON AccessTokenOwner = 1
+	// The workspace; it acts as itself and outlives its creator.
+	AccessTokenOwner_ACCESS_TOKEN_OWNER_WORKSPACE AccessTokenOwner = 2
+)
+
+// Enum value maps for AccessTokenOwner.
+var (
+	AccessTokenOwner_name = map[int32]string{
+		0: "ACCESS_TOKEN_OWNER_UNSPECIFIED",
+		1: "ACCESS_TOKEN_OWNER_PERSON",
+		2: "ACCESS_TOKEN_OWNER_WORKSPACE",
+	}
+	AccessTokenOwner_value = map[string]int32{
+		"ACCESS_TOKEN_OWNER_UNSPECIFIED": 0,
+		"ACCESS_TOKEN_OWNER_PERSON":      1,
+		"ACCESS_TOKEN_OWNER_WORKSPACE":   2,
+	}
+)
+
+func (x AccessTokenOwner) Enum() *AccessTokenOwner {
+	p := new(AccessTokenOwner)
+	*p = x
+	return p
+}
+
+func (x AccessTokenOwner) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AccessTokenOwner) Descriptor() protoreflect.EnumDescriptor {
+	return file_access_token_proto_enumTypes[0].Descriptor()
+}
+
+func (AccessTokenOwner) Type() protoreflect.EnumType {
+	return &file_access_token_proto_enumTypes[0]
+}
+
+func (x AccessTokenOwner) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AccessTokenOwner.Descriptor instead.
+func (AccessTokenOwner) EnumDescriptor() ([]byte, []int) {
+	return file_access_token_proto_rawDescGZIP(), []int{0}
+}
+
 // RevokeReason says why a token was revoked.
 type RevokeReason int32
 
@@ -62,11 +115,11 @@ func (x RevokeReason) String() string {
 }
 
 func (RevokeReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_access_token_proto_enumTypes[0].Descriptor()
+	return file_access_token_proto_enumTypes[1].Descriptor()
 }
 
 func (RevokeReason) Type() protoreflect.EnumType {
-	return &file_access_token_proto_enumTypes[0]
+	return &file_access_token_proto_enumTypes[1]
 }
 
 func (x RevokeReason) Number() protoreflect.EnumNumber {
@@ -75,7 +128,7 @@ func (x RevokeReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RevokeReason.Descriptor instead.
 func (RevokeReason) EnumDescriptor() ([]byte, []int) {
-	return file_access_token_proto_rawDescGZIP(), []int{0}
+	return file_access_token_proto_rawDescGZIP(), []int{1}
 }
 
 type CreateAccessTokenRequest struct {
@@ -534,6 +587,124 @@ func (*RevokeWorkspaceAccessTokenResponse) Descriptor() ([]byte, []int) {
 	return file_access_token_proto_rawDescGZIP(), []int{9}
 }
 
+type CreateWorkspaceAccessTokenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What it is for ("github actions deploy"). Required, at most 100
+	// characters.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// As CreateAccessTokenRequest.scopes.
+	Scopes []string `protobuf:"bytes,2,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	// Lifetime in days. 0 means the default (90); the maximum is 365.
+	ExpiresInDays int32 `protobuf:"varint,3,opt,name=expires_in_days,json=expiresInDays,proto3" json:"expires_in_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateWorkspaceAccessTokenRequest) Reset() {
+	*x = CreateWorkspaceAccessTokenRequest{}
+	mi := &file_access_token_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateWorkspaceAccessTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateWorkspaceAccessTokenRequest) ProtoMessage() {}
+
+func (x *CreateWorkspaceAccessTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_access_token_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateWorkspaceAccessTokenRequest.ProtoReflect.Descriptor instead.
+func (*CreateWorkspaceAccessTokenRequest) Descriptor() ([]byte, []int) {
+	return file_access_token_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CreateWorkspaceAccessTokenRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateWorkspaceAccessTokenRequest) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+func (x *CreateWorkspaceAccessTokenRequest) GetExpiresInDays() int32 {
+	if x != nil {
+		return x.ExpiresInDays
+	}
+	return 0
+}
+
+type CreateWorkspaceAccessTokenResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The stored token's metadata, owner_kind ACCESS_TOKEN_OWNER_WORKSPACE.
+	Token *AccessToken `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// The plaintext bearer secret, shown once, as in CreateAccessTokenResponse.
+	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateWorkspaceAccessTokenResponse) Reset() {
+	*x = CreateWorkspaceAccessTokenResponse{}
+	mi := &file_access_token_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateWorkspaceAccessTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateWorkspaceAccessTokenResponse) ProtoMessage() {}
+
+func (x *CreateWorkspaceAccessTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_access_token_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateWorkspaceAccessTokenResponse.ProtoReflect.Descriptor instead.
+func (*CreateWorkspaceAccessTokenResponse) Descriptor() ([]byte, []int) {
+	return file_access_token_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CreateWorkspaceAccessTokenResponse) GetToken() *AccessToken {
+	if x != nil {
+		return x.Token
+	}
+	return nil
+}
+
+func (x *CreateWorkspaceAccessTokenResponse) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
 // AccessToken is a token's metadata. It never carries the secret.
 type AccessToken struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -552,20 +723,23 @@ type AccessToken struct {
 	RevokedAt  string `protobuf:"bytes,8,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
 	// Set together with revoked_at.
 	RevokedReason RevokeReason `protobuf:"varint,9,opt,name=revoked_reason,json=revokedReason,proto3,enum=access_token.v1.RevokeReason" json:"revoked_reason,omitempty"`
-	// Who minted the token, as their sign-in subject. Filled in by
+	// Who minted the token, as their sign-in subject: its owner for a person's
+	// token, only its creator for a workspace-owned one. Filled in by
 	// ListWorkspaceAccessTokens only.
 	Owner string `protobuf:"bytes,10,opt,name=owner,proto3" json:"owner,omitempty"`
-	// The owner's display name, else email, else user name, from the
+	// That person's display name, else email, else user name, from the
 	// workspace's identity provider. Filled in by ListWorkspaceAccessTokens
-	// only, and empty when the owner is no longer a member.
-	OwnerName     string `protobuf:"bytes,11,opt,name=owner_name,json=ownerName,proto3" json:"owner_name,omitempty"`
+	// only, and empty when they are no longer a member.
+	OwnerName string `protobuf:"bytes,11,opt,name=owner_name,json=ownerName,proto3" json:"owner_name,omitempty"`
+	// Who the token belongs to. Always set.
+	OwnerKind     AccessTokenOwner `protobuf:"varint,12,opt,name=owner_kind,json=ownerKind,proto3,enum=access_token.v1.AccessTokenOwner" json:"owner_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AccessToken) Reset() {
 	*x = AccessToken{}
-	mi := &file_access_token_proto_msgTypes[10]
+	mi := &file_access_token_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +751,7 @@ func (x *AccessToken) String() string {
 func (*AccessToken) ProtoMessage() {}
 
 func (x *AccessToken) ProtoReflect() protoreflect.Message {
-	mi := &file_access_token_proto_msgTypes[10]
+	mi := &file_access_token_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +764,7 @@ func (x *AccessToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessToken.ProtoReflect.Descriptor instead.
 func (*AccessToken) Descriptor() ([]byte, []int) {
-	return file_access_token_proto_rawDescGZIP(), []int{10}
+	return file_access_token_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AccessToken) GetId() string {
@@ -670,6 +844,13 @@ func (x *AccessToken) GetOwnerName() string {
 	return ""
 }
 
+func (x *AccessToken) GetOwnerKind() AccessTokenOwner {
+	if x != nil {
+		return x.OwnerKind
+	}
+	return AccessTokenOwner_ACCESS_TOKEN_OWNER_UNSPECIFIED
+}
+
 var File_access_token_proto protoreflect.FileDescriptor
 
 const file_access_token_proto_rawDesc = "" +
@@ -694,7 +875,14 @@ const file_access_token_proto_rawDesc = "" +
 	"\x06tokens\x18\x01 \x03(\v2\x1c.access_token.v1.AccessTokenR\x06tokens\"3\n" +
 	"!RevokeWorkspaceAccessTokenRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"$\n" +
-	"\"RevokeWorkspaceAccessTokenResponse\"\xdb\x02\n" +
+	"\"RevokeWorkspaceAccessTokenResponse\"w\n" +
+	"!CreateWorkspaceAccessTokenRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12&\n" +
+	"\x0fexpires_in_days\x18\x03 \x01(\x05R\rexpiresInDays\"p\n" +
+	"\"CreateWorkspaceAccessTokenResponse\x122\n" +
+	"\x05token\x18\x01 \x01(\v2\x1c.access_token.v1.AccessTokenR\x05token\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"\x9d\x03\n" +
 	"\vAccessToken\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -712,18 +900,25 @@ const file_access_token_proto_rawDesc = "" +
 	"\x05owner\x18\n" +
 	" \x01(\tR\x05owner\x12\x1d\n" +
 	"\n" +
-	"owner_name\x18\v \x01(\tR\townerName*\x80\x01\n" +
+	"owner_name\x18\v \x01(\tR\townerName\x12@\n" +
+	"\n" +
+	"owner_kind\x18\f \x01(\x0e2!.access_token.v1.AccessTokenOwnerR\townerKind*w\n" +
+	"\x10AccessTokenOwner\x12\"\n" +
+	"\x1eACCESS_TOKEN_OWNER_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19ACCESS_TOKEN_OWNER_PERSON\x10\x01\x12 \n" +
+	"\x1cACCESS_TOKEN_OWNER_WORKSPACE\x10\x02*\x80\x01\n" +
 	"\fRevokeReason\x12\x1d\n" +
 	"\x19REVOKE_REASON_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REVOKE_REASON_OWNER\x10\x01\x12\x17\n" +
 	"\x13REVOKE_REASON_ADMIN\x10\x02\x12\x1f\n" +
-	"\x1bREVOKE_REASON_OWNER_REMOVED\x10\x032\xec\x04\n" +
+	"\x1bREVOKE_REASON_OWNER_REMOVED\x10\x032\xf6\x05\n" +
 	"\x12AccessTokenService\x12l\n" +
 	"\x11CreateAccessToken\x12).access_token.v1.CreateAccessTokenRequest\x1a*.access_token.v1.CreateAccessTokenResponse\"\x00\x12i\n" +
 	"\x10ListAccessTokens\x12(.access_token.v1.ListAccessTokensRequest\x1a).access_token.v1.ListAccessTokensResponse\"\x00\x12l\n" +
 	"\x11RevokeAccessToken\x12).access_token.v1.RevokeAccessTokenRequest\x1a*.access_token.v1.RevokeAccessTokenResponse\"\x00\x12\x84\x01\n" +
 	"\x19ListWorkspaceAccessTokens\x121.access_token.v1.ListWorkspaceAccessTokensRequest\x1a2.access_token.v1.ListWorkspaceAccessTokensResponse\"\x00\x12\x87\x01\n" +
-	"\x1aRevokeWorkspaceAccessToken\x122.access_token.v1.RevokeWorkspaceAccessTokenRequest\x1a3.access_token.v1.RevokeWorkspaceAccessTokenResponse\"\x00BGZEgithub.com/fairtier/workspace-api/proto/access_token/v1;accesstokenv1b\x06proto3"
+	"\x1aRevokeWorkspaceAccessToken\x122.access_token.v1.RevokeWorkspaceAccessTokenRequest\x1a3.access_token.v1.RevokeWorkspaceAccessTokenResponse\"\x00\x12\x87\x01\n" +
+	"\x1aCreateWorkspaceAccessToken\x122.access_token.v1.CreateWorkspaceAccessTokenRequest\x1a3.access_token.v1.CreateWorkspaceAccessTokenResponse\"\x00BGZEgithub.com/fairtier/workspace-api/proto/access_token/v1;accesstokenv1b\x06proto3"
 
 var (
 	file_access_token_proto_rawDescOnce sync.Once
@@ -737,42 +932,49 @@ func file_access_token_proto_rawDescGZIP() []byte {
 	return file_access_token_proto_rawDescData
 }
 
-var file_access_token_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_access_token_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_access_token_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_access_token_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_access_token_proto_goTypes = []any{
-	(RevokeReason)(0),                          // 0: access_token.v1.RevokeReason
-	(*CreateAccessTokenRequest)(nil),           // 1: access_token.v1.CreateAccessTokenRequest
-	(*CreateAccessTokenResponse)(nil),          // 2: access_token.v1.CreateAccessTokenResponse
-	(*ListAccessTokensRequest)(nil),            // 3: access_token.v1.ListAccessTokensRequest
-	(*ListAccessTokensResponse)(nil),           // 4: access_token.v1.ListAccessTokensResponse
-	(*RevokeAccessTokenRequest)(nil),           // 5: access_token.v1.RevokeAccessTokenRequest
-	(*RevokeAccessTokenResponse)(nil),          // 6: access_token.v1.RevokeAccessTokenResponse
-	(*ListWorkspaceAccessTokensRequest)(nil),   // 7: access_token.v1.ListWorkspaceAccessTokensRequest
-	(*ListWorkspaceAccessTokensResponse)(nil),  // 8: access_token.v1.ListWorkspaceAccessTokensResponse
-	(*RevokeWorkspaceAccessTokenRequest)(nil),  // 9: access_token.v1.RevokeWorkspaceAccessTokenRequest
-	(*RevokeWorkspaceAccessTokenResponse)(nil), // 10: access_token.v1.RevokeWorkspaceAccessTokenResponse
-	(*AccessToken)(nil),                        // 11: access_token.v1.AccessToken
+	(AccessTokenOwner)(0),                      // 0: access_token.v1.AccessTokenOwner
+	(RevokeReason)(0),                          // 1: access_token.v1.RevokeReason
+	(*CreateAccessTokenRequest)(nil),           // 2: access_token.v1.CreateAccessTokenRequest
+	(*CreateAccessTokenResponse)(nil),          // 3: access_token.v1.CreateAccessTokenResponse
+	(*ListAccessTokensRequest)(nil),            // 4: access_token.v1.ListAccessTokensRequest
+	(*ListAccessTokensResponse)(nil),           // 5: access_token.v1.ListAccessTokensResponse
+	(*RevokeAccessTokenRequest)(nil),           // 6: access_token.v1.RevokeAccessTokenRequest
+	(*RevokeAccessTokenResponse)(nil),          // 7: access_token.v1.RevokeAccessTokenResponse
+	(*ListWorkspaceAccessTokensRequest)(nil),   // 8: access_token.v1.ListWorkspaceAccessTokensRequest
+	(*ListWorkspaceAccessTokensResponse)(nil),  // 9: access_token.v1.ListWorkspaceAccessTokensResponse
+	(*RevokeWorkspaceAccessTokenRequest)(nil),  // 10: access_token.v1.RevokeWorkspaceAccessTokenRequest
+	(*RevokeWorkspaceAccessTokenResponse)(nil), // 11: access_token.v1.RevokeWorkspaceAccessTokenResponse
+	(*CreateWorkspaceAccessTokenRequest)(nil),  // 12: access_token.v1.CreateWorkspaceAccessTokenRequest
+	(*CreateWorkspaceAccessTokenResponse)(nil), // 13: access_token.v1.CreateWorkspaceAccessTokenResponse
+	(*AccessToken)(nil),                        // 14: access_token.v1.AccessToken
 }
 var file_access_token_proto_depIdxs = []int32{
-	11, // 0: access_token.v1.CreateAccessTokenResponse.token:type_name -> access_token.v1.AccessToken
-	11, // 1: access_token.v1.ListAccessTokensResponse.tokens:type_name -> access_token.v1.AccessToken
-	11, // 2: access_token.v1.ListWorkspaceAccessTokensResponse.tokens:type_name -> access_token.v1.AccessToken
-	0,  // 3: access_token.v1.AccessToken.revoked_reason:type_name -> access_token.v1.RevokeReason
-	1,  // 4: access_token.v1.AccessTokenService.CreateAccessToken:input_type -> access_token.v1.CreateAccessTokenRequest
-	3,  // 5: access_token.v1.AccessTokenService.ListAccessTokens:input_type -> access_token.v1.ListAccessTokensRequest
-	5,  // 6: access_token.v1.AccessTokenService.RevokeAccessToken:input_type -> access_token.v1.RevokeAccessTokenRequest
-	7,  // 7: access_token.v1.AccessTokenService.ListWorkspaceAccessTokens:input_type -> access_token.v1.ListWorkspaceAccessTokensRequest
-	9,  // 8: access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken:input_type -> access_token.v1.RevokeWorkspaceAccessTokenRequest
-	2,  // 9: access_token.v1.AccessTokenService.CreateAccessToken:output_type -> access_token.v1.CreateAccessTokenResponse
-	4,  // 10: access_token.v1.AccessTokenService.ListAccessTokens:output_type -> access_token.v1.ListAccessTokensResponse
-	6,  // 11: access_token.v1.AccessTokenService.RevokeAccessToken:output_type -> access_token.v1.RevokeAccessTokenResponse
-	8,  // 12: access_token.v1.AccessTokenService.ListWorkspaceAccessTokens:output_type -> access_token.v1.ListWorkspaceAccessTokensResponse
-	10, // 13: access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken:output_type -> access_token.v1.RevokeWorkspaceAccessTokenResponse
-	9,  // [9:14] is the sub-list for method output_type
-	4,  // [4:9] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	14, // 0: access_token.v1.CreateAccessTokenResponse.token:type_name -> access_token.v1.AccessToken
+	14, // 1: access_token.v1.ListAccessTokensResponse.tokens:type_name -> access_token.v1.AccessToken
+	14, // 2: access_token.v1.ListWorkspaceAccessTokensResponse.tokens:type_name -> access_token.v1.AccessToken
+	14, // 3: access_token.v1.CreateWorkspaceAccessTokenResponse.token:type_name -> access_token.v1.AccessToken
+	1,  // 4: access_token.v1.AccessToken.revoked_reason:type_name -> access_token.v1.RevokeReason
+	0,  // 5: access_token.v1.AccessToken.owner_kind:type_name -> access_token.v1.AccessTokenOwner
+	2,  // 6: access_token.v1.AccessTokenService.CreateAccessToken:input_type -> access_token.v1.CreateAccessTokenRequest
+	4,  // 7: access_token.v1.AccessTokenService.ListAccessTokens:input_type -> access_token.v1.ListAccessTokensRequest
+	6,  // 8: access_token.v1.AccessTokenService.RevokeAccessToken:input_type -> access_token.v1.RevokeAccessTokenRequest
+	8,  // 9: access_token.v1.AccessTokenService.ListWorkspaceAccessTokens:input_type -> access_token.v1.ListWorkspaceAccessTokensRequest
+	10, // 10: access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken:input_type -> access_token.v1.RevokeWorkspaceAccessTokenRequest
+	12, // 11: access_token.v1.AccessTokenService.CreateWorkspaceAccessToken:input_type -> access_token.v1.CreateWorkspaceAccessTokenRequest
+	3,  // 12: access_token.v1.AccessTokenService.CreateAccessToken:output_type -> access_token.v1.CreateAccessTokenResponse
+	5,  // 13: access_token.v1.AccessTokenService.ListAccessTokens:output_type -> access_token.v1.ListAccessTokensResponse
+	7,  // 14: access_token.v1.AccessTokenService.RevokeAccessToken:output_type -> access_token.v1.RevokeAccessTokenResponse
+	9,  // 15: access_token.v1.AccessTokenService.ListWorkspaceAccessTokens:output_type -> access_token.v1.ListWorkspaceAccessTokensResponse
+	11, // 16: access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken:output_type -> access_token.v1.RevokeWorkspaceAccessTokenResponse
+	13, // 17: access_token.v1.AccessTokenService.CreateWorkspaceAccessToken:output_type -> access_token.v1.CreateWorkspaceAccessTokenResponse
+	12, // [12:18] is the sub-list for method output_type
+	6,  // [6:12] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_access_token_proto_init() }
@@ -785,8 +987,8 @@ func file_access_token_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_access_token_proto_rawDesc), len(file_access_token_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   11,
+			NumEnums:      2,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

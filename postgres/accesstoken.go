@@ -16,18 +16,19 @@ import (
 // Scopes cross the driver as one space-separated string and are split back
 // here (array_to_string / string_to_array), so the text[] column needs no
 // driver-specific array codec under database/sql. Scope values never contain
-// spaces — the service accepts exactly two literals.
+// spaces — the service accepts exactly three literals.
 
 const accessTokenColumns = `id, customer_slug, user_sub, name, token_prefix, token_hash,
 	array_to_string(scopes, ' '), created_at, expires_at, last_used_at, revoked_at,
-	COALESCE(revoked_reason, '')`
+	COALESCE(revoked_reason, ''), owner_kind`
 
 func (r *Repository) CreateAccessToken(ctx context.Context, t *workspace.AccessToken) error {
 	err := r.DB.QueryRowContext(ctx,
-		`INSERT INTO access_tokens (customer_slug, user_sub, name, token_prefix, token_hash, scopes, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, string_to_array($6, ' '), $7)
+		`INSERT INTO access_tokens (customer_slug, user_sub, name, token_prefix, token_hash, scopes, expires_at, owner_kind)
+		 VALUES ($1, $2, $3, $4, $5, string_to_array($6, ' '), $7, $8)
 		 RETURNING id, created_at`,
 		t.CustomerSlug, string(t.UserSub), t.Name, t.Prefix, t.Hash, strings.Join(t.Scopes, " "), t.ExpiresAt,
+		string(cmp.Or(t.OwnerKind, workspace.TokenOwnedByPerson)),
 	).Scan(&t.ID, &t.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: create access token: %w", err)
@@ -39,7 +40,7 @@ func (r *Repository) ListAccessTokens(ctx context.Context, customerSlug string, 
 	return r.listAccessTokens(ctx,
 		`SELECT `+accessTokenColumns+`
 		 FROM access_tokens
-		 WHERE customer_slug = $1 AND user_sub = $2
+		 WHERE customer_slug = $1 AND user_sub = $2 AND owner_kind = 'person'
 		 ORDER BY created_at DESC`,
 		customerSlug, string(userSub),
 	)
@@ -95,7 +96,7 @@ const revokeSet = `revoked_at = COALESCE(revoked_at, $1),
 func (r *Repository) RevokeAccessToken(ctx context.Context, customerSlug string, userSub core.UserID, id string, at time.Time) error {
 	return r.revokeOne(ctx,
 		`UPDATE access_tokens SET `+revokeSet+`
-		 WHERE id::text = $3 AND customer_slug = $4 AND user_sub = $5`,
+		 WHERE id::text = $3 AND customer_slug = $4 AND user_sub = $5 AND owner_kind = 'person'`,
 		at, string(workspace.RevokedByOwner), id, customerSlug, string(userSub),
 	)
 }
@@ -111,7 +112,7 @@ func (r *Repository) RevokeWorkspaceAccessToken(ctx context.Context, customerSlu
 func (r *Repository) RevokeOwnerAccessTokens(ctx context.Context, customerSlug string, userSub core.UserID, at time.Time, reason workspace.RevokeReason) (int, error) {
 	res, err := r.DB.ExecContext(ctx,
 		`UPDATE access_tokens SET revoked_at = $1, revoked_reason = $2
-		 WHERE customer_slug = $3 AND user_sub = $4 AND revoked_at IS NULL`,
+		 WHERE customer_slug = $3 AND user_sub = $4 AND revoked_at IS NULL AND owner_kind = 'person'`,
 		at, string(reason), customerSlug, string(userSub),
 	)
 	if err != nil {
@@ -155,9 +156,10 @@ func scanAccessToken(row rowScanner) (*workspace.AccessToken, error) {
 		userSub string
 		scopes  string
 		reason  string
+		kind    string
 	)
 	err := row.Scan(&t.ID, &t.CustomerSlug, &userSub, &t.Name, &t.Prefix, &t.Hash,
-		&scopes, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &reason)
+		&scopes, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &reason, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -165,6 +167,7 @@ func scanAccessToken(row rowScanner) (*workspace.AccessToken, error) {
 		return nil, fmt.Errorf("postgres: scan access token: %w", err)
 	}
 	t.UserSub = core.UserID(userSub)
+	t.OwnerKind = workspace.TokenOwnerKind(kind)
 	t.Scopes = strings.Fields(scopes)
 	if t.RevokedAt != nil {
 		// Revoked before reasons were recorded: only the owner could.

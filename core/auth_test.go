@@ -587,6 +587,10 @@ func TestUserIDFromBearerRejectsServiceAccounts(t *testing.T) {
 		{name: "human subject", sub: "9f0b2c1e-6a4d-4c8f-8d2a-0e1b3c4d5e6f"},
 		{name: "lakekeeper service account", sub: "admin/lk-acme-reader", wantErr: true},
 		{name: "dlt-worker service account", sub: "admin/dlt-worker-acme", wantErr: true},
+		// Only a token row may yield a workspace-owned access token's
+		// principal: a sign-in claiming one is refused here, which covers
+		// the plain-HTTP endpoints as well as the interceptors.
+		{name: "access token principal", sub: string(TokenPrincipal("00000000-0000-4000-8000-000000000001")), wantErr: true},
 	}
 
 	for _, tt := range tests {

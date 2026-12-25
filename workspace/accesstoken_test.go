@@ -469,3 +469,109 @@ func TestWorkspaceAccessTokens_ListAndRevoke(t *testing.T) {
 		t.Errorf("outage: err = %v, want ErrMembersUnavailable", err)
 	}
 }
+
+// A workspace-owned token: only an administrator mints it, it acts as its own
+// principal, it is not its creator's to list or revoke, and it outlives its
+// creator — while the creator's own tokens do not.
+func TestWorkspaceAccessToken_Lifecycle(t *testing.T) {
+	svc, store, _, members := newPATServiceWithMembers(t)
+	ctx := context.Background()
+
+	if _, _, err := svc.CreateWorkspaceAccessToken(ctx, patAlice, CreateAccessTokenInput{Name: "ci", Scopes: []string{ScopeWorkspaceManage}}); !errors.Is(err, ErrNotWorkspaceAdmin) {
+		t.Fatalf("a member minted a workspace token: %v", err)
+	}
+	tok, secret, err := svc.CreateWorkspaceAccessToken(ctx, patAdmin, CreateAccessTokenInput{Name: "ci", Scopes: []string{ScopeWorkspaceManage}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tok.WorkspaceOwned() || tok.UserSub != patAdmin {
+		t.Fatalf("minted %+v, want a workspace-owned token created by admin", tok)
+	}
+	if p := tok.Principal(); p != core.UserID("ftw-token:"+tok.ID) || !IsTokenPrincipal(p) || p == patAdmin {
+		t.Errorf("principal = %q", p)
+	}
+	_, personalSecret := mustCreatePAT(t, svc, patAdmin, ScopeWorkspaceRead)
+
+	mine, err := svc.ListAccessTokens(ctx, patAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mine) != 1 || mine[0].WorkspaceOwned() {
+		t.Errorf("creator's own list = %+v, want their one personal token", mine)
+	}
+	if err := svc.RevokeAccessToken(ctx, patAdmin, tok.ID); !errors.Is(err, ErrAccessTokenNotFound) {
+		t.Errorf("creator revoking the workspace's token through their own list: %v", err)
+	}
+
+	// The creator leaves (and so stops being an administrator).
+	members.Remove(patAdmin)
+	members.Add(Member{Subject: "customer-acme/carol", Name: "carol", Admin: true})
+	got, err := svc.AuthenticateAccessToken(ctx, secret)
+	if err != nil {
+		t.Fatalf("the workspace's token died with its creator: %v", err)
+	}
+	if got.Principal() != tok.Principal() {
+		t.Errorf("authenticated as %q, want %q", got.Principal(), tok.Principal())
+	}
+	if _, err := svc.AuthenticateAccessToken(ctx, personalSecret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("the creator's personal token outlived them: %v", err)
+	}
+	// The directory being down does not matter to a token nobody owns.
+	members.Fail(errors.New("casdoor down"))
+	if _, err := svc.AuthenticateAccessToken(ctx, secret); err != nil {
+		t.Errorf("workspace token during a directory outage: %v", err)
+	}
+	members.Fail(nil)
+
+	list, err := svc.ListWorkspaceAccessTokens(ctx, "customer-acme/carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range list {
+		if w.ID == tok.ID && (w.RevokedAt != nil || w.Owner != nil) {
+			t.Errorf("admin list: workspace token %+v, want unrevoked with its creator gone", w)
+		}
+	}
+	if stored, _ := store.GetAccessTokenByHash(ctx, tok.Hash); stored.RevokedAt != nil {
+		t.Error("listing revoked the workspace's token")
+	}
+
+	// Another administrator ends it.
+	if err := svc.RevokeWorkspaceAccessToken(ctx, "customer-acme/carol", tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateAccessToken(ctx, secret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("revoked workspace token: %v", err)
+	}
+}
+
+// A workspace-owned token is still bound to this deployment's workspace, and
+// a kind this binary does not know is refused.
+func TestWorkspaceAccessToken_Refusals(t *testing.T) {
+	svc, store, _ := newPATService(t)
+	ctx := context.Background()
+	tok, secret, err := svc.CreateWorkspaceAccessToken(ctx, patAdmin, CreateAccessTokenInput{Name: "ci", Scopes: []string{ScopeWorkspaceRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(f func(*AccessToken)) {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		for i := range store.tokens {
+			if store.tokens[i].ID == tok.ID {
+				f(&store.tokens[i])
+			}
+		}
+	}
+	set(func(t *AccessToken) { t.CustomerSlug = "other" })
+	if _, err := svc.AuthenticateAccessToken(ctx, secret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("foreign workspace token: %v", err)
+	}
+	set(func(t *AccessToken) { t.CustomerSlug, t.OwnerKind = "acme", "robot" })
+	if _, err := svc.AuthenticateAccessToken(ctx, secret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("unknown owner kind: %v", err)
+	}
+	if _, _, err := svc.CreateWorkspaceAccessToken(ctx, patAdmin, CreateAccessTokenInput{Name: "ci", Scopes: []string{ScopeWorkspaceManage, ScopeWorkspaceRead}}); err == nil {
+		t.Error("a workspace token took manage with read")
+	}
+}

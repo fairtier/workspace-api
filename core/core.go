@@ -30,6 +30,22 @@ func (id UserID) ServiceAccountApp() (string, bool) {
 	return app, true
 }
 
+// tokenPrincipalPrefix starts the subject a workspace-owned access token acts
+// as ("ftw-token:<token id>"). No Casdoor user ID has this shape (a bare
+// UUID, or "<org>/<name>"), and every sign-in verifier here refuses a subject
+// that does, so the principal can only ever come from a token row.
+const tokenPrincipalPrefix = "ftw-token:"
+
+// TokenPrincipal is the subject a workspace-owned access token with this id
+// acts as.
+func TokenPrincipal(tokenID string) UserID { return UserID(tokenPrincipalPrefix + tokenID) }
+
+// IsTokenPrincipal reports whether the subject is a workspace-owned access
+// token's principal rather than a person.
+func (id UserID) IsTokenPrincipal() bool {
+	return strings.HasPrefix(string(id), tokenPrincipalPrefix)
+}
+
 // IsServiceAccount reports whether the subject identifies a Casdoor
 // application rather than a person.
 //

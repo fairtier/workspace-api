@@ -1801,9 +1801,16 @@ type PipelineConfigItem struct {
 	// deliberately: it seeds a worker whose local scheduler state has no entry
 	// for the pipeline. Without it, a rebuilt scheduler.json reads every
 	// pipeline as never-run and re-fires the whole set at once.
-	LastRunAt     string `protobuf:"bytes,12,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LastRunAt string `protobuf:"bytes,12,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
+	// JSON object: where the saved definition sends this pipeline's credentials
+	// ({"source_type": "filesystem", "bucket_url": ...} or the duckdb form, see
+	// README "Stored credentials and where a source points"); empty for a
+	// source type without a binding. Served even when source_credentials is
+	// not: the worker refuses to run credentials, from either place, with a
+	// definition in its checkout that points elsewhere.
+	CredentialDestination string `protobuf:"bytes,14,opt,name=credential_destination,json=credentialDestination,proto3" json:"credential_destination,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *PipelineConfigItem) Reset() {
@@ -1867,6 +1874,13 @@ func (x *PipelineConfigItem) GetPendingRunId() string {
 func (x *PipelineConfigItem) GetLastRunAt() string {
 	if x != nil {
 		return x.LastRunAt
+	}
+	return ""
+}
+
+func (x *PipelineConfigItem) GetCredentialDestination() string {
+	if x != nil {
+		return x.CredentialDestination
 	}
 	return ""
 }
@@ -2713,7 +2727,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x19GetPipelineConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"[\n" +
 	"\x1aGetPipelineConfigsResponse\x12=\n" +
-	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\xd0\x02\n" +
+	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\x87\x03\n" +
 	"\x12PipelineConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
 	"\x12source_credentials\x18\x05 \x01(\tR\x11sourceCredentials\x12\x1f\n" +
@@ -2721,7 +2735,8 @@ const file_pipeline_proto_rawDesc = "" +
 	" \x01(\bR\n" +
 	"triggerNow\x12$\n" +
 	"\x0epending_run_id\x18\v \x01(\tR\fpendingRunId\x12\x1e\n" +
-	"\vlast_run_at\x18\f \x01(\tR\tlastRunAtJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x125\n" +
+	"\x16credential_destination\x18\x0e \x01(\tR\x15credentialDestinationJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
 	"J\x04\b\r\x10\x0eR\x04nameR\vsource_typeR\rsource_configR\fdataset_nameR\bscheduleR\x11write_dispositionR\aenabledR\x0emerge_strategy\"\xa7\x02\n" +
 	"\x18ReportPipelineRunRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +

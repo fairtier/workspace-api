@@ -217,10 +217,12 @@ repository) count as present: a repository edit that moves one of these fields
 is refused, even when it re-encrypts the file too; make that change in the
 Console. The refusal keeps this service's copy of the pipeline, while the
 pipeline worker runs the definitions in its own checkout, so the worker holds
-the same line: a `filesystem` or `duckdb` credential is served (in the poll and
-in the rendered `.credentials.age` file) with the destination of the saved
-definition under `destination`, and the worker refuses to run it with a
-definition that points elsewhere:
+the same line. The destination of the saved definition is derived (never
+stored) and served twice: inside a `filesystem` or `duckdb` credential as
+`destination`, in the poll and in the rendered `.credentials.age` file, and as
+`credential_destination` in the poll record, also when the poll serves no
+credentials (`POLL_SOURCE_CREDENTIALS` off). The worker refuses to run the
+credentials with a definition that points elsewhere than either:
 
 ```json
 {"access_key_id": "…", "secret_access_key": "…", "endpoint_url": "…",
@@ -230,15 +232,17 @@ definition that points elsewhere:
                  "extensions": ["mysql"], "queries": ["", "SELECT …"]}}
 ```
 
-`queries` has one entry per table, `""` for a table with the default query.
-The binding is derived when the credential is served, never stored, and a
-request that carries one is refused: the saved definition is the one the
-credentials were entered for, since every change to it that keeps them passes
-the check above. A credential file this service did not render (or rendered
-before 0.50.0) has no binding; the worker runs it with a
-`credentials_unbound` warning until the credentials are entered again, and
-refuses an unbound credential that arrives by the poll. The worker's side is
-dlt-worker's `credential_binding.py`.
+`queries` has one entry per table, `""` for a table with the default query. The
+saved definition is the one the credentials were entered for, since every
+change to it that keeps them passes the check above; a request that carries
+`destination` is refused. The poll's copy is what checks a credential file
+that has no binding of its own: one rendered before 0.50.0, one this service
+cannot read, or an older one pushed back from the repository's history. A
+filesystem `file_glob` (top-level or a table's) must stay inside `bucket_url`:
+no leading `/`, no `..` segment, no URL, because the worker joins it onto the
+bucket and a leading `/` replaces it. The worker's side, and what it does when
+neither destination is known, is dlt-worker's `credential_binding.py` (its
+README, "Where a credential may go").
 
 A transformation's stored git credentials are kept only while `repo_url`
 stays on the same host.

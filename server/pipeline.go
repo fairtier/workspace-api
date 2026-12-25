@@ -470,11 +470,12 @@ func (s *PipelineServer) GetPipelineConfigs(ctx context.Context, req *connect.Re
 			lastRunAt = p.LastRunAt.UTC().Format(time.RFC3339)
 		}
 		out = append(out, &pipelinev1.PipelineConfigItem{
-			Id:                string(p.ID),
-			SourceCredentials: string(p.SourceCredentials),
-			TriggerNow:        p.TriggerNow,
-			PendingRunId:      p.PendingRunID,
-			LastRunAt:         lastRunAt,
+			Id:                    string(p.ID),
+			SourceCredentials:     string(p.SourceCredentials),
+			TriggerNow:            p.TriggerNow,
+			PendingRunId:          p.PendingRunID,
+			LastRunAt:             lastRunAt,
+			CredentialDestination: string(p.CredentialDestination),
 		})
 	}
 

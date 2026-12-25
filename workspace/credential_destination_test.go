@@ -210,3 +210,22 @@ func TestValidateSourceCredentialsRefusesAnEnteredBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateFilesystemConfigRefusesAGlobOutsideTheBucket(t *testing.T) {
+	for _, tc := range []struct {
+		config string
+		ok     bool
+	}{
+		{`{"bucket_url":"s3://b/p/","file_glob":"**/*.csv"}`, true},
+		{`{"bucket_url":"s3://b/p/","tables":[{"name":"t","file_glob":"2026-*/x..y.parquet"}]}`, true},
+		{`{"bucket_url":"s3://b/p/","file_glob":"/other-bucket/**/*.parquet"}`, false},
+		{`{"bucket_url":"s3://b/p/","tables":[{"name":"t","file_glob":"/b/warehouse/*.parquet"}]}`, false},
+		{`{"bucket_url":"s3://b/p/","tables":[{"name":"t","file_glob":"../q/*.csv"}]}`, false},
+		{`{"bucket_url":"s3://b/p/","file_glob":"s3://other/*.csv"}`, false},
+	} {
+		err := validateFilesystemConfig(json.RawMessage(tc.config))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tc.config, err, tc.ok)
+		}
+	}
+}

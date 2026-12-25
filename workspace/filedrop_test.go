@@ -492,3 +492,57 @@ func TestGetEnabledPipelines_StripPollCredentials(t *testing.T) {
 		t.Fatalf("row-backed credentials must be stripped, got %s", got)
 	}
 }
+
+// The destination is not a secret, and it is what lets the worker check a
+// .credentials.age file against the saved definition: it is served whether
+// or not the credentials are.
+func TestGetEnabledPipelines_ServesCredentialDestination(t *testing.T) {
+	fileUpload := workspace.Pipeline{
+		ID:           "pid-1",
+		CustomerSlug: "acme",
+		SourceType:   workspace.SourceTypeFileUpload,
+		SourceConfig: json.RawMessage(`{"files":[{"name":"orders","file":"orders.csv"}]}`),
+	}
+	fs := workspace.Pipeline{
+		ID:                "pid-2",
+		CustomerSlug:      "acme",
+		SourceType:        "filesystem",
+		SourceConfig:      json.RawMessage(`{"bucket_url":"s3://mine/data/"}`),
+		SourceCredentials: json.RawMessage(`{"access_key_id":"a","secret_access_key":"b"}`),
+	}
+	rest := workspace.Pipeline{
+		ID:           "pid-3",
+		CustomerSlug: "acme",
+		SourceType:   "rest_api",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x.example.com"}}`),
+	}
+	for _, strip := range []bool{true, false} {
+		svc := &workspace.PipelineService{
+			Workspaces: &mockCustomerReader{
+				getBySlugFn: func(context.Context, string) (*workspace.Workspace, error) {
+					return provisionedCustomer("acme"), nil
+				},
+			},
+			Pipelines: &mockPipelineRepo{
+				getEnabledPipelinesFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+					return []workspace.Pipeline{fileUpload, fs, rest}, nil
+				},
+			},
+			StripPollCredentials: strip,
+		}
+		out, err := svc.GetEnabledPipelines(context.Background(), "acme")
+		if err != nil {
+			t.Fatalf("GetEnabledPipelines: %v", err)
+		}
+		want := map[workspace.PipelineID]string{
+			"pid-1": `{"bucket_url":"s3://ft-acme/uploads/pid-1/","source_type":"filesystem"}`,
+			"pid-2": `{"bucket_url":"s3://mine/data/","source_type":"filesystem"}`,
+			"pid-3": ``,
+		}
+		for _, p := range out {
+			if got := string(p.CredentialDestination); got != want[p.ID] {
+				t.Errorf("strip=%v %s: destination = %s, want %s", strip, p.ID, got, want[p.ID])
+			}
+		}
+	}
+}

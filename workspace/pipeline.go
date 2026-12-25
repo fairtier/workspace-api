@@ -51,6 +51,12 @@ type Pipeline struct {
 	TriggerNow   bool
 	PendingRunID string
 	LastRunAt    *time.Time // Last successful run time (nil if never run)
+	// CredentialDestination is where the saved definition sends its
+	// credentials (destinationBinding as JSON; nil for a source type with no
+	// binding). Served whether or not the credentials are, so the worker can
+	// check a .credentials.age file that carries no binding of its own, or
+	// an older one replayed from the repository's history.
+	CredentialDestination json.RawMessage
 
 	// Transient fields set by ListPipelinesByCustomer / GetPipeline: the most
 	// recent run regardless of status, for the list view.
@@ -732,6 +738,7 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 	for _, p := range pipelines {
 		if p.SourceType != SourceTypeFileUpload {
 			p.SourceCredentials = s.pollCredentials(ctx, oauth, &p)
+			p.CredentialDestination, _ = servedDestination(p.SourceType, p.SourceConfig)
 			out = append(out, p)
 			continue
 		}
@@ -937,6 +944,7 @@ func (s *PipelineService) appendFileUploadPipeline(ctx context.Context, p Pipeli
 	}
 	if ok {
 		p.SourceCredentials = bindCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials)
+		p.CredentialDestination, _ = servedDestination(p.SourceType, p.SourceConfig)
 		*out = append(*out, p)
 	}
 }

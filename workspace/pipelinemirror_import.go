@@ -124,6 +124,14 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		attrRepoPath.String(filePath), attrPipelineID.String(string(p.ID)),
 		attrSourceType.String(p.SourceType))
 	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
+	if p.ConnectionID != "" && !p.CredentialsExternal {
+		// Its credential file is this service's to render from the
+		// connection, and none exists yet: the sweep renders it now. Marked
+		// after the insert, which mints the id; a restart in between renders
+		// it anyway (the startup converge).
+		m.markRenderPending(ctx, p.ID)
+		st.reRender = true
+	}
 	m.notifyNeedsConnection(ctx, p, filePath)
 	taken.add(p.ID, p.Name)
 	taken.dltNames[p.DltName] = true

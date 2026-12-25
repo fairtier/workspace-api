@@ -28,6 +28,20 @@ func TestCreateGoogleConnection_Names(t *testing.T) {
 		}
 	})
 
+	t.Run("a taken slug is refused and the grant is kept", func(t *testing.T) {
+		grants := grant("a@example.com")
+		store := &fakeConnectionStore{conns: map[string]*Connection{
+			"old": {ID: "old", CustomerSlug: "acme", Type: ConnectionTypeGoogle, Name: "finance", DisplayName: "Finance", Credentials: []byte(`{"email":"b@example.com"}`)},
+		}}
+		svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
+		if _, err := svc.CreateGoogleConnection(ctx, "acme", "g", ConnectionNames{Name: "finance"}); !errors.Is(err, ErrConnectionAlreadyExists) {
+			t.Fatalf("err = %v, want ErrConnectionAlreadyExists", err)
+		}
+		if grants.grant == nil {
+			t.Error("the grant was spent on a taken name")
+		}
+	})
+
 	t.Run("given names are kept", func(t *testing.T) {
 		svc := &ConnectionService{Connections: &fakeConnectionStore{}, GoogleOAuth: grant("a@example.com")}
 		c, err := svc.CreateGoogleConnection(ctx, "acme", "g", ConnectionNames{Name: "finance", DisplayName: "Finance team"})
@@ -52,7 +66,7 @@ func TestCreateGoogleConnection_Names(t *testing.T) {
 			"c1": {ID: "c1", CustomerSlug: "acme", Type: ConnectionTypeGoogle, Name: "finance", DisplayName: "Finance", Credentials: []byte(`{"email":"a@example.com"}`)},
 		}}
 		svc := &ConnectionService{Connections: store, GoogleOAuth: grant("a@example.com")}
-		c, err := svc.CreateGoogleConnection(ctx, "acme", "g", ConnectionNames{Name: "other", DisplayName: "Other"})
+		c, err := svc.CreateGoogleConnection(ctx, "acme", "g", ConnectionNames{DisplayName: "Other"})
 		if err != nil || c.ID != "c1" || c.Name != "finance" || c.DisplayName != "Finance" {
 			t.Fatalf("c = %+v, %v; want the same connection, names kept", c, err)
 		}

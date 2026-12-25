@@ -39,7 +39,8 @@ UPDATE connections c
               || regexp_replace(lower(left(c.id, 8)), '[^a-z0-9]', '0', 'g')
  WHERE EXISTS (SELECT 1 FROM connections o
                 WHERE o.customer_slug = c.customer_slug AND o.name = c.name
-                  AND (o.created_at, o.id) < (c.created_at, c.id));
+                  AND (o.display_name <> o.name, o.created_at, o.id)
+                    < (c.display_name <> c.name, c.created_at, c.id));
 
 ALTER TABLE connections ALTER COLUMN name SET NOT NULL;
 ALTER TABLE connections ADD CONSTRAINT connections_customer_slug_name_key

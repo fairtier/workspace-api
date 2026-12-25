@@ -235,6 +235,10 @@ rewrites every file's line to the name. Until the file format is published
 (plan step 8) a file may still name its connection by display name, as files
 did before: a line is looked up by name first, then by display name, and a
 line naming the connection a pipeline already uses either way is no change.
+A display name is matched as it is now, so an old-form line written before a
+rename no longer resolves. Where the migration's slug of one connection's
+name was another's name exactly (`x.y` and `x-y`), the one named `x-y` keeps
+it, so an old-form line keeps meaning the connection it meant.
 The reference this service keeps is `pipelines.connection_id`
 (migration `000021`, a foreign key to `connections`), which the line is
 rendered from and which every read returns (`GetPipelineResponse.connection_id`,
@@ -280,10 +284,14 @@ starts, for rows written before it.
   connection of that name and takes it as soon as there is one.
 - A `connection:` on a source that uses none (anything but `google_sheets`
   and a `duckdb` source with the `gdrive` extension) is refused.
-- A pipeline save that names a connection a delete removes in the same
-  instant fails with `FailedPrecondition` ("the connection this pipeline uses
-  was deleted while it was being saved"): the foreign key refuses the write,
-  and the save can be repeated with another connection.
+- A pipeline save racing the delete of the connection it names fails with
+  `FailedPrecondition` ("the connection this pipeline uses was deleted while
+  it was being saved") when the delete is still in flight as the write
+  runs: the foreign key refuses it, and the save can be repeated with
+  another connection. A delete that commits between the save's check and its
+  write is not caught: the pipeline is stored without a `connection_id`, its
+  credentials still name the deleted connection, and its runs fail until
+  another connection is chosen.
 
 ### Transformation and workflow names
 
@@ -319,8 +327,9 @@ transformation a workflow runs goes through in one sweep only when the same
 commit changes the step. A copy is a second resource. The new one takes the
 file's display name once the old one no longer holds it, in the same sweep
 for a plain move (docs/workflows.md has the details). While the old one's
-deletion is held or refused, both exist and both run; the new one shows its
-name, its file keeps asking for the display name (renders keep the line),
+deletion is held or refused (refused while a workflow step still runs the
+old one, until that edit lands), both exist and both run; the new one shows
+its name, its file keeps asking for the display name (renders keep the line),
 and the wait is kept on its render row (`pending_display_name`, migration
 `000023`), so a restart does not lose it. A display name whose holder is not
 on its way out (a copy beside a file that stays, or a held file a Console

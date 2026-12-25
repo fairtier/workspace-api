@@ -208,6 +208,13 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}
+	if names.Name != "" && connectionNameTaken(existing)(names.Name) {
+		// Refused before the grant is spent too. Which account the grant is
+		// for is known only once it is redeemed, so a reconnect that asks
+		// for a name (it would keep its own anyway) is refused the same way:
+		// a reconnect sends none.
+		return nil, ErrConnectionAlreadyExists
+	}
 
 	grant, creds, err := s.redeemGoogleGrant(ctx, customerSlug, grantID)
 	if err != nil {

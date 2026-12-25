@@ -45,6 +45,10 @@ func TestConnectionWarehouseNamesMigration(t *testing.T) {
 		{"c-none", "google", "!!!"},
 		{"c-old", "google", "a.b"},
 		{"c-new", "google", "a b"}, // the same slug as a.b, and younger
+		// An old-form file's "connection: x-y" meant c-exact: it keeps the
+		// slug though c-derived (x.y) is older.
+		{"c-derived", "google", "x.y"},
+		{"c-exact", "google", "x-y"},
 	} {
 		if _, err := db.ExecContext(ctx,
 			`INSERT INTO connections (id, customer_slug, type, name, credentials, created_at) VALUES ($1, $2, $3, $4, '{}', $5)`,
@@ -55,11 +59,13 @@ func TestConnectionWarehouseNamesMigration(t *testing.T) {
 	migrateTo(t, db, connectionWarehouseNamesMigration)
 
 	want := map[string][2]string{ // id → name, display name
-		"c-email": {"tom-doe-example-com", "Tom.Doe@example.com"},
-		"c-label": {"finance", "finance"},
-		"c-none":  {"google", "!!!"},
-		"c-old":   {"a-b", "a.b"},
-		"c-new":   {"a-b-c0new", "a b"},
+		"c-email":   {"tom-doe-example-com", "Tom.Doe@example.com"},
+		"c-label":   {"finance", "finance"},
+		"c-none":    {"google", "!!!"},
+		"c-old":     {"a-b", "a.b"},
+		"c-new":     {"a-b-c0new", "a b"},
+		"c-derived": {"x-y-c0derive", "x.y"},
+		"c-exact":   {"x-y", "x-y"},
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, name, display_name FROM connections WHERE customer_slug = $1`, slug)
 	if err != nil {
@@ -258,7 +264,7 @@ func TestRenderPendingSurvivesFailedConvergeAndRestart(t *testing.T) {
 func TestPipelineFileNamesConnectionByDisplayName(t *testing.T) {
 	ctx := context.Background()
 	f := newBoxFixture(t, "conndisplay")
-	f.pipes.Connections, f.pipes.Ownership = f.r, f.r
+	f.pipes.Connections, f.pipes.Ownership, f.pipes.RenderPending = f.r, f.r, f.r
 	t.Cleanup(func() { _, _ = f.r.DB.Exec(`DELETE FROM connections WHERE customer_slug = $1`, f.slug) })
 	if err := f.r.CreateConnection(ctx, &workspace.Connection{
 		ID: "c-" + f.slug, CustomerSlug: f.slug, Type: workspace.ConnectionTypeGoogle, Name: "finance", DisplayName: "finance@example.com",
@@ -269,13 +275,22 @@ func TestPipelineFileNamesConnectionByDisplayName(t *testing.T) {
 	f.git.repo("pipelines")["pipelines/budget.yaml"] = "display_name: Budget\ndlt_name: pipeline_budget\nconnection: finance@example.com\n" +
 		"source_type: google_sheets\nsource_config:\n  range_names: ['Sheet1!A1:D']\n" +
 		"  spreadsheet_url_or_id: 1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms\ndataset_name: raw_budget\nenabled: true\n"
+	// The import attaches the connection, so the box's credential file is
+	// this service's to render: marked, and rendered by the same sweep. A
+	// render that fails keeps the mark for the next one.
+	f.git.failPuts = errors.New("gitea refuses commits")
 	f.sweep(t)
 	p, err := f.r.GetPipelineByName(ctx, f.slug, "budget")
 	if err != nil || p.ConnectionID != "c-"+f.slug || p.UnresolvedConnection != "" {
 		t.Fatalf("imported = %+v, %v; want the connection attached", p, err)
 	}
-	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
-		t.Fatal(err)
+	if pending, _ := f.r.PipelineCredentialsRenderPending(ctx, f.slug); !pending {
+		t.Fatal("an import that attached a connection left no render mark")
+	}
+	f.git.failPuts = nil
+	f.sweep(t)
+	if pending, _ := f.r.PipelineCredentialsRenderPending(ctx, f.slug); pending {
+		t.Error("the render mark outlived the render")
 	}
 	if c := f.git.repo("pipelines")["pipelines/budget.yaml"]; !strings.Contains(c, "\nconnection: finance\n") {
 		t.Errorf("rendered file:\n%s", c)

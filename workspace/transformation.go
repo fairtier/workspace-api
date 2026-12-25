@@ -108,6 +108,10 @@ type TransformationRepository interface {
 	// DeleteTransformation deletes the row and its run history; one a
 	// workflow step still runs is refused with *ErrInUse.
 	DeleteTransformation(ctx context.Context, id TransformationID) error
+	// TransformationDependants lists what still names a transformation (the
+	// workflows with a step that runs it), by the same query
+	// DeleteTransformation refuses on; empty for none.
+	TransformationDependants(ctx context.Context, id TransformationID) ([]Dependant, error)
 
 	// GetEnabledTransformations returns all enabled transformations for a
 	// customer (worker-facing).
@@ -605,6 +609,24 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return nil
+}
+
+// TransformationDependants lists what still names a transformation of the
+// caller's workspace, verifying ownership: what a delete would be refused
+// for, read by the delete's own query, so a client can say so before asking.
+func (s *TransformationService) TransformationDependants(ctx context.Context, callerID core.UserID, id TransformationID) ([]Dependant, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	t, err := s.Transformations.GetTransformation(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("get transformation: %w", err)
+	}
+	if t.CustomerSlug != ws.Slug {
+		return nil, ErrTransformationNotFound
+	}
+	return s.Transformations.TransformationDependants(ctx, id)
 }
 
 // TriggerTransformation creates a "pending" run entry, verifying ownership.

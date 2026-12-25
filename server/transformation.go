@@ -204,6 +204,23 @@ func (s *TransformationServer) DeleteTransformation(ctx context.Context, req *co
 	return connect.NewResponse(&transformationv1.DeleteTransformationResponse{}), nil
 }
 
+// ListTransformationDependants answers what a DeleteTransformation would be
+// refused for.
+func (s *TransformationServer) ListTransformationDependants(ctx context.Context, req *connect.Request[transformationv1.ListTransformationDependantsRequest]) (*connect.Response[transformationv1.ListTransformationDependantsResponse], error) {
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	deps, err := s.Service.TransformationDependants(ctx, callerID, workspace.TransformationID(req.Msg.Id))
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&transformationv1.ListTransformationDependantsResponse{Dependants: dependantsToPB(deps)}), nil
+}
+
 func (s *TransformationServer) TriggerTransformation(ctx context.Context, req *connect.Request[transformationv1.TriggerTransformationRequest]) (*connect.Response[transformationv1.TriggerTransformationResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {

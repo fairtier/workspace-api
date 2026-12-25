@@ -48,6 +48,9 @@ const (
 	// TransformationServiceDeleteTransformationProcedure is the fully-qualified name of the
 	// TransformationService's DeleteTransformation RPC.
 	TransformationServiceDeleteTransformationProcedure = "/transformation.v1.TransformationService/DeleteTransformation"
+	// TransformationServiceListTransformationDependantsProcedure is the fully-qualified name of the
+	// TransformationService's ListTransformationDependants RPC.
+	TransformationServiceListTransformationDependantsProcedure = "/transformation.v1.TransformationService/ListTransformationDependants"
 	// TransformationServiceTriggerTransformationProcedure is the fully-qualified name of the
 	// TransformationService's TriggerTransformation RPC.
 	TransformationServiceTriggerTransformationProcedure = "/transformation.v1.TransformationService/TriggerTransformation"
@@ -73,8 +76,18 @@ type TransformationServiceClient interface {
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
-	// history. The git repo itself is never touched.
+	// history. The git repo itself is never touched. A transformation that a
+	// workflow step runs is refused with FAILED_PRECONDITION and a
+	// pipeline.v1.InUse detail naming each workflow
+	// (ListTransformationDependants answers the same beforehand); nothing is
+	// cascaded.
 	DeleteTransformation(context.Context, *connect.Request[v1.DeleteTransformationRequest]) (*connect.Response[v1.DeleteTransformationResponse], error)
+	// ListTransformationDependants lists what still names a transformation:
+	// the workflows with a step that runs it. They are what
+	// DeleteTransformation would be refused for, read by the same query, and
+	// what holds a deletion from git (deletion_pending) when the list is not
+	// empty. Read-only.
+	ListTransformationDependants(context.Context, *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error)
 	// TriggerTransformation manually starts a run outside the schedule. A run
 	// already waiting to be picked up is returned instead of queueing a second
 	// one. A disabled transformation is refused (FailedPrecondition): disabled
@@ -130,6 +143,12 @@ func NewTransformationServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(transformationServiceMethods.ByName("DeleteTransformation")),
 			connect.WithClientOptions(opts...),
 		),
+		listTransformationDependants: connect.NewClient[v1.ListTransformationDependantsRequest, v1.ListTransformationDependantsResponse](
+			httpClient,
+			baseURL+TransformationServiceListTransformationDependantsProcedure,
+			connect.WithSchema(transformationServiceMethods.ByName("ListTransformationDependants")),
+			connect.WithClientOptions(opts...),
+		),
 		triggerTransformation: connect.NewClient[v1.TriggerTransformationRequest, v1.TriggerTransformationResponse](
 			httpClient,
 			baseURL+TransformationServiceTriggerTransformationProcedure,
@@ -153,14 +172,15 @@ func NewTransformationServiceClient(httpClient connect.HTTPClient, baseURL strin
 
 // transformationServiceClient implements TransformationServiceClient.
 type transformationServiceClient struct {
-	createTransformation     *connect.Client[v1.CreateTransformationRequest, v1.CreateTransformationResponse]
-	listTransformations      *connect.Client[v1.ListTransformationsRequest, v1.ListTransformationsResponse]
-	getTransformation        *connect.Client[v1.GetTransformationRequest, v1.GetTransformationResponse]
-	updateTransformation     *connect.Client[v1.UpdateTransformationRequest, v1.UpdateTransformationResponse]
-	deleteTransformation     *connect.Client[v1.DeleteTransformationRequest, v1.DeleteTransformationResponse]
-	triggerTransformation    *connect.Client[v1.TriggerTransformationRequest, v1.TriggerTransformationResponse]
-	getTransformationConfigs *connect.Client[v1.GetTransformationConfigsRequest, v1.GetTransformationConfigsResponse]
-	reportTransformationRun  *connect.Client[v1.ReportTransformationRunRequest, v1.ReportTransformationRunResponse]
+	createTransformation         *connect.Client[v1.CreateTransformationRequest, v1.CreateTransformationResponse]
+	listTransformations          *connect.Client[v1.ListTransformationsRequest, v1.ListTransformationsResponse]
+	getTransformation            *connect.Client[v1.GetTransformationRequest, v1.GetTransformationResponse]
+	updateTransformation         *connect.Client[v1.UpdateTransformationRequest, v1.UpdateTransformationResponse]
+	deleteTransformation         *connect.Client[v1.DeleteTransformationRequest, v1.DeleteTransformationResponse]
+	listTransformationDependants *connect.Client[v1.ListTransformationDependantsRequest, v1.ListTransformationDependantsResponse]
+	triggerTransformation        *connect.Client[v1.TriggerTransformationRequest, v1.TriggerTransformationResponse]
+	getTransformationConfigs     *connect.Client[v1.GetTransformationConfigsRequest, v1.GetTransformationConfigsResponse]
+	reportTransformationRun      *connect.Client[v1.ReportTransformationRunRequest, v1.ReportTransformationRunResponse]
 }
 
 // CreateTransformation calls transformation.v1.TransformationService.CreateTransformation.
@@ -186,6 +206,12 @@ func (c *transformationServiceClient) UpdateTransformation(ctx context.Context, 
 // DeleteTransformation calls transformation.v1.TransformationService.DeleteTransformation.
 func (c *transformationServiceClient) DeleteTransformation(ctx context.Context, req *connect.Request[v1.DeleteTransformationRequest]) (*connect.Response[v1.DeleteTransformationResponse], error) {
 	return c.deleteTransformation.CallUnary(ctx, req)
+}
+
+// ListTransformationDependants calls
+// transformation.v1.TransformationService.ListTransformationDependants.
+func (c *transformationServiceClient) ListTransformationDependants(ctx context.Context, req *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error) {
+	return c.listTransformationDependants.CallUnary(ctx, req)
 }
 
 // TriggerTransformation calls transformation.v1.TransformationService.TriggerTransformation.
@@ -218,8 +244,18 @@ type TransformationServiceHandler interface {
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
-	// history. The git repo itself is never touched.
+	// history. The git repo itself is never touched. A transformation that a
+	// workflow step runs is refused with FAILED_PRECONDITION and a
+	// pipeline.v1.InUse detail naming each workflow
+	// (ListTransformationDependants answers the same beforehand); nothing is
+	// cascaded.
 	DeleteTransformation(context.Context, *connect.Request[v1.DeleteTransformationRequest]) (*connect.Response[v1.DeleteTransformationResponse], error)
+	// ListTransformationDependants lists what still names a transformation:
+	// the workflows with a step that runs it. They are what
+	// DeleteTransformation would be refused for, read by the same query, and
+	// what holds a deletion from git (deletion_pending) when the list is not
+	// empty. Read-only.
+	ListTransformationDependants(context.Context, *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error)
 	// TriggerTransformation manually starts a run outside the schedule. A run
 	// already waiting to be picked up is returned instead of queueing a second
 	// one. A disabled transformation is refused (FailedPrecondition): disabled
@@ -271,6 +307,12 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 		connect.WithSchema(transformationServiceMethods.ByName("DeleteTransformation")),
 		connect.WithHandlerOptions(opts...),
 	)
+	transformationServiceListTransformationDependantsHandler := connect.NewUnaryHandler(
+		TransformationServiceListTransformationDependantsProcedure,
+		svc.ListTransformationDependants,
+		connect.WithSchema(transformationServiceMethods.ByName("ListTransformationDependants")),
+		connect.WithHandlerOptions(opts...),
+	)
 	transformationServiceTriggerTransformationHandler := connect.NewUnaryHandler(
 		TransformationServiceTriggerTransformationProcedure,
 		svc.TriggerTransformation,
@@ -301,6 +343,8 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 			transformationServiceUpdateTransformationHandler.ServeHTTP(w, r)
 		case TransformationServiceDeleteTransformationProcedure:
 			transformationServiceDeleteTransformationHandler.ServeHTTP(w, r)
+		case TransformationServiceListTransformationDependantsProcedure:
+			transformationServiceListTransformationDependantsHandler.ServeHTTP(w, r)
 		case TransformationServiceTriggerTransformationProcedure:
 			transformationServiceTriggerTransformationHandler.ServeHTTP(w, r)
 		case TransformationServiceGetTransformationConfigsProcedure:
@@ -334,6 +378,10 @@ func (UnimplementedTransformationServiceHandler) UpdateTransformation(context.Co
 
 func (UnimplementedTransformationServiceHandler) DeleteTransformation(context.Context, *connect.Request[v1.DeleteTransformationRequest]) (*connect.Response[v1.DeleteTransformationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.DeleteTransformation is not implemented"))
+}
+
+func (UnimplementedTransformationServiceHandler) ListTransformationDependants(context.Context, *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.ListTransformationDependants is not implemented"))
 }
 
 func (UnimplementedTransformationServiceHandler) TriggerTransformation(context.Context, *connect.Request[v1.TriggerTransformationRequest]) (*connect.Response[v1.TriggerTransformationResponse], error) {

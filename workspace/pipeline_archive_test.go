@@ -133,6 +133,10 @@ func (s *archiveStore) DeletePipeline(_ context.Context, id workspace.PipelineID
 	return nil
 }
 
+func (s *archiveStore) PipelineDependants(context.Context, workspace.PipelineID) ([]workspace.Dependant, error) {
+	return nil, nil
+}
+
 func (s *archiveStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time) error {
 	p, ok := s.rows[id]
 	if !ok || p.ArchivedAt != nil {

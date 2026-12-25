@@ -20,6 +20,7 @@ type mockTransformationRepo struct {
 	listTransformationsByCustomerFn func(ctx context.Context, customerSlug string) ([]workspace.Transformation, error)
 	updateTransformationFn          func(ctx context.Context, t *workspace.Transformation) error
 	deleteTransformationFn          func(ctx context.Context, id workspace.TransformationID) error
+	transformationDependantsFn      func(ctx context.Context, id workspace.TransformationID) ([]workspace.Dependant, error)
 	getEnabledTransformationsFn     func(ctx context.Context, customerSlug string) ([]workspace.Transformation, error)
 	createTransformationRunFn       func(ctx context.Context, run *workspace.TransformationRun) error
 	updateTransformationRunFn       func(ctx context.Context, run *workspace.TransformationRun) error
@@ -100,6 +101,13 @@ func (m *mockTransformationRepo) ListTransformationsByCustomer(ctx context.Conte
 
 func (m *mockTransformationRepo) UpdateTransformation(ctx context.Context, t *workspace.Transformation) error {
 	return m.updateTransformationFn(ctx, t)
+}
+
+func (m *mockTransformationRepo) TransformationDependants(ctx context.Context, id workspace.TransformationID) ([]workspace.Dependant, error) {
+	if m.transformationDependantsFn == nil {
+		return nil, nil
+	}
+	return m.transformationDependantsFn(ctx, id)
 }
 
 func (m *mockTransformationRepo) DeleteTransformation(ctx context.Context, id workspace.TransformationID) error {

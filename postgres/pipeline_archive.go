@@ -42,12 +42,12 @@ func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineI
 		if err != nil {
 			return fmt.Errorf("postgres: archive pipeline: %w", err)
 		}
-		inUse, err := pipelineDependants(ctx, tx, id)
+		dependants, err := pipelineDependants(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if inUse != nil {
-			return inUse
+		if err := workspace.InUse(dependants); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE pipelines SET archived_at = $2, updated_at = $2 WHERE id = $1`, id, at); err != nil {
@@ -70,43 +70,56 @@ func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineI
 	})
 }
 
-// pipelineDependants is what still names a pipeline, or nil.
-func pipelineDependants(ctx context.Context, tx *sql.Tx, id workspace.PipelineID) (*workspace.ErrInUse, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT 'workflow', w.name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+// PipelineDependants lists what still names a live pipeline, by the query
+// ArchivePipeline refuses on.
+func (r *Repository) PipelineDependants(ctx context.Context, id workspace.PipelineID) ([]workspace.Dependant, error) {
+	return pipelineDependants(ctx, r.DB, id)
+}
+
+// pipelineDependants is what still names a pipeline: the workflows with a
+// step that runs it and the transformations triggered after it, each once,
+// sorted by kind and slug.
+func pipelineDependants(ctx context.Context, q queryer, id workspace.PipelineID) ([]workspace.Dependant, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT 'workflow', w.id::text, w.name, w.display_name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
 		  WHERE s.pipeline_id = $1
 		 UNION
-		 SELECT 'transformation', t.name FROM transformations t
+		 SELECT 'transformation', t.id::text, t.name, t.display_name FROM transformations t
 		  WHERE t.trigger_after_pipeline_id = $1
-		 ORDER BY 1, 2`, id)
+		 ORDER BY 1, 3, 2`, id)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: read what uses pipeline %s: %w", id, err)
 	}
 	return scanDependants(rows)
 }
 
-// scanDependants reads (kind, name) rows into an ErrInUse, nil for none.
-func scanDependants(rows *sql.Rows) (*workspace.ErrInUse, error) {
+// transformationDependants is what still names a transformation: the
+// workflows with a step that runs it, each once, sorted by slug.
+func transformationDependants(ctx context.Context, q queryer, id workspace.TransformationID) ([]workspace.Dependant, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT DISTINCT 'workflow', w.id::text, w.name, w.display_name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+		  WHERE s.transformation_id = $1 ORDER BY 3, 2`, id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: read what uses transformation %s: %w", id, err)
+	}
+	return scanDependants(rows)
+}
+
+// scanDependants reads (kind, id, slug, display name) rows.
+func scanDependants(rows *sql.Rows) ([]workspace.Dependant, error) {
 	defer rows.Close()
-	var e workspace.ErrInUse
+	var out []workspace.Dependant
 	for rows.Next() {
-		var kind, name string
-		if err := rows.Scan(&kind, &name); err != nil {
+		var d workspace.Dependant
+		if err := rows.Scan(&d.Kind, &d.ID, &d.Slug, &d.DisplayName); err != nil {
 			return nil, fmt.Errorf("postgres: scan dependant: %w", err)
 		}
-		if kind == "workflow" {
-			e.Workflows = append(e.Workflows, name)
-		} else {
-			e.Transformations = append(e.Transformations, name)
-		}
+		out = append(out, d)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: read dependants: %w", err)
 	}
-	if len(e.Workflows) == 0 && len(e.Transformations) == 0 {
-		return nil, nil
-	}
-	return &e, nil
+	return out, nil
 }
 
 // UnarchivePipeline makes an archived pipeline live again with the

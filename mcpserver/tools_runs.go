@@ -11,15 +11,37 @@ import (
 
 const listPipelinesDesc = `List the workspace's pipelines: declarative dlt ingestion jobs that load a source (REST API, SQL database, files, Google Sheets, ...) into Iceberg tables in the namespace named by dataset_name. Shows each pipeline's schedule (cron, empty = manual only), whether it is enabled, and its last run's status.`
 
-const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned.`
+const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned. ` + usedByNote
 
 const triggerPipelineDesc = `Queue a run of one pipeline now, outside its schedule. The run is picked up by the workspace's worker within seconds and executes asynchronously: this returns the queued run immediately; poll get_pipeline to follow it. If a run is already queued or running, that run is returned instead of a new one. A run fetches from the pipeline's source and writes to its tables (with write_disposition "replace", replacing their contents).`
 
 const listTransformationsDesc = `List the workspace's transformations: dbt projects (kept in the "transformations" git repository unless a repo_url is set) that build models — more Iceberg tables — from the loaded data. Shows schedule, the pipeline whose success triggers it (trigger_after_pipeline_id), the dbt selector, and the last run's status.`
 
-const getTransformationDesc = `Get one transformation by id and its most recent runs: status, the git commit each run built from, model and test counts (total / failed), and error messages. Use this to diagnose a failing dbt run; read the models with read_repo_file in the "transformations" repo.`
+const getTransformationDesc = `Get one transformation by id and its most recent runs: status, the git commit each run built from, model and test counts (total / failed), and error messages. Use this to diagnose a failing dbt run; read the models with read_repo_file in the "transformations" repo. ` + usedByNote
 
 const triggerTransformationDesc = `Queue a run of one transformation now (dbt build of its selector at the repository's current commit). Runs asynchronously: this returns the queued run immediately; poll get_transformation to follow it. A run already waiting to start is returned instead of queueing another; a disabled transformation is refused (enable it first). Rebuilds the models' tables.`
+
+// usedByNote explains used_by and deletion_pending, the same on get_pipeline
+// and get_transformation.
+const usedByNote = `used_by lists what still names it — workflows with a step that runs it, and for a pipeline the transformations set to run after it — each with kind, id, slug and display_name; a delete of something used is refused until those no longer name it. deletion_pending true means its definition file was removed from the repository but it has not been deleted yet: while used_by is not empty it waits for those to stop naming it; otherwise several definition files went missing at once and the deletion is held until each file is back or a person deletes it in the Console.`
+
+// usedBy is one dependant of a pipeline or a transformation.
+type usedBy struct {
+	Kind        string `json:"kind"`
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+}
+
+// usedByOf is the tools' view of a dependants answer; never nil, so that an
+// agent reads "nothing" rather than "not said".
+func usedByOf(deps []*pipelinev1.Dependant) []usedBy {
+	out := make([]usedBy, 0, len(deps))
+	for _, d := range deps {
+		out = append(out, usedBy{Kind: d.GetKind(), ID: d.GetId(), Slug: d.GetSlug(), DisplayName: d.GetDisplayName()})
+	}
+	return out
+}
 
 type idIn struct {
 	ID string `json:"id" jsonschema:"the id, as the list tool reports it"`
@@ -45,6 +67,7 @@ type pipelineDetail struct {
 	HasCredentials   bool   `json:"has_credentials"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
+	DeletionPending  bool   `json:"deletion_pending,omitempty"`
 }
 
 type pipelineRun struct {
@@ -65,6 +88,7 @@ type listPipelinesOut struct {
 type getPipelineOut struct {
 	Pipeline   pipelineDetail `json:"pipeline"`
 	RecentRuns []pipelineRun  `json:"recent_runs"`
+	UsedBy     []usedBy       `json:"used_by"`
 }
 
 type triggerPipelineOut struct {
@@ -138,7 +162,13 @@ func getPipeline(ctx context.Context, b Backends, in idIn) (getPipelineOut, erro
 	if err != nil {
 		return getPipelineOut{}, err
 	}
-	return getPipelineOutOf(resp.Msg), nil
+	deps, err := b.Pipelines.ListPipelineDependants(ctx, connect.NewRequest(&pipelinev1.ListPipelineDependantsRequest{Id: in.ID}))
+	if err != nil {
+		return getPipelineOut{}, err
+	}
+	out := getPipelineOutOf(resp.Msg)
+	out.UsedBy = usedByOf(deps.Msg.Dependants)
+	return out, nil
 }
 
 // getPipelineOutOf is get_pipeline's view of a GetPipeline answer: source
@@ -155,6 +185,7 @@ func getPipelineOutOf(msg *pipelinev1.GetPipelineResponse) getPipelineOut {
 			HasCredentials:   msg.HasCredentials,
 			CreatedAt:        p.CreatedAt,
 			UpdatedAt:        p.UpdatedAt,
+			DeletionPending:  p.DeletionPending,
 		},
 		RecentRuns: make([]pipelineRun, 0, len(msg.RecentRuns)),
 	}
@@ -207,7 +238,10 @@ type listTransformationsOut struct {
 
 type getTransformationOut struct {
 	Transformation transformationSummary `json:"transformation"`
-	RecentRuns     []transformationRun   `json:"recent_runs"`
+	// DeletionPending is get_transformation's only: the list does not say.
+	DeletionPending bool                `json:"deletion_pending,omitempty"`
+	RecentRuns      []transformationRun `json:"recent_runs"`
+	UsedBy          []usedBy            `json:"used_by"`
 }
 
 type triggerTransformationOut struct {
@@ -250,9 +284,15 @@ func getTransformation(ctx context.Context, b Backends, in idIn) (getTransformat
 	if err != nil {
 		return getTransformationOut{}, err
 	}
+	deps, err := b.Transformations.ListTransformationDependants(ctx, connect.NewRequest(&transformationv1.ListTransformationDependantsRequest{Id: resp.Msg.Transformation.GetId()}))
+	if err != nil {
+		return getTransformationOut{}, err
+	}
 	out := getTransformationOut{
-		Transformation: transformationSummaryOf(resp.Msg.Transformation),
-		RecentRuns:     make([]transformationRun, 0, len(resp.Msg.RecentRuns)),
+		Transformation:  transformationSummaryOf(resp.Msg.Transformation),
+		DeletionPending: resp.Msg.Transformation.GetDeletionPending(),
+		RecentRuns:      make([]transformationRun, 0, len(resp.Msg.RecentRuns)),
+		UsedBy:          usedByOf(deps.Msg.Dependants),
 	}
 	for _, r := range resp.Msg.RecentRuns {
 		out.RecentRuns = append(out.RecentRuns, transformationRunOf(r))

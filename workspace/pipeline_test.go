@@ -30,6 +30,7 @@ type mockPipelineRepo struct {
 	getActiveRunFn            func(ctx context.Context, pipelineID workspace.PipelineID) (*workspace.PipelineRun, error)
 	listArchivedFn            func(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error)
 	archivePipelineFn         func(ctx context.Context, id workspace.PipelineID) error
+	pipelineDependantsFn      func(ctx context.Context, id workspace.PipelineID) ([]workspace.Dependant, error)
 	unarchivePipelineFn       func(ctx context.Context, p *workspace.Pipeline) error
 	movePipelineFn            func(ctx context.Context, p *workspace.Pipeline) error
 	purgePipelineFn           func(ctx context.Context, id workspace.PipelineID) error
@@ -46,6 +47,13 @@ func (m *mockPipelineRepo) ListArchivedPipelinesByCustomer(ctx context.Context, 
 		return nil, nil
 	}
 	return m.listArchivedFn(ctx, customerSlug)
+}
+
+func (m *mockPipelineRepo) PipelineDependants(ctx context.Context, id workspace.PipelineID) ([]workspace.Dependant, error) {
+	if m.pipelineDependantsFn == nil {
+		return nil, nil
+	}
+	return m.pipelineDependantsFn(ctx, id)
 }
 
 func (m *mockPipelineRepo) ArchivePipeline(ctx context.Context, id workspace.PipelineID, _ time.Time) error {

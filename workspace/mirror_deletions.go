@@ -144,7 +144,7 @@ func otherMissing(paths []string, tree map[string]string) int {
 // refusedDeletionKey is the dedupe key of a refused deletion's notification:
 // a new set of dependants is reported again.
 func refusedDeletionKey(inUse *ErrInUse) string {
-	return strings.Join(inUse.Workflows, ",") + "|" + strings.Join(inUse.Transformations, ",")
+	return strings.Join(inUse.Slugs(DependantWorkflow), ",") + "|" + strings.Join(inUse.Slugs(DependantTransformation), ",")
 }
 
 // filesMissing words a count of missing files: "1 workflow file is",

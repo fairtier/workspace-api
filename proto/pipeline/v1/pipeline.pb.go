@@ -535,6 +535,133 @@ func (x *ValidationErrors) GetViolations() []*FieldViolation {
 	return nil
 }
 
+// Dependant is one resource that still names a pipeline or a transformation,
+// so that deleting it would leave a dangling reference.
+type Dependant struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What it is: "workflow" (a step runs the resource) or "transformation"
+	// (set to run after the pipeline). A client that meets a kind it does not
+	// know should still show the dependant by display_name.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Its id, as its own Get takes it.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Its immutable name, the stem of its definition file
+	// (workflows/<slug>.yaml, transformations/<slug>.yaml).
+	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The label a person sees.
+	DisplayName   string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Dependant) Reset() {
+	*x = Dependant{}
+	mi := &file_pipeline_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Dependant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Dependant) ProtoMessage() {}
+
+func (x *Dependant) ProtoReflect() protoreflect.Message {
+	mi := &file_pipeline_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Dependant.ProtoReflect.Descriptor instead.
+func (*Dependant) Descriptor() ([]byte, []int) {
+	return file_pipeline_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Dependant) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Dependant) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Dependant) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *Dependant) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+// InUse is attached to a FAILED_PRECONDITION error's details (gRPC richer
+// error model) when DeletePipeline or DeleteTransformation is refused
+// because something still names the resource. Dependants are sorted by kind,
+// then slug, each named once. The error's message words the same in English
+// ("used by workflow nightly; remove it there first") for clients that read
+// no details.
+type InUse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dependants    []*Dependant           `protobuf:"bytes,1,rep,name=dependants,proto3" json:"dependants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InUse) Reset() {
+	*x = InUse{}
+	mi := &file_pipeline_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InUse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InUse) ProtoMessage() {}
+
+func (x *InUse) ProtoReflect() protoreflect.Message {
+	mi := &file_pipeline_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InUse.ProtoReflect.Descriptor instead.
+func (*InUse) Descriptor() ([]byte, []int) {
+	return file_pipeline_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *InUse) GetDependants() []*Dependant {
+	if x != nil {
+		return x.Dependants
+	}
+	return nil
+}
+
 type CreatePipelineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The display name, when display_name is empty: what clients that know
@@ -565,7 +692,7 @@ type CreatePipelineRequest struct {
 
 func (x *CreatePipelineRequest) Reset() {
 	*x = CreatePipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[5]
+	mi := &file_pipeline_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +704,7 @@ func (x *CreatePipelineRequest) String() string {
 func (*CreatePipelineRequest) ProtoMessage() {}
 
 func (x *CreatePipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[5]
+	mi := &file_pipeline_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +717,7 @@ func (x *CreatePipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePipelineRequest.ProtoReflect.Descriptor instead.
 func (*CreatePipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{5}
+	return file_pipeline_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreatePipelineRequest) GetName() string {
@@ -672,7 +799,7 @@ type CreatePipelineResponse struct {
 
 func (x *CreatePipelineResponse) Reset() {
 	*x = CreatePipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[6]
+	mi := &file_pipeline_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -684,7 +811,7 @@ func (x *CreatePipelineResponse) String() string {
 func (*CreatePipelineResponse) ProtoMessage() {}
 
 func (x *CreatePipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[6]
+	mi := &file_pipeline_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -697,7 +824,7 @@ func (x *CreatePipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePipelineResponse.ProtoReflect.Descriptor instead.
 func (*CreatePipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{6}
+	return file_pipeline_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CreatePipelineResponse) GetPipeline() *Pipeline {
@@ -718,7 +845,7 @@ type ListPipelinesRequest struct {
 
 func (x *ListPipelinesRequest) Reset() {
 	*x = ListPipelinesRequest{}
-	mi := &file_pipeline_proto_msgTypes[7]
+	mi := &file_pipeline_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -730,7 +857,7 @@ func (x *ListPipelinesRequest) String() string {
 func (*ListPipelinesRequest) ProtoMessage() {}
 
 func (x *ListPipelinesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[7]
+	mi := &file_pipeline_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +870,7 @@ func (x *ListPipelinesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPipelinesRequest.ProtoReflect.Descriptor instead.
 func (*ListPipelinesRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{7}
+	return file_pipeline_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListPipelinesRequest) GetArchived() bool {
@@ -762,7 +889,7 @@ type ListPipelinesResponse struct {
 
 func (x *ListPipelinesResponse) Reset() {
 	*x = ListPipelinesResponse{}
-	mi := &file_pipeline_proto_msgTypes[8]
+	mi := &file_pipeline_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -774,7 +901,7 @@ func (x *ListPipelinesResponse) String() string {
 func (*ListPipelinesResponse) ProtoMessage() {}
 
 func (x *ListPipelinesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[8]
+	mi := &file_pipeline_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -787,7 +914,7 @@ func (x *ListPipelinesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPipelinesResponse.ProtoReflect.Descriptor instead.
 func (*ListPipelinesResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{8}
+	return file_pipeline_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListPipelinesResponse) GetPipelines() []*Pipeline {
@@ -809,7 +936,7 @@ type GetPipelineRequest struct {
 
 func (x *GetPipelineRequest) Reset() {
 	*x = GetPipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[9]
+	mi := &file_pipeline_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -821,7 +948,7 @@ func (x *GetPipelineRequest) String() string {
 func (*GetPipelineRequest) ProtoMessage() {}
 
 func (x *GetPipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[9]
+	mi := &file_pipeline_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -834,7 +961,7 @@ func (x *GetPipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPipelineRequest.ProtoReflect.Descriptor instead.
 func (*GetPipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{9}
+	return file_pipeline_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetPipelineRequest) GetId() string {
@@ -871,7 +998,7 @@ type GetPipelineResponse struct {
 
 func (x *GetPipelineResponse) Reset() {
 	*x = GetPipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[10]
+	mi := &file_pipeline_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -883,7 +1010,7 @@ func (x *GetPipelineResponse) String() string {
 func (*GetPipelineResponse) ProtoMessage() {}
 
 func (x *GetPipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[10]
+	mi := &file_pipeline_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -896,7 +1023,7 @@ func (x *GetPipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPipelineResponse.ProtoReflect.Descriptor instead.
 func (*GetPipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{10}
+	return file_pipeline_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetPipelineResponse) GetPipeline() *Pipeline {
@@ -962,7 +1089,7 @@ type UpdatePipelineRequest struct {
 
 func (x *UpdatePipelineRequest) Reset() {
 	*x = UpdatePipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[11]
+	mi := &file_pipeline_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -974,7 +1101,7 @@ func (x *UpdatePipelineRequest) String() string {
 func (*UpdatePipelineRequest) ProtoMessage() {}
 
 func (x *UpdatePipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[11]
+	mi := &file_pipeline_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -987,7 +1114,7 @@ func (x *UpdatePipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePipelineRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{11}
+	return file_pipeline_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdatePipelineRequest) GetId() string {
@@ -1090,7 +1217,7 @@ type UpdatePipelineResponse struct {
 
 func (x *UpdatePipelineResponse) Reset() {
 	*x = UpdatePipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[12]
+	mi := &file_pipeline_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1229,7 @@ func (x *UpdatePipelineResponse) String() string {
 func (*UpdatePipelineResponse) ProtoMessage() {}
 
 func (x *UpdatePipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[12]
+	mi := &file_pipeline_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1115,7 +1242,7 @@ func (x *UpdatePipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePipelineResponse.ProtoReflect.Descriptor instead.
 func (*UpdatePipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{12}
+	return file_pipeline_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpdatePipelineResponse) GetPipeline() *Pipeline {
@@ -1134,7 +1261,7 @@ type DeletePipelineRequest struct {
 
 func (x *DeletePipelineRequest) Reset() {
 	*x = DeletePipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[13]
+	mi := &file_pipeline_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1146,7 +1273,7 @@ func (x *DeletePipelineRequest) String() string {
 func (*DeletePipelineRequest) ProtoMessage() {}
 
 func (x *DeletePipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[13]
+	mi := &file_pipeline_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1159,7 +1286,7 @@ func (x *DeletePipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePipelineRequest.ProtoReflect.Descriptor instead.
 func (*DeletePipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{13}
+	return file_pipeline_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *DeletePipelineRequest) GetId() string {
@@ -1177,7 +1304,7 @@ type DeletePipelineResponse struct {
 
 func (x *DeletePipelineResponse) Reset() {
 	*x = DeletePipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[14]
+	mi := &file_pipeline_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1189,7 +1316,7 @@ func (x *DeletePipelineResponse) String() string {
 func (*DeletePipelineResponse) ProtoMessage() {}
 
 func (x *DeletePipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[14]
+	mi := &file_pipeline_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1202,7 +1329,96 @@ func (x *DeletePipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePipelineResponse.ProtoReflect.Descriptor instead.
 func (*DeletePipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{14}
+	return file_pipeline_proto_rawDescGZIP(), []int{16}
+}
+
+type ListPipelineDependantsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPipelineDependantsRequest) Reset() {
+	*x = ListPipelineDependantsRequest{}
+	mi := &file_pipeline_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPipelineDependantsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPipelineDependantsRequest) ProtoMessage() {}
+
+func (x *ListPipelineDependantsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pipeline_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPipelineDependantsRequest.ProtoReflect.Descriptor instead.
+func (*ListPipelineDependantsRequest) Descriptor() ([]byte, []int) {
+	return file_pipeline_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListPipelineDependantsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type ListPipelineDependantsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sorted by kind, then slug; empty when nothing names the pipeline.
+	Dependants    []*Dependant `protobuf:"bytes,1,rep,name=dependants,proto3" json:"dependants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPipelineDependantsResponse) Reset() {
+	*x = ListPipelineDependantsResponse{}
+	mi := &file_pipeline_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPipelineDependantsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPipelineDependantsResponse) ProtoMessage() {}
+
+func (x *ListPipelineDependantsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pipeline_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPipelineDependantsResponse.ProtoReflect.Descriptor instead.
+func (*ListPipelineDependantsResponse) Descriptor() ([]byte, []int) {
+	return file_pipeline_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListPipelineDependantsResponse) GetDependants() []*Dependant {
+	if x != nil {
+		return x.Dependants
+	}
+	return nil
 }
 
 type PurgePipelineRequest struct {
@@ -1214,7 +1430,7 @@ type PurgePipelineRequest struct {
 
 func (x *PurgePipelineRequest) Reset() {
 	*x = PurgePipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[15]
+	mi := &file_pipeline_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1442,7 @@ func (x *PurgePipelineRequest) String() string {
 func (*PurgePipelineRequest) ProtoMessage() {}
 
 func (x *PurgePipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[15]
+	mi := &file_pipeline_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1455,7 @@ func (x *PurgePipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgePipelineRequest.ProtoReflect.Descriptor instead.
 func (*PurgePipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{15}
+	return file_pipeline_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PurgePipelineRequest) GetId() string {
@@ -1257,7 +1473,7 @@ type PurgePipelineResponse struct {
 
 func (x *PurgePipelineResponse) Reset() {
 	*x = PurgePipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[16]
+	mi := &file_pipeline_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1269,7 +1485,7 @@ func (x *PurgePipelineResponse) String() string {
 func (*PurgePipelineResponse) ProtoMessage() {}
 
 func (x *PurgePipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[16]
+	mi := &file_pipeline_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1282,7 +1498,7 @@ func (x *PurgePipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgePipelineResponse.ProtoReflect.Descriptor instead.
 func (*PurgePipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{16}
+	return file_pipeline_proto_rawDescGZIP(), []int{20}
 }
 
 type TriggerPipelineRequest struct {
@@ -1294,7 +1510,7 @@ type TriggerPipelineRequest struct {
 
 func (x *TriggerPipelineRequest) Reset() {
 	*x = TriggerPipelineRequest{}
-	mi := &file_pipeline_proto_msgTypes[17]
+	mi := &file_pipeline_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1306,7 +1522,7 @@ func (x *TriggerPipelineRequest) String() string {
 func (*TriggerPipelineRequest) ProtoMessage() {}
 
 func (x *TriggerPipelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[17]
+	mi := &file_pipeline_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1319,7 +1535,7 @@ func (x *TriggerPipelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerPipelineRequest.ProtoReflect.Descriptor instead.
 func (*TriggerPipelineRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{17}
+	return file_pipeline_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *TriggerPipelineRequest) GetId() string {
@@ -1338,7 +1554,7 @@ type TriggerPipelineResponse struct {
 
 func (x *TriggerPipelineResponse) Reset() {
 	*x = TriggerPipelineResponse{}
-	mi := &file_pipeline_proto_msgTypes[18]
+	mi := &file_pipeline_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +1566,7 @@ func (x *TriggerPipelineResponse) String() string {
 func (*TriggerPipelineResponse) ProtoMessage() {}
 
 func (x *TriggerPipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[18]
+	mi := &file_pipeline_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +1579,7 @@ func (x *TriggerPipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerPipelineResponse.ProtoReflect.Descriptor instead.
 func (*TriggerPipelineResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{18}
+	return file_pipeline_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *TriggerPipelineResponse) GetRun() *PipelineRun {
@@ -1382,7 +1598,7 @@ type ListPipelineVersionsRequest struct {
 
 func (x *ListPipelineVersionsRequest) Reset() {
 	*x = ListPipelineVersionsRequest{}
-	mi := &file_pipeline_proto_msgTypes[19]
+	mi := &file_pipeline_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1394,7 +1610,7 @@ func (x *ListPipelineVersionsRequest) String() string {
 func (*ListPipelineVersionsRequest) ProtoMessage() {}
 
 func (x *ListPipelineVersionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[19]
+	mi := &file_pipeline_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1407,7 +1623,7 @@ func (x *ListPipelineVersionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPipelineVersionsRequest.ProtoReflect.Descriptor instead.
 func (*ListPipelineVersionsRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{19}
+	return file_pipeline_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListPipelineVersionsRequest) GetPipelineId() string {
@@ -1435,7 +1651,7 @@ type PipelineVersion struct {
 
 func (x *PipelineVersion) Reset() {
 	*x = PipelineVersion{}
-	mi := &file_pipeline_proto_msgTypes[20]
+	mi := &file_pipeline_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1447,7 +1663,7 @@ func (x *PipelineVersion) String() string {
 func (*PipelineVersion) ProtoMessage() {}
 
 func (x *PipelineVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[20]
+	mi := &file_pipeline_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1460,7 +1676,7 @@ func (x *PipelineVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PipelineVersion.ProtoReflect.Descriptor instead.
 func (*PipelineVersion) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{20}
+	return file_pipeline_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PipelineVersion) GetSha() string {
@@ -1507,7 +1723,7 @@ type ListPipelineVersionsResponse struct {
 
 func (x *ListPipelineVersionsResponse) Reset() {
 	*x = ListPipelineVersionsResponse{}
-	mi := &file_pipeline_proto_msgTypes[21]
+	mi := &file_pipeline_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1735,7 @@ func (x *ListPipelineVersionsResponse) String() string {
 func (*ListPipelineVersionsResponse) ProtoMessage() {}
 
 func (x *ListPipelineVersionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[21]
+	mi := &file_pipeline_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1748,7 @@ func (x *ListPipelineVersionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPipelineVersionsResponse.ProtoReflect.Descriptor instead.
 func (*ListPipelineVersionsResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{21}
+	return file_pipeline_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListPipelineVersionsResponse) GetVersions() []*PipelineVersion {
@@ -1553,7 +1769,7 @@ type RestorePipelineVersionRequest struct {
 
 func (x *RestorePipelineVersionRequest) Reset() {
 	*x = RestorePipelineVersionRequest{}
-	mi := &file_pipeline_proto_msgTypes[22]
+	mi := &file_pipeline_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1565,7 +1781,7 @@ func (x *RestorePipelineVersionRequest) String() string {
 func (*RestorePipelineVersionRequest) ProtoMessage() {}
 
 func (x *RestorePipelineVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[22]
+	mi := &file_pipeline_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1578,7 +1794,7 @@ func (x *RestorePipelineVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestorePipelineVersionRequest.ProtoReflect.Descriptor instead.
 func (*RestorePipelineVersionRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{22}
+	return file_pipeline_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RestorePipelineVersionRequest) GetPipelineId() string {
@@ -1605,7 +1821,7 @@ type RestorePipelineVersionResponse struct {
 
 func (x *RestorePipelineVersionResponse) Reset() {
 	*x = RestorePipelineVersionResponse{}
-	mi := &file_pipeline_proto_msgTypes[23]
+	mi := &file_pipeline_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1617,7 +1833,7 @@ func (x *RestorePipelineVersionResponse) String() string {
 func (*RestorePipelineVersionResponse) ProtoMessage() {}
 
 func (x *RestorePipelineVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[23]
+	mi := &file_pipeline_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1630,7 +1846,7 @@ func (x *RestorePipelineVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestorePipelineVersionResponse.ProtoReflect.Descriptor instead.
 func (*RestorePipelineVersionResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{23}
+	return file_pipeline_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RestorePipelineVersionResponse) GetPipeline() *Pipeline {
@@ -1661,7 +1877,7 @@ type UploadedFile struct {
 
 func (x *UploadedFile) Reset() {
 	*x = UploadedFile{}
-	mi := &file_pipeline_proto_msgTypes[24]
+	mi := &file_pipeline_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1673,7 +1889,7 @@ func (x *UploadedFile) String() string {
 func (*UploadedFile) ProtoMessage() {}
 
 func (x *UploadedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[24]
+	mi := &file_pipeline_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1686,7 +1902,7 @@ func (x *UploadedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadedFile.ProtoReflect.Descriptor instead.
 func (*UploadedFile) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{24}
+	return file_pipeline_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UploadedFile) GetName() string {
@@ -1733,7 +1949,7 @@ type ListUploadedFilesRequest struct {
 
 func (x *ListUploadedFilesRequest) Reset() {
 	*x = ListUploadedFilesRequest{}
-	mi := &file_pipeline_proto_msgTypes[25]
+	mi := &file_pipeline_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1745,7 +1961,7 @@ func (x *ListUploadedFilesRequest) String() string {
 func (*ListUploadedFilesRequest) ProtoMessage() {}
 
 func (x *ListUploadedFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[25]
+	mi := &file_pipeline_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1758,7 +1974,7 @@ func (x *ListUploadedFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUploadedFilesRequest.ProtoReflect.Descriptor instead.
 func (*ListUploadedFilesRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{25}
+	return file_pipeline_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListUploadedFilesRequest) GetPipelineId() string {
@@ -1777,7 +1993,7 @@ type ListUploadedFilesResponse struct {
 
 func (x *ListUploadedFilesResponse) Reset() {
 	*x = ListUploadedFilesResponse{}
-	mi := &file_pipeline_proto_msgTypes[26]
+	mi := &file_pipeline_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +2005,7 @@ func (x *ListUploadedFilesResponse) String() string {
 func (*ListUploadedFilesResponse) ProtoMessage() {}
 
 func (x *ListUploadedFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[26]
+	mi := &file_pipeline_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +2018,7 @@ func (x *ListUploadedFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUploadedFilesResponse.ProtoReflect.Descriptor instead.
 func (*ListUploadedFilesResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{26}
+	return file_pipeline_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListUploadedFilesResponse) GetFiles() []*UploadedFile {
@@ -1823,7 +2039,7 @@ type DeleteUploadedFileRequest struct {
 
 func (x *DeleteUploadedFileRequest) Reset() {
 	*x = DeleteUploadedFileRequest{}
-	mi := &file_pipeline_proto_msgTypes[27]
+	mi := &file_pipeline_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1835,7 +2051,7 @@ func (x *DeleteUploadedFileRequest) String() string {
 func (*DeleteUploadedFileRequest) ProtoMessage() {}
 
 func (x *DeleteUploadedFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[27]
+	mi := &file_pipeline_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1848,7 +2064,7 @@ func (x *DeleteUploadedFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteUploadedFileRequest.ProtoReflect.Descriptor instead.
 func (*DeleteUploadedFileRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{27}
+	return file_pipeline_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DeleteUploadedFileRequest) GetPipelineId() string {
@@ -1873,7 +2089,7 @@ type DeleteUploadedFileResponse struct {
 
 func (x *DeleteUploadedFileResponse) Reset() {
 	*x = DeleteUploadedFileResponse{}
-	mi := &file_pipeline_proto_msgTypes[28]
+	mi := &file_pipeline_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1885,7 +2101,7 @@ func (x *DeleteUploadedFileResponse) String() string {
 func (*DeleteUploadedFileResponse) ProtoMessage() {}
 
 func (x *DeleteUploadedFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[28]
+	mi := &file_pipeline_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1898,7 +2114,7 @@ func (x *DeleteUploadedFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteUploadedFileResponse.ProtoReflect.Descriptor instead.
 func (*DeleteUploadedFileResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{28}
+	return file_pipeline_proto_rawDescGZIP(), []int{32}
 }
 
 type GetPipelineConfigsRequest struct {
@@ -1910,7 +2126,7 @@ type GetPipelineConfigsRequest struct {
 
 func (x *GetPipelineConfigsRequest) Reset() {
 	*x = GetPipelineConfigsRequest{}
-	mi := &file_pipeline_proto_msgTypes[29]
+	mi := &file_pipeline_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1922,7 +2138,7 @@ func (x *GetPipelineConfigsRequest) String() string {
 func (*GetPipelineConfigsRequest) ProtoMessage() {}
 
 func (x *GetPipelineConfigsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[29]
+	mi := &file_pipeline_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1935,7 +2151,7 @@ func (x *GetPipelineConfigsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPipelineConfigsRequest.ProtoReflect.Descriptor instead.
 func (*GetPipelineConfigsRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{29}
+	return file_pipeline_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GetPipelineConfigsRequest) GetCustomerSlug() string {
@@ -1954,7 +2170,7 @@ type GetPipelineConfigsResponse struct {
 
 func (x *GetPipelineConfigsResponse) Reset() {
 	*x = GetPipelineConfigsResponse{}
-	mi := &file_pipeline_proto_msgTypes[30]
+	mi := &file_pipeline_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1966,7 +2182,7 @@ func (x *GetPipelineConfigsResponse) String() string {
 func (*GetPipelineConfigsResponse) ProtoMessage() {}
 
 func (x *GetPipelineConfigsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[30]
+	mi := &file_pipeline_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1979,7 +2195,7 @@ func (x *GetPipelineConfigsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPipelineConfigsResponse.ProtoReflect.Descriptor instead.
 func (*GetPipelineConfigsResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{30}
+	return file_pipeline_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *GetPipelineConfigsResponse) GetPipelines() []*PipelineConfigItem {
@@ -2027,7 +2243,7 @@ type PipelineConfigItem struct {
 
 func (x *PipelineConfigItem) Reset() {
 	*x = PipelineConfigItem{}
-	mi := &file_pipeline_proto_msgTypes[31]
+	mi := &file_pipeline_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +2255,7 @@ func (x *PipelineConfigItem) String() string {
 func (*PipelineConfigItem) ProtoMessage() {}
 
 func (x *PipelineConfigItem) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[31]
+	mi := &file_pipeline_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +2268,7 @@ func (x *PipelineConfigItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PipelineConfigItem.ProtoReflect.Descriptor instead.
 func (*PipelineConfigItem) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{31}
+	return file_pipeline_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PipelineConfigItem) GetId() string {
@@ -2140,7 +2356,7 @@ type ReportPipelineRunRequest struct {
 
 func (x *ReportPipelineRunRequest) Reset() {
 	*x = ReportPipelineRunRequest{}
-	mi := &file_pipeline_proto_msgTypes[32]
+	mi := &file_pipeline_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2152,7 +2368,7 @@ func (x *ReportPipelineRunRequest) String() string {
 func (*ReportPipelineRunRequest) ProtoMessage() {}
 
 func (x *ReportPipelineRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[32]
+	mi := &file_pipeline_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2165,7 +2381,7 @@ func (x *ReportPipelineRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportPipelineRunRequest.ProtoReflect.Descriptor instead.
 func (*ReportPipelineRunRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{32}
+	return file_pipeline_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ReportPipelineRunRequest) GetPipelineId() string {
@@ -2246,7 +2462,7 @@ type ReportPipelineRunResponse struct {
 
 func (x *ReportPipelineRunResponse) Reset() {
 	*x = ReportPipelineRunResponse{}
-	mi := &file_pipeline_proto_msgTypes[33]
+	mi := &file_pipeline_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2258,7 +2474,7 @@ func (x *ReportPipelineRunResponse) String() string {
 func (*ReportPipelineRunResponse) ProtoMessage() {}
 
 func (x *ReportPipelineRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[33]
+	mi := &file_pipeline_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2271,7 +2487,7 @@ func (x *ReportPipelineRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportPipelineRunResponse.ProtoReflect.Descriptor instead.
 func (*ReportPipelineRunResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{33}
+	return file_pipeline_proto_rawDescGZIP(), []int{37}
 }
 
 // SourceTest is one "can this thing read my source?" probe.
@@ -2296,7 +2512,7 @@ type SourceTest struct {
 
 func (x *SourceTest) Reset() {
 	*x = SourceTest{}
-	mi := &file_pipeline_proto_msgTypes[34]
+	mi := &file_pipeline_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2308,7 +2524,7 @@ func (x *SourceTest) String() string {
 func (*SourceTest) ProtoMessage() {}
 
 func (x *SourceTest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[34]
+	mi := &file_pipeline_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2321,7 +2537,7 @@ func (x *SourceTest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceTest.ProtoReflect.Descriptor instead.
 func (*SourceTest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{34}
+	return file_pipeline_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *SourceTest) GetId() string {
@@ -2385,7 +2601,7 @@ type TestSourceConnectionRequest struct {
 
 func (x *TestSourceConnectionRequest) Reset() {
 	*x = TestSourceConnectionRequest{}
-	mi := &file_pipeline_proto_msgTypes[35]
+	mi := &file_pipeline_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2397,7 +2613,7 @@ func (x *TestSourceConnectionRequest) String() string {
 func (*TestSourceConnectionRequest) ProtoMessage() {}
 
 func (x *TestSourceConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[35]
+	mi := &file_pipeline_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2410,7 +2626,7 @@ func (x *TestSourceConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestSourceConnectionRequest.ProtoReflect.Descriptor instead.
 func (*TestSourceConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{35}
+	return file_pipeline_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *TestSourceConnectionRequest) GetSourceType() string {
@@ -2450,7 +2666,7 @@ type TestSourceConnectionResponse struct {
 
 func (x *TestSourceConnectionResponse) Reset() {
 	*x = TestSourceConnectionResponse{}
-	mi := &file_pipeline_proto_msgTypes[36]
+	mi := &file_pipeline_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2462,7 +2678,7 @@ func (x *TestSourceConnectionResponse) String() string {
 func (*TestSourceConnectionResponse) ProtoMessage() {}
 
 func (x *TestSourceConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[36]
+	mi := &file_pipeline_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2475,7 +2691,7 @@ func (x *TestSourceConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestSourceConnectionResponse.ProtoReflect.Descriptor instead.
 func (*TestSourceConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{36}
+	return file_pipeline_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TestSourceConnectionResponse) GetTest() *SourceTest {
@@ -2494,7 +2710,7 @@ type GetSourceTestRequest struct {
 
 func (x *GetSourceTestRequest) Reset() {
 	*x = GetSourceTestRequest{}
-	mi := &file_pipeline_proto_msgTypes[37]
+	mi := &file_pipeline_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2506,7 +2722,7 @@ func (x *GetSourceTestRequest) String() string {
 func (*GetSourceTestRequest) ProtoMessage() {}
 
 func (x *GetSourceTestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[37]
+	mi := &file_pipeline_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2519,7 +2735,7 @@ func (x *GetSourceTestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSourceTestRequest.ProtoReflect.Descriptor instead.
 func (*GetSourceTestRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{37}
+	return file_pipeline_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetSourceTestRequest) GetId() string {
@@ -2538,7 +2754,7 @@ type GetSourceTestResponse struct {
 
 func (x *GetSourceTestResponse) Reset() {
 	*x = GetSourceTestResponse{}
-	mi := &file_pipeline_proto_msgTypes[38]
+	mi := &file_pipeline_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2550,7 +2766,7 @@ func (x *GetSourceTestResponse) String() string {
 func (*GetSourceTestResponse) ProtoMessage() {}
 
 func (x *GetSourceTestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[38]
+	mi := &file_pipeline_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2563,7 +2779,7 @@ func (x *GetSourceTestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSourceTestResponse.ProtoReflect.Descriptor instead.
 func (*GetSourceTestResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{38}
+	return file_pipeline_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetSourceTestResponse) GetTest() *SourceTest {
@@ -2589,7 +2805,7 @@ type PendingSourceTest struct {
 
 func (x *PendingSourceTest) Reset() {
 	*x = PendingSourceTest{}
-	mi := &file_pipeline_proto_msgTypes[39]
+	mi := &file_pipeline_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2601,7 +2817,7 @@ func (x *PendingSourceTest) String() string {
 func (*PendingSourceTest) ProtoMessage() {}
 
 func (x *PendingSourceTest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[39]
+	mi := &file_pipeline_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2614,7 +2830,7 @@ func (x *PendingSourceTest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingSourceTest.ProtoReflect.Descriptor instead.
 func (*PendingSourceTest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{39}
+	return file_pipeline_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PendingSourceTest) GetId() string {
@@ -2654,7 +2870,7 @@ type GetPendingSourceTestsRequest struct {
 
 func (x *GetPendingSourceTestsRequest) Reset() {
 	*x = GetPendingSourceTestsRequest{}
-	mi := &file_pipeline_proto_msgTypes[40]
+	mi := &file_pipeline_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2666,7 +2882,7 @@ func (x *GetPendingSourceTestsRequest) String() string {
 func (*GetPendingSourceTestsRequest) ProtoMessage() {}
 
 func (x *GetPendingSourceTestsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[40]
+	mi := &file_pipeline_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2679,7 +2895,7 @@ func (x *GetPendingSourceTestsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPendingSourceTestsRequest.ProtoReflect.Descriptor instead.
 func (*GetPendingSourceTestsRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{40}
+	return file_pipeline_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetPendingSourceTestsRequest) GetCustomerSlug() string {
@@ -2698,7 +2914,7 @@ type GetPendingSourceTestsResponse struct {
 
 func (x *GetPendingSourceTestsResponse) Reset() {
 	*x = GetPendingSourceTestsResponse{}
-	mi := &file_pipeline_proto_msgTypes[41]
+	mi := &file_pipeline_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2710,7 +2926,7 @@ func (x *GetPendingSourceTestsResponse) String() string {
 func (*GetPendingSourceTestsResponse) ProtoMessage() {}
 
 func (x *GetPendingSourceTestsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[41]
+	mi := &file_pipeline_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2723,7 +2939,7 @@ func (x *GetPendingSourceTestsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPendingSourceTestsResponse.ProtoReflect.Descriptor instead.
 func (*GetPendingSourceTestsResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{41}
+	return file_pipeline_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetPendingSourceTestsResponse) GetTests() []*PendingSourceTest {
@@ -2746,7 +2962,7 @@ type ReportSourceTestRequest struct {
 
 func (x *ReportSourceTestRequest) Reset() {
 	*x = ReportSourceTestRequest{}
-	mi := &file_pipeline_proto_msgTypes[42]
+	mi := &file_pipeline_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2758,7 +2974,7 @@ func (x *ReportSourceTestRequest) String() string {
 func (*ReportSourceTestRequest) ProtoMessage() {}
 
 func (x *ReportSourceTestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[42]
+	mi := &file_pipeline_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2771,7 +2987,7 @@ func (x *ReportSourceTestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportSourceTestRequest.ProtoReflect.Descriptor instead.
 func (*ReportSourceTestRequest) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{42}
+	return file_pipeline_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ReportSourceTestRequest) GetId() string {
@@ -2810,7 +3026,7 @@ type ReportSourceTestResponse struct {
 
 func (x *ReportSourceTestResponse) Reset() {
 	*x = ReportSourceTestResponse{}
-	mi := &file_pipeline_proto_msgTypes[43]
+	mi := &file_pipeline_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2822,7 +3038,7 @@ func (x *ReportSourceTestResponse) String() string {
 func (*ReportSourceTestResponse) ProtoMessage() {}
 
 func (x *ReportSourceTestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pipeline_proto_msgTypes[43]
+	mi := &file_pipeline_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2835,7 +3051,7 @@ func (x *ReportSourceTestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportSourceTestResponse.ProtoReflect.Descriptor instead.
 func (*ReportSourceTestResponse) Descriptor() ([]byte, []int) {
-	return file_pipeline_proto_rawDescGZIP(), []int{43}
+	return file_pipeline_proto_rawDescGZIP(), []int{47}
 }
 
 var File_pipeline_proto protoreflect.FileDescriptor
@@ -2896,7 +3112,16 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x10ValidationErrors\x12;\n" +
 	"\n" +
 	"violations\x18\x01 \x03(\v2\x1b.pipeline.v1.FieldViolationR\n" +
-	"violations\"\xea\x02\n" +
+	"violations\"f\n" +
+	"\tDependant\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\x12!\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\"?\n" +
+	"\x05InUse\x126\n" +
+	"\n" +
+	"dependants\x18\x01 \x03(\v2\x16.pipeline.v1.DependantR\n" +
+	"dependants\"\xea\x02\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
@@ -2945,7 +3170,13 @@ const file_pipeline_proto_rawDesc = "" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"'\n" +
 	"\x15DeletePipelineRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x18\n" +
-	"\x16DeletePipelineResponse\"&\n" +
+	"\x16DeletePipelineResponse\"/\n" +
+	"\x1dListPipelineDependantsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"X\n" +
+	"\x1eListPipelineDependantsResponse\x126\n" +
+	"\n" +
+	"dependants\x18\x01 \x03(\v2\x16.pipeline.v1.DependantR\n" +
+	"dependants\"&\n" +
 	"\x14PurgePipelineRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x17\n" +
 	"\x15PurgePipelineResponse\"(\n" +
@@ -3057,13 +3288,14 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x18\n" +
 	"\adetails\x18\x04 \x03(\tR\adetails\"\x1a\n" +
-	"\x18ReportSourceTestResponse2\xb0\r\n" +
+	"\x18ReportSourceTestResponse2\xa5\x0e\n" +
 	"\x0fPipelineService\x12[\n" +
 	"\x0eCreatePipeline\x12\".pipeline.v1.CreatePipelineRequest\x1a#.pipeline.v1.CreatePipelineResponse\"\x00\x12X\n" +
 	"\rListPipelines\x12!.pipeline.v1.ListPipelinesRequest\x1a\".pipeline.v1.ListPipelinesResponse\"\x00\x12R\n" +
 	"\vGetPipeline\x12\x1f.pipeline.v1.GetPipelineRequest\x1a .pipeline.v1.GetPipelineResponse\"\x00\x12[\n" +
 	"\x0eUpdatePipeline\x12\".pipeline.v1.UpdatePipelineRequest\x1a#.pipeline.v1.UpdatePipelineResponse\"\x00\x12[\n" +
-	"\x0eDeletePipeline\x12\".pipeline.v1.DeletePipelineRequest\x1a#.pipeline.v1.DeletePipelineResponse\"\x00\x12X\n" +
+	"\x0eDeletePipeline\x12\".pipeline.v1.DeletePipelineRequest\x1a#.pipeline.v1.DeletePipelineResponse\"\x00\x12s\n" +
+	"\x16ListPipelineDependants\x12*.pipeline.v1.ListPipelineDependantsRequest\x1a+.pipeline.v1.ListPipelineDependantsResponse\"\x00\x12X\n" +
 	"\rPurgePipeline\x12!.pipeline.v1.PurgePipelineRequest\x1a\".pipeline.v1.PurgePipelineResponse\"\x00\x12^\n" +
 	"\x0fTriggerPipeline\x12#.pipeline.v1.TriggerPipelineRequest\x1a$.pipeline.v1.TriggerPipelineResponse\"\x00\x12m\n" +
 	"\x14ListPipelineVersions\x12(.pipeline.v1.ListPipelineVersionsRequest\x1a).pipeline.v1.ListPipelineVersionsResponse\"\x00\x12s\n" +
@@ -3089,111 +3321,119 @@ func file_pipeline_proto_rawDescGZIP() []byte {
 	return file_pipeline_proto_rawDescData
 }
 
-var file_pipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_pipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_pipeline_proto_goTypes = []any{
 	(*Pipeline)(nil),                       // 0: pipeline.v1.Pipeline
 	(*PipelineRun)(nil),                    // 1: pipeline.v1.PipelineRun
 	(*RunWarning)(nil),                     // 2: pipeline.v1.RunWarning
 	(*FieldViolation)(nil),                 // 3: pipeline.v1.FieldViolation
 	(*ValidationErrors)(nil),               // 4: pipeline.v1.ValidationErrors
-	(*CreatePipelineRequest)(nil),          // 5: pipeline.v1.CreatePipelineRequest
-	(*CreatePipelineResponse)(nil),         // 6: pipeline.v1.CreatePipelineResponse
-	(*ListPipelinesRequest)(nil),           // 7: pipeline.v1.ListPipelinesRequest
-	(*ListPipelinesResponse)(nil),          // 8: pipeline.v1.ListPipelinesResponse
-	(*GetPipelineRequest)(nil),             // 9: pipeline.v1.GetPipelineRequest
-	(*GetPipelineResponse)(nil),            // 10: pipeline.v1.GetPipelineResponse
-	(*UpdatePipelineRequest)(nil),          // 11: pipeline.v1.UpdatePipelineRequest
-	(*UpdatePipelineResponse)(nil),         // 12: pipeline.v1.UpdatePipelineResponse
-	(*DeletePipelineRequest)(nil),          // 13: pipeline.v1.DeletePipelineRequest
-	(*DeletePipelineResponse)(nil),         // 14: pipeline.v1.DeletePipelineResponse
-	(*PurgePipelineRequest)(nil),           // 15: pipeline.v1.PurgePipelineRequest
-	(*PurgePipelineResponse)(nil),          // 16: pipeline.v1.PurgePipelineResponse
-	(*TriggerPipelineRequest)(nil),         // 17: pipeline.v1.TriggerPipelineRequest
-	(*TriggerPipelineResponse)(nil),        // 18: pipeline.v1.TriggerPipelineResponse
-	(*ListPipelineVersionsRequest)(nil),    // 19: pipeline.v1.ListPipelineVersionsRequest
-	(*PipelineVersion)(nil),                // 20: pipeline.v1.PipelineVersion
-	(*ListPipelineVersionsResponse)(nil),   // 21: pipeline.v1.ListPipelineVersionsResponse
-	(*RestorePipelineVersionRequest)(nil),  // 22: pipeline.v1.RestorePipelineVersionRequest
-	(*RestorePipelineVersionResponse)(nil), // 23: pipeline.v1.RestorePipelineVersionResponse
-	(*UploadedFile)(nil),                   // 24: pipeline.v1.UploadedFile
-	(*ListUploadedFilesRequest)(nil),       // 25: pipeline.v1.ListUploadedFilesRequest
-	(*ListUploadedFilesResponse)(nil),      // 26: pipeline.v1.ListUploadedFilesResponse
-	(*DeleteUploadedFileRequest)(nil),      // 27: pipeline.v1.DeleteUploadedFileRequest
-	(*DeleteUploadedFileResponse)(nil),     // 28: pipeline.v1.DeleteUploadedFileResponse
-	(*GetPipelineConfigsRequest)(nil),      // 29: pipeline.v1.GetPipelineConfigsRequest
-	(*GetPipelineConfigsResponse)(nil),     // 30: pipeline.v1.GetPipelineConfigsResponse
-	(*PipelineConfigItem)(nil),             // 31: pipeline.v1.PipelineConfigItem
-	(*ReportPipelineRunRequest)(nil),       // 32: pipeline.v1.ReportPipelineRunRequest
-	(*ReportPipelineRunResponse)(nil),      // 33: pipeline.v1.ReportPipelineRunResponse
-	(*SourceTest)(nil),                     // 34: pipeline.v1.SourceTest
-	(*TestSourceConnectionRequest)(nil),    // 35: pipeline.v1.TestSourceConnectionRequest
-	(*TestSourceConnectionResponse)(nil),   // 36: pipeline.v1.TestSourceConnectionResponse
-	(*GetSourceTestRequest)(nil),           // 37: pipeline.v1.GetSourceTestRequest
-	(*GetSourceTestResponse)(nil),          // 38: pipeline.v1.GetSourceTestResponse
-	(*PendingSourceTest)(nil),              // 39: pipeline.v1.PendingSourceTest
-	(*GetPendingSourceTestsRequest)(nil),   // 40: pipeline.v1.GetPendingSourceTestsRequest
-	(*GetPendingSourceTestsResponse)(nil),  // 41: pipeline.v1.GetPendingSourceTestsResponse
-	(*ReportSourceTestRequest)(nil),        // 42: pipeline.v1.ReportSourceTestRequest
-	(*ReportSourceTestResponse)(nil),       // 43: pipeline.v1.ReportSourceTestResponse
-	nil,                                    // 44: pipeline.v1.RunWarning.ParamsEntry
+	(*Dependant)(nil),                      // 5: pipeline.v1.Dependant
+	(*InUse)(nil),                          // 6: pipeline.v1.InUse
+	(*CreatePipelineRequest)(nil),          // 7: pipeline.v1.CreatePipelineRequest
+	(*CreatePipelineResponse)(nil),         // 8: pipeline.v1.CreatePipelineResponse
+	(*ListPipelinesRequest)(nil),           // 9: pipeline.v1.ListPipelinesRequest
+	(*ListPipelinesResponse)(nil),          // 10: pipeline.v1.ListPipelinesResponse
+	(*GetPipelineRequest)(nil),             // 11: pipeline.v1.GetPipelineRequest
+	(*GetPipelineResponse)(nil),            // 12: pipeline.v1.GetPipelineResponse
+	(*UpdatePipelineRequest)(nil),          // 13: pipeline.v1.UpdatePipelineRequest
+	(*UpdatePipelineResponse)(nil),         // 14: pipeline.v1.UpdatePipelineResponse
+	(*DeletePipelineRequest)(nil),          // 15: pipeline.v1.DeletePipelineRequest
+	(*DeletePipelineResponse)(nil),         // 16: pipeline.v1.DeletePipelineResponse
+	(*ListPipelineDependantsRequest)(nil),  // 17: pipeline.v1.ListPipelineDependantsRequest
+	(*ListPipelineDependantsResponse)(nil), // 18: pipeline.v1.ListPipelineDependantsResponse
+	(*PurgePipelineRequest)(nil),           // 19: pipeline.v1.PurgePipelineRequest
+	(*PurgePipelineResponse)(nil),          // 20: pipeline.v1.PurgePipelineResponse
+	(*TriggerPipelineRequest)(nil),         // 21: pipeline.v1.TriggerPipelineRequest
+	(*TriggerPipelineResponse)(nil),        // 22: pipeline.v1.TriggerPipelineResponse
+	(*ListPipelineVersionsRequest)(nil),    // 23: pipeline.v1.ListPipelineVersionsRequest
+	(*PipelineVersion)(nil),                // 24: pipeline.v1.PipelineVersion
+	(*ListPipelineVersionsResponse)(nil),   // 25: pipeline.v1.ListPipelineVersionsResponse
+	(*RestorePipelineVersionRequest)(nil),  // 26: pipeline.v1.RestorePipelineVersionRequest
+	(*RestorePipelineVersionResponse)(nil), // 27: pipeline.v1.RestorePipelineVersionResponse
+	(*UploadedFile)(nil),                   // 28: pipeline.v1.UploadedFile
+	(*ListUploadedFilesRequest)(nil),       // 29: pipeline.v1.ListUploadedFilesRequest
+	(*ListUploadedFilesResponse)(nil),      // 30: pipeline.v1.ListUploadedFilesResponse
+	(*DeleteUploadedFileRequest)(nil),      // 31: pipeline.v1.DeleteUploadedFileRequest
+	(*DeleteUploadedFileResponse)(nil),     // 32: pipeline.v1.DeleteUploadedFileResponse
+	(*GetPipelineConfigsRequest)(nil),      // 33: pipeline.v1.GetPipelineConfigsRequest
+	(*GetPipelineConfigsResponse)(nil),     // 34: pipeline.v1.GetPipelineConfigsResponse
+	(*PipelineConfigItem)(nil),             // 35: pipeline.v1.PipelineConfigItem
+	(*ReportPipelineRunRequest)(nil),       // 36: pipeline.v1.ReportPipelineRunRequest
+	(*ReportPipelineRunResponse)(nil),      // 37: pipeline.v1.ReportPipelineRunResponse
+	(*SourceTest)(nil),                     // 38: pipeline.v1.SourceTest
+	(*TestSourceConnectionRequest)(nil),    // 39: pipeline.v1.TestSourceConnectionRequest
+	(*TestSourceConnectionResponse)(nil),   // 40: pipeline.v1.TestSourceConnectionResponse
+	(*GetSourceTestRequest)(nil),           // 41: pipeline.v1.GetSourceTestRequest
+	(*GetSourceTestResponse)(nil),          // 42: pipeline.v1.GetSourceTestResponse
+	(*PendingSourceTest)(nil),              // 43: pipeline.v1.PendingSourceTest
+	(*GetPendingSourceTestsRequest)(nil),   // 44: pipeline.v1.GetPendingSourceTestsRequest
+	(*GetPendingSourceTestsResponse)(nil),  // 45: pipeline.v1.GetPendingSourceTestsResponse
+	(*ReportSourceTestRequest)(nil),        // 46: pipeline.v1.ReportSourceTestRequest
+	(*ReportSourceTestResponse)(nil),       // 47: pipeline.v1.ReportSourceTestResponse
+	nil,                                    // 48: pipeline.v1.RunWarning.ParamsEntry
 }
 var file_pipeline_proto_depIdxs = []int32{
 	2,  // 0: pipeline.v1.PipelineRun.warnings:type_name -> pipeline.v1.RunWarning
-	44, // 1: pipeline.v1.RunWarning.params:type_name -> pipeline.v1.RunWarning.ParamsEntry
+	48, // 1: pipeline.v1.RunWarning.params:type_name -> pipeline.v1.RunWarning.ParamsEntry
 	3,  // 2: pipeline.v1.ValidationErrors.violations:type_name -> pipeline.v1.FieldViolation
-	0,  // 3: pipeline.v1.CreatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	0,  // 4: pipeline.v1.ListPipelinesResponse.pipelines:type_name -> pipeline.v1.Pipeline
-	0,  // 5: pipeline.v1.GetPipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	1,  // 6: pipeline.v1.GetPipelineResponse.recent_runs:type_name -> pipeline.v1.PipelineRun
-	0,  // 7: pipeline.v1.UpdatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	1,  // 8: pipeline.v1.TriggerPipelineResponse.run:type_name -> pipeline.v1.PipelineRun
-	20, // 9: pipeline.v1.ListPipelineVersionsResponse.versions:type_name -> pipeline.v1.PipelineVersion
-	0,  // 10: pipeline.v1.RestorePipelineVersionResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	24, // 11: pipeline.v1.ListUploadedFilesResponse.files:type_name -> pipeline.v1.UploadedFile
-	31, // 12: pipeline.v1.GetPipelineConfigsResponse.pipelines:type_name -> pipeline.v1.PipelineConfigItem
-	2,  // 13: pipeline.v1.ReportPipelineRunRequest.warnings:type_name -> pipeline.v1.RunWarning
-	34, // 14: pipeline.v1.TestSourceConnectionResponse.test:type_name -> pipeline.v1.SourceTest
-	34, // 15: pipeline.v1.GetSourceTestResponse.test:type_name -> pipeline.v1.SourceTest
-	39, // 16: pipeline.v1.GetPendingSourceTestsResponse.tests:type_name -> pipeline.v1.PendingSourceTest
-	5,  // 17: pipeline.v1.PipelineService.CreatePipeline:input_type -> pipeline.v1.CreatePipelineRequest
-	7,  // 18: pipeline.v1.PipelineService.ListPipelines:input_type -> pipeline.v1.ListPipelinesRequest
-	9,  // 19: pipeline.v1.PipelineService.GetPipeline:input_type -> pipeline.v1.GetPipelineRequest
-	11, // 20: pipeline.v1.PipelineService.UpdatePipeline:input_type -> pipeline.v1.UpdatePipelineRequest
-	13, // 21: pipeline.v1.PipelineService.DeletePipeline:input_type -> pipeline.v1.DeletePipelineRequest
-	15, // 22: pipeline.v1.PipelineService.PurgePipeline:input_type -> pipeline.v1.PurgePipelineRequest
-	17, // 23: pipeline.v1.PipelineService.TriggerPipeline:input_type -> pipeline.v1.TriggerPipelineRequest
-	19, // 24: pipeline.v1.PipelineService.ListPipelineVersions:input_type -> pipeline.v1.ListPipelineVersionsRequest
-	22, // 25: pipeline.v1.PipelineService.RestorePipelineVersion:input_type -> pipeline.v1.RestorePipelineVersionRequest
-	25, // 26: pipeline.v1.PipelineService.ListUploadedFiles:input_type -> pipeline.v1.ListUploadedFilesRequest
-	27, // 27: pipeline.v1.PipelineService.DeleteUploadedFile:input_type -> pipeline.v1.DeleteUploadedFileRequest
-	35, // 28: pipeline.v1.PipelineService.TestSourceConnection:input_type -> pipeline.v1.TestSourceConnectionRequest
-	37, // 29: pipeline.v1.PipelineService.GetSourceTest:input_type -> pipeline.v1.GetSourceTestRequest
-	40, // 30: pipeline.v1.PipelineService.GetPendingSourceTests:input_type -> pipeline.v1.GetPendingSourceTestsRequest
-	42, // 31: pipeline.v1.PipelineService.ReportSourceTest:input_type -> pipeline.v1.ReportSourceTestRequest
-	29, // 32: pipeline.v1.PipelineService.GetPipelineConfigs:input_type -> pipeline.v1.GetPipelineConfigsRequest
-	32, // 33: pipeline.v1.PipelineService.ReportPipelineRun:input_type -> pipeline.v1.ReportPipelineRunRequest
-	6,  // 34: pipeline.v1.PipelineService.CreatePipeline:output_type -> pipeline.v1.CreatePipelineResponse
-	8,  // 35: pipeline.v1.PipelineService.ListPipelines:output_type -> pipeline.v1.ListPipelinesResponse
-	10, // 36: pipeline.v1.PipelineService.GetPipeline:output_type -> pipeline.v1.GetPipelineResponse
-	12, // 37: pipeline.v1.PipelineService.UpdatePipeline:output_type -> pipeline.v1.UpdatePipelineResponse
-	14, // 38: pipeline.v1.PipelineService.DeletePipeline:output_type -> pipeline.v1.DeletePipelineResponse
-	16, // 39: pipeline.v1.PipelineService.PurgePipeline:output_type -> pipeline.v1.PurgePipelineResponse
-	18, // 40: pipeline.v1.PipelineService.TriggerPipeline:output_type -> pipeline.v1.TriggerPipelineResponse
-	21, // 41: pipeline.v1.PipelineService.ListPipelineVersions:output_type -> pipeline.v1.ListPipelineVersionsResponse
-	23, // 42: pipeline.v1.PipelineService.RestorePipelineVersion:output_type -> pipeline.v1.RestorePipelineVersionResponse
-	26, // 43: pipeline.v1.PipelineService.ListUploadedFiles:output_type -> pipeline.v1.ListUploadedFilesResponse
-	28, // 44: pipeline.v1.PipelineService.DeleteUploadedFile:output_type -> pipeline.v1.DeleteUploadedFileResponse
-	36, // 45: pipeline.v1.PipelineService.TestSourceConnection:output_type -> pipeline.v1.TestSourceConnectionResponse
-	38, // 46: pipeline.v1.PipelineService.GetSourceTest:output_type -> pipeline.v1.GetSourceTestResponse
-	41, // 47: pipeline.v1.PipelineService.GetPendingSourceTests:output_type -> pipeline.v1.GetPendingSourceTestsResponse
-	43, // 48: pipeline.v1.PipelineService.ReportSourceTest:output_type -> pipeline.v1.ReportSourceTestResponse
-	30, // 49: pipeline.v1.PipelineService.GetPipelineConfigs:output_type -> pipeline.v1.GetPipelineConfigsResponse
-	33, // 50: pipeline.v1.PipelineService.ReportPipelineRun:output_type -> pipeline.v1.ReportPipelineRunResponse
-	34, // [34:51] is the sub-list for method output_type
-	17, // [17:34] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	5,  // 3: pipeline.v1.InUse.dependants:type_name -> pipeline.v1.Dependant
+	0,  // 4: pipeline.v1.CreatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	0,  // 5: pipeline.v1.ListPipelinesResponse.pipelines:type_name -> pipeline.v1.Pipeline
+	0,  // 6: pipeline.v1.GetPipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	1,  // 7: pipeline.v1.GetPipelineResponse.recent_runs:type_name -> pipeline.v1.PipelineRun
+	0,  // 8: pipeline.v1.UpdatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	5,  // 9: pipeline.v1.ListPipelineDependantsResponse.dependants:type_name -> pipeline.v1.Dependant
+	1,  // 10: pipeline.v1.TriggerPipelineResponse.run:type_name -> pipeline.v1.PipelineRun
+	24, // 11: pipeline.v1.ListPipelineVersionsResponse.versions:type_name -> pipeline.v1.PipelineVersion
+	0,  // 12: pipeline.v1.RestorePipelineVersionResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	28, // 13: pipeline.v1.ListUploadedFilesResponse.files:type_name -> pipeline.v1.UploadedFile
+	35, // 14: pipeline.v1.GetPipelineConfigsResponse.pipelines:type_name -> pipeline.v1.PipelineConfigItem
+	2,  // 15: pipeline.v1.ReportPipelineRunRequest.warnings:type_name -> pipeline.v1.RunWarning
+	38, // 16: pipeline.v1.TestSourceConnectionResponse.test:type_name -> pipeline.v1.SourceTest
+	38, // 17: pipeline.v1.GetSourceTestResponse.test:type_name -> pipeline.v1.SourceTest
+	43, // 18: pipeline.v1.GetPendingSourceTestsResponse.tests:type_name -> pipeline.v1.PendingSourceTest
+	7,  // 19: pipeline.v1.PipelineService.CreatePipeline:input_type -> pipeline.v1.CreatePipelineRequest
+	9,  // 20: pipeline.v1.PipelineService.ListPipelines:input_type -> pipeline.v1.ListPipelinesRequest
+	11, // 21: pipeline.v1.PipelineService.GetPipeline:input_type -> pipeline.v1.GetPipelineRequest
+	13, // 22: pipeline.v1.PipelineService.UpdatePipeline:input_type -> pipeline.v1.UpdatePipelineRequest
+	15, // 23: pipeline.v1.PipelineService.DeletePipeline:input_type -> pipeline.v1.DeletePipelineRequest
+	17, // 24: pipeline.v1.PipelineService.ListPipelineDependants:input_type -> pipeline.v1.ListPipelineDependantsRequest
+	19, // 25: pipeline.v1.PipelineService.PurgePipeline:input_type -> pipeline.v1.PurgePipelineRequest
+	21, // 26: pipeline.v1.PipelineService.TriggerPipeline:input_type -> pipeline.v1.TriggerPipelineRequest
+	23, // 27: pipeline.v1.PipelineService.ListPipelineVersions:input_type -> pipeline.v1.ListPipelineVersionsRequest
+	26, // 28: pipeline.v1.PipelineService.RestorePipelineVersion:input_type -> pipeline.v1.RestorePipelineVersionRequest
+	29, // 29: pipeline.v1.PipelineService.ListUploadedFiles:input_type -> pipeline.v1.ListUploadedFilesRequest
+	31, // 30: pipeline.v1.PipelineService.DeleteUploadedFile:input_type -> pipeline.v1.DeleteUploadedFileRequest
+	39, // 31: pipeline.v1.PipelineService.TestSourceConnection:input_type -> pipeline.v1.TestSourceConnectionRequest
+	41, // 32: pipeline.v1.PipelineService.GetSourceTest:input_type -> pipeline.v1.GetSourceTestRequest
+	44, // 33: pipeline.v1.PipelineService.GetPendingSourceTests:input_type -> pipeline.v1.GetPendingSourceTestsRequest
+	46, // 34: pipeline.v1.PipelineService.ReportSourceTest:input_type -> pipeline.v1.ReportSourceTestRequest
+	33, // 35: pipeline.v1.PipelineService.GetPipelineConfigs:input_type -> pipeline.v1.GetPipelineConfigsRequest
+	36, // 36: pipeline.v1.PipelineService.ReportPipelineRun:input_type -> pipeline.v1.ReportPipelineRunRequest
+	8,  // 37: pipeline.v1.PipelineService.CreatePipeline:output_type -> pipeline.v1.CreatePipelineResponse
+	10, // 38: pipeline.v1.PipelineService.ListPipelines:output_type -> pipeline.v1.ListPipelinesResponse
+	12, // 39: pipeline.v1.PipelineService.GetPipeline:output_type -> pipeline.v1.GetPipelineResponse
+	14, // 40: pipeline.v1.PipelineService.UpdatePipeline:output_type -> pipeline.v1.UpdatePipelineResponse
+	16, // 41: pipeline.v1.PipelineService.DeletePipeline:output_type -> pipeline.v1.DeletePipelineResponse
+	18, // 42: pipeline.v1.PipelineService.ListPipelineDependants:output_type -> pipeline.v1.ListPipelineDependantsResponse
+	20, // 43: pipeline.v1.PipelineService.PurgePipeline:output_type -> pipeline.v1.PurgePipelineResponse
+	22, // 44: pipeline.v1.PipelineService.TriggerPipeline:output_type -> pipeline.v1.TriggerPipelineResponse
+	25, // 45: pipeline.v1.PipelineService.ListPipelineVersions:output_type -> pipeline.v1.ListPipelineVersionsResponse
+	27, // 46: pipeline.v1.PipelineService.RestorePipelineVersion:output_type -> pipeline.v1.RestorePipelineVersionResponse
+	30, // 47: pipeline.v1.PipelineService.ListUploadedFiles:output_type -> pipeline.v1.ListUploadedFilesResponse
+	32, // 48: pipeline.v1.PipelineService.DeleteUploadedFile:output_type -> pipeline.v1.DeleteUploadedFileResponse
+	40, // 49: pipeline.v1.PipelineService.TestSourceConnection:output_type -> pipeline.v1.TestSourceConnectionResponse
+	42, // 50: pipeline.v1.PipelineService.GetSourceTest:output_type -> pipeline.v1.GetSourceTestResponse
+	45, // 51: pipeline.v1.PipelineService.GetPendingSourceTests:output_type -> pipeline.v1.GetPendingSourceTestsResponse
+	47, // 52: pipeline.v1.PipelineService.ReportSourceTest:output_type -> pipeline.v1.ReportSourceTestResponse
+	34, // 53: pipeline.v1.PipelineService.GetPipelineConfigs:output_type -> pipeline.v1.GetPipelineConfigsResponse
+	37, // 54: pipeline.v1.PipelineService.ReportPipelineRun:output_type -> pipeline.v1.ReportPipelineRunResponse
+	37, // [37:55] is the sub-list for method output_type
+	19, // [19:37] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_pipeline_proto_init() }
@@ -3207,7 +3447,7 @@ func file_pipeline_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pipeline_proto_rawDesc), len(file_pipeline_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   45,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

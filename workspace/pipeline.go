@@ -152,6 +152,10 @@ type PipelineRepository interface {
 	// pipeline has the id. The service's delete and the adopt pass (a file
 	// deleted in git) call it under HoldSaves.
 	ArchivePipeline(ctx context.Context, id PipelineID, at time.Time) error
+	// PipelineDependants lists what still names a pipeline (workflows with a
+	// step that runs it, transformations triggered after it), by the same
+	// query ArchivePipeline refuses on; empty for none.
+	PipelineDependants(ctx context.Context, id PipelineID) ([]Dependant, error)
 	// UnarchivePipeline makes an archived pipeline live again with p's name
 	// and definition, keeping its id, dlt_name and history.
 	// ErrPipelineAlreadyExists when a live pipeline has the name or display
@@ -836,6 +840,28 @@ func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.User
 	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, existing.Name, func(ctx context.Context) error {
 		return s.Pipelines.UnarchivePipeline(ctx, existing)
 	})
+}
+
+// PipelineDependants lists what still names a pipeline of the caller's
+// workspace, verifying ownership: what a delete would be refused for, read by
+// the delete's own query, so a client can say so before asking. An archived
+// pipeline has none.
+func (s *PipelineService) PipelineDependants(ctx context.Context, callerID core.UserID, id PipelineID) ([]Dependant, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	p, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	if p.CustomerSlug != ws.Slug {
+		return nil, ErrPipelineNotFound
+	}
+	if p.ArchivedAt != nil {
+		return nil, nil
+	}
+	return s.Pipelines.PipelineDependants(ctx, id)
 }
 
 // PurgePipeline deletes an archived pipeline for good, its run history with

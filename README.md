@@ -264,6 +264,15 @@ that something still names — a workflow step, a transformation's
 remove it there first"), checked in the archive's own transaction with the
 row locked, and nothing may name an archived pipeline (migration `000019`).
 Deleting a transformation that a workflow step runs is refused the same way.
+The refusal carries a `pipeline.v1.InUse` error detail listing each
+dependant (`kind`, `id`, `slug`, `display_name`), so a client names them in
+its own language; the English message is the fallback for clients that read
+no details. `ListPipelineDependants` / `ListTransformationDependants` answer
+the same list beforehand, read by the very query the delete refuses on
+(`postgres.pipelineDependants` / `transformationDependants`), so a client
+never keeps its own copy of the reference rules. A `deletion_pending`
+resource whose dependants are not empty is waiting on them, not on the
+mass-deletion guard.
 An archived pipeline is listed apart (`ListPipelines` with
 `archived`) and readable by id with its runs; nothing edits, runs or tests
 it, and by name it is not found.

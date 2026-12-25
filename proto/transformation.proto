@@ -4,6 +4,8 @@ package transformation.v1;
 
 option go_package = "github.com/fairtier/workspace-api/proto/transformation/v1;transformationv1";
 
+import "pipeline.proto";
+
 // TransformationService manages git-backed dbt transformation projects that
 // turn raw ingested tables into staging/marts models. The dbt project is
 // customer-authored code in a git repo — either the box-hosted Gitea repo
@@ -15,7 +17,8 @@ option go_package = "github.com/fairtier/workspace-api/proto/transformation/v1;t
 //
 // User-facing RPCs (require JWT auth, available on public port):
 //   CreateTransformation, ListTransformations, GetTransformation,
-//   UpdateTransformation, DeleteTransformation, TriggerTransformation
+//   UpdateTransformation, DeleteTransformation,
+//   ListTransformationDependants, TriggerTransformation
 //
 // Worker-facing RPCs (served on the authenticated internal port, not the
 // public one; tenant-bound service tokens):
@@ -41,8 +44,19 @@ service TransformationService {
   rpc UpdateTransformation(UpdateTransformationRequest) returns (UpdateTransformationResponse) {}
 
   // DeleteTransformation permanently removes a transformation and its run
-  // history. The git repo itself is never touched.
+  // history. The git repo itself is never touched. A transformation that a
+  // workflow step runs is refused with FAILED_PRECONDITION and a
+  // pipeline.v1.InUse detail naming each workflow
+  // (ListTransformationDependants answers the same beforehand); nothing is
+  // cascaded.
   rpc DeleteTransformation(DeleteTransformationRequest) returns (DeleteTransformationResponse) {}
+
+  // ListTransformationDependants lists what still names a transformation:
+  // the workflows with a step that runs it. They are what
+  // DeleteTransformation would be refused for, read by the same query, and
+  // what holds a deletion from git (deletion_pending) when the list is not
+  // empty. Read-only.
+  rpc ListTransformationDependants(ListTransformationDependantsRequest) returns (ListTransformationDependantsResponse) {}
 
   // TriggerTransformation manually starts a run outside the schedule. A run
   // already waiting to be picked up is returned instead of queueing a second
@@ -263,6 +277,15 @@ message DeleteTransformationRequest {
 }
 
 message DeleteTransformationResponse {}
+
+message ListTransformationDependantsRequest {
+  string id = 1;
+}
+
+message ListTransformationDependantsResponse {
+  // Sorted by slug; empty when nothing names the transformation.
+  repeated pipeline.v1.Dependant dependants = 1;
+}
 
 message TriggerTransformationRequest {
   string id = 1;

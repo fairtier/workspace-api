@@ -65,10 +65,12 @@ type ConnectionServiceClient interface {
 	// connection in place and returns it, keeping its id: reconnecting is the
 	// documented fix for an expired or app-rotated grant, so it must not be the
 	// one thing the API refuses. Identity is the granting account, not the
-	// display name. ALREADY_EXISTS is therefore reserved for a genuine clash —
-	// an explicit slug or display name already taken by a different account. A
-	// reconnect keeps the connection's slug and display name, whatever the
-	// request asks for.
+	// display name. A reconnect keeps the connection's slug and display name,
+	// and sends no slug: an explicit slug already in use is refused
+	// ALREADY_EXISTS before the grant is spent, which account the grant is for
+	// being known only once it is redeemed, so the same account's own slug is
+	// refused too. Otherwise ALREADY_EXISTS is a display name taken by a
+	// different account.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
 	// UpdateConnection changes a connection's display name. The slug cannot
 	// change: a request whose slug is set and differs is refused
@@ -174,10 +176,12 @@ type ConnectionServiceHandler interface {
 	// connection in place and returns it, keeping its id: reconnecting is the
 	// documented fix for an expired or app-rotated grant, so it must not be the
 	// one thing the API refuses. Identity is the granting account, not the
-	// display name. ALREADY_EXISTS is therefore reserved for a genuine clash —
-	// an explicit slug or display name already taken by a different account. A
-	// reconnect keeps the connection's slug and display name, whatever the
-	// request asks for.
+	// display name. A reconnect keeps the connection's slug and display name,
+	// and sends no slug: an explicit slug already in use is refused
+	// ALREADY_EXISTS before the grant is spent, which account the grant is for
+	// being known only once it is redeemed, so the same account's own slug is
+	// refused too. Otherwise ALREADY_EXISTS is a display name taken by a
+	// different account.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
 	// UpdateConnection changes a connection's display name. The slug cannot
 	// change: a request whose slug is set and differs is refused

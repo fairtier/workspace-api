@@ -109,6 +109,23 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 			t.Fatalf("imported = %+v, want dlt name %s", got, workspace.IDDltName(pipe.ID))
 		}
 	})
+	t.Run("one another pipeline has is refused", func(t *testing.T) {
+		other := importPipeline()
+		other.ID, other.Name, other.DltName = "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", "Orders old", "orders"
+		pipe := importPipeline() // "Orders": no dlt_name line, so the display name...
+		pipe.Name = "orders"     // ...which the renamed pipeline still runs under
+		repo := renderedRepo(t, []workspace.Pipeline{pipe})
+		imp := &fakeImporter{}
+		m, _ := boxMirror(repo, []workspace.Pipeline{other}, imp)
+		notifier := &fakeNotifier{}
+		m.Notifications = notifier
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(imp.imported) != 0 || len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "dlt_name orders") {
+			t.Fatalf("imported = %+v, notes = %+v; want a refusal", imp.imported, notifier.notes)
+		}
+	})
 	t.Run("one dlt refuses is not imported", func(t *testing.T) {
 		pipe := importPipeline()
 		pipe.DltName = "orders.v2"
@@ -188,13 +205,17 @@ func TestPipelineMirror_AdoptKeepsTheDltName(t *testing.T) {
 		}
 	})
 	t.Run("a file without one that the worker would run under another name is refused", func(t *testing.T) {
-		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
-		repo.tamper(path, strings.Replace(repo.files[path], "dlt_name: pipeline_0123\n", "", 1))
+		repo, notifier, m, updated := setup(t, pipeline("pipeline_0123"))
+		edited := strings.Replace(repo.files[path], "dlt_name: pipeline_0123\n", "", 1)
+		if edited == repo.files[path] {
+			t.Fatalf("fixture has no dlt_name line:\n%s", edited)
+		}
+		repo.tamper(path, edited)
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if len(*updated) != 0 {
-			t.Fatalf("updates = %+v, want none", *updated)
+		if len(*updated) != 0 || len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "dlt_name: pipeline_0123") {
+			t.Fatalf("updates = %+v, notes = %+v; want a refusal", *updated, notifier.notes)
 		}
 	})
 }

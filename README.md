@@ -366,9 +366,9 @@ example with the golang-migrate CLI: `migrate -path postgres/migrations
 
 Down migrations drop what the up migrations added, data included. `000013`
 (the pipelines' dlt names) is safe to roll back only before any pipeline was
-created after it: the files still carry their `dlt_name` until the next save
-re-renders them, but a pipeline created later then runs under its display name
-with no load state. From a
+created or renamed after it: the older release renders files without
+`dlt_name`, so the worker runs such a pipeline under its display name, with no
+load state; migrating up again would keep that new name. From a
 release without workflows the steps are `000009` (held workflow deletions:
 every hold is released, so a workflow whose file is still missing is deleted
 by the next sweep of the release that has the guard again — restore the files

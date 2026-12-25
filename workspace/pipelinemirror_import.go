@@ -50,6 +50,7 @@ func (m *PipelineMirror) importUnrendered(ctx context.Context, client RepoFileCl
 	taken := newImportedSet[PipelineID]()
 	for _, p := range st.pipelines {
 		taken.add(p.ID, p.Name)
+		taken.dltNames[p.DltName] = true
 	}
 
 	imported := 0
@@ -83,6 +84,12 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	p, reason := parseImportablePipeline(content, customerSlug, taken)
 	if p == nil {
 		m.reportImportSkip(ctx, filePath, blobSHA, reason)
+		return false, nil
+	}
+	// Under one dlt name two pipelines share one load state: the worker
+	// would already be running this file on the other pipeline's cursors.
+	if taken.dltNames[p.DltName] {
+		m.refuseImport(ctx, customerSlug, filePath, blobSHA, "another pipeline already keeps its load state under dlt_name "+p.DltName+"; give this file a dlt_name of its own, or remove the line and give it a name no other pipeline has had")
 		return false, nil
 	}
 	if err := checkImportedDataset(content, p); err != nil {
@@ -134,6 +141,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		attrSourceType.String(p.SourceType))
 	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
 	taken.add(p.ID, p.Name)
+	taken.dltNames[p.DltName] = true
 	return true, nil
 }
 
@@ -279,14 +287,16 @@ func trackedPaths[K comparable, V any](rows map[K]V, path func(V) string) map[st
 
 // importedSet holds the ids and display names an import batch must not reuse:
 // the id is the primary key and (customer_slug, name) is unique, so a file
-// colliding with either is refused before the insert rather than after.
+// colliding with either is refused before the insert rather than after. A
+// pipeline's dlt name is unique too (dltNames; transformations have none).
 type importedSet[ID comparable] struct {
-	ids   map[ID]bool
-	names map[string]bool
+	ids      map[ID]bool
+	names    map[string]bool
+	dltNames map[string]bool
 }
 
 func newImportedSet[ID comparable]() importedSet[ID] {
-	return importedSet[ID]{ids: make(map[ID]bool), names: make(map[string]bool)}
+	return importedSet[ID]{ids: make(map[ID]bool), names: make(map[string]bool), dltNames: make(map[string]bool)}
 }
 
 func (s importedSet[ID]) add(id ID, name string) {

@@ -131,7 +131,9 @@ type DemoSeedStore interface {
 type DemoPipelineOps interface {
 	CreatePipeline(ctx context.Context, callerID core.UserID, p *Pipeline) (*Pipeline, error)
 	TriggerPipeline(ctx context.Context, callerID core.UserID, id PipelineID) (*PipelineRun, error)
-	DeletePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error
+	// DiscardPipeline deletes for good: a removed demo leaves nothing under
+	// the deleted pipelines.
+	DiscardPipeline(ctx context.Context, callerID core.UserID, id PipelineID) error
 }
 
 // DemoTransformationOps is the transformation surface the demo needs.
@@ -615,10 +617,10 @@ func (s *DemoService) teardown(ctx context.Context, callerID core.UserID, seed *
 		fail("delete transformation", s.Transformations.DeleteTransformation(ctx, callerID, seed.TransformationID))
 	}
 	if seed.TripsPipelineID != "" {
-		fail("delete trips pipeline", s.Pipelines.DeletePipeline(ctx, callerID, seed.TripsPipelineID))
+		fail("delete trips pipeline", s.Pipelines.DiscardPipeline(ctx, callerID, seed.TripsPipelineID))
 	}
 	if seed.ZonesPipelineID != "" {
-		fail("delete zones pipeline", s.Pipelines.DeletePipeline(ctx, callerID, seed.ZonesPipelineID))
+		fail("delete zones pipeline", s.Pipelines.DiscardPipeline(ctx, callerID, seed.ZonesPipelineID))
 	}
 	for _, f := range seed.RepoFiles {
 		fail("delete "+f.Repo+"/"+f.Path, s.deleteRepoFile(ctx, callerID, f))

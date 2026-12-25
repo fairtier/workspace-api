@@ -307,13 +307,24 @@ func (r *Repository) CreatePipelineRun(ctx context.Context, run *workspace.Pipel
 	// it is recorded. On a box the dlt-worker writes the run row itself and
 	// then reports the same id back here; letting the column default mint a
 	// second uuid would show the customer two rows for one run.
+	//
+	// A pending run is queued only for a live pipeline: the row lock it takes
+	// orders it against ArchivePipeline, which fails the pending runs it
+	// finds, so a trigger racing a delete can't leave one pending for good.
+	// A worker's report of a run it had started is recorded whatever the
+	// pipeline's state.
 	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO pipeline_runs (id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings)
-		 VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9)
+		 SELECT COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9
+		 WHERE $3 <> 'pending'
+		    OR EXISTS (SELECT 1 FROM pipelines WHERE id = $2 AND archived_at IS NULL FOR SHARE)
 		 RETURNING id`,
 		nullUUID(run.ID), run.PipelineID, run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.CreatedAt,
 		warnings,
 	).Scan(&run.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.ErrPipelineNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: create pipeline run: %w", err)
 	}

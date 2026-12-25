@@ -82,9 +82,13 @@ func TestPipelineArchive(t *testing.T) {
 		if err := r.UpdatePipeline(ctx, got); !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("update of an archived pipeline: err = %v", err)
 		}
-		// A pending run that lands after the archive (a trigger racing it)
-		// does not bring the pipeline back to the worker either.
-		if err := r.CreatePipelineRun(ctx, &workspace.PipelineRun{PipelineID: orders.ID, Status: "pending"}); err != nil {
+		// A trigger racing the archive can't queue a run that would stay
+		// pending for good; a worker's report of a run it had started is
+		// still recorded.
+		if err := r.CreatePipelineRun(ctx, &workspace.PipelineRun{PipelineID: orders.ID, Status: "pending"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
+			t.Fatalf("pending run for an archived pipeline: err = %v", err)
+		}
+		if err := r.CreatePipelineRun(ctx, &workspace.PipelineRun{PipelineID: orders.ID, Status: "success"}); err != nil {
 			t.Fatal(err)
 		}
 		live, _ := r.ListPipelinesByCustomer(ctx, slug)
@@ -162,7 +166,7 @@ func TestPipelineArchive(t *testing.T) {
 			t.Fatalf("un-archived: %+v, %v", got, err)
 		}
 		runs, _ := r.ListRecentRuns(ctx, orders.ID, 10)
-		if len(runs) != 2 {
+		if len(runs) != 3 {
 			t.Fatalf("history lost: %+v", runs)
 		}
 		if err := r.UnarchivePipeline(ctx, back); !errors.Is(err, workspace.ErrPipelineNotFound) {
@@ -215,6 +219,32 @@ func TestPipelineArchive(t *testing.T) {
 		p := &workspace.Pipeline{CustomerSlug: slug, Name: "copy", DisplayName: "Copy", DltName: orders.DltName, SourceType: "rest_api", SourceConfig: []byte(`{}`), DatasetName: "raw", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 		if err := r.ImportPipeline(ctx, p); err != nil {
 			t.Fatalf("the purged dlt_name is still taken: %v", err)
+		}
+	})
+
+	t.Run("a trigger racing the archive waits for it, then queues nothing", func(t *testing.T) {
+		racer := create(t, "racer", "Racer")
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET archived_at = now() WHERE id = $1`, racer.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- r.CreatePipelineRun(ctx, &workspace.PipelineRun{PipelineID: racer.ID, Status: "pending"})
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("the insert did not wait for the archive: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, workspace.ErrPipelineNotFound) {
+			t.Fatalf("pending run queued after the archive committed: err = %v", err)
 		}
 	})
 

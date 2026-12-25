@@ -810,12 +810,31 @@ func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserI
 	if err := s.requireAdmin(ctx, callerID); err != nil {
 		return err
 	}
+	return s.purgeArchived(ctx, ws.Slug, id)
+}
+
+// DiscardPipeline deletes a pipeline the workspace made for itself (the demo
+// project) for good: archive, then purge, with no administrator check, since
+// nothing of the user's is lost. Not for a user's pipeline: a user's delete
+// is DeletePipeline, and only an administrator purges.
+func (s *PipelineService) DiscardPipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
+	if err := s.DeletePipeline(ctx, callerID, id); err != nil {
+		return err
+	}
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return fmt.Errorf("get customer: %w", err)
+	}
+	return s.purgeArchived(ctx, ws.Slug, id)
+}
+
+func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id PipelineID) error {
 	defer s.Schemas.LockSaves()()
 	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)
 	}
-	if existing.CustomerSlug != ws.Slug {
+	if existing.CustomerSlug != slug {
 		return ErrPipelineNotFound
 	}
 	if existing.ArchivedAt == nil {
@@ -915,10 +934,8 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
-	// Under the lock a delete holds, so a run can't be queued for a
-	// pipeline archived between this read and the insert: it would stay
-	// pending for good.
-	defer s.Schemas.LockSaves()()
+	// A delete racing this read is settled by CreatePipelineRun, which
+	// queues a pending run for a live pipeline only.
 	existing, err := s.Pipelines.GetPipeline(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)

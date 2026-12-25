@@ -229,8 +229,8 @@ worker runs it. Upgrade the worker first.
 
 `DeletePipeline` archives (migration `000017`): the row and its run history
 stay, its files leave the pipelines repository on the same save, and the
-worker is never served it again (a run still pending is failed; one already
-running reports into the history). What referred to it goes as it did when a
+worker is never served it again (a run still pending is failed, and no new
+one can be queued; one already running reports into the history). What referred to it goes as it did when a
 delete removed the row: a workflow step running it is removed, and a
 transformation chained after it is no longer triggered. An archived pipeline
 is listed apart (`ListPipelines` with `archived`) and readable by id with its
@@ -257,7 +257,11 @@ can come back.
   pipeline yet; the next save renders it again.
 - **Purge** (`PurgePipeline`, workspace administrators only, an archived
   pipeline only) deletes the row for good, run history included, and frees
-  the `dlt_name`.
+  the `dlt_name`. It is refused for access tokens. Removing the demo project
+  purges its pipelines itself (`DiscardPipeline`): nothing of the user's is
+  lost.
+- A workflow step or trigger removed by the archive does not come back with
+  the pipeline.
 
 ### Stored credentials and where a source points
 

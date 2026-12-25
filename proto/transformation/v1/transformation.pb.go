@@ -90,6 +90,13 @@ type Transformation struct {
 	// step still names it (it is deleted as soon as nothing does).
 	// Restoring the file clears it.
 	DeletionPending bool `protobuf:"varint,19,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
+	// True when deletion_pending waits on a reference: the deletion was
+	// refused because a workflow step still names the transformation
+	// (ListTransformationDependants says which), and it goes through on the
+	// next check of the repository once nothing does. False while
+	// deletion_pending means the several-files-at-once guard holds it, even if
+	// something also names it.
+	DeletionRefused bool `protobuf:"varint,20,opt,name=deletion_refused,json=deletionRefused,proto3" json:"deletion_refused,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -253,6 +260,13 @@ func (x *Transformation) GetRefusedBlobSha() string {
 func (x *Transformation) GetDeletionPending() bool {
 	if x != nil {
 		return x.DeletionPending
+	}
+	return false
+}
+
+func (x *Transformation) GetDeletionRefused() bool {
+	if x != nil {
+		return x.DeletionRefused
 	}
 	return false
 }
@@ -1705,7 +1719,7 @@ var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\x8e\x05\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\xb9\x05\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1728,7 +1742,8 @@ const file_transformation_proto_rawDesc = "" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x12=\n" +
 	"\x1btrigger_after_pipeline_slug\x18\x11 \x01(\tR\x18triggerAfterPipelineSlug\x12(\n" +
 	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
-	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\"\xbe\x03\n" +
+	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
+	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +

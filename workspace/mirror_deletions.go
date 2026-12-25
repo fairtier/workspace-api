@@ -159,10 +159,15 @@ func filesMissing(n int, kind string) string {
 // RepoFileState is what the adopt pass last made of a resource's definition
 // file, for the read surfaces: the blob of a commit it refused to apply
 // (empty when none), and whether the file is gone while the resource is kept
-// (a held or refused deletion).
+// (a held or refused deletion), and whether it waits on a reference rather
+// than the mass-deletion guard.
 type RepoFileState struct {
 	RefusedBlobSHA  string
 	DeletionPending bool
+	// DeletionRefused: the deletion is refused for a reference (ErrInUse).
+	// A held file is never reference-checked (the guard comes first), so a
+	// hold wins over an earlier refusal.
+	DeletionRefused bool
 }
 
 // PipelineDefinitionRenderReader reads the pipeline render bookkeeping.
@@ -182,7 +187,7 @@ func withPipelineRepoFiles(ctx context.Context, r PipelineDefinitionRenderReader
 	}
 	for i := range pipelines {
 		if row, ok := rows[pipelines[i].ID]; ok {
-			pipelines[i].RepoFile = RepoFileState{RefusedBlobSHA: row.RefusedBlobSHA, DeletionPending: row.DeletionPending()}
+			pipelines[i].RepoFile = RepoFileState{RefusedBlobSHA: row.RefusedBlobSHA, DeletionPending: row.DeletionPending(), DeletionRefused: row.DeletionRefused && !row.DeletionHeld}
 		}
 	}
 	return nil
@@ -198,7 +203,7 @@ func withTransformationRepoFiles(ctx context.Context, r TransformationDefinition
 	}
 	for i := range transformations {
 		if row, ok := rows[transformations[i].ID]; ok {
-			transformations[i].RepoFile = RepoFileState{RefusedBlobSHA: row.RefusedBlobSHA, DeletionPending: row.DeletionPending()}
+			transformations[i].RepoFile = RepoFileState{RefusedBlobSHA: row.RefusedBlobSHA, DeletionPending: row.DeletionPending(), DeletionRefused: row.DeletionRefused && !row.DeletionHeld}
 		}
 	}
 	return nil

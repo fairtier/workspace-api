@@ -559,6 +559,7 @@ func TestMCP_UsedBy(t *testing.T) {
 	var p struct {
 		Pipeline struct {
 			DeletionPending bool `json:"deletion_pending"`
+			DeletionRefused bool `json:"deletion_refused"`
 		} `json:"pipeline"`
 		UsedBy []usedBy `json:"used_by"`
 	}
@@ -569,13 +570,13 @@ func TestMCP_UsedBy(t *testing.T) {
 		{Kind: "transformation", ID: "t1", Slug: "marts", DisplayName: "Sales marts"},
 		{Kind: "workflow", ID: "w1", Slug: "nightly", DisplayName: "Nightly load"},
 	}
-	if !p.Pipeline.DeletionPending || !reflect.DeepEqual(p.UsedBy, want) {
-		t.Errorf("get_pipeline: deletion_pending %v, used_by %+v; want true, %+v", p.Pipeline.DeletionPending, p.UsedBy, want)
+	if !p.Pipeline.DeletionPending || !p.Pipeline.DeletionRefused || !reflect.DeepEqual(p.UsedBy, want) {
+		t.Errorf("get_pipeline: deletion_pending %v, deletion_refused %v, used_by %+v; want true, true, %+v", p.Pipeline.DeletionPending, p.Pipeline.DeletionRefused, p.UsedBy, want)
 	}
 
 	got := text(call(t, s, "get_transformation", map[string]any{"id": "t1"}))
-	if !strings.Contains(got, `"used_by":[]`) || strings.Contains(got, "deletion_pending") {
-		t.Errorf("get_transformation = %s; want an empty used_by and no deletion_pending", got)
+	if !strings.Contains(got, `"used_by":[]`) || !strings.Contains(got, `"deletion_pending":false`) {
+		t.Errorf("get_transformation = %s; want an empty used_by and deletion_pending false", got)
 	}
 }
 

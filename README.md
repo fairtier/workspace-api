@@ -270,9 +270,12 @@ its own language; the English message is the fallback for clients that read
 no details. `ListPipelineDependants` / `ListTransformationDependants` answer
 the same list beforehand, read by the very query the delete refuses on
 (`postgres.pipelineDependants` / `transformationDependants`), so a client
-never keeps its own copy of the reference rules. A `deletion_pending`
-resource whose dependants are not empty is waiting on them, not on the
-mass-deletion guard.
+never keeps its own copy of the reference rules. Why a `deletion_pending`
+resource waits is `deletion_refused`: true, the deletion from git was
+refused for its dependants and goes through once they no longer name it;
+false, the mass-deletion guard holds it. A held file is never
+reference-checked, so a held resource may have dependants too — they do not
+explain the hold, and removing them does not release it.
 An archived pipeline is listed apart (`ListPipelines` with
 `archived`) and readable by id with its runs; nothing edits, runs or tests
 it, and by name it is not found.

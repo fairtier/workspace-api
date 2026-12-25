@@ -33,9 +33,9 @@ A workspace, as the tools describe it to the agent:
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
 | `list_pipelines` | read | Pipelines with schedule, enabled flag and last run. |
-| `get_pipeline` | read | One pipeline's definition (source config with secrets redacted) and recent runs with errors and warnings; `used_by` (what still names it) and `deletion_pending`. |
+| `get_pipeline` | read | One pipeline's definition (source config with secrets redacted) and recent runs with errors and warnings; `used_by` (what still names it), `deletion_pending` and `deletion_refused`. |
 | `list_transformations` | read | Transformations with schedule, trigger and last run. |
-| `get_transformation` | read | One transformation and its recent runs: commit, model/test counts, errors; `used_by` and `deletion_pending`. |
+| `get_transformation` | read | One transformation and its recent runs: commit, model/test counts, errors; `used_by`, `deletion_pending` and `deletion_refused`. |
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause. |
 | `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced). |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
@@ -68,11 +68,11 @@ and its run history, stays a person's act in the Console.
 A delete an agent meets is therefore one made elsewhere: a definition file
 removed in git while something still names the resource is kept, and the
 deletion retried (README § "Deleting a pipeline archives it"). `get_pipeline`
-and `get_transformation` show it as `deletion_pending`, with `used_by` listing
-the dependants it waits on (`kind`, `id`, `slug`, `display_name`, from
-`ListPipelineDependants` / `ListTransformationDependants`, the delete's own
-query); an empty `used_by` on a pending deletion means the mass-deletion
-guard holds it. `list_notifications` carries the same refusal as a sentence.
+and `get_transformation` show it as `deletion_pending`, `deletion_refused`
+says why (true: it waits for its dependants; false: the mass-deletion guard
+holds it), and `used_by` lists the dependants (`kind`, `id`, `slug`,
+`display_name`, from `ListPipelineDependants` /
+`ListTransformationDependants`, the delete's own query). `list_notifications` carries the same refusal as a sentence.
 
 ### Prompts
 

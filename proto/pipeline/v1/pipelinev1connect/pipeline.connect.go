@@ -116,8 +116,8 @@ type PipelineServiceClient interface {
 	// ListPipelineDependants lists what still names a pipeline: the workflows
 	// with a step that runs it and the transformations set to run after it.
 	// They are what DeletePipeline would be refused for, read by the same
-	// query, and what holds a deletion from git (deletion_pending) when the
-	// list is not empty. Read-only; an archived pipeline has none.
+	// query, and what a deletion from git waits on while deletion_refused is
+	// set. Read-only; an archived pipeline has none.
 	ListPipelineDependants(context.Context, *connect.Request[v1.ListPipelineDependantsRequest]) (*connect.Response[v1.ListPipelineDependantsResponse], error)
 	// PurgePipeline removes an archived pipeline for good, run history
 	// included. Workspace administrators only (PERMISSION_DENIED otherwise);
@@ -439,8 +439,8 @@ type PipelineServiceHandler interface {
 	// ListPipelineDependants lists what still names a pipeline: the workflows
 	// with a step that runs it and the transformations set to run after it.
 	// They are what DeletePipeline would be refused for, read by the same
-	// query, and what holds a deletion from git (deletion_pending) when the
-	// list is not empty. Read-only; an archived pipeline has none.
+	// query, and what a deletion from git waits on while deletion_refused is
+	// set. Read-only; an archived pipeline has none.
 	ListPipelineDependants(context.Context, *connect.Request[v1.ListPipelineDependantsRequest]) (*connect.Response[v1.ListPipelineDependantsResponse], error)
 	// PurgePipeline removes an archived pipeline for good, run history
 	// included. Workspace administrators only (PERMISSION_DENIED otherwise);

@@ -49,8 +49,8 @@ service PipelineService {
   // ListPipelineDependants lists what still names a pipeline: the workflows
   // with a step that runs it and the transformations set to run after it.
   // They are what DeletePipeline would be refused for, read by the same
-  // query, and what holds a deletion from git (deletion_pending) when the
-  // list is not empty. Read-only; an archived pipeline has none.
+  // query, and what a deletion from git waits on while deletion_refused is
+  // set. Read-only; an archived pipeline has none.
   rpc ListPipelineDependants(ListPipelineDependantsRequest) returns (ListPipelineDependantsResponse) {}
 
   // PurgePipeline removes an archived pipeline for good, run history
@@ -191,6 +191,13 @@ message Pipeline {
   // archived, as soon as nothing does).
   // Restoring the file clears it.
   bool deletion_pending = 19;
+  // True when deletion_pending waits on a reference: the deletion was
+  // refused because a workflow step or a transformation trigger still names
+  // the pipeline (ListPipelineDependants says which), and it goes through on
+  // the next check of the repository once nothing does. False while
+  // deletion_pending means the several-files-at-once guard holds it, even if
+  // something also names it.
+  bool deletion_refused = 20;
 }
 
 // PipelineRun records a single execution of a pipeline.

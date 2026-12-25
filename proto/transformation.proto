@@ -54,8 +54,8 @@ service TransformationService {
   // ListTransformationDependants lists what still names a transformation:
   // the workflows with a step that runs it. They are what
   // DeleteTransformation would be refused for, read by the same query, and
-  // what holds a deletion from git (deletion_pending) when the list is not
-  // empty. Read-only.
+  // what a deletion from git waits on while deletion_refused is set.
+  // Read-only.
   rpc ListTransformationDependants(ListTransformationDependantsRequest) returns (ListTransformationDependantsResponse) {}
 
   // TriggerTransformation manually starts a run outside the schedule. A run
@@ -145,6 +145,13 @@ message Transformation {
   // step still names it (it is deleted as soon as nothing does).
   // Restoring the file clears it.
   bool deletion_pending = 19;
+  // True when deletion_pending waits on a reference: the deletion was
+  // refused because a workflow step still names the transformation
+  // (ListTransformationDependants says which), and it goes through on the
+  // next check of the repository once nothing does. False while
+  // deletion_pending means the several-files-at-once guard holds it, even if
+  // something also names it.
+  bool deletion_refused = 20;
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact

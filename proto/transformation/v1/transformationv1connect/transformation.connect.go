@@ -85,8 +85,8 @@ type TransformationServiceClient interface {
 	// ListTransformationDependants lists what still names a transformation:
 	// the workflows with a step that runs it. They are what
 	// DeleteTransformation would be refused for, read by the same query, and
-	// what holds a deletion from git (deletion_pending) when the list is not
-	// empty. Read-only.
+	// what a deletion from git waits on while deletion_refused is set.
+	// Read-only.
 	ListTransformationDependants(context.Context, *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error)
 	// TriggerTransformation manually starts a run outside the schedule. A run
 	// already waiting to be picked up is returned instead of queueing a second
@@ -253,8 +253,8 @@ type TransformationServiceHandler interface {
 	// ListTransformationDependants lists what still names a transformation:
 	// the workflows with a step that runs it. They are what
 	// DeleteTransformation would be refused for, read by the same query, and
-	// what holds a deletion from git (deletion_pending) when the list is not
-	// empty. Read-only.
+	// what a deletion from git waits on while deletion_refused is set.
+	// Read-only.
 	ListTransformationDependants(context.Context, *connect.Request[v1.ListTransformationDependantsRequest]) (*connect.Response[v1.ListTransformationDependantsResponse], error)
 	// TriggerTransformation manually starts a run outside the schedule. A run
 	// already waiting to be picked up is returned instead of queueing a second

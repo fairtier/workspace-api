@@ -78,6 +78,13 @@ type Pipeline struct {
 	// archived, as soon as nothing does).
 	// Restoring the file clears it.
 	DeletionPending bool `protobuf:"varint,19,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
+	// True when deletion_pending waits on a reference: the deletion was
+	// refused because a workflow step or a transformation trigger still names
+	// the pipeline (ListPipelineDependants says which), and it goes through on
+	// the next check of the repository once nothing does. False while
+	// deletion_pending means the several-files-at-once guard holds it, even if
+	// something also names it.
+	DeletionRefused bool `protobuf:"varint,20,opt,name=deletion_refused,json=deletionRefused,proto3" json:"deletion_refused,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -241,6 +248,13 @@ func (x *Pipeline) GetRefusedBlobSha() string {
 func (x *Pipeline) GetDeletionPending() bool {
 	if x != nil {
 		return x.DeletionPending
+	}
+	return false
+}
+
+func (x *Pipeline) GetDeletionRefused() bool {
+	if x != nil {
+		return x.DeletionRefused
 	}
 	return false
 }
@@ -3058,7 +3072,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xf9\x04\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\xa4\x05\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -3083,7 +3097,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"\varchived_at\x18\x11 \x01(\tR\n" +
 	"archivedAt\x12(\n" +
 	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
-	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\"\xb2\x02\n" +
+	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
+	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +

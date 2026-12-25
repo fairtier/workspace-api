@@ -23,7 +23,7 @@ const triggerTransformationDesc = `Queue a run of one transformation now (dbt bu
 
 // usedByNote explains used_by and deletion_pending, the same on get_pipeline
 // and get_transformation.
-const usedByNote = `used_by lists what still names it — workflows with a step that runs it, and for a pipeline the transformations set to run after it — each with kind, id, slug and display_name; a delete of something used is refused until those no longer name it. deletion_pending true means its definition file was removed from the repository but it has not been deleted yet: while used_by is not empty it waits for those to stop naming it; otherwise several definition files went missing at once and the deletion is held until each file is back or a person deletes it in the Console.`
+const usedByNote = `used_by lists what still names it — workflows with a step that runs it, and for a pipeline the transformations set to run after it — each with kind, id, slug and display_name; a delete of something used is refused until those no longer name it. deletion_pending true means its definition file was removed from the repository but it has not been deleted yet. deletion_refused says why: true, the deletion waits for used_by to stop naming it and then goes through on its own; false, several definition files went missing at once and the deletion is held until each file is back or a person deletes it in the Console — then used_by may still list dependants, but removing them does not release the hold.`
 
 // usedBy is one dependant of a pipeline or a transformation.
 type usedBy struct {
@@ -67,7 +67,8 @@ type pipelineDetail struct {
 	HasCredentials   bool   `json:"has_credentials"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
-	DeletionPending  bool   `json:"deletion_pending,omitempty"`
+	DeletionPending  bool   `json:"deletion_pending"`
+	DeletionRefused  bool   `json:"deletion_refused"`
 }
 
 type pipelineRun struct {
@@ -186,6 +187,7 @@ func getPipelineOutOf(msg *pipelinev1.GetPipelineResponse) getPipelineOut {
 			CreatedAt:        p.CreatedAt,
 			UpdatedAt:        p.UpdatedAt,
 			DeletionPending:  p.DeletionPending,
+			DeletionRefused:  p.DeletionRefused,
 		},
 		RecentRuns: make([]pipelineRun, 0, len(msg.RecentRuns)),
 	}
@@ -236,12 +238,18 @@ type listTransformationsOut struct {
 	Transformations []transformationSummary `json:"transformations"`
 }
 
+// transformationDetail is get_transformation's view: the summary and where
+// its file's deletion stands, in the same place get_pipeline says it.
+type transformationDetail struct {
+	transformationSummary
+	DeletionPending bool `json:"deletion_pending"`
+	DeletionRefused bool `json:"deletion_refused"`
+}
+
 type getTransformationOut struct {
-	Transformation transformationSummary `json:"transformation"`
-	// DeletionPending is get_transformation's only: the list does not say.
-	DeletionPending bool                `json:"deletion_pending,omitempty"`
-	RecentRuns      []transformationRun `json:"recent_runs"`
-	UsedBy          []usedBy            `json:"used_by"`
+	Transformation transformationDetail `json:"transformation"`
+	RecentRuns     []transformationRun  `json:"recent_runs"`
+	UsedBy         []usedBy             `json:"used_by"`
 }
 
 type triggerTransformationOut struct {
@@ -289,10 +297,13 @@ func getTransformation(ctx context.Context, b Backends, in idIn) (getTransformat
 		return getTransformationOut{}, err
 	}
 	out := getTransformationOut{
-		Transformation:  transformationSummaryOf(resp.Msg.Transformation),
-		DeletionPending: resp.Msg.Transformation.GetDeletionPending(),
-		RecentRuns:      make([]transformationRun, 0, len(resp.Msg.RecentRuns)),
-		UsedBy:          usedByOf(deps.Msg.Dependants),
+		Transformation: transformationDetail{
+			transformationSummary: transformationSummaryOf(resp.Msg.Transformation),
+			DeletionPending:       resp.Msg.Transformation.GetDeletionPending(),
+			DeletionRefused:       resp.Msg.Transformation.GetDeletionRefused(),
+		},
+		RecentRuns: make([]transformationRun, 0, len(resp.Msg.RecentRuns)),
+		UsedBy:     usedByOf(deps.Msg.Dependants),
 	}
 	for _, r := range resp.Msg.RecentRuns {
 		out.RecentRuns = append(out.RecentRuns, transformationRunOf(r))

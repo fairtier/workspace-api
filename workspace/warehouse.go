@@ -39,12 +39,23 @@ type WarehouseService struct {
 // keyed by Lakekeeper's warehouse id. A label whose warehouse is gone from
 // the catalog is never shown.
 type WarehouseLabelStore interface {
-	// ListWarehouseLabels returns warehouse id → display name.
-	ListWarehouseLabels(ctx context.Context, customerSlug string) (map[string]string, error)
+	// ListWarehouseLabels returns warehouse id → its label.
+	ListWarehouseLabels(ctx context.Context, customerSlug string) (map[string]WarehouseLabel, error)
 	// SetWarehouseLabel stores the display name of the warehouse with that id
 	// and name, replacing a label another id left under the same name (a
-	// warehouse deleted and created again outside this service).
-	SetWarehouseLabel(ctx context.Context, customerSlug string, w core.Warehouse) error
+	// warehouse deleted and created again outside this service), and returns
+	// the version it left the warehouse at. When pre is set the label must
+	// be at that version (0: there is none yet), or it is refused with
+	// *ErrVersionConflict.
+	SetWarehouseLabel(ctx context.Context, customerSlug string, w core.Warehouse, pre Precondition) (int64, error)
+}
+
+// WarehouseLabel is what the workspace API keeps beside a warehouse: its
+// display name, and the version of both (resource_version.go). A warehouse
+// with no label is at version 0.
+type WarehouseLabel struct {
+	DisplayName string
+	Version     int64
 }
 
 // WarehouseNames is what a create asks a new warehouse to be called.
@@ -93,14 +104,16 @@ func (s *WarehouseService) list(ctx context.Context, c *warehouseCatalog) ([]cor
 	if err != nil {
 		return nil, fmt.Errorf("list warehouses: %w", err)
 	}
-	labels := map[string]string{}
+	labels := map[string]WarehouseLabel{}
 	if s.Labels != nil {
 		if labels, err = s.Labels.ListWarehouseLabels(ctx, c.ws.Slug); err != nil {
 			return nil, fmt.Errorf("list warehouse labels: %w", err)
 		}
 	}
 	for i := range warehouses {
-		warehouses[i].DisplayName = cmp.Or(labels[warehouses[i].ID], warehouses[i].Name)
+		l := labels[warehouses[i].ID]
+		warehouses[i].DisplayName = cmp.Or(l.DisplayName, warehouses[i].Name)
+		warehouses[i].Version = l.Version
 	}
 	return warehouses, nil
 }
@@ -130,8 +143,10 @@ func (s *WarehouseService) get(ctx context.Context, c *warehouseCatalog, id, nam
 
 // UpdateWarehouse renames a warehouse's display name; an empty one keeps it.
 // expectedName, when set, must be the warehouse's name, which never changes:
-// a different one is refused and nothing is saved.
-func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string) (*core.Warehouse, error) {
+// a different one is refused and nothing is saved. pre, when set, must be its
+// version (*ErrVersionConflict otherwise), also for a rename that changes
+// nothing.
+func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string, pre Precondition) (*core.Warehouse, error) {
 	c, err := s.catalog(ctx, callerID)
 	if err != nil {
 		return nil, err
@@ -143,6 +158,9 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 	if expectedName != "" && expectedName != w.Name {
 		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("warehouse", w.Name)}
 	}
+	if err := pre.Check("warehouse", w.Version); err != nil {
+		return nil, err
+	}
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" || displayName == w.DisplayName {
 		return w, nil
@@ -151,10 +169,25 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 		return nil, errors.New("warehouse display names are not stored on this server")
 	}
 	w.DisplayName = displayName
-	if err := s.Labels.SetWarehouseLabel(ctx, c.ws.Slug, *w); err != nil {
-		return nil, fmt.Errorf("set warehouse display name: %w", err)
+	if err := s.relabel(ctx, c.ws.Slug, w, pre); err != nil {
+		return nil, err
 	}
 	return w, nil
+}
+
+// relabel stores w's display name against pre and takes the version it
+// left the warehouse at.
+func (s *WarehouseService) relabel(ctx context.Context, customerSlug string, w *core.Warehouse, pre Precondition) error {
+	version, err := s.Labels.SetWarehouseLabel(ctx, customerSlug, *w, pre)
+	var conflict *ErrVersionConflict
+	switch {
+	case errors.As(err, &conflict):
+		return err
+	case err != nil:
+		return fmt.Errorf("set warehouse display name: %w", err)
+	}
+	w.Version = version
+	return nil
 }
 
 // CreateWarehouse creates a new warehouse in the caller's Lakekeeper instance.
@@ -198,12 +231,15 @@ func (s *WarehouseService) labelNew(ctx context.Context, customerSlug string, w 
 	if s.Labels == nil || w.DisplayName == w.Name {
 		return
 	}
-	if err := s.Labels.SetWarehouseLabel(ctx, customerSlug, *w); err != nil {
+	version, err := s.Labels.SetWarehouseLabel(ctx, customerSlug, *w, Precondition{})
+	if err != nil {
 		if s.Logger != nil {
 			s.Logger.WarnContext(ctx, "store warehouse display name", "warehouse", w.ID, "err", err)
 		}
 		w.DisplayName = w.Name
+		return
 	}
+	w.Version = version
 }
 
 // validateCreateWarehouse checks a create's names (a name or a display name

@@ -24,11 +24,12 @@ func (r *Repository) CreateConnection(ctx context.Context, c *workspace.Connecti
 	if c.DisplayName == "" {
 		c.DisplayName = c.Name
 	}
-	_, err = r.DB.ExecContext(ctx,
+	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO connections (id, customer_slug, type, name, display_name, status, config, credentials)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 RETURNING version`,
 		c.ID, c.CustomerSlug, c.Type, c.Name, c.DisplayName, c.Status, []byte(config), encCreds,
-	)
+	).Scan(&c.Version)
 	if isUniqueViolation(err) {
 		return workspace.ErrConnectionAlreadyExists
 	}
@@ -66,27 +67,36 @@ func (r *Repository) ReauthorizeConnection(ctx context.Context, customerSlug, id
 }
 
 // UpdateConnectionDisplayName renames a connection's display name; its name
-// stays (a trigger refuses a change, migration 000022).
-func (r *Repository) UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string) error {
-	res, err := r.DB.ExecContext(ctx,
+// stays (a trigger refuses a change, migration 000022). It returns the
+// version the rename left the connection at, and refuses the rename
+// (*workspace.ErrVersionConflict) when pre names one it is not at.
+func (r *Repository) UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string, pre workspace.Precondition) (int64, error) {
+	var version int64
+	err := r.DB.QueryRowContext(ctx,
 		`UPDATE connections SET display_name = $3, updated_at = now()
-		 WHERE customer_slug = $1 AND id = $2`,
-		customerSlug, id, displayName,
-	)
+		 WHERE customer_slug = $1 AND id = $2 AND (NOT $4 OR version = $5)
+		 RETURNING version`,
+		customerSlug, id, displayName, pre.Set(), pre.Version(),
+	).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, connectionWriteRefused(ctx, r.DB, customerSlug, id, pre)
+	}
 	if isUniqueViolation(err) {
-		return workspace.ErrConnectionAlreadyExists
+		return 0, workspace.ErrConnectionAlreadyExists
 	}
 	if err != nil {
-		return fmt.Errorf("postgres: update connection display name: %w", err)
+		return 0, fmt.Errorf("postgres: update connection display name: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return workspace.ErrConnectionNotFound
-	}
-	return nil
+	return version, nil
+}
+
+func connectionWriteRefused(ctx context.Context, q rowQueryer, customerSlug, id string, pre workspace.Precondition) error {
+	return writeRefused(ctx, q, "connection", pre, workspace.ErrConnectionNotFound,
+		`SELECT version FROM connections WHERE customer_slug = $1 AND id = $2`, customerSlug, id)
 }
 
 // connectionColumns is what scanConnection reads.
-const connectionColumns = `id, customer_slug, type, name, display_name, status, config, credentials, created_at, updated_at`
+const connectionColumns = `id, customer_slug, type, name, display_name, status, config, credentials, created_at, updated_at, version`
 
 // GetConnectionByName returns the workspace's connection of that name (its
 // slug).
@@ -137,9 +147,10 @@ func (r *Repository) ListConnections(ctx context.Context, customerSlug string) (
 	return out, nil
 }
 
-// DeleteConnection removes a connection, slug-scoped. Deleting a row that is
-// not there is not an error.
-func (r *Repository) DeleteConnection(ctx context.Context, customerSlug, id string) error {
+// DeleteConnection removes a connection, slug-scoped, unless pre names a
+// version it is not at (*workspace.ErrVersionConflict). Deleting a row that
+// is not there is not an error.
+func (r *Repository) DeleteConnection(ctx context.Context, customerSlug, id string, pre workspace.Precondition) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		// The lock on the connection keeps a pipeline from taking it between
 		// the check and the delete: a write that sets pipelines.connection_id
@@ -147,15 +158,19 @@ func (r *Repository) DeleteConnection(ctx context.Context, customerSlug, id stri
 		// same value takes none (an unarchive), so the pipelines that hold it
 		// are locked as well, below.
 		var name string
+		var version int64
 		err := tx.QueryRowContext(ctx,
-			`SELECT name FROM connections WHERE customer_slug = $1 AND id = $2 FOR UPDATE`,
+			`SELECT name, version FROM connections WHERE customer_slug = $1 AND id = $2 FOR UPDATE`,
 			customerSlug, id,
-		).Scan(&name)
+		).Scan(&name, &version)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("postgres: lock connection: %w", err)
+		}
+		if err := pre.Check("connection", version); err != nil {
+			return err
 		}
 		inUse, err := connectionHeldLive(ctx, tx, id)
 		if err != nil {
@@ -211,7 +226,7 @@ func scanConnection(row rowScanner, r *Repository) (*workspace.Connection, error
 	var config []byte
 	var storedCreds string
 	if err := row.Scan(&c.ID, &c.CustomerSlug, &c.Type, &c.Name, &c.DisplayName, &c.Status,
-		&config, &storedCreds, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		&config, &storedCreds, &c.CreatedAt, &c.UpdatedAt, &c.Version); err != nil {
 		return nil, err
 	}
 	c.Config = json.RawMessage(config)

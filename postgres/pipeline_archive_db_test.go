@@ -63,7 +63,7 @@ func TestPipelineArchive(t *testing.T) {
 	}
 
 	t.Run("archive refuses a pipeline something still names", func(t *testing.T) {
-		err := r.ArchivePipeline(ctx, orders.ID, time.Now())
+		err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{})
 		var inUse *workspace.ErrInUse
 		if !errors.As(err, &inUse) || !errors.Is(err, workspace.ErrResourceInUse) {
 			t.Fatalf("archive of a referenced pipeline: err = %v", err)
@@ -92,10 +92,10 @@ func TestPipelineArchive(t *testing.T) {
 	})
 
 	t.Run("archive keeps the row and its history, and hides it from everything live", func(t *testing.T) {
-		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); err != nil {
+		if err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); !errors.Is(err, workspace.ErrPipelineNotFound) {
+		if err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{}); !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("archive twice: err = %v", err)
 		}
 		got, err := r.GetPipelineIncludingArchived(ctx, orders.ID)
@@ -230,13 +230,13 @@ func TestPipelineArchive(t *testing.T) {
 	})
 
 	t.Run("purge removes only an archived pipeline, history and dlt_name with it", func(t *testing.T) {
-		if err := r.PurgePipeline(ctx, orders.ID); !errors.Is(err, workspace.ErrPipelineNotFound) {
+		if err := r.PurgePipeline(ctx, orders.ID, workspace.Precondition{}); !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("purge of a live pipeline: err = %v", err)
 		}
-		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); err != nil {
+		if err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.PurgePipeline(ctx, orders.ID); err != nil {
+		if err := r.PurgePipeline(ctx, orders.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.GetPipelineIncludingArchived(ctx, orders.ID); !errors.Is(err, workspace.ErrPipelineNotFound) {
@@ -310,7 +310,7 @@ func TestPipelineArchive(t *testing.T) {
 	})
 
 	t.Run("rolling back below 000017 deletes archived rows", func(t *testing.T) {
-		if err := r.ArchivePipeline(ctx, fresh.ID, time.Now()); err != nil {
+		if err := r.ArchivePipeline(ctx, fresh.ID, time.Now(), workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		twin := create(t, "orders", "Orders")

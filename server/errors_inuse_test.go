@@ -46,3 +46,45 @@ func TestDomainError_InUse(t *testing.T) {
 		t.Errorf("second dependant = %v", tr)
 	}
 }
+
+// A write against a version the resource is no longer at is ABORTED, with
+// the current version in a VersionConflict detail.
+func TestDomainError_VersionConflict(t *testing.T) {
+	err := domainError(&workspace.ErrVersionConflict{Kind: "pipeline", Current: 42})
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeAborted {
+		t.Fatalf("code = %v", err)
+	}
+	var got *pipelinev1.VersionConflict
+	for _, d := range cerr.Details() {
+		v, derr := d.Value()
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		if m, ok := v.(*pipelinev1.VersionConflict); ok {
+			got = m
+		}
+	}
+	if got == nil || got.CurrentVersion != "42" || got.Kind != "pipeline" {
+		t.Fatalf("VersionConflict detail = %v", got)
+	}
+}
+
+// expected_version is empty (no check) or a version this API gave out.
+func TestExpectedVersion(t *testing.T) {
+	if pre, err := expectedVersion(""); err != nil || pre.Set() {
+		t.Errorf("empty: %v, %v", pre, err)
+	}
+	if pre, err := expectedVersion("0"); err != nil || !pre.Set() || pre.Version() != 0 {
+		t.Errorf("0: %v, %v", pre, err)
+	}
+	if pre, err := expectedVersion("17"); err != nil || pre.Version() != 17 {
+		t.Errorf("17: %v, %v", pre, err)
+	}
+	for _, bad := range []string{"x", "-1", "1.5", " 1"} {
+		var cerr *connect.Error
+		if _, err := expectedVersion(bad); !errors.As(err, &cerr) || cerr.Code() != connect.CodeInvalidArgument {
+			t.Errorf("%q: err = %v, want INVALID_ARGUMENT", bad, err)
+		}
+	}
+}

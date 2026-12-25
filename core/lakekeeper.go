@@ -22,6 +22,9 @@ type Warehouse struct {
 	// DisplayName is the label the workspace API keeps beside it; Name when
 	// none was set. Lakekeeper has no such field.
 	DisplayName string
+	// Version is the workspace API's version of the warehouse (its display
+	// name row; 0 while it has none). Lakekeeper has no such field.
+	Version int64
 }
 
 // LakekeeperUser represents a user registered in Lakekeeper.

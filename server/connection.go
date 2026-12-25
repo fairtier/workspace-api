@@ -69,7 +69,11 @@ func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Re
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug)
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre)
 	if err != nil {
 		return nil, connectionErr(err)
 	}
@@ -109,7 +113,11 @@ func (s *ConnectionServer) DeleteConnection(ctx context.Context, req *connect.Re
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	if err := s.Service.DeleteConnection(ctx, slug, req.Msg.Id); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeleteConnection(ctx, slug, req.Msg.Id, pre); err != nil {
 		return nil, connectionErr(err)
 	}
 	if s.Logger != nil {
@@ -171,6 +179,7 @@ func connectionProto(c *workspace.Connection) *connectionv1.Connection {
 		Status:      c.Status,
 		Email:       c.GoogleEmail(),
 		Scopes:      c.GoogleScopes(),
+		Version:     versionToPB(c.Version),
 	}
 	if !c.CreatedAt.IsZero() {
 		out.CreatedAt = c.CreatedAt.UTC().Format(time.RFC3339)

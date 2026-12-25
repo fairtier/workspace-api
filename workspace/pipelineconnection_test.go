@@ -31,7 +31,10 @@ func (l connectionList) GetConnection(_ context.Context, _, id string) (*workspa
 func (l connectionList) ListConnections(context.Context, string) ([]workspace.Connection, error) {
 	return l, nil
 }
-func (l connectionList) DeleteConnection(context.Context, string, string) error { return nil }
+
+func (l connectionList) DeleteConnection(context.Context, string, string, workspace.Precondition) error {
+	return nil
+}
 
 func (l connectionList) GetConnectionByName(_ context.Context, _, name string) (*workspace.Connection, error) {
 	for i := range l {
@@ -42,8 +45,8 @@ func (l connectionList) GetConnectionByName(_ context.Context, _, name string) (
 	return nil, workspace.ErrConnectionNotFound
 }
 
-func (l connectionList) UpdateConnectionDisplayName(context.Context, string, string, string) error {
-	return nil
+func (l connectionList) UpdateConnectionDisplayName(context.Context, string, string, string, workspace.Precondition) (int64, error) {
+	return 0, nil
 }
 
 func googleConn(id, name string) workspace.Connection {

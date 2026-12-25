@@ -73,6 +73,11 @@ type Workflow struct {
 	Steps     []WorkflowStep
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Version moves on every change (resource_version.go).
+	Version int64
+	// IfVersion is transient: the version an update was made against, checked
+	// by the store's write (the zero value checks nothing).
+	IfVersion Precondition
 
 	// Transient fields set by GetEnabledWorkflows.
 	TriggerNow   bool
@@ -215,8 +220,10 @@ type WorkflowRepository interface {
 	// UpdateWorkflow rewrites the workflow and replaces its steps atomically.
 	UpdateWorkflow(ctx context.Context, w *Workflow) error
 	// SetWorkflowEnabled sets only the enabled flag (and updated_at).
-	SetWorkflowEnabled(ctx context.Context, id WorkflowID, enabled bool, at time.Time) error
-	DeleteWorkflow(ctx context.Context, id WorkflowID) error
+	// SetWorkflowEnabled and DeleteWorkflow refuse a write against a
+	// version the workflow is not at (*ErrVersionConflict) when pre names one.
+	SetWorkflowEnabled(ctx context.Context, id WorkflowID, enabled bool, at time.Time, pre Precondition) error
+	DeleteWorkflow(ctx context.Context, id WorkflowID, pre Precondition) error
 
 	// GetEnabledWorkflows returns every enabled workflow plus any disabled
 	// one with a pending run, with TriggerNow/PendingRunID and the cron
@@ -365,7 +372,7 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("create workflow: %w", err)
 	}
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", w.ID, w.Name, nil, func(ctx context.Context) error {
-		return s.Workflows.DeleteWorkflow(ctx, w.ID)
+		return s.Workflows.DeleteWorkflow(ctx, w.ID, Precondition{})
 	}); err != nil {
 		return nil, err
 	}
@@ -501,6 +508,11 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := keepWorkflowName(w, existing); err != nil {
 		return nil, err
 	}
+	// Refused before anything is checked or written; the store's write
+	// checks again, against writers outside the saves hold.
+	if err := w.IfVersion.Check("workflow", existing.Version); err != nil {
+		return nil, err
+	}
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
@@ -513,6 +525,8 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("update workflow: %w", err)
 	}
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", w.ID, existing.Name, nil, func(ctx context.Context) error {
+		// Only over this save's own write (see PipelineService.finishUpdate).
+		existing.IfVersion = IfVersion(w.Version)
 		return s.Workflows.UpdateWorkflow(ctx, existing)
 	}); err != nil {
 		return nil, err
@@ -521,8 +535,9 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 }
 
 // SetWorkflowEnabled turns a workflow's schedule on or off, verifying
-// ownership, without touching its definition.
-func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.UserID, id WorkflowID, enabled bool) (*Workflow, error) {
+// ownership, without touching its definition. pre, when set, must be its
+// version (*ErrVersionConflict otherwise).
+func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.UserID, id WorkflowID, enabled bool, pre Precondition) (*Workflow, error) {
 	// Under the saves lock, with the adopt passes and the other kinds'
 	// saves: a step can't name a target a delete is removing.
 	ctx, unlock := s.Schemas.HoldSaves(ctx)
@@ -531,11 +546,14 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now()); err != nil {
+	if err := pre.Check("workflow", w.Version); err != nil {
+		return nil, err
+	}
+	if err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now(), pre); err != nil {
 		return nil, fmt.Errorf("set workflow enabled: %w", err)
 	}
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "set enabled", id, w.Name, nil, func(ctx context.Context) error {
-		return s.Workflows.SetWorkflowEnabled(ctx, id, w.Enabled, w.UpdatedAt)
+		return s.Workflows.SetWorkflowEnabled(ctx, id, w.Enabled, w.UpdatedAt, Precondition{})
 	}); err != nil {
 		return nil, err
 	}
@@ -543,8 +561,9 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 }
 
 // DeleteWorkflow deletes a workflow and its run history, verifying
-// ownership.
-func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.UserID, id WorkflowID) error {
+// ownership. pre, when set, must be its version (*ErrVersionConflict
+// otherwise).
+func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.UserID, id WorkflowID, pre Precondition) error {
 	// Under the saves lock, with the adopt passes and the other kinds'
 	// saves: a step can't name a target a delete is removing.
 	ctx, unlock := s.Schemas.HoldSaves(ctx)
@@ -553,7 +572,10 @@ func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.User
 	if err != nil {
 		return err
 	}
-	if err := s.Workflows.DeleteWorkflow(ctx, id); err != nil {
+	if err := pre.Check("workflow", existing.Version); err != nil {
+		return err
+	}
+	if err := s.Workflows.DeleteWorkflow(ctx, id, pre); err != nil {
 		return fmt.Errorf("delete workflow: %w", err)
 	}
 	// Compensation re-inserts the definition; the run history is already

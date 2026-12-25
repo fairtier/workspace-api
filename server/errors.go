@@ -88,8 +88,11 @@ func validationDomainError(err error) (error, bool) {
 	var invalidTransformation *workspace.ErrInvalidTransformation
 	var inUse *workspace.ErrInUse
 	var invalidName *workspace.ErrInvalidName
+	var conflict *workspace.ErrVersionConflict
 
 	switch {
+	case errors.As(err, &conflict):
+		return versionConflictError(err, conflict), true
 	case errors.As(err, &inUse):
 		return inUseError(err, inUse), true
 	case errors.As(err, &invalidCfg):

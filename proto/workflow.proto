@@ -165,6 +165,11 @@ message Workflow {
   // held until the files are back or it is deleted through this API.
   // Restoring the file clears it.
   bool deletion_pending = 18;
+  // The workflow's version: it changes on every change to the workflow, made
+  // through any client, an adopted edit to its file in the
+  // repository or the API, its steps included; not by a run. Opaque: compare it for equality only, and send
+  // it back as expected_version to update or delete only what was read.
+  string version = 19;
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -276,6 +281,12 @@ message UpdateWorkflowRequest {
   // cannot change, so any other value is refused (INVALID_ARGUMENT) and
   // nothing is saved; empty is not checked.
   string slug = 8;
+  // Optional: the version (Workflow.version) this update was made
+  // against. When the workflow has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 9;
 }
 
 message UpdateWorkflowResponse {
@@ -285,6 +296,12 @@ message UpdateWorkflowResponse {
 message SetWorkflowEnabledRequest {
   string id = 1;
   bool enabled = 2;
+  // Optional: the version (Workflow.version) this change was made
+  // against. When the workflow has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 3;
 }
 
 message SetWorkflowEnabledResponse {
@@ -293,6 +310,12 @@ message SetWorkflowEnabledResponse {
 
 message DeleteWorkflowRequest {
   string id = 1;
+  // Optional: the version (Workflow.version) this delete was made
+  // against. When the workflow has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 2;
 }
 
 message DeleteWorkflowResponse {}

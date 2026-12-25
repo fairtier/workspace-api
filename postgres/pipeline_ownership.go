@@ -12,11 +12,15 @@ import (
 var _ workspace.PipelineCredentialOwnershipStore = (*Repository)(nil)
 
 // SetPipelineCredentialsExternal flips the externally-managed flag on a
-// pipeline's credentials.
-func (r *Repository) SetPipelineCredentialsExternal(ctx context.Context, id workspace.PipelineID, external bool) error {
+// pipeline's credentials, with the blob SHA of the box-managed file ("" when
+// the flag is cleared).
+func (r *Repository) SetPipelineCredentialsExternal(ctx context.Context, id workspace.PipelineID, external bool, blobSHA string) error {
+	if !external {
+		blobSHA = ""
+	}
 	res, err := r.DB.ExecContext(ctx,
-		`UPDATE pipelines SET credentials_external = $2 WHERE id = $1`,
-		id, external,
+		`UPDATE pipelines SET credentials_external = $2, credentials_external_sha = $3 WHERE id = $1`,
+		id, external, blobSHA,
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: set credentials external: %w", err)

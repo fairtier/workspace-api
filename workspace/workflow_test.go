@@ -110,7 +110,7 @@ func (f *fakeWorkflowStore) UpdateWorkflow(_ context.Context, w *workspace.Workf
 	return nil
 }
 
-func (f *fakeWorkflowStore) SetWorkflowEnabled(_ context.Context, id workspace.WorkflowID, enabled bool, at time.Time) error {
+func (f *fakeWorkflowStore) SetWorkflowEnabled(_ context.Context, id workspace.WorkflowID, enabled bool, at time.Time, _ workspace.Precondition) error {
 	w, ok := f.workflows[id]
 	if !ok {
 		return workspace.ErrWorkflowNotFound
@@ -133,7 +133,7 @@ func (f *fakeWorkflowStore) ListRunningWorkflowRuns(_ context.Context, slug stri
 	return out, nil
 }
 
-func (f *fakeWorkflowStore) DeleteWorkflow(_ context.Context, id workspace.WorkflowID) error {
+func (f *fakeWorkflowStore) DeleteWorkflow(_ context.Context, id workspace.WorkflowID, _ workspace.Precondition) error {
 	if _, ok := f.workflows[id]; !ok {
 		return workspace.ErrWorkflowNotFound
 	}
@@ -462,7 +462,7 @@ func TestWorkflowService_TenantIsolation(t *testing.T) {
 	if _, err := fx.svc.UpdateWorkflow(ctx, "user-evil", &workspace.Workflow{ID: w.ID, DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeEvil)}}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Errorf("Update: %v", err)
 	}
-	if err := fx.svc.DeleteWorkflow(ctx, "user-evil", w.ID); !errors.Is(err, workspace.ErrWorkflowNotFound) {
+	if err := fx.svc.DeleteWorkflow(ctx, "user-evil", w.ID, workspace.Precondition{}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Errorf("Delete: %v", err)
 	}
 	if _, err := fx.svc.TriggerWorkflow(ctx, "user-evil", w.ID); !errors.Is(err, workspace.ErrWorkflowNotFound) {
@@ -758,11 +758,11 @@ func TestWorkflowService_SetEnabled(t *testing.T) {
 	fx := newWorkflowFixture()
 	w := fx.create(t, "nightly", pipeStep(pipeAcme))
 	ctx := context.Background()
-	got, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false)
+	got, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false, workspace.Precondition{})
 	if err != nil || got.Enabled || len(got.Steps) != 1 || got.Name != "nightly" {
 		t.Fatalf("SetWorkflowEnabled = %+v, %v", got, err)
 	}
-	if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-evil", w.ID, true); !errors.Is(err, workspace.ErrWorkflowNotFound) {
+	if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-evil", w.ID, true, workspace.Precondition{}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Fatalf("another workspace: %v, want ErrWorkflowNotFound", err)
 	}
 	if fx.store.workflows[w.ID].Enabled {

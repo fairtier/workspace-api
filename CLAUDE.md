@@ -48,7 +48,14 @@ and strip it (`WithoutSavesHold`) before handing work to a goroutine. A
 delete of a pipeline or transformation something still names is refused
 (`ErrInUse`, with a `pipeline.v1.InUse` detail), never cascaded; the
 dependants are read by one query per kind, shared by the delete and the
-read-only `List*Dependants` RPCs — never a second copy of the rules. Transformations and workflows have the same
+read-only `List*Dependants` RPCs — never a second copy of the rules. Every pipeline, transformation, workflow,
+connection and warehouse has a `Version` that a trigger moves on any change
+to its row (migration 000024, `workspace/resource_version.go`): never write
+the `version` column (writing it at all asks for a new one), add a new
+bookkeeping column to the trigger's ignored list if it is not the resource's
+state, and give a new update or delete an `expected_version` checked in its
+own SQL (`Precondition`), not only in the service — README § "Resource
+versions". Transformations and workflows have the same
 `Name`/`DisplayName` split (README § "Transformation and workflow names",
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.

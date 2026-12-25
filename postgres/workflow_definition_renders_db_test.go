@@ -50,7 +50,7 @@ func TestWorkflowDefinitionRenders(t *testing.T) {
 	}
 
 	// Rows die with their workflow.
-	if err := fx.repo.DeleteWorkflow(ctx, w.ID); err != nil {
+	if err := fx.repo.DeleteWorkflow(ctx, w.ID, workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	var n int

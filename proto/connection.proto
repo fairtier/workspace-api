@@ -81,6 +81,11 @@ message Connection {
   // A different slug is a different connection: rename is delete and create,
   // and id stays the server's identifier of this one connection.
   string slug = 9;
+  // The connection's version: it changes on every change to the connection, made
+  // through any client (a reconnect included, which replaces its
+  // credentials). Opaque: compare it for equality only, and send
+  // it back as expected_version to update or delete only what was read.
+  string version = 10;
 }
 
 message ListConnectionsRequest {}
@@ -132,6 +137,12 @@ message UpdateConnectionRequest {
   // cannot change, so any other value is refused (INVALID_ARGUMENT) and
   // nothing is saved; empty is not checked.
   string slug = 3;
+  // Optional: the version (Connection.version) this update was made
+  // against. When the connection has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 4;
 }
 
 message UpdateConnectionResponse {
@@ -140,6 +151,12 @@ message UpdateConnectionResponse {
 
 message DeleteConnectionRequest {
   string id = 1;
+  // Optional: the version (Connection.version) this delete was made
+  // against. When the connection has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 2;
 }
 
 message DeleteConnectionResponse {}

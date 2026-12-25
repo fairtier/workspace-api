@@ -289,7 +289,7 @@ steps:
 	}
 
 	// Disable via the service: the file follows.
-	if _, err := fx.svc.SetWorkflowEnabled(context.Background(), "user-acme", w.ID, false); err != nil {
+	if _, err := fx.svc.SetWorkflowEnabled(context.Background(), "user-acme", w.ID, false, workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(fx.repo.files[nightlyPath], "enabled: false") {
@@ -519,7 +519,7 @@ func TestWorkflowMirror_Deletion(t *testing.T) {
 		fx.adopt(t) // imported, file still has no header or id
 		w := fx.stored(t)
 
-		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", w.ID); err != nil {
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", w.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := fx.repo.files[path]; ok {
@@ -671,12 +671,12 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 		// The restored file is an ordinary file again: removing it alone,
 		// once nothing else is missing, deletes its workflow. Deleting the
 		// held workflows in the Console is the way to let them go.
-		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", morning.ID); err != nil {
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", morning.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		for _, w := range fx.store.workflows {
 			if w.DisplayName == "Evening" {
-				if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", w.ID); err != nil {
+				if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", w.ID, workspace.Precondition{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -706,7 +706,7 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 		if _, kept := fx.store.workflows[morning.ID]; !kept {
 			t.Fatal("the held workflow was deleted by the adopt pass")
 		}
-		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", morning.ID); err != nil {
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", morning.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		fx.adopt(t)
@@ -921,7 +921,7 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 		// Freed later, the display name is the copy's once its file asks
 		// for it again.
-		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", orig.ID); err != nil {
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", orig.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		fx.repo.tamper(copyPath, strings.Replace(fx.repo.files[copyPath], "display_name: copy", "display_name: Nightly", 1))
@@ -970,7 +970,7 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 		fx.restart()
 		for _, id := range []workspace.WorkflowID{a.ID, b.ID} {
-			if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", id); err != nil {
+			if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", id, workspace.Precondition{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1086,7 +1086,7 @@ func TestWorkflowService_GitPrimary(t *testing.T) {
 
 	t.Run("enable toggle restores the flag", func(t *testing.T) {
 		fx, w := setup(t)
-		if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false); !errors.Is(err, workspace.ErrBoxUnreachable) {
+		if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false, workspace.Precondition{}); !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v", err)
 		}
 		if !fx.store.workflows[w.ID].Enabled {
@@ -1096,7 +1096,7 @@ func TestWorkflowService_GitPrimary(t *testing.T) {
 
 	t.Run("delete re-inserts under the same id", func(t *testing.T) {
 		fx, w := setup(t)
-		if err := fx.svc.DeleteWorkflow(ctx, "user-acme", w.ID); !errors.Is(err, workspace.ErrBoxUnreachable) {
+		if err := fx.svc.DeleteWorkflow(ctx, "user-acme", w.ID, workspace.Precondition{}); !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v", err)
 		}
 		if _, ok := fx.store.workflows[w.ID]; !ok {

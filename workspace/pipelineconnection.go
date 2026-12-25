@@ -262,7 +262,7 @@ func (m *PipelineMirror) storeConnectionChange(ctx context.Context, st *pipeline
 // reclaimForConnection returns a box-owned credential file to this
 // service's render, for a connection attached from a file.
 func (m *PipelineMirror) reclaimForConnection(ctx context.Context, id PipelineID) {
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, false); err != nil {
+	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, false, ""); err != nil {
 		if m.Logger != nil {
 			m.Logger.WarnContext(ctx, "reclaim credentials for a connection: clear external flag", "pipeline", id, "err", err)
 		}

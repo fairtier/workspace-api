@@ -77,7 +77,7 @@ func TestResourceDependants(t *testing.T) {
 			t.Fatalf("PipelineDependants = %+v, %v; want %+v", got, err, wantPipeline)
 		}
 		var inUse *workspace.ErrInUse
-		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); !errors.As(err, &inUse) || !reflect.DeepEqual(inUse.Dependants, wantPipeline) {
+		if err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{}); !errors.As(err, &inUse) || !reflect.DeepEqual(inUse.Dependants, wantPipeline) {
 			t.Fatalf("ArchivePipeline = %v (%+v); want the dependants %+v", err, inUse, wantPipeline)
 		}
 		if want := "used by workflows adhoc, nightly and transformation marts; remove it there first"; inUse.Error() != want {
@@ -89,7 +89,7 @@ func TestResourceDependants(t *testing.T) {
 			t.Fatalf("TransformationDependants = %+v, %v; want %+v", got, err, wantTransformation)
 		}
 		inUse = nil
-		if err := r.DeleteTransformation(ctx, marts.ID); !errors.As(err, &inUse) || !reflect.DeepEqual(inUse.Dependants, wantTransformation) {
+		if err := r.DeleteTransformation(ctx, marts.ID, workspace.Precondition{}); !errors.As(err, &inUse) || !reflect.DeepEqual(inUse.Dependants, wantTransformation) {
 			t.Fatalf("DeleteTransformation = %v (%+v); want the dependants %+v", err, inUse, wantTransformation)
 		}
 	})
@@ -101,13 +101,13 @@ func TestResourceDependants(t *testing.T) {
 		if got, err := r.TransformationDependants(ctx, marts.ID); err != nil || len(got) != 0 {
 			t.Fatalf("TransformationDependants = %+v, %v; want none", got, err)
 		}
-		if err := r.DeleteTransformation(ctx, marts.ID); err != nil {
+		if err := r.DeleteTransformation(ctx, marts.ID, workspace.Precondition{}); err != nil {
 			t.Fatalf("DeleteTransformation with nothing naming it: %v", err)
 		}
 		if got, err := r.PipelineDependants(ctx, orders.ID); err != nil || len(got) != 0 {
 			t.Fatalf("PipelineDependants = %+v, %v; want none", got, err)
 		}
-		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); err != nil {
+		if err := r.ArchivePipeline(ctx, orders.ID, time.Now(), workspace.Precondition{}); err != nil {
 			t.Fatalf("ArchivePipeline with nothing naming it: %v", err)
 		}
 	})

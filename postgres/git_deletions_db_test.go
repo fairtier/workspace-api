@@ -425,7 +425,7 @@ func TestGitDeletion_APIRefusesAndSaveIsNewerIntent(t *testing.T) {
 	}
 	caller := core.UserID("user-1")
 
-	err := svc.DeletePipeline(ctx, caller, orders.ID)
+	err := svc.DeletePipeline(ctx, caller, orders.ID, workspace.Precondition{})
 	if !errors.Is(err, workspace.ErrResourceInUse) || err.Error() != "used by transformation marts; remove it there first" {
 		t.Fatalf("delete of a triggering pipeline: err = %v", err)
 	}
@@ -438,7 +438,7 @@ func TestGitDeletion_APIRefusesAndSaveIsNewerIntent(t *testing.T) {
 	// holds (no deadlock), and leaves the deleted pipeline's file, still in
 	// the tree, alone: taking it would un-archive the pipeline.
 	done := make(chan error, 1)
-	go func() { done <- svc.DeletePipeline(ctx, caller, orders.ID) }()
+	go func() { done <- svc.DeletePipeline(ctx, caller, orders.ID, workspace.Precondition{}) }()
 	select {
 	case err := <-done:
 		if err != nil {

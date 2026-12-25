@@ -110,7 +110,7 @@ func (m *mockTransformationRepo) TransformationDependants(ctx context.Context, i
 	return m.transformationDependantsFn(ctx, id)
 }
 
-func (m *mockTransformationRepo) DeleteTransformation(ctx context.Context, id workspace.TransformationID) error {
+func (m *mockTransformationRepo) DeleteTransformation(ctx context.Context, id workspace.TransformationID, _ workspace.Precondition) error {
 	return m.deleteTransformationFn(ctx, id)
 }
 

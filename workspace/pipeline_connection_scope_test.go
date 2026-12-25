@@ -38,7 +38,9 @@ func (m *mockConnectionStore) ListConnections(context.Context, string) ([]worksp
 	return []workspace.Connection{*m.conn}, nil
 }
 
-func (m *mockConnectionStore) DeleteConnection(context.Context, string, string) error { return nil }
+func (m *mockConnectionStore) DeleteConnection(context.Context, string, string, workspace.Precondition) error {
+	return nil
+}
 
 func (m *mockConnectionStore) GetConnectionByName(_ context.Context, _, name string) (*workspace.Connection, error) {
 	if m.conn == nil || m.conn.Name != name {
@@ -47,8 +49,8 @@ func (m *mockConnectionStore) GetConnectionByName(_ context.Context, _, name str
 	return m.conn, nil
 }
 
-func (m *mockConnectionStore) UpdateConnectionDisplayName(context.Context, string, string, string) error {
-	return nil
+func (m *mockConnectionStore) UpdateConnectionDisplayName(context.Context, string, string, string, workspace.Precondition) (int64, error) {
+	return 0, nil
 }
 
 // googleConnection builds a stored google connection whose consent granted

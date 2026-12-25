@@ -97,8 +97,14 @@ type Transformation struct {
 	// deletion_pending means the several-files-at-once guard holds it, even if
 	// something also names it.
 	DeletionRefused bool `protobuf:"varint,20,opt,name=deletion_refused,json=deletionRefused,proto3" json:"deletion_refused,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The transformation's version: it changes on every change to the transformation, made
+	// through any client, an adopted edit to its file in the
+	// repository or the API (its git credentials and schemas included); not by
+	// a run or by changes to the dbt project's own files. Opaque: compare it for equality only, and send
+	// it back as expected_version to update or delete only what was read.
+	Version       string `protobuf:"bytes,21,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Transformation) Reset() {
@@ -269,6 +275,13 @@ func (x *Transformation) GetDeletionRefused() bool {
 		return x.DeletionRefused
 	}
 	return false
+}
+
+func (x *Transformation) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -825,8 +838,14 @@ type UpdateTransformationRequest struct {
 	// trigger_after_pipeline_id (see CreateTransformationRequest). Both empty:
 	// no trigger.
 	TriggerAfterPipelineSlug string `protobuf:"bytes,13,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Optional: the version (Transformation.version) this update was made
+	// against. When the transformation has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,14,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateTransformationRequest) Reset() {
@@ -950,6 +969,13 @@ func (x *UpdateTransformationRequest) GetTriggerAfterPipelineSlug() string {
 	return ""
 }
 
+func (x *UpdateTransformationRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 // SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
 // "empty" differ.
 type SchemaList struct {
@@ -1041,10 +1067,16 @@ func (x *UpdateTransformationResponse) GetTransformation() *Transformation {
 }
 
 type DeleteTransformationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Optional: the version (Transformation.version) this delete was made
+	// against. When the transformation has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeleteTransformationRequest) Reset() {
@@ -1080,6 +1112,13 @@ func (*DeleteTransformationRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteTransformationRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteTransformationRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -1719,7 +1758,7 @@ var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\xb9\x05\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\xd3\x05\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1743,7 +1782,8 @@ const file_transformation_proto_rawDesc = "" +
 	"\x1btrigger_after_pipeline_slug\x18\x11 \x01(\tR\x18triggerAfterPipelineSlug\x12(\n" +
 	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
 	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
-	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\"\xbe\x03\n" +
+	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\x12\x18\n" +
+	"\aversion\x18\x15 \x01(\tR\aversion\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +
@@ -1787,7 +1827,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\x19GetTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\x12E\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2$.transformation.v1.TransformationRunR\n" +
-	"recentRuns\"\xe3\x03\n" +
+	"recentRuns\"\x8e\x04\n" +
 	"\x1bUpdateTransformationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1802,14 +1842,16 @@ const file_transformation_proto_rawDesc = "" +
 	" \x01(\v2\x1d.transformation.v1.SchemaListR\aschemas\x12!\n" +
 	"\fdisplay_name\x18\v \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\f \x01(\tR\x04slug\x12=\n" +
-	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\"\"\n" +
+	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\x12)\n" +
+	"\x10expected_version\x18\x0e \x01(\tR\x0fexpectedVersion\"\"\n" +
 	"\n" +
 	"SchemaList\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"i\n" +
 	"\x1cUpdateTransformationResponse\x12I\n" +
-	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"-\n" +
+	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"X\n" +
 	"\x1bDeleteTransformationRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x1e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x1e\n" +
 	"\x1cDeleteTransformationResponse\"5\n" +
 	"#ListTransformationDependantsRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"^\n" +

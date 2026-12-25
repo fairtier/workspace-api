@@ -112,7 +112,7 @@ func (s *soakStore) PipelineDependants(context.Context, workspace.PipelineID) ([
 	return nil, nil
 }
 
-func (s *soakStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time) error {
+func (s *soakStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time, _ workspace.Precondition) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.rows[id]
@@ -150,7 +150,7 @@ func (s *soakStore) MovePipeline(_ context.Context, p *workspace.Pipeline) error
 	return nil
 }
 
-func (s *soakStore) PurgePipeline(_ context.Context, id workspace.PipelineID) error {
+func (s *soakStore) PurgePipeline(_ context.Context, id workspace.PipelineID, _ workspace.Precondition) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if row, ok := s.rows[id]; !ok || row.ArchivedAt == nil {
@@ -245,7 +245,7 @@ func (s *soakStore) ListPipelineCredentialsByCustomer(_ context.Context, custome
 	return out, nil
 }
 
-func (s *soakStore) SetPipelineCredentialsExternal(_ context.Context, id workspace.PipelineID, external bool) error {
+func (s *soakStore) SetPipelineCredentialsExternal(_ context.Context, id workspace.PipelineID, external bool, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.rows[id]
@@ -697,7 +697,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 	})
 
 	t.Run("delete removes both files", func(t *testing.T) {
-		if err := svc.DeletePipeline(ctx, "user-1", dbLoad.ID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", dbLoad.ID, workspace.Precondition{}); err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 		for _, path := range []string{"pipelines/db-load.yaml", agePath} {

@@ -50,7 +50,7 @@ const createPipelineDesc = `Create a pipeline: a dlt ingestion job that loads on
 
 The pipeline is created enabled. schedule is a cron expression; with one it runs on its own. Omit it to create a manual-only pipeline, run it once with trigger_pipeline and check the result with get_pipeline before giving it a schedule with update_pipeline. Returns the saved pipeline as get_pipeline shows it (secrets redacted).`
 
-const updatePipelineDesc = `Change one pipeline. Only the fields you pass change; the rest are kept. source_config, when passed, replaces the whole configuration (one exception: a sql_database config without backend keeps the stored backend): start from get_pipeline's, but values get_pipeline shows as "[redacted]" are hidden, not real — a config containing "[redacted]" is refused, so leave such a value as a {"$secret"} reference or omit source_config to keep the stored one. The source type cannot change; create a new pipeline instead.
+const updatePipelineDesc = `Change one pipeline. Only the fields you pass change; the rest are kept. source_config, when passed, replaces the whole configuration (one exception: a sql_database config without backend keeps the stored backend): start from get_pipeline's, but values get_pipeline shows as "[redacted]" are hidden, not real — a config containing "[redacted]" is refused, so leave such a value as a {"$secret"} reference or omit source_config to keep the stored one. The source type cannot change; create a new pipeline instead. Pass expected_version (the version you read) to have the change refused if someone else changed the pipeline since; a refusal means: read it again, then redo the change.
 
 The stored credentials are kept as they are: this tool cannot set, change or clear them. Kept rest_api secrets only ever go to the hosts they were entered for, so moving client.base_url (or an OAuth access_token_url) to another host, or referencing a new {"$secret"} name, needs a person to enter the secrets in the Console, and the call says which.
 
@@ -103,6 +103,7 @@ type updatePipelineIn struct {
 	WriteDisposition *string    `json:"write_disposition,omitempty" jsonschema:"append, replace or merge; omit to keep"`
 	MergeStrategy    *string    `json:"merge_strategy,omitempty" jsonschema:"upsert, insert-only or \"\" for the default; omit to keep"`
 	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; omit to keep"`
+	ExpectedVersion  *string    `json:"expected_version,omitempty" jsonschema:"the version get_pipeline or list_pipelines returned; the change is refused if the pipeline changed since. Omit to change whatever is there now"`
 }
 
 func (in updatePipelineIn) changesNothing() bool {
@@ -182,6 +183,8 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 		WriteDisposition: valueOr(in.WriteDisposition, p.WriteDisposition),
 		MergeStrategy:    valueOr(in.MergeStrategy, p.MergeStrategy),
 		Enabled:          valueOr(in.Enabled, p.Enabled),
+		// The merge is made against p: a change since it was read is refused.
+		ExpectedVersion: valueOr(in.ExpectedVersion, p.Version),
 	}))
 	if err != nil {
 		return pipelineSaveOut{}, credentialsNeeded(err, what, ask, true)

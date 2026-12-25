@@ -52,7 +52,12 @@ type Connection struct {
 	// create. A pipeline's file names its connection by it (connection: <slug>).
 	// A different slug is a different connection: rename is delete and create,
 	// and id stays the server's identifier of this one connection.
-	Slug          string `protobuf:"bytes,9,opt,name=slug,proto3" json:"slug,omitempty"`
+	Slug string `protobuf:"bytes,9,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The connection's version: it changes on every change to the connection, made
+	// through any client (a reconnect included, which replaces its
+	// credentials). Opaque: compare it for equality only, and send
+	// it back as expected_version to update or delete only what was read.
+	Version       string `protobuf:"bytes,10,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -146,6 +151,13 @@ func (x *Connection) GetDisplayName() string {
 func (x *Connection) GetSlug() string {
 	if x != nil {
 		return x.Slug
+	}
+	return ""
+}
+
+func (x *Connection) GetVersion() string {
+	if x != nil {
+		return x.Version
 	}
 	return ""
 }
@@ -482,9 +494,15 @@ type UpdateConnectionRequest struct {
 	// Optional: the slug the caller expects the connection to have. The slug
 	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
 	// nothing is saved; empty is not checked.
-	Slug          string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Optional: the version (Connection.version) this update was made
+	// against. When the connection has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateConnectionRequest) Reset() {
@@ -538,6 +556,13 @@ func (x *UpdateConnectionRequest) GetSlug() string {
 	return ""
 }
 
+func (x *UpdateConnectionRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 type UpdateConnectionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Connection    *Connection            `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
@@ -583,10 +608,16 @@ func (x *UpdateConnectionResponse) GetConnection() *Connection {
 }
 
 type DeleteConnectionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Optional: the version (Connection.version) this delete was made
+	// against. When the connection has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeleteConnectionRequest) Reset() {
@@ -622,6 +653,13 @@ func (*DeleteConnectionRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteConnectionRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteConnectionRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -666,7 +704,7 @@ var File_connection_proto protoreflect.FileDescriptor
 
 const file_connection_proto_rawDesc = "" +
 	"\n" +
-	"\x10connection.proto\x12\rconnection.v1\"\xe0\x01\n" +
+	"\x10connection.proto\x12\rconnection.v1\"\xfa\x01\n" +
 	"\n" +
 	"Connection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -678,7 +716,9 @@ const file_connection_proto_rawDesc = "" +
 	"created_at\x18\x06 \x01(\tR\tcreatedAt\x12\x16\n" +
 	"\x06scopes\x18\a \x03(\tR\x06scopes\x12!\n" +
 	"\fdisplay_name\x18\b \x01(\tR\vdisplayName\x12\x12\n" +
-	"\x04slug\x18\t \x01(\tR\x04slug\"\x18\n" +
+	"\x04slug\x18\t \x01(\tR\x04slug\x12\x18\n" +
+	"\aversion\x18\n" +
+	" \x01(\tR\aversion\"\x18\n" +
 	"\x16ListConnectionsRequest\"V\n" +
 	"\x17ListConnectionsResponse\x12;\n" +
 	"\vconnections\x18\x01 \x03(\v2\x19.connection.v1.ConnectionR\vconnections\":\n" +
@@ -698,17 +738,19 @@ const file_connection_proto_rawDesc = "" +
 	"\x18CreateConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
-	"connection\"`\n" +
+	"connection\"\x8b\x01\n" +
 	"\x17UpdateConnectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
-	"\x04slug\x18\x03 \x01(\tR\x04slug\"U\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\x12)\n" +
+	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"U\n" +
 	"\x18UpdateConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
-	"connection\")\n" +
+	"connection\"T\n" +
 	"\x17DeleteConnectionRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x1a\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x1a\n" +
 	"\x18DeleteConnectionResponse2\x8a\x04\n" +
 	"\x11ConnectionService\x12b\n" +
 	"\x0fListConnections\x12%.connection.v1.ListConnectionsRequest\x1a&.connection.v1.ListConnectionsResponse\"\x00\x12\\\n" +

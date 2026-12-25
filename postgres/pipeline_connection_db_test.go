@@ -127,13 +127,13 @@ func TestPipelineConnectionColumn_DeleteGuard(t *testing.T) {
 	f.connection(t, id, "me@example.com")
 	p := f.sheetsPipeline(t, "budget", id)
 
-	if err := f.r.DeleteConnection(ctx, f.slug, id); !errors.Is(err, workspace.ErrConnectionInUse) {
+	if err := f.r.DeleteConnection(ctx, f.slug, id, workspace.Precondition{}); !errors.Is(err, workspace.ErrConnectionInUse) {
 		t.Fatalf("delete while a live pipeline uses it: err = %v", err)
 	}
-	if err := f.r.ArchivePipeline(ctx, p.ID, time.Now()); err != nil {
+	if err := f.r.ArchivePipeline(ctx, p.ID, time.Now(), workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.r.DeleteConnection(ctx, f.slug, id); err != nil {
+	if err := f.r.DeleteConnection(ctx, f.slug, id, workspace.Precondition{}); err != nil {
 		t.Fatalf("delete once only an archived pipeline used it: %v", err)
 	}
 	got, err := f.r.GetPipelineIncludingArchived(ctx, p.ID)
@@ -184,7 +184,7 @@ func TestPipelineConnectionColumn_DeleteWaitsForAnUnarchive(t *testing.T) {
 	id := "c-" + f.slug
 	f.connection(t, id, "me@example.com")
 	p := f.sheetsPipeline(t, "budget", id)
-	if err := f.r.ArchivePipeline(ctx, p.ID, time.Now()); err != nil {
+	if err := f.r.ArchivePipeline(ctx, p.ID, time.Now(), workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,7 +198,7 @@ func TestPipelineConnectionColumn_DeleteWaitsForAnUnarchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- f.r.DeleteConnection(ctx, f.slug, id) }()
+	go func() { done <- f.r.DeleteConnection(ctx, f.slug, id, workspace.Precondition{}) }()
 	select {
 	case err := <-done:
 		t.Fatalf("delete did not wait for the unarchive: %v", err)

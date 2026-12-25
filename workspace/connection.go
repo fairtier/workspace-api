@@ -52,6 +52,8 @@ type Connection struct {
 	Credentials  json.RawMessage
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// Version moves on every change (resource_version.go).
+	Version int64
 }
 
 // googleConnectionCredentials is the credentials JSON for a "google"
@@ -84,8 +86,10 @@ type ConnectionStore interface {
 
 	// UpdateConnectionDisplayName renames a connection's display name.
 	// ErrConnectionNotFound when id does not address a connection in this
-	// workspace, ErrConnectionAlreadyExists when another one has it.
-	UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string) error
+	// workspace, ErrConnectionAlreadyExists when another one has it,
+	// *ErrVersionConflict when pre names a version it is not at. It returns
+	// the version the rename left the connection at.
+	UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string, pre Precondition) (int64, error)
 
 	// ReauthorizeConnection replaces an existing connection's credentials in
 	// place and marks it active, keeping its id so every consumer follows the
@@ -107,8 +111,9 @@ type ConnectionStore interface {
 	// DeleteConnection removes the connection, or returns ErrConnectionInUse
 	// while a live pipeline uses it; an archived one that did keeps the
 	// connection's name as its UnresolvedConnection. Deleting one that does
-	// not exist is not an error.
-	DeleteConnection(ctx context.Context, customerSlug, id string) error
+	// not exist is not an error. *ErrVersionConflict when pre names a
+	// version it is not at, checked under the lock the delete takes.
+	DeleteConnection(ctx context.Context, customerSlug, id string, pre Precondition) error
 }
 
 // Connection error sentinels. Beside the others in errors.go in spirit; kept
@@ -230,6 +235,9 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 		}
 		prior.Status = "active"
 		prior.Credentials = creds
+		if fresh, err := s.Connections.GetConnection(ctx, customerSlug, prior.ID); err == nil {
+			prior.Version = fresh.Version // the new credentials moved it
+		}
 		return prior, nil
 	}
 
@@ -353,8 +361,10 @@ func (s *ConnectionService) GetConnection(ctx context.Context, customerSlug, id,
 
 // UpdateConnection renames a connection's display name; an empty one keeps
 // it. expectedName, when set, must be the connection's name, which never
-// changes: a different one is refused and nothing is saved.
-func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string) (*Connection, error) {
+// changes: a different one is refused and nothing is saved. pre, when set,
+// must be its version (*ErrVersionConflict otherwise), also for a rename
+// that changes nothing.
+func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string, pre Precondition) (*Connection, error) {
 	if s.Connections == nil {
 		return nil, ErrConnectionsNotConfigured
 	}
@@ -365,14 +375,18 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 	if expectedName != "" && expectedName != c.Name {
 		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("connection", c.Name)}
 	}
+	if err := pre.Check("connection", c.Version); err != nil {
+		return nil, err
+	}
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" || displayName == c.DisplayName {
 		return c, nil
 	}
-	if err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName); err != nil {
+	version, err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName, pre)
+	if err != nil {
 		return nil, err
 	}
-	c.DisplayName = displayName
+	c.DisplayName, c.Version = displayName, version
 	return c, nil
 }
 
@@ -388,12 +402,13 @@ func (s *ConnectionService) ListConnections(ctx context.Context, customerSlug st
 // (pipelines.connection_id): the store checks and deletes under a lock on the
 // connection, so a pipeline attached in the same instant cannot slip past
 // (ErrConnectionInUse). An archived pipeline that used it keeps its name as
-// its unresolved connection.
-func (s *ConnectionService) DeleteConnection(ctx context.Context, customerSlug, id string) error {
+// its unresolved connection. pre, when set, must be the connection's version
+// (*ErrVersionConflict otherwise); a connection already gone is not an error.
+func (s *ConnectionService) DeleteConnection(ctx context.Context, customerSlug, id string, pre Precondition) error {
 	if s.Connections == nil {
 		return ErrConnectionsNotConfigured
 	}
-	return s.Connections.DeleteConnection(ctx, customerSlug, id)
+	return s.Connections.DeleteConnection(ctx, customerSlug, id, pre)
 }
 
 // GoogleEmail reads the granting email out of a google connection's

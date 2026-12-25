@@ -45,7 +45,7 @@ func TestReportPipelineRunAfterDeleteAndRecreate(t *testing.T) {
 
 	old := create(t)
 	started := time.Now()
-	if err := r.ArchivePipeline(ctx, old.ID, time.Now()); err != nil {
+	if err := r.ArchivePipeline(ctx, old.ID, time.Now(), workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	fresh := create(t)

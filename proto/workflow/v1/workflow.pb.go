@@ -163,8 +163,13 @@ type Workflow struct {
 	// held until the files are back or it is deleted through this API.
 	// Restoring the file clears it.
 	DeletionPending bool `protobuf:"varint,18,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The workflow's version: it changes on every change to the workflow, made
+	// through any client, an adopted edit to its file in the
+	// repository or the API, its steps included; not by a run. Opaque: compare it for equality only, and send
+	// it back as expected_version to update or delete only what was read.
+	Version       string `protobuf:"bytes,19,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -321,6 +326,13 @@ func (x *Workflow) GetDeletionPending() bool {
 		return x.DeletionPending
 	}
 	return false
+}
+
+func (x *Workflow) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -919,9 +931,15 @@ type UpdateWorkflowRequest struct {
 	// Optional: the slug the caller expects the workflow to have. The slug
 	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
 	// nothing is saved; empty is not checked.
-	Slug          string `protobuf:"bytes,8,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Slug string `protobuf:"bytes,8,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Optional: the version (Workflow.version) this update was made
+	// against. When the workflow has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,9,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateWorkflowRequest) Reset() {
@@ -1010,6 +1028,13 @@ func (x *UpdateWorkflowRequest) GetSlug() string {
 	return ""
 }
 
+func (x *UpdateWorkflowRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 type UpdateWorkflowResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Workflow      *Workflow              `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
@@ -1055,11 +1080,17 @@ func (x *UpdateWorkflowResponse) GetWorkflow() *Workflow {
 }
 
 type SetWorkflowEnabledRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Enabled       bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Enabled bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Optional: the version (Workflow.version) this change was made
+	// against. When the workflow has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SetWorkflowEnabledRequest) Reset() {
@@ -1104,6 +1135,13 @@ func (x *SetWorkflowEnabledRequest) GetEnabled() bool {
 		return x.Enabled
 	}
 	return false
+}
+
+func (x *SetWorkflowEnabledRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
 }
 
 type SetWorkflowEnabledResponse struct {
@@ -1151,10 +1189,16 @@ func (x *SetWorkflowEnabledResponse) GetWorkflow() *Workflow {
 }
 
 type DeleteWorkflowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Optional: the version (Workflow.version) this delete was made
+	// against. When the workflow has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeleteWorkflowRequest) Reset() {
@@ -1190,6 +1234,13 @@ func (*DeleteWorkflowRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteWorkflowRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteWorkflowRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -2028,7 +2079,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
 	"\bposition\x18\x04 \x01(\x05R\bposition\x12\x19\n" +
-	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xa5\x05\n" +
+	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xbf\x05\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2050,7 +2101,8 @@ const file_workflow_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x12(\n" +
 	"\x10refused_blob_sha\x18\x11 \x01(\tR\x0erefusedBlobSha\x12)\n" +
-	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPendingB\x1c\n" +
+	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPending\x12\x18\n" +
+	"\aversion\x18\x13 \x01(\tR\aversionB\x1c\n" +
 	"\x1a_last_failed_step_position\"\xc7\x02\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
@@ -2099,7 +2151,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x13GetWorkflowResponse\x121\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\x129\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2\x18.workflow.v1.WorkflowRunR\n" +
-	"recentRuns\"\xfb\x01\n" +
+	"recentRuns\"\xa6\x02\n" +
 	"\x15UpdateWorkflowRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -2108,16 +2160,19 @@ const file_workflow_proto_rawDesc = "" +
 	"\aenabled\x18\x05 \x01(\bR\aenabled\x12/\n" +
 	"\x05steps\x18\x06 \x03(\v2\x19.workflow.v1.WorkflowStepR\x05steps\x12!\n" +
 	"\fdisplay_name\x18\a \x01(\tR\vdisplayName\x12\x12\n" +
-	"\x04slug\x18\b \x01(\tR\x04slug\"K\n" +
+	"\x04slug\x18\b \x01(\tR\x04slug\x12)\n" +
+	"\x10expected_version\x18\t \x01(\tR\x0fexpectedVersion\"K\n" +
 	"\x16UpdateWorkflowResponse\x121\n" +
-	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"E\n" +
+	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"p\n" +
 	"\x19SetWorkflowEnabledRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aenabled\x18\x02 \x01(\bR\aenabled\"O\n" +
+	"\aenabled\x18\x02 \x01(\bR\aenabled\x12)\n" +
+	"\x10expected_version\x18\x03 \x01(\tR\x0fexpectedVersion\"O\n" +
 	"\x1aSetWorkflowEnabledResponse\x121\n" +
-	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"'\n" +
+	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"R\n" +
 	"\x15DeleteWorkflowRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x18\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x18\n" +
 	"\x16DeleteWorkflowResponse\"(\n" +
 	"\x16TriggerWorkflowRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +

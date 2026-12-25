@@ -479,7 +479,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 			},
 			Mirror: &hardFailMirror{err: workspace.ErrBoxUnreachable},
 		}
-		err := svc.DeleteTransformation(context.Background(), "u1", "t1")
+		err := svc.DeleteTransformation(context.Background(), "u1", "t1", workspace.Precondition{})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
 		}

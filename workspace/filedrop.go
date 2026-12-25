@@ -317,16 +317,27 @@ func (s *FileDropService) ownedFileUploadPipeline(ctx context.Context, callerID 
 }
 
 // updateFiles rewrites the pipeline's files list through mutate and persists
-// it. It re-reads the pipeline immediately before the read-modify-write to
-// narrow (not eliminate) the last-writer-wins window: the caller resolved the
-// pipeline before streaming an upload to storage, so a concurrent upload could
-// have committed a files entry in between. A full fix needs optimistic
-// locking; the Console uploads sequentially, so overlap is one customer
-// editing the same pipeline in two tabs.
+// it. It reads the pipeline afresh and writes against the version it read, so
+// a concurrent upload, delete or save that committed in between is never
+// overwritten: the change is made again on top of it, a few times at most.
 func (s *FileDropService) updateFiles(ctx context.Context, pipeline *Pipeline, mutate func([]UploadedFile) []UploadedFile) error {
-	if fresh, err := s.Pipelines.GetPipeline(ctx, pipeline.ID); err == nil {
-		pipeline = fresh
+	const attempts = 5
+	var err error
+	for range attempts {
+		fresh, rerr := s.Pipelines.GetPipeline(ctx, pipeline.ID)
+		if rerr != nil {
+			return fmt.Errorf("read pipeline: %w", rerr)
+		}
+		fresh.IfVersion = IfVersion(fresh.Version)
+		if err = s.writeFiles(ctx, fresh, mutate); !errors.Is(err, ErrResourceChanged) {
+			return err
+		}
 	}
+	return err
+}
+
+// writeFiles is one attempt of updateFiles, against pipeline.IfVersion.
+func (s *FileDropService) writeFiles(ctx context.Context, pipeline *Pipeline, mutate func([]UploadedFile) []UploadedFile) error {
 	cfg, err := parseFileUploadConfig(pipeline.SourceConfig)
 	if err != nil {
 		return err

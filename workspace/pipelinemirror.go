@@ -916,7 +916,7 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 		// A commit the mirror did not make, on a file only the box can
 		// decrypt: hand ownership to the box. A Console credential edit
 		// reclaims it.
-		m.markCredentialsExternal(ctx, filePath, cf.pipelineID)
+		m.markCredentialsExternal(ctx, filePath, cf.pipelineID, treeSHA)
 		return true
 	}
 	return false
@@ -925,8 +925,8 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 // markCredentialsExternal flips a pipeline to box-managed credentials after
 // a foreign .age commit and tells the user. Best-effort: on a failed flag
 // write the converge simply re-detects the foreign sha next time.
-func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, filePath string, id PipelineID) {
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, true); err != nil {
+func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, filePath string, id PipelineID, blobSHA string) {
+	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, true, blobSHA); err != nil {
 		if m.Logger != nil {
 			m.Logger.WarnContext(ctx, "mark credentials external", "pipeline", id, "err", err)
 		}

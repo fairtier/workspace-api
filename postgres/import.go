@@ -30,12 +30,12 @@ func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) 
 	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO pipelines (id, customer_slug, name, display_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, credentials_external, enabled, created_at, updated_at, dlt_name, destination_unverified, unresolved_connection, connection_id)
 		 VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $17, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16, $18, `+connectionOf("$2", "$19")+`)
-		 RETURNING id, dlt_name, COALESCE(connection_id, '')`,
+		 RETURNING id, dlt_name, COALESCE(connection_id, ''), version`,
 		string(p.ID), p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy,
 		p.CredentialsExternal, p.Enabled, p.CreatedAt, p.UpdatedAt, p.DltName, p.DestinationUnverified, p.DisplayName,
 		p.UnresolvedConnection, workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
-	).Scan(&p.ID, &p.DltName, &p.ConnectionID)
+	).Scan(&p.ID, &p.DltName, &p.ConnectionID, &p.Version)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
@@ -68,11 +68,11 @@ func (r *Repository) ImportTransformation(ctx context.Context, t *workspace.Tran
 	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO transformations (id, customer_slug, name, display_name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
 		 VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $14, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		 RETURNING id`,
+		 RETURNING id, version`,
 		string(t.ID), t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled,
 		t.CreatedAt, t.UpdatedAt, schemas, t.DisplayName,
-	).Scan(&t.ID)
+	).Scan(&t.ID, &t.Version)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrTransformationAlreadyExists
@@ -101,7 +101,10 @@ func (r *Repository) ImportWorkflow(ctx context.Context, w *workspace.Workflow) 
 			}
 			return fmt.Errorf("postgres: import workflow: %w", err)
 		}
-		return insertWorkflowSteps(ctx, tx, w.ID, w.Steps)
+		if err := insertWorkflowSteps(ctx, tx, w.ID, w.Steps); err != nil {
+			return err
+		}
+		return readWorkflowVersion(ctx, tx, w)
 	})
 }
 

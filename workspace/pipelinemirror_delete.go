@@ -158,7 +158,7 @@ func (m *PipelineMirror) adoptDeletion(ctx context.Context, customerSlug string,
 	if err != nil {
 		return fmt.Errorf("get pipeline %s: %w", id, err)
 	}
-	err = m.Pipelines.ArchivePipeline(ctx, id, time.Now())
+	err = m.Pipelines.ArchivePipeline(ctx, id, time.Now(), Precondition{})
 	var inUse *ErrInUse
 	switch {
 	case errors.As(err, &inUse):

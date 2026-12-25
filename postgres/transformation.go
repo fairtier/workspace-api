@@ -28,11 +28,11 @@ func (r *Repository) CreateTransformation(ctx context.Context, t *workspace.Tran
 	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO transformations (customer_slug, name, display_name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
 		 VALUES ($1, $2, $13, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		 RETURNING id`,
+		 RETURNING id, version`,
 		t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.CreatedAt, t.UpdatedAt, schemas,
 		t.DisplayName,
-	).Scan(&t.ID)
+	).Scan(&t.ID, &t.Version)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrTransformationAlreadyExists
@@ -59,12 +59,12 @@ func (r *Repository) getTransformation(ctx context.Context, where string, args .
 	var schemas []byte
 	err := r.DB.QueryRowContext(ctx,
 		`SELECT t.id, t.customer_slug, t.name, t.display_name, t.repo_url, t.repo_ref, t.git_credentials, t.schedule,
-		        t.trigger_after_pipeline_id, COALESCE(tp.name, ''), t.dbt_selector, t.enabled, t.created_at, t.updated_at, t.schemas
+		        t.trigger_after_pipeline_id, COALESCE(tp.name, ''), t.dbt_selector, t.enabled, t.created_at, t.updated_at, t.schemas, t.version
 		 FROM transformations t
 		 LEFT JOIN pipelines tp ON tp.id = t.trigger_after_pipeline_id `+where,
 		args...,
 	).Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.DisplayName, &t.RepoURL, &t.RepoRef, &storedCreds,
-		&t.Schedule, &triggerPipeline, &t.TriggerAfterPipelineName, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt, &schemas)
+		&t.Schedule, &triggerPipeline, &t.TriggerAfterPipelineName, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt, &schemas, &t.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrTransformationNotFound
 	}
@@ -89,7 +89,7 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT t.id, t.customer_slug, t.name, t.display_name, t.repo_url, t.repo_ref, t.schedule,
 		        t.trigger_after_pipeline_id, COALESCE(tp.name, ''), t.dbt_selector, t.enabled, t.created_at, t.updated_at,
-		        lr.last_run_time, lr.last_run_status, t.schemas
+		        lr.last_run_time, lr.last_run_status, t.schemas, t.version
 		 FROM transformations t
 		 LEFT JOIN pipelines tp ON tp.id = t.trigger_after_pipeline_id
 		 LEFT JOIN LATERAL (
@@ -116,7 +116,7 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 		var schemas []byte
 		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.DisplayName, &t.RepoURL, &t.RepoRef, &t.Schedule,
 			&triggerPipeline, &t.TriggerAfterPipelineName, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
-			&lastRunTime, &lastRunStatus, &schemas); err != nil {
+			&lastRunTime, &lastRunStatus, &schemas, &t.Version); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation: %w", err)
 		}
 		t.TriggerAfterPipelineID = workspace.PipelineID(triggerPipeline.String)
@@ -135,7 +135,7 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 }
 
 func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Transformation) error {
-	encCreds, err := r.encryptCredentials(t.GitCredentials)
+	encCreds, err := r.encryptUnchanged(ctx, `SELECT git_credentials FROM transformations WHERE id = $1`, t.ID, t.GitCredentials)
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
@@ -145,39 +145,46 @@ func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Tran
 		return err
 	}
 
-	res, err := r.DB.ExecContext(ctx,
+	err = r.DB.QueryRowContext(ctx,
 		`UPDATE transformations SET display_name = $1, repo_url = $2, repo_ref = $3, git_credentials = $4, schedule = $5, trigger_after_pipeline_id = $6, dbt_selector = $7, enabled = $8, updated_at = $9, schemas = $10
-		 WHERE id = $11`,
+		 WHERE id = $11 AND (NOT $12 OR version = $13)
+		 RETURNING version`,
 		t.DisplayName, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.UpdatedAt, schemas, t.ID,
-	)
+		t.IfVersion.Set(), t.IfVersion.Version(),
+	).Scan(&t.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return writeRefused(ctx, r.DB, "transformation", t.IfVersion, workspace.ErrTransformationNotFound,
+			`SELECT version FROM transformations WHERE id = $1`, t.ID)
+	}
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrTransformationAlreadyExists
 		}
 		return fmt.Errorf("postgres: update transformation: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return workspace.ErrTransformationNotFound
-	}
 	return nil
 }
 
-// DeleteTransformation deletes a transformation, its run history with it. A
+// DeleteTransformation deletes a transformation, its run history with it,
+// unless pre names a version the row is not at once locked
+// (*workspace.ErrVersionConflict). A
 // transformation a workflow step still runs is refused (*workspace.ErrInUse):
 // the row is locked FOR UPDATE before the steps are read, so a step added
 // concurrently is either seen or fails its foreign key once the row is gone.
-func (r *Repository) DeleteTransformation(ctx context.Context, id workspace.TransformationID) error {
+func (r *Repository) DeleteTransformation(ctx context.Context, id workspace.TransformationID, pre workspace.Precondition) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		var locked string
+		var version int64
 		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM transformations WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+			`SELECT version FROM transformations WHERE id = $1 FOR UPDATE`, id).Scan(&version)
 		if errors.Is(err, sql.ErrNoRows) {
 			return workspace.ErrTransformationNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("postgres: delete transformation: %w", err)
+		}
+		if err := pre.Check("transformation", version); err != nil {
+			return err
 		}
 		dependants, err := transformationDependants(ctx, tx, id)
 		if err != nil {

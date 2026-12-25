@@ -234,7 +234,7 @@ func TestTransformationNames(t *testing.T) {
 		if err := r.CreateTransformation(ctx, &workspace.Transformation{CustomerSlug: slug, Name: "marts", DisplayName: "Other", RepoRef: "main"}); !errors.Is(err, workspace.ErrTransformationAlreadyExists) {
 			t.Fatalf("a second marts: err = %v", err)
 		}
-		if err := r.DeleteTransformation(ctx, tr.ID); err != nil {
+		if err := r.DeleteTransformation(ctx, tr.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -246,7 +246,7 @@ func TestTransformationNames(t *testing.T) {
 		if err := r.CreateTransformationRun(ctx, &workspace.TransformationRun{TransformationID: old.ID, Status: "success"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.DeleteTransformation(ctx, old.ID); err != nil {
+		if err := r.DeleteTransformation(ctx, old.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		fresh := create(t, "marts", "Marts")
@@ -257,7 +257,7 @@ func TestTransformationNames(t *testing.T) {
 		if err != nil || len(runs) != 0 {
 			t.Fatalf("runs = %+v, %v", runs, err)
 		}
-		if err := r.DeleteTransformation(ctx, fresh.ID); err != nil {
+		if err := r.DeleteTransformation(ctx, fresh.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -331,7 +331,7 @@ func TestWorkflowNames(t *testing.T) {
 		if err := r.CreateWorkflow(ctx, &workspace.Workflow{CustomerSlug: slug, Name: "nightly", DisplayName: "Other"}); !errors.Is(err, workspace.ErrWorkflowAlreadyExists) {
 			t.Fatalf("a second nightly: err = %v", err)
 		}
-		if err := r.DeleteWorkflow(ctx, w.ID); err != nil {
+		if err := r.DeleteWorkflow(ctx, w.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -342,7 +342,7 @@ func TestWorkflowNames(t *testing.T) {
 		if err := r.CreateWorkflowRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.DeleteWorkflow(ctx, old.ID); err != nil {
+		if err := r.DeleteWorkflow(ctx, old.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		fresh := create(t, "nightly", "Nightly")

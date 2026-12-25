@@ -91,7 +91,7 @@ func TestWorkflowService_Names(t *testing.T) {
 	t.Run("delete and recreate the same name", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		old := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
-		if err := fx.svc.DeleteWorkflow(ctx, "user-acme", old.ID); err != nil {
+		if err := fx.svc.DeleteWorkflow(ctx, "user-acme", old.ID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		fresh := fx.create(t, "Nightly", "", pipeStep(pipe2))

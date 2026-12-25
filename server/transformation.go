@@ -159,8 +159,13 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 		}
 	}
 
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
 	t := &workspace.Transformation{
-		ID: workspace.TransformationID(req.Msg.Id),
+		ID:        workspace.TransformationID(req.Msg.Id),
+		IfVersion: pre,
 		// display_name renames; name is what a client older than it sends.
 		Name:                     req.Msg.Slug,
 		DisplayName:              cmp.Or(req.Msg.DisplayName, req.Msg.Name),
@@ -197,7 +202,11 @@ func (s *TransformationServer) DeleteTransformation(ctx context.Context, req *co
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
 
-	if err := s.Service.DeleteTransformation(ctx, callerID, workspace.TransformationID(req.Msg.Id)); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeleteTransformation(ctx, callerID, workspace.TransformationID(req.Msg.Id), pre); err != nil {
 		return nil, domainError(err)
 	}
 
@@ -367,6 +376,7 @@ func transformationToPB(t *workspace.Transformation) *transformationv1.Transform
 		UpdatedAt:                t.UpdatedAt.UTC().Format(time.RFC3339),
 		LastRunStatus:            t.LastRunStatus,
 		Schemas:                  t.Schemas,
+		Version:                  versionToPB(t.Version),
 	}
 	if t.LastRunTime != nil {
 		pb.LastRunAt = t.LastRunTime.UTC().Format(time.RFC3339)

@@ -50,6 +50,11 @@ type Pipeline struct {
 	// central plane cannot decrypt). The mirror leaves the file alone until
 	// the next Console credential edit reclaims ownership (Phase 2B).
 	CredentialsExternal bool
+	// CredentialsExternalSHA is the blob SHA of the box-managed
+	// .credentials.age file as the adopt pass last saw it ("" while the file
+	// is the workspace's own): those credentials live only in git, so this is
+	// what moves the version when they change.
+	CredentialsExternalSHA string
 	// DestinationUnverified marks a definition created by the import pass
 	// from a file in the box repo: its destination is the file's, not one
 	// credentials were entered for, so the poll serves no
@@ -82,6 +87,11 @@ type Pipeline struct {
 	CredentialsEntered bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// Version moves on every change to the pipeline (resource_version.go).
+	Version int64
+	// IfVersion is transient: the version an update was made against, checked
+	// by the store's write (the zero value checks nothing).
+	IfVersion Precondition
 	// ArchivedAt is when the pipeline was deleted, nil while it is live. An
 	// archived pipeline keeps its row and run history; it is never served to
 	// the worker or rendered to the box repo, its name and display name are
@@ -172,7 +182,7 @@ type PipelineRepository interface {
 	// the archive's own transaction. ErrPipelineNotFound when no live
 	// pipeline has the id. The service's delete and the adopt pass (a file
 	// deleted in git) call it under HoldSaves.
-	ArchivePipeline(ctx context.Context, id PipelineID, at time.Time) error
+	ArchivePipeline(ctx context.Context, id PipelineID, at time.Time, pre Precondition) error
 	// PipelineDependants lists what still names a pipeline (workflows with a
 	// step that runs it, transformations triggered after it), by the same
 	// query ArchivePipeline refuses on; empty for none.
@@ -187,7 +197,7 @@ type PipelineRepository interface {
 	MovePipeline(ctx context.Context, p *Pipeline) error
 	// PurgePipeline deletes an archived pipeline for real, history included.
 	// ErrPipelineNotFound when the row is not archived.
-	PurgePipeline(ctx context.Context, id PipelineID) error
+	PurgePipeline(ctx context.Context, id PipelineID, pre Precondition) error
 
 	// GetEnabledPipelines returns the pipelines the worker should act on: every
 	// enabled pipeline, plus any disabled one with a pending (manually
@@ -225,7 +235,11 @@ type PipelineVersioner interface {
 // row delete is the reclaim half — with the row gone, the next converge
 // overwrites the foreign file with freshly provided Console credentials.
 type PipelineCredentialOwnershipStore interface {
-	SetPipelineCredentialsExternal(ctx context.Context, id PipelineID, external bool) error
+	// SetPipelineCredentialsExternal sets the flag and, with it, the blob
+	// SHA of the box-managed .credentials.age file (CredentialsExternalSHA;
+	// "" when clearing the flag): a new SHA on an external pipeline moves its
+	// version.
+	SetPipelineCredentialsExternal(ctx context.Context, id PipelineID, external bool, blobSHA string) error
 	DeletePipelineCredentialRender(ctx context.Context, id PipelineID) error
 	// SetPipelineUnresolvedConnection records (or, with "", clears) the
 	// connection a pipeline's file names that the workspace does not have
@@ -695,6 +709,11 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	if err != nil {
 		return nil, err
 	}
+	// Refused before anything is checked or written; the store's write
+	// checks again, against writers outside the saves hold.
+	if err := p.IfVersion.Check("pipeline", existing.Version); err != nil {
+		return nil, err
+	}
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
@@ -755,16 +774,12 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	if dltDatasetFolder(p.DatasetName) != dltDatasetFolder(existing.DatasetName) {
 		s.Schemas.reconcileAfterSave(ctx, customerSlug)
 	}
-	if credentialsTouched && existing.CredentialsExternal {
-		s.reclaimCredentials(ctx, p.ID)
-	}
-	pending := credentialsTouched && existing.UnresolvedConnection != ""
-	if pending {
-		// Credentials entered here replace the connection the file named
-		// and the workspace never had; the next render drops the line.
-		s.setUnresolvedConnection(ctx, p.ID, "")
-	}
+	pending := s.credentialBookkeeping(ctx, p, existing, credentialsTouched)
 	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, p.Name, func(ctx context.Context) error {
+		// Only over this save's own write: a writer outside the saves
+		// hold that came in after it keeps its change (the converge then
+		// renders that), rather than being silently undone.
+		existing.IfVersion = IfVersion(p.Version)
 		if err := s.Pipelines.UpdatePipeline(ctx, existing); err != nil {
 			return err
 		}
@@ -780,6 +795,42 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	return p, nil
 }
 
+// credentialBookkeeping is what a save that touched the credentials also
+// owes the row: reclaiming a box-managed .age file and forgetting a
+// connection the file named and the workspace never had (the next render
+// drops the line). It reports whether it did the second, and leaves p at
+// the version those writes, this save's too, moved it to.
+func (s *PipelineService) credentialBookkeeping(ctx context.Context, p, existing *Pipeline, credentialsTouched bool) (pending bool) {
+	if !credentialsTouched {
+		return false
+	}
+	if existing.CredentialsExternal {
+		s.reclaimCredentials(ctx, p.ID)
+	}
+	pending = existing.UnresolvedConnection != ""
+	if pending {
+		s.setUnresolvedConnection(ctx, p.ID, "")
+	}
+	if pending || existing.CredentialsExternal {
+		s.rereadVersion(ctx, p)
+	}
+	return pending
+}
+
+// rereadVersion takes the pipeline as a save's own bookkeeping left it: the
+// whole row, not only its version, so that what the caller is answered is
+// the state that version stands for, also when a writer outside the saves
+// hold came in between. A failed read keeps the version of the save's main
+// write (the next save is refused as stale, and the caller reads again).
+func (s *PipelineService) rereadVersion(ctx context.Context, p *Pipeline) {
+	cur, err := s.Pipelines.GetPipeline(ctx, p.ID)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "read pipeline version after save", "pipeline", p.ID, "err", err)
+		return
+	}
+	*p = *cur
+}
+
 // reclaimCredentials returns an externally-managed .age file to Console
 // ownership after the user provided fresh credentials: the external flag is
 // cleared and the render row deleted, so the next converge re-renders (and
@@ -789,7 +840,7 @@ func (s *PipelineService) reclaimCredentials(ctx context.Context, id PipelineID)
 	if s.Ownership == nil {
 		return
 	}
-	if err := s.Ownership.SetPipelineCredentialsExternal(ctx, id, false); err != nil {
+	if err := s.Ownership.SetPipelineCredentialsExternal(ctx, id, false, ""); err != nil {
 		s.Logger.WarnContext(ctx, "reclaim credentials: clear external flag", "pipeline", id, "err", err)
 		return
 	}
@@ -857,9 +908,10 @@ func (s *PipelineService) resolveUpdateCredentials(ctx context.Context, customer
 // history stay, its files leave the box repo, and its name is free for a new
 // pipeline (ArchivePipeline). A pipeline a workflow step or a
 // transformation's trigger still names is refused (*ErrInUse). Deleting an
-// archived pipeline does nothing.
+// archived pipeline does nothing. pre, when set, must be the pipeline's
+// version (*ErrVersionConflict otherwise).
 // PurgePipeline removes one for good.
-func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
+func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.UserID, id PipelineID, pre Precondition) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return fmt.Errorf("get customer: %w", err)
@@ -879,8 +931,11 @@ func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.User
 	if existing.ArchivedAt != nil {
 		return nil
 	}
+	if err := pre.Check("pipeline", existing.Version); err != nil {
+		return err
+	}
 
-	if err := s.Pipelines.ArchivePipeline(ctx, id, time.Now()); err != nil {
+	if err := s.Pipelines.ArchivePipeline(ctx, id, time.Now(), pre); err != nil {
 		if errors.Is(err, ErrResourceInUse) {
 			return err // "used by workflow nightly; remove it there first"
 		}
@@ -919,8 +974,9 @@ func (s *PipelineService) PipelineDependants(ctx context.Context, callerID core.
 // PurgePipeline deletes an archived pipeline for good, its run history with
 // it, and frees its dlt_name. Only a workspace administrator may, and only
 // once the pipeline is archived: its files already left the repo then, so
-// there is nothing to commit.
-func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
+// there is nothing to commit. pre, when set, must be the archived pipeline's
+// version (*ErrVersionConflict otherwise).
+func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserID, id PipelineID, pre Precondition) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return fmt.Errorf("get customer: %w", err)
@@ -928,7 +984,7 @@ func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserI
 	if err := s.requireAdmin(ctx, callerID); err != nil {
 		return err
 	}
-	return s.purgeArchived(ctx, ws.Slug, id)
+	return s.purgeArchived(ctx, ws.Slug, id, pre)
 }
 
 // DiscardPipeline removes a pipeline the workspace made for itself (the demo
@@ -951,16 +1007,16 @@ func (s *PipelineService) DiscardPipeline(ctx context.Context, callerID core.Use
 		return ErrPipelineNotFound
 	}
 	pristine := existing.UpdatedAt.Equal(existing.CreatedAt)
-	if err := s.DeletePipeline(ctx, callerID, id); err != nil {
+	if err := s.DeletePipeline(ctx, callerID, id, Precondition{}); err != nil {
 		return err
 	}
 	if !pristine {
 		return nil
 	}
-	return s.purgeArchived(ctx, ws.Slug, id)
+	return s.purgeArchived(ctx, ws.Slug, id, Precondition{})
 }
 
-func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id PipelineID) error {
+func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id PipelineID, pre Precondition) error {
 	ctx, unlock := s.Schemas.HoldSaves(ctx)
 	defer unlock()
 	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
@@ -973,7 +1029,10 @@ func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id Pip
 	if existing.ArchivedAt == nil {
 		return ErrPipelineNotArchived
 	}
-	if err := s.Pipelines.PurgePipeline(ctx, id); err != nil {
+	if err := pre.Check("pipeline", existing.Version); err != nil {
+		return err
+	}
+	if err := s.Pipelines.PurgePipeline(ctx, id, pre); err != nil {
 		return fmt.Errorf("purge pipeline: %w", err)
 	}
 	return nil
@@ -1022,8 +1081,9 @@ func (s *PipelineService) ListPipelineVersions(ctx context.Context, callerID cor
 // re-render as a new forward commit authored by the caller. Never a git
 // revert, and credentials are untouched (never part of the rendered file).
 // One field is not restored as recorded: a sql_database version without a
-// backend keeps the current backend, as every update does.
-func (s *PipelineService) RestorePipelineVersion(ctx context.Context, callerID core.UserID, id PipelineID, sha string) (*Pipeline, error) {
+// backend keeps the current backend, as every update does. pre, when set,
+// must be the pipeline's version now (*ErrVersionConflict otherwise).
+func (s *PipelineService) RestorePipelineVersion(ctx context.Context, callerID core.UserID, id PipelineID, sha string, pre Precondition) (*Pipeline, error) {
 	if s.Versions == nil {
 		return nil, ErrBoxRepoUnavailable
 	}
@@ -1051,6 +1111,7 @@ func (s *PipelineService) RestorePipelineVersion(ctx context.Context, callerID c
 	if restored.SourceType != current.SourceType {
 		return nil, &ErrInvalidSourceConfig{Field: "source_type", Msg: "this version has a different source type and cannot be restored"}
 	}
+	restored.IfVersion = pre
 	return s.UpdatePipeline(ctx, callerID, restored)
 }
 

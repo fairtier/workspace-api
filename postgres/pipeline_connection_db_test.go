@@ -171,3 +171,44 @@ func TestPipelineConnectionColumn_Down(t *testing.T) {
 		t.Fatalf("sync after up again = %d, %v", n, err)
 	}
 }
+
+// An unarchive in flight when the connection's delete starts keeps the same
+// connection_id, so it takes no lock on the connection: the delete has to
+// wait on the pipeline row and refuse once the pipeline is live again.
+func TestPipelineConnectionColumn_DeleteWaitsForAnUnarchive(t *testing.T) {
+	ctx := context.Background()
+	f := newMirrorFixture(t, "pconnrace")
+	id := "c-" + f.slug
+	f.connection(t, id, "me@example.com")
+	p := f.sheetsPipeline(t, "budget", id)
+	if err := f.r.ArchivePipeline(ctx, p.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := f.r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE pipelines SET archived_at = NULL, connection_id = $2 WHERE id = $1`, p.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.r.DeleteConnection(ctx, f.slug, id) }()
+	select {
+	case err := <-done:
+		t.Fatalf("delete did not wait for the unarchive: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, workspace.ErrConnectionInUse) {
+		t.Fatalf("delete after the unarchive: err = %v, want ErrConnectionInUse", err)
+	}
+	got, err := f.r.GetPipeline(ctx, p.ID)
+	if err != nil || got.ConnectionID != id || got.UnresolvedConnection != "" {
+		t.Fatalf("pipeline = %+v, %v; want it live on the connection", got, err)
+	}
+}

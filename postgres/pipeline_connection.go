@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -11,10 +12,10 @@ import (
 // (migration 000021) to the connection its stored credentials reference, when
 // the workspace has it, and to NULL otherwise, and reports how many it
 // changed. Run at start: the migration adds the column empty, because the
-// reference sits in encrypted credentials SQL cannot read, and a release from
-// before the column, started in between without the down migration, wrote
-// credentials without it. Every write since keeps the two in step, so a
-// second run changes nothing.
+// reference sits in encrypted credentials SQL cannot read. Every write since
+// keeps the two in step, so a later run changes nothing. A row whose
+// credentials do not decrypt is logged and left as it is, so it cannot stop
+// the service from starting; the paths that read it fail as before.
 func (r *Repository) SyncPipelineConnections(ctx context.Context) (int, error) {
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT id, source_type, source_credentials, COALESCE(connection_id, ''), customer_slug
@@ -33,8 +34,8 @@ func (r *Repository) SyncPipelineConnections(ctx context.Context) (int, error) {
 		}
 		creds, err := r.decryptCredentials(stored)
 		if err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("postgres: decrypt credentials for %s: %w", id, err)
+			slog.WarnContext(ctx, "pipeline connection not synced: credentials do not decrypt", "pipeline", id, "error", err)
+			continue
 		}
 		if ref := workspace.CredentialConnectionRef(sourceType, creds); ref != current {
 			fixes = append(fixes, fix{id, slug, ref})

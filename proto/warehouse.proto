@@ -69,6 +69,12 @@ message UpdateWarehouseRequest {
   // cannot change, so any other value is refused (INVALID_ARGUMENT) and
   // nothing is saved; empty is not checked.
   string slug = 3;
+  // Optional: the version (Warehouse.version) this update was made
+  // against. When the warehouse has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 4;
 }
 
 message UpdateWarehouseResponse {
@@ -153,4 +159,9 @@ message Warehouse {
   string slug = 3;
   // What the Console shows and renames. Mutable; the slug until one is set.
   string display_name = 4;
+  // The warehouse's version, as the workspace API keeps it: it changes on
+  // every change made through this API ("0" until its display name is first
+  // set). Its storage, kept by the catalog, is fixed at create. Opaque:
+  // compare it for equality only, and send it back as expected_version.
+  string version = 5;
 }

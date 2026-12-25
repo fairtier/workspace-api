@@ -49,18 +49,24 @@ func (f *fakeConnectionStore) GetConnectionByName(_ context.Context, slug, name 
 	return nil, ErrConnectionNotFound
 }
 
-func (f *fakeConnectionStore) UpdateConnectionDisplayName(_ context.Context, slug, id, display string) error {
+// UpdateConnectionDisplayName checks pre and moves the version as the
+// store's trigger does.
+func (f *fakeConnectionStore) UpdateConnectionDisplayName(_ context.Context, slug, id, display string, pre Precondition) (int64, error) {
 	c, ok := f.conns[id]
 	if !ok || c.CustomerSlug != slug {
-		return ErrConnectionNotFound
+		return 0, ErrConnectionNotFound
+	}
+	if err := pre.Check("connection", c.Version); err != nil {
+		return 0, err
 	}
 	for _, o := range f.conns {
 		if o.ID != id && o.CustomerSlug == slug && o.DisplayName == display {
-			return ErrConnectionAlreadyExists
+			return 0, ErrConnectionAlreadyExists
 		}
 	}
 	c.DisplayName = display
-	return nil
+	c.Version++
+	return c.Version, nil
 }
 
 func (f *fakeConnectionStore) ListConnections(_ context.Context, slug string) ([]Connection, error) {
@@ -73,8 +79,11 @@ func (f *fakeConnectionStore) ListConnections(_ context.Context, slug string) ([
 	return out, nil
 }
 
-func (f *fakeConnectionStore) DeleteConnection(_ context.Context, slug, id string) error {
+func (f *fakeConnectionStore) DeleteConnection(_ context.Context, slug, id string, pre Precondition) error {
 	if c, ok := f.conns[id]; ok && c.CustomerSlug == slug {
+		if err := pre.Check("connection", c.Version); err != nil {
+			return err
+		}
 		delete(f.conns, id)
 	}
 	return nil
@@ -393,5 +402,32 @@ func TestResolverConnectionWithoutClientPair(t *testing.T) {
 	}
 	if strings.Contains(string(out), "client_secret") {
 		t.Fatalf("no client pair should be present: %s", out)
+	}
+}
+
+// A rename or delete against a version the connection is no longer at is
+// refused, a no-op rename included; with no version it goes through.
+func TestConnectionService_Versions(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeConnectionStore{conns: map[string]*Connection{
+		"c1": {ID: "c1", CustomerSlug: "acme", Type: ConnectionTypeGoogle, Name: "finance", DisplayName: "Finance", Version: 5},
+	}}
+	svc := &ConnectionService{Connections: store}
+	var conflict *ErrVersionConflict
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Finance", "", IfVersion(4)); !errors.As(err, &conflict) || conflict.Current != 5 {
+		t.Fatalf("stale no-op rename: err = %v", err)
+	}
+	c, err := svc.UpdateConnection(ctx, "acme", "c1", "Money", "", IfVersion(5))
+	if err != nil || c.Version != 6 {
+		t.Fatalf("rename: %+v, %v", c, err)
+	}
+	if err := svc.DeleteConnection(ctx, "acme", "c1", IfVersion(5)); !errors.As(err, &conflict) {
+		t.Fatalf("stale delete: err = %v", err)
+	}
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Sales", "", Precondition{}); err != nil {
+		t.Fatalf("rename without a version: %v", err)
+	}
+	if err := svc.DeleteConnection(ctx, "acme", "c1", Precondition{}); err != nil {
+		t.Fatal(err)
 	}
 }

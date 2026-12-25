@@ -482,6 +482,63 @@ a late report by `dlt_name` then reaches.
   edited; an edited one may point at the user's own source by now, and is
   archived like any other.
 
+### Resource versions: stale updates and deletes are refused
+
+Pipelines, transformations, workflows, connections and warehouses carry a
+`version` on the wire (Get, List, and every save's answer; MCP's get and list
+tools show it too). It changes on every change to the resource, whoever makes
+it and through whatever client: an API or Console save, an MCP tool, a git
+edit the adopt pass takes, a connection attached to a pipeline by name, a
+reconnect that replaces a connection's credentials, a commit to a box-managed
+`.credentials.age` file. Credentials and settings kept only in Postgres count
+as much as the definition file does. It does not change on a run, and not on
+what a read reports about the repository (`refused_blob_sha`,
+`deletion_pending`, `deletion_refused`): those describe the file, not the
+resource. Treat it as opaque and compare it for equality only.
+
+Every update and delete takes an optional `expected_version`:
+`UpdatePipeline`, `DeletePipeline`, `PurgePipeline`,
+`RestorePipelineVersion`, `UpdateTransformation`, `DeleteTransformation`,
+`UpdateWorkflow`, `SetWorkflowEnabled`, `DeleteWorkflow`, `UpdateConnection`,
+`DeleteConnection`, `UpdateWarehouse`. When the resource has changed since
+that version, nothing is written (nothing is committed to git either) and
+the call fails with `ABORTED` and a `pipeline.v1.VersionConflict` detail
+carrying the current version: read again, redo the change. A write that sends
+**no** `expected_version` is not checked and overwrites whatever is there,
+as every write did before; the published file format (workspace as code,
+step 8) is where it becomes required. A delete of what is already gone stays
+a success (a pipeline already archived) or `NOT_FOUND`, never a conflict.
+Access tokens have no version: nothing about a token changes after it is
+minted, and a revoke is final.
+
+How it is kept (migration `000024`): one Postgres sequence,
+`resource_version_seq`, and a `BEFORE UPDATE` trigger per table
+(`resource_version_bump`) that takes a new value whenever any column but the
+ones the trigger names changes (`version`, `updated_at`, and on pipelines
+`credentials_render_pending`, the mirror's to-do mark). The trigger, not the
+code, moves it, so no writer can forget to, and a column added later counts
+unless it is named there. A workflow's steps move the workflow's version
+through a trigger on `workflow_steps`, and a save that keeps the same steps
+leaves them, and the version, alone. One sequence for every kind means a
+version is never handed out twice, so a resource deleted and made again
+under the same name never matches an old read. The check is in the write's
+own SQL (`AND version = $n`, or under the row lock a delete already takes),
+so it holds against every writer, not only those under the saves hold; the
+services check once more before they validate anything. Credentials are
+encrypted with a random nonce, so a save that keeps them reuses the stored
+ciphertext rather than moving the version for nothing; a key rotation
+(§ "Rotating the credential encryption key") re-encrypts them and does move every version once. The
+credentials of a pipeline whose `.credentials.age` file is box-managed live
+only in git: the adopt pass records that file's blob SHA in
+`pipelines.credentials_external_sha` on each new commit, and that is what
+moves the version. A warehouse's version is that of its display-name row,
+`0` until it first has one; its storage is the catalog's and fixed at
+create.
+
+Versions are not written into files. A file's own version is its blob SHA,
+which `write_repo_file` and git already check, and a server-made number in a
+file would turn every save into a file change.
+
 ### Stored credentials and where a source points
 
 A pipeline's source credentials are write-only: no API returns them, and a save,
@@ -699,7 +756,11 @@ release after 0.60.1 adds two. `000023` (durable mirror marks) drops a display
 name an imported transformation or workflow still waits for (it keeps its
 name as its display name) and the mark of a pipeline whose credential file an
 attached connection has not reached (the older release's startup converge
-renders it). `000022` (connection and warehouse names) drops the warehouse
+renders it). The release after 0.61.0 adds `000024` (resource versions):
+`down 1` drops the versions, the sequence and the triggers and loses nothing
+of a resource; the older release checks no `expected_version` (it ignores the
+field), and going up again numbers every row afresh, so a client holding a
+version from before gets one conflict and reads again. `000022` (connection and warehouse names) drops the warehouse
 display names and gives each connection its display name back as its name;
 the older release's startup converge renders every file's `connection:` line
 from it again, and a needs-connection pipeline that names its connection by

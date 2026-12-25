@@ -29,15 +29,20 @@ func (c *catalogLakekeeper) GetWarehouseID(_ context.Context, _, _, name string)
 	return "id-" + name, nil
 }
 
-type labelStore map[string]string
+type labelStore map[string]workspace.WarehouseLabel
 
-func (l labelStore) ListWarehouseLabels(context.Context, string) (map[string]string, error) {
+func (l labelStore) ListWarehouseLabels(context.Context, string) (map[string]workspace.WarehouseLabel, error) {
 	return l, nil
 }
 
-func (l labelStore) SetWarehouseLabel(_ context.Context, _ string, w core.Warehouse) error {
-	l[w.ID] = w.DisplayName
-	return nil
+// SetWarehouseLabel checks pre and moves the version as the store does.
+func (l labelStore) SetWarehouseLabel(_ context.Context, _ string, w core.Warehouse, pre workspace.Precondition) (int64, error) {
+	cur := l[w.ID]
+	if err := pre.Check("warehouse", cur.Version); err != nil {
+		return 0, err
+	}
+	l[w.ID] = workspace.WarehouseLabel{DisplayName: w.DisplayName, Version: cur.Version + 1}
+	return cur.Version + 1, nil
 }
 
 func warehouseService(lk *catalogLakekeeper, labels labelStore) *workspace.WarehouseService {
@@ -75,14 +80,38 @@ func TestWarehouseNames(t *testing.T) {
 	}
 
 	var inv *workspace.ErrInvalidName
-	if _, err := svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "main"); !errors.As(err, &inv) {
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "main", workspace.Precondition{}); !errors.As(err, &inv) {
 		t.Fatalf("a slug change: err = %v, want ErrInvalidName", err)
 	}
 	if _, ok := labels["id-default"]; ok {
 		t.Error("a refused update stored a label")
 	}
-	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "default")
-	if err != nil || w.DisplayName != "Main" || w.Name != "default" || labels["id-default"] != "Main" {
+	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "default", workspace.Precondition{})
+	if err != nil || w.DisplayName != "Main" || w.Name != "default" || labels["id-default"].DisplayName != "Main" {
 		t.Fatalf("update = %+v, %v; labels %v", w, err, labels)
+	}
+}
+
+// A warehouse without a label is at version 0; a rename against an older
+// version, a no-op included, is refused.
+func TestWarehouseVersions(t *testing.T) {
+	ctx := context.Background()
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-default", Name: "default"}}}
+	labels := labelStore{}
+	svc := warehouseService(lk, labels)
+	w, err := svc.GetWarehouse(ctx, "u", "id-default", "")
+	if err != nil || w.Version != 0 {
+		t.Fatalf("unlabelled = %+v, %v", w, err)
+	}
+	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "", workspace.IfVersion(0))
+	if err != nil || w.Version == 0 {
+		t.Fatalf("first rename = %+v, %v", w, err)
+	}
+	var conflict *workspace.ErrVersionConflict
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "", workspace.IfVersion(0)); !errors.As(err, &conflict) || conflict.Current != w.Version {
+		t.Fatalf("stale no-op rename: err = %v", err)
+	}
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-default", "Other", "", workspace.IfVersion(w.Version)); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -60,6 +60,11 @@ type Transformation struct {
 	Schemas   []string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Version moves on every change (resource_version.go).
+	Version int64
+	// IfVersion is transient: the version an update was made against, checked
+	// by the store's write (the zero value checks nothing).
+	IfVersion Precondition
 
 	// KeepSchemas, on an update, keeps the stored Schemas instead of
 	// replacing them (the caller didn't send any).
@@ -111,7 +116,7 @@ type TransformationRepository interface {
 	UpdateTransformation(ctx context.Context, t *Transformation) error
 	// DeleteTransformation deletes the row and its run history; one a
 	// workflow step still runs is refused with *ErrInUse.
-	DeleteTransformation(ctx context.Context, id TransformationID) error
+	DeleteTransformation(ctx context.Context, id TransformationID, pre Precondition) error
 	// TransformationDependants lists what still names a transformation (the
 	// workflows with a step that runs it), by the same query
 	// DeleteTransformation refuses on; empty for none.
@@ -444,7 +449,7 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	}
 
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", t.ID, t.Name, func(ctx context.Context) error {
-		return s.Transformations.DeleteTransformation(ctx, t.ID)
+		return s.Transformations.DeleteTransformation(ctx, t.ID, Precondition{})
 	}); err != nil {
 		return nil, err
 	}
@@ -544,6 +549,11 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	if err != nil {
 		return nil, err
 	}
+	// Refused before anything is checked or written; the store's write
+	// checks again, against writers outside the saves hold.
+	if err := t.IfVersion.Check("transformation", existing.Version); err != nil {
+		return nil, err
+	}
 
 	t.CustomerSlug = ws.Slug
 	t.UpdatedAt = time.Now()
@@ -577,8 +587,9 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 }
 
 // DeleteTransformation deletes a transformation, verifying ownership. One a
-// workflow step still runs is refused (*ErrInUse).
-func (s *TransformationService) DeleteTransformation(ctx context.Context, callerID core.UserID, id TransformationID) error {
+// workflow step still runs is refused (*ErrInUse), and so is one not at the
+// version pre names, when set (*ErrVersionConflict).
+func (s *TransformationService) DeleteTransformation(ctx context.Context, callerID core.UserID, id TransformationID, pre Precondition) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return fmt.Errorf("get customer: %w", err)
@@ -594,8 +605,11 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	if existing.CustomerSlug != ws.Slug {
 		return ErrTransformationNotFound
 	}
+	if err := pre.Check("transformation", existing.Version); err != nil {
+		return err
+	}
 
-	if err := s.Transformations.DeleteTransformation(ctx, id); err != nil {
+	if err := s.Transformations.DeleteTransformation(ctx, id, pre); err != nil {
 		if errors.Is(err, ErrResourceInUse) {
 			return err // "used by workflow nightly; remove it there first"
 		}

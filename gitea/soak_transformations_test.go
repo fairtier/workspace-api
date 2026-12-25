@@ -103,7 +103,7 @@ func (s *soakTransformationStore) TransformationDependants(context.Context, work
 	return nil, nil
 }
 
-func (s *soakTransformationStore) DeleteTransformation(_ context.Context, id workspace.TransformationID) error {
+func (s *soakTransformationStore) DeleteTransformation(_ context.Context, id workspace.TransformationID, _ workspace.Precondition) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.rows, id)
@@ -407,7 +407,7 @@ func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 	})
 
 	t.Run("delete removes the rendered file only", func(t *testing.T) {
-		if err := svc.DeleteTransformation(ctx, "user-1", nightly.ID); err != nil {
+		if err := svc.DeleteTransformation(ctx, "user-1", nightly.ID, workspace.Precondition{}); err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 		if _, _, err := raw.GetContents(ctx, "transformations", yamlPath); err == nil {

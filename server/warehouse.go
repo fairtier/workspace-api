@@ -61,7 +61,11 @@ func (s *WarehouseServer) UpdateWarehouse(ctx context.Context, req *connect.Requ
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	w, err := s.Service.UpdateWarehouse(ctx, callerID, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug)
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.Service.UpdateWarehouse(ctx, callerID, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre)
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -107,6 +111,7 @@ func warehouseProto(w *core.Warehouse) *warehousev1.Warehouse {
 		Name:        w.Name,
 		Slug:        w.Name,
 		DisplayName: cmp.Or(w.DisplayName, w.Name),
+		Version:     versionToPB(w.Version),
 	}
 }
 

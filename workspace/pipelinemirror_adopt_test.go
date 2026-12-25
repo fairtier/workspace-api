@@ -24,7 +24,7 @@ func newFakeOwnershipStore() *fakeOwnershipStore {
 	return &fakeOwnershipStore{external: map[workspace.PipelineID]bool{}}
 }
 
-func (f *fakeOwnershipStore) SetPipelineCredentialsExternal(_ context.Context, id workspace.PipelineID, external bool) error {
+func (f *fakeOwnershipStore) SetPipelineCredentialsExternal(_ context.Context, id workspace.PipelineID, external bool, _ string) error {
 	f.external[id] = external
 	return nil
 }

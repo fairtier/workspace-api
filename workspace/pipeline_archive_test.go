@@ -137,7 +137,7 @@ func (s *archiveStore) PipelineDependants(context.Context, workspace.PipelineID)
 	return nil, nil
 }
 
-func (s *archiveStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time) error {
+func (s *archiveStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time, _ workspace.Precondition) error {
 	p, ok := s.rows[id]
 	if !ok || p.ArchivedAt != nil {
 		return workspace.ErrPipelineNotFound
@@ -180,7 +180,7 @@ func (s *archiveStore) MovePipeline(_ context.Context, p *workspace.Pipeline) er
 	return nil
 }
 
-func (s *archiveStore) PurgePipeline(_ context.Context, id workspace.PipelineID) error {
+func (s *archiveStore) PurgePipeline(_ context.Context, id workspace.PipelineID, _ workspace.Precondition) error {
 	p, ok := s.rows[id]
 	if !ok || p.ArchivedAt == nil {
 		return workspace.ErrPipelineNotFound
@@ -460,7 +460,7 @@ func TestPipelineService_Archive(t *testing.T) {
 		}
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Mirror: mirror, Logger: slog.Default()}
 
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		row := store.rows[importPipelineID]
@@ -486,7 +486,7 @@ func TestPipelineService_Archive(t *testing.T) {
 		}
 
 		// Delete again: nothing to do.
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatalf("delete of an archived pipeline: %v", err)
 		}
 		if len(store.archived) != 1 {
@@ -498,7 +498,7 @@ func TestPipelineService_Archive(t *testing.T) {
 		store := newArchiveStore(nil, live())
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Mirror: &hardFailMirror{err: workspace.ErrBoxUnreachable}, Logger: slog.Default()}
 
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); !errors.Is(err, workspace.ErrBoxUnreachable) {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v", err)
 		}
 		if row := store.rows[importPipelineID]; row.ArchivedAt != nil || row.Name != "orders" {
@@ -509,7 +509,7 @@ func TestPipelineService_Archive(t *testing.T) {
 	t.Run("the slug is free again, with fresh load state", func(t *testing.T) {
 		store := newArchiveStore(nil, live())
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Logger: slog.Default()}
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		again := &workspace.Pipeline{
@@ -528,22 +528,22 @@ func TestPipelineService_Archive(t *testing.T) {
 	t.Run("purge is an administrator's, of an archived pipeline only", func(t *testing.T) {
 		store := newArchiveStore(nil, live())
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Logger: slog.Default()}
-		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID); !errors.Is(err, workspace.ErrMembersUnavailable) {
+		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID, workspace.Precondition{}); !errors.Is(err, workspace.ErrMembersUnavailable) {
 			t.Fatalf("no directory: err = %v", err)
 		}
 		svc.Members = adminDirectory()
-		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID); !errors.Is(err, workspace.ErrPipelineNotArchived) {
+		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID, workspace.Precondition{}); !errors.Is(err, workspace.ErrPipelineNotArchived) {
 			t.Fatalf("live pipeline: err = %v", err)
 		}
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		for _, who := range []core.UserID{"user-1", "stranger"} {
-			if err := svc.PurgePipeline(ctx, who, importPipelineID); !errors.Is(err, workspace.ErrPurgeNotAdmin) {
+			if err := svc.PurgePipeline(ctx, who, importPipelineID, workspace.Precondition{}); !errors.Is(err, workspace.ErrPurgeNotAdmin) {
 				t.Fatalf("%s: err = %v", who, err)
 			}
 		}
-		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID); err != nil {
+		if err := svc.PurgePipeline(ctx, "admin-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		if len(store.purged) != 1 || store.rows[importPipelineID] != nil {
@@ -585,7 +585,7 @@ func TestPipelineService_Archive(t *testing.T) {
 		var recorded []workspace.PipelineRun
 		repo := &reportStore{archiveStore: store, created: &recorded}
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: repo, Logger: slog.Default()}
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineID: importPipelineID, Status: "success"}); err != nil {
@@ -605,7 +605,7 @@ func TestPipelineService_Archive(t *testing.T) {
 		repo := &reportStore{archiveStore: store, created: &recorded}
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: repo, Logger: slog.Default()}
 		started := time.Now().Add(-time.Minute) // the run began before the delete
-		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID); err != nil {
+		if err := svc.DeletePipeline(ctx, "user-1", importPipelineID, workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		again, err := svc.CreatePipeline(ctx, "user-1", &workspace.Pipeline{

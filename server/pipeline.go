@@ -181,8 +181,13 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 	if displayName == "" {
 		displayName = req.Msg.Name
 	}
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
 	p := &workspace.Pipeline{
 		ID:                workspace.PipelineID(req.Msg.Id),
+		IfVersion:         pre,
 		Name:              req.Msg.Slug,
 		DisplayName:       displayName,
 		SourceType:        req.Msg.SourceType,
@@ -220,7 +225,11 @@ func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
 
-	if err := s.Service.DeletePipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id)); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeletePipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id), pre); err != nil {
 		return nil, domainError(err)
 	}
 
@@ -256,7 +265,11 @@ func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	if err := s.Service.PurgePipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id)); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.PurgePipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id), pre); err != nil {
 		return nil, domainError(err)
 	}
 	return connect.NewResponse(&pipelinev1.PurgePipelineResponse{}), nil
@@ -321,7 +334,11 @@ func (s *PipelineServer) RestorePipelineVersion(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id and sha are required"))
 	}
 
-	restored, err := s.Service.RestorePipelineVersion(ctx, callerID, workspace.PipelineID(req.Msg.PipelineId), req.Msg.Sha)
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	restored, err := s.Service.RestorePipelineVersion(ctx, callerID, workspace.PipelineID(req.Msg.PipelineId), req.Msg.Sha, pre)
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -635,6 +652,7 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 		DeletionPending:      p.RepoFile.DeletionPending,
 		DeletionRefused:      p.RepoFile.DeletionRefused,
 		UnresolvedConnection: p.UnresolvedConnection,
+		Version:              versionToPB(p.Version),
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)

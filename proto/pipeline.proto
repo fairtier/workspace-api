@@ -205,6 +205,14 @@ message Pipeline {
   // when the pipeline uses no connection or uses one this workspace has
   // (GetPipelineResponse.connection_id).
   string unresolved_connection = 21;
+  // The pipeline's version: it changes on every change to the pipeline, made
+  // through any client, an adopted edit to its files in the
+  // repository (the .credentials.age file included) or the API, credentials
+  // and settings kept only in the workspace's database included; not by a
+  // run, and not by refused_blob_sha or deletion_pending, which describe the
+  // repository rather than the pipeline. Opaque: compare it for equality only, and send
+  // it back as expected_version to update or delete only what was read.
+  string version = 22;
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -286,6 +294,18 @@ message Dependant {
 // no details.
 message InUse {
   repeated Dependant dependants = 1;
+}
+
+// VersionConflict is attached to an ABORTED error's details when an update or
+// delete names an expected_version the resource is no longer at: someone
+// else changed it since the caller read it. Nothing was written. The error's
+// message says the same in English for clients that read no details.
+message VersionConflict {
+  // The resource's version now.
+  string current_version = 1;
+  // The resource's kind: "pipeline", "transformation", "workflow",
+  // "connection" or "warehouse".
+  string kind = 2;
 }
 
 // --- User-facing requests/responses ---
@@ -379,6 +399,12 @@ message UpdatePipelineRequest {
   // cannot change, so any other value is refused (INVALID_ARGUMENT) and
   // nothing is saved; empty is not checked.
   string slug = 13;
+  // Optional: the version (Pipeline.version) this update was made
+  // against. When the pipeline has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 14;
 }
 
 message UpdatePipelineResponse {
@@ -387,6 +413,12 @@ message UpdatePipelineResponse {
 
 message DeletePipelineRequest {
   string id = 1;
+  // Optional: the version (Pipeline.version) this delete was made
+  // against. When the pipeline has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 2;
 }
 
 message DeletePipelineResponse {}
@@ -402,6 +434,12 @@ message ListPipelineDependantsResponse {
 
 message PurgePipelineRequest {
   string id = 1;
+  // Optional: the version (Pipeline.version) this purge was made
+  // against. When the pipeline has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 2;
 }
 
 message PurgePipelineResponse {}
@@ -439,6 +477,12 @@ message RestorePipelineVersionRequest {
   string pipeline_id = 1;
   // Commit sha from ListPipelineVersions.
   string sha = 2;
+  // Optional: the version (Pipeline.version) this restore was made
+  // against. When the pipeline has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+  // the current version: read it again and redo the change. Empty is not
+  // checked (a client that sends none overwrites whatever is there).
+  string expected_version = 3;
 }
 
 message RestorePipelineVersionResponse {

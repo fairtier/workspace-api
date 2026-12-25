@@ -433,34 +433,51 @@ func (m *PipelineMirror) notifyReservedDataset(ctx context.Context, p *Pipeline)
 
 // flagForeignCredentialFiles marks pipelines whose .age file carries a
 // commit the mirror did not make (same detection as the save-path converge,
-// without any repo write). Requires the credential render bookkeeping and
-// the ownership store; missing either is a no-op.
+// without any repo write), and records each new commit to a file already
+// box-managed. Requires the ownership store; telling a foreign commit from
+// the mirror's own also needs the credential render bookkeeping.
 func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, customerSlug string, pipelines []Pipeline, ageTree map[string]string) {
-	if m.Renders == nil || m.Ownership == nil {
+	if m.Ownership == nil {
 		return
 	}
-	renders, err := m.Renders.GetPipelineCredentialRenders(ctx, customerSlug)
-	if err != nil {
-		if m.Logger != nil {
-			m.Logger.WarnContext(ctx, "get credential renders", "customer", customerSlug, "err", err)
+	var renders map[PipelineID]PipelineCredentialRender
+	if m.Renders != nil {
+		var err error
+		if renders, err = m.Renders.GetPipelineCredentialRenders(ctx, customerSlug); err != nil {
+			if m.Logger != nil {
+				m.Logger.WarnContext(ctx, "get credential renders", "customer", customerSlug, "err", err)
+			}
+			renders = nil
 		}
-		return
 	}
 	slugs := pipelineFileSlugs(pipelines)
 	for _, p := range pipelines {
+		filePath := "pipelines/" + slugs[p.ID] + ".credentials.age"
+		treeSHA, inTree := ageTree[filePath]
 		if p.CredentialsExternal {
+			m.trackExternalCredentials(ctx, p, treeSHA)
 			continue
 		}
 		row, ok := renders[p.ID]
 		if !ok {
 			continue
 		}
-		filePath := "pipelines/" + slugs[p.ID] + ".credentials.age"
-		treeSHA, inTree := ageTree[filePath]
 		if !inTree || treeSHA == row.BlobSHA {
 			continue
 		}
-		m.markCredentialsExternal(ctx, filePath, p.ID)
+		m.markCredentialsExternal(ctx, filePath, p.ID, treeSHA)
+	}
+}
+
+// trackExternalCredentials records a new commit to (or the removal of) a
+// box-managed .credentials.age file: the credentials live only there, so
+// its blob SHA is what moves the pipeline's version when they change.
+func (m *PipelineMirror) trackExternalCredentials(ctx context.Context, p Pipeline, treeSHA string) {
+	if treeSHA == p.CredentialsExternalSHA {
+		return
+	}
+	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, true, treeSHA); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "record external credentials commit", "pipeline", p.ID, "err", err)
 	}
 }
 

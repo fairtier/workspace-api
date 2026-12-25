@@ -139,7 +139,7 @@ type DemoPipelineOps interface {
 // DemoTransformationOps is the transformation surface the demo needs.
 type DemoTransformationOps interface {
 	CreateTransformation(ctx context.Context, callerID core.UserID, t *Transformation) (*Transformation, error)
-	DeleteTransformation(ctx context.Context, callerID core.UserID, id TransformationID) error
+	DeleteTransformation(ctx context.Context, callerID core.UserID, id TransformationID, pre Precondition) error
 }
 
 // DemoBoxRepoOps is the box-repo surface the demo needs (commit + prune).
@@ -615,7 +615,7 @@ func (s *DemoService) teardown(ctx context.Context, callerID core.UserID, seed *
 	}
 
 	if seed.TransformationID != "" {
-		fail("delete transformation", s.Transformations.DeleteTransformation(ctx, callerID, seed.TransformationID))
+		fail("delete transformation", s.Transformations.DeleteTransformation(ctx, callerID, seed.TransformationID, Precondition{}))
 	}
 	if seed.TripsPipelineID != "" {
 		fail("delete trips pipeline", s.Pipelines.DiscardPipeline(ctx, callerID, seed.TripsPipelineID))

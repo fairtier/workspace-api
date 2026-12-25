@@ -19,7 +19,9 @@ import (
 // run would otherwise stay pending for good.
 const archivedRunMessage = "not run: the pipeline was deleted before the worker started this run"
 
-// ArchivePipeline archives a live pipeline at the given time. In one
+// ArchivePipeline archives a live pipeline at the given time, refusing it
+// (*workspace.ErrVersionConflict) when pre names a version the row is not at
+// once locked. In one
 // transaction: a pipeline that a workflow step or a transformation's trigger
 // still names is refused (*workspace.ErrInUse), a pending run is failed (a
 // running one is left to report), and its render bookkeeping goes (the
@@ -31,16 +33,10 @@ const archivedRunMessage = "not run: the pipeline was deleted before the worker 
 // a reference concurrently either committed before (and is seen) or waits
 // for this archive and is then refused by references_live_pipeline
 // (migration 000019).
-func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineID, at time.Time) error {
+func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineID, at time.Time, pre workspace.Precondition) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		var locked string
-		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM pipelines WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id).Scan(&locked)
-		if errors.Is(err, sql.ErrNoRows) {
-			return workspace.ErrPipelineNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("postgres: archive pipeline: %w", err)
+		if err := lockLivePipeline(ctx, tx, id, pre); err != nil {
+			return err
 		}
 		dependants, err := pipelineDependants(ctx, tx, id)
 		if err != nil {
@@ -68,6 +64,21 @@ func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineI
 		}
 		return nil
 	})
+}
+
+// lockLivePipeline locks a live pipeline's row FOR UPDATE and checks pre
+// against the version it is at once locked.
+func lockLivePipeline(ctx context.Context, tx *sql.Tx, id workspace.PipelineID, pre workspace.Precondition) error {
+	var version int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT version FROM pipelines WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.ErrPipelineNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: archive pipeline: %w", err)
+	}
+	return pre.Check("pipeline", version)
 }
 
 // PipelineDependants lists what still names a live pipeline, by the query
@@ -163,11 +174,11 @@ func (r *Repository) unarchive(ctx context.Context, tx *sql.Tx, p *workspace.Pip
 		        updated_at = $12, archived_at = NULL,
 		        connection_id = `+connectionOf("pipelines.customer_slug", "$13")+`
 		  WHERE id = $1 AND archived_at IS NOT NULL
-		  RETURNING COALESCE(connection_id, '')`,
+		  RETURNING COALESCE(connection_id, ''), version`,
 		p.ID, p.Name, p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt,
 		workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
-	).Scan(&p.ConnectionID)
+	).Scan(&p.ConnectionID, &p.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workspace.ErrPipelineNotFound
 	}
@@ -186,15 +197,17 @@ func (r *Repository) unarchive(ctx context.Context, tx *sql.Tx, p *workspace.Pip
 
 // PurgePipeline deletes an archived pipeline for real, its run history with
 // it, and frees its dlt_name. ErrPipelineNotFound when the row is not
-// archived: a live pipeline is archived first.
-func (r *Repository) PurgePipeline(ctx context.Context, id workspace.PipelineID) error {
+// archived: a live pipeline is archived first. *workspace.ErrVersionConflict
+// when pre names a version the row is not at.
+func (r *Repository) PurgePipeline(ctx context.Context, id workspace.PipelineID, pre workspace.Precondition) error {
 	res, err := r.DB.ExecContext(ctx,
-		`DELETE FROM pipelines WHERE id = $1 AND archived_at IS NOT NULL`, id)
+		`DELETE FROM pipelines WHERE id = $1 AND archived_at IS NOT NULL AND (NOT $2 OR version = $3)`,
+		id, pre.Set(), pre.Version())
 	if err != nil {
 		return fmt.Errorf("postgres: purge pipeline: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return workspace.ErrPipelineNotFound
+		return r.pipelineWriteRefused(ctx, id, pre, `archived_at IS NOT NULL`)
 	}
 	return nil
 }

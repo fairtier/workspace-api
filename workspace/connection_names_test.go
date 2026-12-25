@@ -82,20 +82,20 @@ func TestUpdateConnection(t *testing.T) {
 	svc := &ConnectionService{Connections: store}
 
 	var inv *ErrInvalidName
-	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Money", "money"); !errors.As(err, &inv) {
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Money", "money", Precondition{}); !errors.As(err, &inv) {
 		t.Fatalf("a slug change: err = %v, want ErrInvalidName", err)
 	}
 	if store.conns["c1"].DisplayName != "Finance" {
 		t.Error("a refused update saved the display name")
 	}
-	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Sales", ""); !errors.Is(err, ErrConnectionAlreadyExists) {
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Sales", "", Precondition{}); !errors.Is(err, ErrConnectionAlreadyExists) {
 		t.Errorf("a taken display name: err = %v", err)
 	}
-	c, err := svc.UpdateConnection(ctx, "acme", "c1", "Money", "finance")
+	c, err := svc.UpdateConnection(ctx, "acme", "c1", "Money", "finance", Precondition{})
 	if err != nil || c.DisplayName != "Money" || c.Name != "finance" {
 		t.Fatalf("c = %+v, %v", c, err)
 	}
-	if _, err := svc.UpdateConnection(ctx, "other", "c1", "x", ""); !errors.Is(err, ErrConnectionNotFound) {
+	if _, err := svc.UpdateConnection(ctx, "other", "c1", "x", "", Precondition{}); !errors.Is(err, ErrConnectionNotFound) {
 		t.Errorf("another workspace's connection: err = %v", err)
 	}
 

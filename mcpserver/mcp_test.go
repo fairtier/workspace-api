@@ -321,6 +321,22 @@ func TestMCP_WorkflowHappyPath(t *testing.T) {
 	if upd.Enabled || upd.Name != "daily" || upd.Description != "nightly load" || upd.Schedule != "0 0 * * *" || len(upd.Steps) != 2 {
 		t.Errorf("update request = %+v", upd)
 	}
+	// The merge names the version it was made onto, so an edit made in
+	// between is refused instead of overwritten; the answer shows the new one.
+	if upd.ExpectedVersion != "7" {
+		t.Errorf("update made against version %q, want the one read (7)", upd.ExpectedVersion)
+	}
+	if v := structured[workflowOut](t, res).Workflow.Version; v != "8" {
+		t.Errorf("version after the update = %q", v)
+	}
+	// An agent's own version is the one checked.
+	res = call(t, s, "update_workflow", map[string]any{"id": "w2", "description": "x", "expected_version": "3"})
+	if res.IsError {
+		t.Fatalf("update_workflow: %s", text(res))
+	}
+	if upd = env.fake.updates[len(env.fake.updates)-1]; upd.ExpectedVersion != "3" {
+		t.Errorf("update made against version %q, want the agent's (3)", upd.ExpectedVersion)
+	}
 	// An explicit "" clears the schedule; steps replace the list.
 	res = call(t, s, "update_workflow", map[string]any{"id": "w2", "schedule": "", "steps": []any{map[string]any{"kind": "pipeline", "ref_id": "p1"}}})
 	if res.IsError {

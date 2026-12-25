@@ -62,7 +62,7 @@ func (f *fakeDemoTransformations) CreateTransformation(_ context.Context, _ core
 	return t, nil
 }
 
-func (f *fakeDemoTransformations) DeleteTransformation(_ context.Context, _ core.UserID, id workspace.TransformationID) error {
+func (f *fakeDemoTransformations) DeleteTransformation(_ context.Context, _ core.UserID, id workspace.TransformationID, _ workspace.Precondition) error {
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}

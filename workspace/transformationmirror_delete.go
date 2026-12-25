@@ -296,7 +296,7 @@ func (m *TransformationMirror) adoptDeletion(ctx context.Context, id Transformat
 	if err != nil {
 		return false, fmt.Errorf("get transformation %s: %w", id, err)
 	}
-	err = m.Transformations.DeleteTransformation(ctx, id)
+	err = m.Transformations.DeleteTransformation(ctx, id, Precondition{})
 	var inUse *ErrInUse
 	switch {
 	case errors.As(err, &inUse):

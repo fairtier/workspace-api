@@ -358,8 +358,6 @@ real outcome.
 
 ## Follow-ups
 
-- **Optimistic concurrency** on `UpdateWorkflow` (an etag / `updated_at`
-  precondition); today two editors are last-writer-wins.
 - **Cancel** a pending or running run.
 - **`GetPipelineRun` / `GetTransformationRun`**, so a step run's
   `pipeline_run_id` / `transformation_run_id` can deep-link to the exact run.

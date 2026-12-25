@@ -56,6 +56,9 @@ type pipelineSummary struct {
 	Enabled       bool   `json:"enabled"`
 	LastRunStatus string `json:"last_run_status,omitempty"`
 	LastRunAt     string `json:"last_run_at,omitempty"`
+	// Version changes on every change to the resource, through any client
+	// (resource_version.go); update tools send it back as expected_version.
+	Version string `json:"version,omitempty"`
 }
 
 type pipelineDetail struct {
@@ -102,6 +105,7 @@ func pipelineSummaryOf(p *pipelinev1.Pipeline) pipelineSummary {
 	return pipelineSummary{
 		ID: p.Id, Name: p.Name, SourceType: p.SourceType, DatasetName: p.DatasetName,
 		Schedule: p.Schedule, Enabled: p.Enabled, LastRunStatus: p.LastRunStatus, LastRunAt: p.LastRunAt,
+		Version: p.Version,
 	}
 }
 
@@ -222,6 +226,9 @@ type transformationSummary struct {
 	Enabled                bool   `json:"enabled"`
 	LastRunStatus          string `json:"last_run_status,omitempty"`
 	LastRunAt              string `json:"last_run_at,omitempty"`
+	// Version changes on every change to the resource, through any client
+	// (resource_version.go); update tools send it back as expected_version.
+	Version string `json:"version,omitempty"`
 }
 
 type transformationRun struct {
@@ -263,7 +270,7 @@ func transformationSummaryOf(t *transformationv1.Transformation) transformationS
 	return transformationSummary{
 		ID: t.Id, Name: t.Name, Slug: t.Slug, RepoURL: redactString(t.RepoUrl), RepoRef: t.RepoRef, Schedule: t.Schedule,
 		TriggerAfterPipelineID: t.TriggerAfterPipelineId, DbtSelector: t.DbtSelector, Enabled: t.Enabled,
-		LastRunStatus: t.LastRunStatus, LastRunAt: t.LastRunAt,
+		LastRunStatus: t.LastRunStatus, LastRunAt: t.LastRunAt, Version: t.Version,
 	}
 }
 

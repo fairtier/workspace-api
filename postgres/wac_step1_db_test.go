@@ -133,13 +133,13 @@ func TestConnectionStore_NameAndDisplayName(t *testing.T) {
 	if _, err := f.r.GetConnectionByName(ctx, f.slug+"-other", "finance"); !errors.Is(err, workspace.ErrConnectionNotFound) {
 		t.Errorf("another workspace's connection by name: err = %v", err)
 	}
-	if err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "c1-"+f.slug, "Sales"); !errors.Is(err, workspace.ErrConnectionAlreadyExists) {
+	if _, err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "c1-"+f.slug, "Sales", workspace.Precondition{}); !errors.Is(err, workspace.ErrConnectionAlreadyExists) {
 		t.Errorf("rename onto a taken display name: err = %v", err)
 	}
-	if err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "missing", "Whatever"); !errors.Is(err, workspace.ErrConnectionNotFound) {
+	if _, err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "missing", "Whatever", workspace.Precondition{}); !errors.Is(err, workspace.ErrConnectionNotFound) {
 		t.Errorf("rename of a missing connection: err = %v", err)
 	}
-	if err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "c1-"+f.slug, "Finance"); err != nil {
+	if _, err := f.r.UpdateConnectionDisplayName(ctx, f.slug, "c1-"+f.slug, "Finance", workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := f.r.GetConnection(ctx, f.slug, "c1-"+f.slug); c.DisplayName != "Finance" || c.Name != "finance" {
@@ -191,22 +191,22 @@ func TestWarehouseLabels(t *testing.T) {
 	t.Cleanup(func() { _, _ = f.r.DB.Exec(`DELETE FROM warehouses WHERE customer_slug = $1`, f.slug) })
 
 	id1, id2 := "w1-"+f.slug, "w2-"+f.slug
-	if err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id1, Name: "sales", DisplayName: "Sales"}); err != nil {
+	if _, err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id1, Name: "sales", DisplayName: "Sales"}, workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id1, Name: "sales", DisplayName: "Sales data"}); err != nil {
+	if _, err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id1, Name: "sales", DisplayName: "Sales data"}, workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	labels, err := f.r.ListWarehouseLabels(ctx, f.slug)
-	if err != nil || len(labels) != 1 || labels[id1] != "Sales data" {
+	if err != nil || len(labels) != 1 || labels[id1].DisplayName != "Sales data" {
 		t.Fatalf("labels = %v, %v", labels, err)
 	}
 	// The same name under another id: the old warehouse is gone from the
 	// catalog, and its label with it.
-	if err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id2, Name: "sales", DisplayName: "New sales"}); err != nil {
+	if _, err := f.r.SetWarehouseLabel(ctx, f.slug, core.Warehouse{ID: id2, Name: "sales", DisplayName: "New sales"}, workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
-	if labels, _ := f.r.ListWarehouseLabels(ctx, f.slug); len(labels) != 1 || labels[id2] != "New sales" {
+	if labels, _ := f.r.ListWarehouseLabels(ctx, f.slug); len(labels) != 1 || labels[id2].DisplayName != "New sales" {
 		t.Fatalf("labels after a re-create = %v", labels)
 	}
 	if labels, _ := f.r.ListWarehouseLabels(ctx, f.slug+"-other"); len(labels) != 0 {

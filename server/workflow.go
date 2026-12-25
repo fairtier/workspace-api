@@ -125,8 +125,13 @@ func (s *WorkflowServer) UpdateWorkflow(ctx context.Context, req *connect.Reques
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
 	w := &workspace.Workflow{
-		ID: workspace.WorkflowID(req.Msg.Id),
+		ID:        workspace.WorkflowID(req.Msg.Id),
+		IfVersion: pre,
 		// display_name renames; name is what a client older than it sends.
 		Name:        req.Msg.Slug,
 		DisplayName: cmp.Or(req.Msg.DisplayName, req.Msg.Name),
@@ -150,7 +155,11 @@ func (s *WorkflowServer) SetWorkflowEnabled(ctx context.Context, req *connect.Re
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
-	result, err := s.Service.SetWorkflowEnabled(ctx, callerID, workspace.WorkflowID(req.Msg.Id), req.Msg.Enabled)
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.Service.SetWorkflowEnabled(ctx, callerID, workspace.WorkflowID(req.Msg.Id), req.Msg.Enabled, pre)
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -165,7 +174,11 @@ func (s *WorkflowServer) DeleteWorkflow(ctx context.Context, req *connect.Reques
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
-	if err := s.Service.DeleteWorkflow(ctx, callerID, workspace.WorkflowID(req.Msg.Id)); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeleteWorkflow(ctx, callerID, workspace.WorkflowID(req.Msg.Id), pre); err != nil {
 		return nil, domainError(err)
 	}
 	return connect.NewResponse(&workflowv1.DeleteWorkflowResponse{}), nil
@@ -342,6 +355,7 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 		LastRunError:           w.LastRunError,
 		LastFailedStepPosition: optionalInt32(w.LastFailedStepPosition),
 		LastFailedStepName:     w.LastFailedStepName,
+		Version:                versionToPB(w.Version),
 	}
 }
 

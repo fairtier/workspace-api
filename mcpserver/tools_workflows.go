@@ -33,7 +33,7 @@ Creates a workflow, enabled unless enabled is false. Steps are given in run orde
 
 const updateWorkflowDesc = workflowModel + `
 
-Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. There is deliberately no delete tool — a person deletes workflows in the Console.`
+Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Pass expected_version (the version you read) to have the change refused if someone else changed the workflow since; a refusal means: read it again, then redo the change. There is deliberately no delete tool — a person deletes workflows in the Console.`
 
 type workflowStepIn struct {
 	Kind  string `json:"kind" jsonschema:"pipeline or transformation"`
@@ -61,6 +61,9 @@ type workflowSummary struct {
 	// 1-based, as a person counts steps; 0 = no failed step.
 	LastFailedStep     int    `json:"last_failed_step,omitempty"`
 	LastFailedStepName string `json:"last_failed_step_name,omitempty"`
+	// Version changes on every change to the resource, through any client
+	// (resource_version.go); update tools send it back as expected_version.
+	Version string `json:"version,omitempty"`
 }
 
 type workflowStepRun struct {
@@ -124,12 +127,13 @@ type createWorkflowIn struct {
 }
 
 type updateWorkflowIn struct {
-	ID          string            `json:"id" jsonschema:"the workflow's id, as list_workflows reports it"`
-	Name        *string           `json:"name,omitempty" jsonschema:"new name; omit to keep"`
-	Description *string           `json:"description,omitempty" jsonschema:"new description; omit to keep"`
-	Schedule    *string           `json:"schedule,omitempty" jsonschema:"new five-field cron expression (UTC); \"\" for manual runs only; omit to keep"`
-	Enabled     *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; omit to keep"`
-	Steps       *[]workflowStepIn `json:"steps,omitempty" jsonschema:"the complete new step list in run order; omit to keep"`
+	ID              string            `json:"id" jsonschema:"the workflow's id, as list_workflows reports it"`
+	Name            *string           `json:"name,omitempty" jsonschema:"new name; omit to keep"`
+	Description     *string           `json:"description,omitempty" jsonschema:"new description; omit to keep"`
+	Schedule        *string           `json:"schedule,omitempty" jsonschema:"new five-field cron expression (UTC); \"\" for manual runs only; omit to keep"`
+	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; omit to keep"`
+	Steps           *[]workflowStepIn `json:"steps,omitempty" jsonschema:"the complete new step list in run order; omit to keep"`
+	ExpectedVersion *string           `json:"expected_version,omitempty" jsonschema:"the version get_workflow or list_workflows returned; the change is refused if the workflow changed since. Omit to change whatever is there now"`
 }
 
 func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
@@ -140,6 +144,7 @@ func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
 		ID: w.Id, Name: w.Name, Slug: w.Slug, Description: w.Description, Schedule: w.Schedule, Enabled: w.Enabled,
 		Steps: make([]workflowStep, 0, len(w.Steps)), LastRunStatus: w.LastRunStatus, LastRunAt: w.LastRunAt,
 		LastRunError: redactCutURL(redactString(w.LastRunError)), LastFailedStepName: w.LastFailedStepName,
+		Version: w.Version,
 	}
 	if w.LastFailedStepPosition != nil {
 		out.LastFailedStep = int(*w.LastFailedStepPosition) + 1
@@ -241,12 +246,14 @@ func (in updateWorkflowIn) onlyEnabled() bool {
 // merge applies the fields the agent passed onto the current definition.
 func (in updateWorkflowIn) merge(w *workflowv1.Workflow) *workflowv1.UpdateWorkflowRequest {
 	req := &workflowv1.UpdateWorkflowRequest{
-		Id:          in.ID,
-		Name:        valueOr(in.Name, w.Name),
-		Description: valueOr(in.Description, w.Description),
-		Schedule:    valueOr(in.Schedule, w.Schedule),
-		Enabled:     valueOr(in.Enabled, w.Enabled),
-		Steps:       w.Steps,
+		Id: in.ID,
+		// The merge is made against w: a change since it was read is refused.
+		ExpectedVersion: valueOr(in.ExpectedVersion, w.Version),
+		Name:            valueOr(in.Name, w.Name),
+		Description:     valueOr(in.Description, w.Description),
+		Schedule:        valueOr(in.Schedule, w.Schedule),
+		Enabled:         valueOr(in.Enabled, w.Enabled),
+		Steps:           w.Steps,
 	}
 	if in.Steps != nil {
 		req.Steps = stepsToPB(*in.Steps)
@@ -263,15 +270,18 @@ func valueOr[T any](p *T, fallback T) T {
 
 // updateWorkflow is a read-modify-write: UpdateWorkflow replaces the whole
 // definition, but an agent should be able to flip one flag without
-// restating the rest. Two concurrent edits are last-writer-wins, as they
-// are in the Console.
+// restating the rest. The write names the version it merged onto (or the
+// one the agent read), so a concurrent edit is refused, never overwritten.
 func updateWorkflow(ctx context.Context, b Backends, in updateWorkflowIn) (workflowOut, error) {
 	if in.ID == "" {
 		return workflowOut{}, errors.New("id is required")
 	}
-	// Only the flag: no read-modify-write, so no lost update either.
+	// Only the flag: no read-modify-write, so no lost update either; checked
+	// against the agent's version when it gives one.
 	if in.onlyEnabled() {
-		resp, err := b.Workflows.SetWorkflowEnabled(ctx, connect.NewRequest(&workflowv1.SetWorkflowEnabledRequest{Id: in.ID, Enabled: *in.Enabled}))
+		resp, err := b.Workflows.SetWorkflowEnabled(ctx, connect.NewRequest(&workflowv1.SetWorkflowEnabledRequest{
+			Id: in.ID, Enabled: *in.Enabled, ExpectedVersion: valueOr(in.ExpectedVersion, ""),
+		}))
 		if err != nil {
 			return workflowOut{}, err
 		}

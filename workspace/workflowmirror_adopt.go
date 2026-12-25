@@ -633,7 +633,7 @@ func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePat
 	if m.Importer == nil || st.repoEmpty || st.held[w.ID] {
 		return nil
 	}
-	if err := m.Workflows.DeleteWorkflow(ctx, w.ID); err != nil {
+	if err := m.Workflows.DeleteWorkflow(ctx, w.ID, Precondition{}); err != nil {
 		if errors.Is(err, ErrWorkflowNotFound) {
 			return nil
 		}

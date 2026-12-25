@@ -405,9 +405,15 @@ type UpdateWarehouseRequest struct {
 	// Optional: the slug the caller expects the warehouse to have. The slug
 	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
 	// nothing is saved; empty is not checked.
-	Slug          string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Optional: the version (Warehouse.version) this update was made
+	// against. When the warehouse has changed since, nothing is written and the
+	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
+	// the current version: read it again and redo the change. Empty is not
+	// checked (a client that sends none overwrites whatever is there).
+	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateWarehouseRequest) Reset() {
@@ -457,6 +463,13 @@ func (x *UpdateWarehouseRequest) GetDisplayName() string {
 func (x *UpdateWarehouseRequest) GetSlug() string {
 	if x != nil {
 		return x.Slug
+	}
+	return ""
+}
+
+func (x *UpdateWarehouseRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -740,7 +753,12 @@ type Warehouse struct {
 	// under. A different slug is a different warehouse.
 	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
 	// What the Console shows and renames. Mutable; the slug until one is set.
-	DisplayName   string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The warehouse's version, as the workspace API keeps it: it changes on
+	// every change made through this API ("0" until its display name is first
+	// set). Its storage, kept by the catalog, is fixed at create. Opaque:
+	// compare it for equality only, and send it back as expected_version.
+	Version       string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -803,6 +821,13 @@ func (x *Warehouse) GetDisplayName() string {
 	return ""
 }
 
+func (x *Warehouse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
 var File_warehouse_proto protoreflect.FileDescriptor
 
 const file_warehouse_proto_rawDesc = "" +
@@ -824,11 +849,12 @@ const file_warehouse_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\"M\n" +
 	"\x14GetWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"_\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x8a\x01\n" +
 	"\x16UpdateWarehouseRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
-	"\x04slug\x18\x03 \x01(\tR\x04slug\"P\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\x12)\n" +
+	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"P\n" +
 	"\x17UpdateWarehouseResponse\x125\n" +
 	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\xf9\x05\n" +
 	"\bS3Config\x12\x16\n" +
@@ -854,12 +880,13 @@ const file_warehouse_proto_rawDesc = "" +
 	"\f_sts_enabledB\x19\n" +
 	"\x17_remote_signing_enabled\"P\n" +
 	"\x17CreateWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"f\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x80\x01\n" +
 	"\tWarehouse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12!\n" +
-	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName*\xc1\x01\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion*\xc1\x01\n" +
 	"\x18CredentialDelegationMode\x12*\n" +
 	"&CREDENTIAL_DELEGATION_MODE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CREDENTIAL_DELEGATION_MODE_VENDED\x10\x01\x12-\n" +

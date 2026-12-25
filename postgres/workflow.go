@@ -33,42 +33,94 @@ func (r *Repository) CreateWorkflow(ctx context.Context, w *workspace.Workflow) 
 			}
 			return fmt.Errorf("postgres: create workflow: %w", err)
 		}
-		return insertWorkflowSteps(ctx, tx, w.ID, w.Steps)
+		if err := insertWorkflowSteps(ctx, tx, w.ID, w.Steps); err != nil {
+			return err
+		}
+		return readWorkflowVersion(ctx, tx, w)
 	})
 }
 
+// readWorkflowVersion reads the version a write in tx left the workflow at:
+// its steps move it after the row is written.
+func readWorkflowVersion(ctx context.Context, tx *sql.Tx, w *workspace.Workflow) error {
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM workflows WHERE id = $1`, w.ID).Scan(&w.Version); err != nil {
+		return fmt.Errorf("postgres: read workflow version: %w", err)
+	}
+	return nil
+}
+
+// replaceChangedSteps writes w's steps unless they are the ones stored.
+func replaceChangedSteps(ctx context.Context, tx *sql.Tx, w *workspace.Workflow) error {
+	stored, err := loadWorkflowSteps(ctx, tx, []string{string(w.ID)})
+	if err != nil {
+		return err
+	}
+	if sameSteps(stored[w.ID], w.Steps) {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_steps WHERE workflow_id = $1`, w.ID); err != nil {
+		return fmt.Errorf("postgres: clear workflow steps: %w", err)
+	}
+	return insertWorkflowSteps(ctx, tx, w.ID, w.Steps)
+}
+
+// sameSteps reports whether a workflow's stored steps are the ones to write.
+func sameSteps(stored, steps []workspace.WorkflowStep) bool {
+	if len(stored) != len(steps) {
+		return false
+	}
+	for i := range steps {
+		a, b := stored[i], steps[i]
+		if a.Position != b.Position || a.Kind != b.Kind || a.PipelineID != b.PipelineID || a.TransformationID != b.TransformationID {
+			return false
+		}
+	}
+	return true
+}
+
+// UpdateWorkflow replaces a workflow's definition, steps included, unless
+// w.IfVersion names a version it is not at (*workspace.ErrVersionConflict).
+// Steps the workflow already has are left as they are, so a save that
+// changes nothing leaves the version where it was.
 func (r *Repository) UpdateWorkflow(ctx context.Context, w *workspace.Workflow) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
+		var version int64
+		err := tx.QueryRowContext(ctx,
 			`UPDATE workflows SET display_name = $1, description = $2, schedule = $3, enabled = $4, updated_at = $5
-			 WHERE id = $6`,
-			w.DisplayName, w.Description, w.Schedule, w.Enabled, w.UpdatedAt, w.ID,
-		)
+			 WHERE id = $6 AND (NOT $7 OR version = $8)
+			 RETURNING version`,
+			w.DisplayName, w.Description, w.Schedule, w.Enabled, w.UpdatedAt, w.ID, w.IfVersion.Set(), w.IfVersion.Version(),
+		).Scan(&version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return writeRefused(ctx, tx, "workflow", w.IfVersion, workspace.ErrWorkflowNotFound,
+				`SELECT version FROM workflows WHERE id = $1`, w.ID)
+		}
 		if err != nil {
 			if isUniqueViolation(err) {
 				return workspace.ErrWorkflowAlreadyExists
 			}
 			return fmt.Errorf("postgres: update workflow: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return workspace.ErrWorkflowNotFound
+		if err := replaceChangedSteps(ctx, tx, w); err != nil {
+			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM workflow_steps WHERE workflow_id = $1`, w.ID); err != nil {
-			return fmt.Errorf("postgres: clear workflow steps: %w", err)
-		}
-		return insertWorkflowSteps(ctx, tx, w.ID, w.Steps)
+		return readWorkflowVersion(ctx, tx, w)
 	})
 }
 
-// SetWorkflowEnabled sets only the enabled flag.
-func (r *Repository) SetWorkflowEnabled(ctx context.Context, id workspace.WorkflowID, enabled bool, at time.Time) error {
-	res, err := r.DB.ExecContext(ctx,
-		`UPDATE workflows SET enabled = $1, updated_at = $2 WHERE id = $3`, enabled, at, id)
+// SetWorkflowEnabled sets only the enabled flag, unless pre names a version
+// the workflow is not at (*workspace.ErrVersionConflict).
+func (r *Repository) SetWorkflowEnabled(ctx context.Context, id workspace.WorkflowID, enabled bool, at time.Time, pre workspace.Precondition) error {
+	var version int64
+	err := r.DB.QueryRowContext(ctx,
+		`UPDATE workflows SET enabled = $1, updated_at = $2 WHERE id = $3 AND (NOT $4 OR version = $5) RETURNING version`,
+		enabled, at, id, pre.Set(), pre.Version()).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return writeRefused(ctx, r.DB, "workflow", pre, workspace.ErrWorkflowNotFound,
+			`SELECT version FROM workflows WHERE id = $1`, id)
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: set workflow enabled: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return workspace.ErrWorkflowNotFound
 	}
 	return nil
 }
@@ -87,13 +139,17 @@ func insertWorkflowSteps(ctx context.Context, tx *sql.Tx, id workspace.WorkflowI
 	return nil
 }
 
-func (r *Repository) DeleteWorkflow(ctx context.Context, id workspace.WorkflowID) error {
-	res, err := r.DB.ExecContext(ctx, `DELETE FROM workflows WHERE id = $1`, id)
+// DeleteWorkflow deletes a workflow, unless pre names a version it is not at
+// (*workspace.ErrVersionConflict).
+func (r *Repository) DeleteWorkflow(ctx context.Context, id workspace.WorkflowID, pre workspace.Precondition) error {
+	res, err := r.DB.ExecContext(ctx, `DELETE FROM workflows WHERE id = $1 AND (NOT $2 OR version = $3)`,
+		id, pre.Set(), pre.Version())
 	if err != nil {
 		return fmt.Errorf("postgres: delete workflow: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return workspace.ErrWorkflowNotFound
+		return writeRefused(ctx, r.DB, "workflow", pre, workspace.ErrWorkflowNotFound,
+			`SELECT version FROM workflows WHERE id = $1`, id)
 	}
 	return nil
 }
@@ -110,9 +166,9 @@ func (r *Repository) GetWorkflowByName(ctx context.Context, customerSlug, name s
 func (r *Repository) getWorkflow(ctx context.Context, where string, args ...any) (*workspace.Workflow, error) {
 	var w workspace.Workflow
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, display_name, description, schedule, enabled, created_at, updated_at
+		`SELECT id, customer_slug, name, display_name, description, schedule, enabled, created_at, updated_at, version
 		 FROM workflows `+where, args...,
-	).Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled, &w.CreatedAt, &w.UpdatedAt)
+	).Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled, &w.CreatedAt, &w.UpdatedAt, &w.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrWorkflowNotFound
 	}
@@ -132,7 +188,7 @@ func (r *Repository) ListWorkflowsByCustomer(ctx context.Context, customerSlug s
 	// and — when it failed — its first failed step (the service trims the
 	// error to one summary line, workspace.ErrorSummary).
 	return r.queryWorkflows(ctx,
-		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
+		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at, w.version,
 		        '' AS pending_run_id, lr.last_run_at, lr.last_run_status,
 		        CASE WHEN lr.last_run_status = 'failed' THEN COALESCE(NULLIF(fs.error_message, ''), lr.error_message) ELSE '' END,
 		        CASE WHEN lr.last_run_status = 'failed' THEN fs.position END,
@@ -162,7 +218,7 @@ func (r *Repository) GetEnabledWorkflows(ctx context.Context, customerSlug strin
 	// Run-now outranks enabled, as for pipelines). The last-run baseline
 	// skips pending rows: a queued run has not started anything yet.
 	return r.queryWorkflows(ctx,
-		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
+		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at, w.version,
 		        COALESCE(pr.id::text, '') AS pending_run_id, lr.last_run_at, lr.last_run_status,
 		        '', NULL::int, ''
 		 FROM workflows w
@@ -227,7 +283,7 @@ func scanWorkflowListRow(rows *sql.Rows) (workspace.Workflow, error) {
 	var lastRunStatus, lastRunError, failedStepName sql.NullString
 	var failedStepPos sql.NullInt32
 	if err := rows.Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled,
-		&w.CreatedAt, &w.UpdatedAt, &w.PendingRunID, &lastRunAt, &lastRunStatus,
+		&w.CreatedAt, &w.UpdatedAt, &w.Version, &w.PendingRunID, &lastRunAt, &lastRunStatus,
 		&lastRunError, &failedStepPos, &failedStepName); err != nil {
 		return w, fmt.Errorf("postgres: scan workflow: %w", err)
 	}

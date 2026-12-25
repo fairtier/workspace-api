@@ -314,7 +314,7 @@ func (f *fakeWorkspace) CreateWorkflow(ctx context.Context, req *connect.Request
 	if err := f.record(ctx, "CreateWorkflow"); err != nil {
 		return nil, err
 	}
-	w := &workflowv1.Workflow{Id: "w2", Name: req.Msg.Name, Description: req.Msg.Description, Schedule: req.Msg.Schedule, Enabled: true, Steps: req.Msg.Steps}
+	w := &workflowv1.Workflow{Id: "w2", Name: req.Msg.Name, Description: req.Msg.Description, Schedule: req.Msg.Schedule, Enabled: true, Steps: req.Msg.Steps, Version: "7"}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.workflows == nil {
@@ -328,7 +328,7 @@ func (f *fakeWorkspace) UpdateWorkflow(ctx context.Context, req *connect.Request
 	if err := f.record(ctx, "UpdateWorkflow"); err != nil {
 		return nil, err
 	}
-	w := &workflowv1.Workflow{Id: req.Msg.Id, Name: req.Msg.Name, Description: req.Msg.Description, Schedule: req.Msg.Schedule, Enabled: req.Msg.Enabled, Steps: req.Msg.Steps}
+	w := &workflowv1.Workflow{Id: req.Msg.Id, Name: req.Msg.Name, Description: req.Msg.Description, Schedule: req.Msg.Schedule, Enabled: req.Msg.Enabled, Steps: req.Msg.Steps, Version: "8"}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates = append(f.updates, req.Msg)

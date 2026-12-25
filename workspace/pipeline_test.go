@@ -56,7 +56,7 @@ func (m *mockPipelineRepo) PipelineDependants(ctx context.Context, id workspace.
 	return m.pipelineDependantsFn(ctx, id)
 }
 
-func (m *mockPipelineRepo) ArchivePipeline(ctx context.Context, id workspace.PipelineID, _ time.Time) error {
+func (m *mockPipelineRepo) ArchivePipeline(ctx context.Context, id workspace.PipelineID, _ time.Time, _ workspace.Precondition) error {
 	return m.archivePipelineFn(ctx, id)
 }
 
@@ -68,7 +68,7 @@ func (m *mockPipelineRepo) MovePipeline(ctx context.Context, p *workspace.Pipeli
 	return m.movePipelineFn(ctx, p)
 }
 
-func (m *mockPipelineRepo) PurgePipeline(ctx context.Context, id workspace.PipelineID) error {
+func (m *mockPipelineRepo) PurgePipeline(ctx context.Context, id workspace.PipelineID, _ workspace.Precondition) error {
 	return m.purgePipelineFn(ctx, id)
 }
 
@@ -545,7 +545,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Versions: fixedVersion{&workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(`{"tables":["old"]}`)}},
 			Logger:   slog.Default(),
 		}
-		if _, err := svc.RestorePipelineVersion(context.Background(), "user-1", "pipe-1", "c0ffee1"); err != nil {
+		if _, err := svc.RestorePipelineVersion(context.Background(), "user-1", "pipe-1", "c0ffee1", workspace.Precondition{}); err != nil {
 			t.Fatalf("RestorePipelineVersion() error = %v", err)
 		}
 		if got, want := string(updated.SourceConfig), `{"backend":"pyarrow","tables":["old"]}`; got != want {
@@ -841,7 +841,7 @@ func TestPipelineService_DeletePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		if err := svc.DeletePipeline(context.Background(), "user-1", "pipe-1"); err != nil {
+		if err := svc.DeletePipeline(context.Background(), "user-1", "pipe-1", workspace.Precondition{}); err != nil {
 			t.Fatalf("DeletePipeline() error = %v", err)
 		}
 		if !archived {
@@ -864,7 +864,7 @@ func TestPipelineService_DeletePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		err := svc.DeletePipeline(context.Background(), "user-1", "pipe-1")
+		err := svc.DeletePipeline(context.Background(), "user-1", "pipe-1", workspace.Precondition{})
 		if !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("DeletePipeline() error = %v, want %v", err, workspace.ErrPipelineNotFound)
 		}
@@ -1245,7 +1245,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 	}
 
 	t.Run("restore applies through the normal update path", func(t *testing.T) {
-		out, err := svc.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567")
+		out, err := svc.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567", workspace.Precondition{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1262,7 +1262,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 		if _, err := bare.ListPipelineVersions(context.Background(), "u1", "p1"); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
 			t.Fatalf("want ErrBoxRepoUnavailable, got %v", err)
 		}
-		if _, err := bare.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567"); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
+		if _, err := bare.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567", workspace.Precondition{}); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
 			t.Fatalf("want ErrBoxRepoUnavailable, got %v", err)
 		}
 	})
@@ -1282,7 +1282,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 			},
 			Versions: &fakeVersioner{restored: &workspace.Pipeline{ID: "p1", SourceType: "filesystem"}},
 		}
-		_, err := guarded.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567")
+		_, err := guarded.RestorePipelineVersion(context.Background(), "u1", "p1", "c0ffee1234567", workspace.Precondition{})
 		var invalid *workspace.ErrInvalidSourceConfig
 		if !errors.As(err, &invalid) || invalid.Field != "source_type" {
 			t.Fatalf("want source_type validation error, got %v", err)
@@ -1449,7 +1449,7 @@ func TestPipelineService_ReservedDataset(t *testing.T) {
 	})
 	t.Run("restore a version that had one", func(t *testing.T) {
 		svc, saved := newService("raw")
-		_, err := svc.RestorePipelineVersion(ctx, "u1", "p1", "c0ffee1234567")
+		_, err := svc.RestorePipelineVersion(ctx, "u1", "p1", "c0ffee1234567", workspace.Precondition{})
 		wantRefused(t, err, *saved)
 	})
 	t.Run("pause a pipeline that already has one", func(t *testing.T) {

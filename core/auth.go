@@ -551,8 +551,10 @@ func (p *pinnedBoxTrust) keyfuncFor(_ context.Context, _, _ string) (keyfunc.Key
 //   - Box tokens, issued by a dedicated-VM box's own Casdoor and validated
 //     against that box's JWKS via a boxTrust anchor (nil disables the path):
 //     *BoxIssuerTrust centrally, *pinnedBoxTrust on the box itself. Here the
-//     tenant binding is the issuer host; the app name is advisory because the
-//     customer controls their box's Casdoor.
+//     tenant binding is the issuer host. The app name binds nothing by itself,
+//     because the customer controls their box's Casdoor; a server that serves
+//     only the worker's application chains RequireInternalApp after this
+//     interceptor (both the box and the control plane do).
 func NewInternalAuthInterceptor(jwks keyfunc.Keyfunc, box boxTrust, logger *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -570,13 +572,14 @@ func NewInternalAuthInterceptor(jwks keyfunc.Keyfunc, box boxTrust, logger *slog
 }
 
 // RequireInternalApp admits only internal callers whose service-account
-// application is app. It runs after NewInternalAuthInterceptor, on a box's
-// internal API: there every application of the box's Casdoor can mint a
+// application is app. It runs after NewInternalAuthInterceptor on an internal
+// API. On a box's, every application of the box's Casdoor can mint a
 // client-credentials token the pinned issuer signs — the Lakekeeper
 // data-platform users handed to customers for BYO dbt/Rill among them — and
 // the worker RPCs hand out source and git credentials. The issuer binds the
-// tenant; this binds the caller to the worker. (The control plane's
-// BoxIssuerTrust keeps the app advisory: there, one box is one tenant.)
+// tenant; this binds the caller to the worker. The control plane chains it on
+// its internal API as well: everything served there is for the box's worker
+// application only, and central service tokens are refused too.
 func RequireInternalApp(app string) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {

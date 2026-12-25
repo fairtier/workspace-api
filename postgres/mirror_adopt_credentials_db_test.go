@@ -19,6 +19,8 @@ import (
 // tests run the adopt passes against real rows.
 type memRepoClient struct {
 	files map[string]map[string]string // repo → path → content
+	// failPuts, when set, fails every write: Gitea refusing commits.
+	failPuts error
 }
 
 func newMemRepoClient() *memRepoClient {
@@ -55,6 +57,9 @@ func (c *memRepoClient) GetContents(_ context.Context, repo, path string) (strin
 }
 
 func (c *memRepoClient) PutContents(_ context.Context, repo, path, content, sha, _ string, _ *workspace.CommitAuthor) (string, error) {
+	if c.failPuts != nil {
+		return "", c.failPuts
+	}
 	files := c.repo(repo)
 	if cur, ok := files[path]; ok && blobSHA(cur) != sha {
 		return "", workspace.ErrRepoFileChanged

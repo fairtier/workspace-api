@@ -60,6 +60,9 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
 		}
+		if isConnectionGone(err) {
+			return workspace.ErrConnectionGone
+		}
 		return fmt.Errorf("postgres: create pipeline: %w", err)
 	}
 	return nil
@@ -218,6 +221,9 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
+		}
+		if isConnectionGone(err) {
+			return workspace.ErrConnectionGone
 		}
 		return fmt.Errorf("postgres: update pipeline: %w", err)
 	}
@@ -560,6 +566,17 @@ func scalarText(v json.RawMessage) (string, bool) {
 		return "", true
 	}
 	return t, true
+}
+
+// isConnectionGone reports whether err is the foreign key on
+// pipelines.connection_id refusing a write (23503): the connection the
+// write's subquery found (connectionOf) was deleted before the write
+// committed. The delete holds the connection's row lock until it commits, and
+// the key check waits for it.
+func isConnectionGone(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgerrcode.ForeignKeyViolation &&
+		pgErr.ConstraintName == "pipelines_connection_id_fkey"
 }
 
 // isUniqueViolation checks if a PostgreSQL error is a unique constraint violation (23505).

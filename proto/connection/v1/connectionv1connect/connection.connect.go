@@ -36,9 +36,15 @@ const (
 	// ConnectionServiceListConnectionsProcedure is the fully-qualified name of the ConnectionService's
 	// ListConnections RPC.
 	ConnectionServiceListConnectionsProcedure = "/connection.v1.ConnectionService/ListConnections"
+	// ConnectionServiceGetConnectionProcedure is the fully-qualified name of the ConnectionService's
+	// GetConnection RPC.
+	ConnectionServiceGetConnectionProcedure = "/connection.v1.ConnectionService/GetConnection"
 	// ConnectionServiceCreateConnectionProcedure is the fully-qualified name of the ConnectionService's
 	// CreateConnection RPC.
 	ConnectionServiceCreateConnectionProcedure = "/connection.v1.ConnectionService/CreateConnection"
+	// ConnectionServiceUpdateConnectionProcedure is the fully-qualified name of the ConnectionService's
+	// UpdateConnection RPC.
+	ConnectionServiceUpdateConnectionProcedure = "/connection.v1.ConnectionService/UpdateConnection"
 	// ConnectionServiceDeleteConnectionProcedure is the fully-qualified name of the ConnectionService's
 	// DeleteConnection RPC.
 	ConnectionServiceDeleteConnectionProcedure = "/connection.v1.ConnectionService/DeleteConnection"
@@ -48,6 +54,9 @@ const (
 type ConnectionServiceClient interface {
 	// ListConnections returns the workspace's connections, newest first.
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
+	// GetConnection returns one connection, by id or by slug (import by name).
+	// NOT_FOUND when the workspace has none.
+	GetConnection(context.Context, *connect.Request[v1.GetConnectionRequest]) (*connect.Response[v1.GetConnectionResponse], error)
 	// CreateConnection creates a connection from a provider-specific source.
 	// For Google, the source is a grant_id from the "Sign in with Google"
 	// popup — one-time use, minted by /oauth/google/callback.
@@ -57,8 +66,15 @@ type ConnectionServiceClient interface {
 	// documented fix for an expired or app-rotated grant, so it must not be the
 	// one thing the API refuses. Identity is the granting account, not the
 	// display name. ALREADY_EXISTS is therefore reserved for a genuine clash —
-	// an explicit name already taken by a different account.
+	// an explicit slug or display name already taken by a different account. A
+	// reconnect keeps the connection's slug and display name, whatever the
+	// request asks for.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
+	// UpdateConnection changes a connection's display name. The slug cannot
+	// change: a request whose slug is set and differs is refused
+	// (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
+	// connection, and their files keep naming it by its slug.
+	UpdateConnection(context.Context, *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error)
 	// DeleteConnection removes a connection. Refused with FailedPrecondition
 	// while a pipeline still references it — detach or delete those first.
 	// The box engine's minted token expires on its own shortly after.
@@ -82,10 +98,22 @@ func NewConnectionServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(connectionServiceMethods.ByName("ListConnections")),
 			connect.WithClientOptions(opts...),
 		),
+		getConnection: connect.NewClient[v1.GetConnectionRequest, v1.GetConnectionResponse](
+			httpClient,
+			baseURL+ConnectionServiceGetConnectionProcedure,
+			connect.WithSchema(connectionServiceMethods.ByName("GetConnection")),
+			connect.WithClientOptions(opts...),
+		),
 		createConnection: connect.NewClient[v1.CreateConnectionRequest, v1.CreateConnectionResponse](
 			httpClient,
 			baseURL+ConnectionServiceCreateConnectionProcedure,
 			connect.WithSchema(connectionServiceMethods.ByName("CreateConnection")),
+			connect.WithClientOptions(opts...),
+		),
+		updateConnection: connect.NewClient[v1.UpdateConnectionRequest, v1.UpdateConnectionResponse](
+			httpClient,
+			baseURL+ConnectionServiceUpdateConnectionProcedure,
+			connect.WithSchema(connectionServiceMethods.ByName("UpdateConnection")),
 			connect.WithClientOptions(opts...),
 		),
 		deleteConnection: connect.NewClient[v1.DeleteConnectionRequest, v1.DeleteConnectionResponse](
@@ -100,7 +128,9 @@ func NewConnectionServiceClient(httpClient connect.HTTPClient, baseURL string, o
 // connectionServiceClient implements ConnectionServiceClient.
 type connectionServiceClient struct {
 	listConnections  *connect.Client[v1.ListConnectionsRequest, v1.ListConnectionsResponse]
+	getConnection    *connect.Client[v1.GetConnectionRequest, v1.GetConnectionResponse]
 	createConnection *connect.Client[v1.CreateConnectionRequest, v1.CreateConnectionResponse]
+	updateConnection *connect.Client[v1.UpdateConnectionRequest, v1.UpdateConnectionResponse]
 	deleteConnection *connect.Client[v1.DeleteConnectionRequest, v1.DeleteConnectionResponse]
 }
 
@@ -109,9 +139,19 @@ func (c *connectionServiceClient) ListConnections(ctx context.Context, req *conn
 	return c.listConnections.CallUnary(ctx, req)
 }
 
+// GetConnection calls connection.v1.ConnectionService.GetConnection.
+func (c *connectionServiceClient) GetConnection(ctx context.Context, req *connect.Request[v1.GetConnectionRequest]) (*connect.Response[v1.GetConnectionResponse], error) {
+	return c.getConnection.CallUnary(ctx, req)
+}
+
 // CreateConnection calls connection.v1.ConnectionService.CreateConnection.
 func (c *connectionServiceClient) CreateConnection(ctx context.Context, req *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error) {
 	return c.createConnection.CallUnary(ctx, req)
+}
+
+// UpdateConnection calls connection.v1.ConnectionService.UpdateConnection.
+func (c *connectionServiceClient) UpdateConnection(ctx context.Context, req *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error) {
+	return c.updateConnection.CallUnary(ctx, req)
 }
 
 // DeleteConnection calls connection.v1.ConnectionService.DeleteConnection.
@@ -123,6 +163,9 @@ func (c *connectionServiceClient) DeleteConnection(ctx context.Context, req *con
 type ConnectionServiceHandler interface {
 	// ListConnections returns the workspace's connections, newest first.
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
+	// GetConnection returns one connection, by id or by slug (import by name).
+	// NOT_FOUND when the workspace has none.
+	GetConnection(context.Context, *connect.Request[v1.GetConnectionRequest]) (*connect.Response[v1.GetConnectionResponse], error)
 	// CreateConnection creates a connection from a provider-specific source.
 	// For Google, the source is a grant_id from the "Sign in with Google"
 	// popup — one-time use, minted by /oauth/google/callback.
@@ -132,8 +175,15 @@ type ConnectionServiceHandler interface {
 	// documented fix for an expired or app-rotated grant, so it must not be the
 	// one thing the API refuses. Identity is the granting account, not the
 	// display name. ALREADY_EXISTS is therefore reserved for a genuine clash —
-	// an explicit name already taken by a different account.
+	// an explicit slug or display name already taken by a different account. A
+	// reconnect keeps the connection's slug and display name, whatever the
+	// request asks for.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
+	// UpdateConnection changes a connection's display name. The slug cannot
+	// change: a request whose slug is set and differs is refused
+	// (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
+	// connection, and their files keep naming it by its slug.
+	UpdateConnection(context.Context, *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error)
 	// DeleteConnection removes a connection. Refused with FailedPrecondition
 	// while a pipeline still references it — detach or delete those first.
 	// The box engine's minted token expires on its own shortly after.
@@ -153,10 +203,22 @@ func NewConnectionServiceHandler(svc ConnectionServiceHandler, opts ...connect.H
 		connect.WithSchema(connectionServiceMethods.ByName("ListConnections")),
 		connect.WithHandlerOptions(opts...),
 	)
+	connectionServiceGetConnectionHandler := connect.NewUnaryHandler(
+		ConnectionServiceGetConnectionProcedure,
+		svc.GetConnection,
+		connect.WithSchema(connectionServiceMethods.ByName("GetConnection")),
+		connect.WithHandlerOptions(opts...),
+	)
 	connectionServiceCreateConnectionHandler := connect.NewUnaryHandler(
 		ConnectionServiceCreateConnectionProcedure,
 		svc.CreateConnection,
 		connect.WithSchema(connectionServiceMethods.ByName("CreateConnection")),
+		connect.WithHandlerOptions(opts...),
+	)
+	connectionServiceUpdateConnectionHandler := connect.NewUnaryHandler(
+		ConnectionServiceUpdateConnectionProcedure,
+		svc.UpdateConnection,
+		connect.WithSchema(connectionServiceMethods.ByName("UpdateConnection")),
 		connect.WithHandlerOptions(opts...),
 	)
 	connectionServiceDeleteConnectionHandler := connect.NewUnaryHandler(
@@ -169,8 +231,12 @@ func NewConnectionServiceHandler(svc ConnectionServiceHandler, opts ...connect.H
 		switch r.URL.Path {
 		case ConnectionServiceListConnectionsProcedure:
 			connectionServiceListConnectionsHandler.ServeHTTP(w, r)
+		case ConnectionServiceGetConnectionProcedure:
+			connectionServiceGetConnectionHandler.ServeHTTP(w, r)
 		case ConnectionServiceCreateConnectionProcedure:
 			connectionServiceCreateConnectionHandler.ServeHTTP(w, r)
+		case ConnectionServiceUpdateConnectionProcedure:
+			connectionServiceUpdateConnectionHandler.ServeHTTP(w, r)
 		case ConnectionServiceDeleteConnectionProcedure:
 			connectionServiceDeleteConnectionHandler.ServeHTTP(w, r)
 		default:
@@ -186,8 +252,16 @@ func (UnimplementedConnectionServiceHandler) ListConnections(context.Context, *c
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("connection.v1.ConnectionService.ListConnections is not implemented"))
 }
 
+func (UnimplementedConnectionServiceHandler) GetConnection(context.Context, *connect.Request[v1.GetConnectionRequest]) (*connect.Response[v1.GetConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("connection.v1.ConnectionService.GetConnection is not implemented"))
+}
+
 func (UnimplementedConnectionServiceHandler) CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("connection.v1.ConnectionService.CreateConnection is not implemented"))
+}
+
+func (UnimplementedConnectionServiceHandler) UpdateConnection(context.Context, *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("connection.v1.ConnectionService.UpdateConnection is not implemented"))
 }
 
 func (UnimplementedConnectionServiceHandler) DeleteConnection(context.Context, *connect.Request[v1.DeleteConnectionRequest]) (*connect.Response[v1.DeleteConnectionResponse], error) {

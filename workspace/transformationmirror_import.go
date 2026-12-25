@@ -101,7 +101,7 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, filePath, blobSHA)
 	if t.wantedDisplayName != "" {
-		m.pendingDisplay.set(string(t.ID), t.wantedDisplayName)
+		m.setPendingDisplayName(ctx, t.ID, t.wantedDisplayName)
 	}
 	taken.add(t.ID, t.Name)
 	trackedNames[t.Name] = true

@@ -40,6 +40,29 @@ func (f *fakeConnectionStore) GetConnection(_ context.Context, slug, id string) 
 	return c, nil
 }
 
+func (f *fakeConnectionStore) GetConnectionByName(_ context.Context, slug, name string) (*Connection, error) {
+	for _, c := range f.conns {
+		if c.CustomerSlug == slug && c.Name == name {
+			return c, nil
+		}
+	}
+	return nil, ErrConnectionNotFound
+}
+
+func (f *fakeConnectionStore) UpdateConnectionDisplayName(_ context.Context, slug, id, display string) error {
+	c, ok := f.conns[id]
+	if !ok || c.CustomerSlug != slug {
+		return ErrConnectionNotFound
+	}
+	for _, o := range f.conns {
+		if o.ID != id && o.CustomerSlug == slug && o.DisplayName == display {
+			return ErrConnectionAlreadyExists
+		}
+	}
+	c.DisplayName = display
+	return nil
+}
+
 func (f *fakeConnectionStore) ListConnections(_ context.Context, slug string) ([]Connection, error) {
 	var out []Connection
 	for _, c := range f.conns {
@@ -117,12 +140,15 @@ func TestCreateGoogleConnectionConsumesGrant(t *testing.T) {
 	}}
 	svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
 
-	c, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", "")
+	c, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", ConnectionNames{})
 	if err != nil {
 		t.Fatalf("CreateGoogleConnection: %v", err)
 	}
-	if c.Name != "alice@corp.com" {
-		t.Fatalf("name should default to the granting email, got %q", c.Name)
+	if c.DisplayName != "alice@corp.com" {
+		t.Fatalf("display name should default to the granting email, got %q", c.DisplayName)
+	}
+	if c.Name != "alice-corp-com" {
+		t.Fatalf("name should derive from the display name, got %q", c.Name)
 	}
 	if c.GoogleEmail() != "alice@corp.com" {
 		t.Fatalf("GoogleEmail: got %q", c.GoogleEmail())
@@ -141,7 +167,7 @@ func TestCreateGoogleConnectionConsumesGrant(t *testing.T) {
 	}
 
 	// One-time use: the same grant cannot mint a second connection.
-	if _, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", ""); !errors.Is(err, ErrOAuthGrantNotFound) {
+	if _, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", ConnectionNames{}); !errors.Is(err, ErrOAuthGrantNotFound) {
 		t.Fatalf("expected ErrOAuthGrantNotFound on reuse, got %v", err)
 	}
 }
@@ -162,7 +188,7 @@ func TestCreateGoogleConnectionReauthorizesSameAccount(t *testing.T) {
 	}}
 	svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
 
-	c, err := svc.CreateGoogleConnection(ctx, "acme", "g2", "")
+	c, err := svc.CreateGoogleConnection(ctx, "acme", "g2", ConnectionNames{})
 	if err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
@@ -195,7 +221,7 @@ func TestCreateGoogleConnectionDistinctAccountIsSeparate(t *testing.T) {
 	}}
 	svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
 
-	c, err := svc.CreateGoogleConnection(ctx, "acme", "g2", "")
+	c, err := svc.CreateGoogleConnection(ctx, "acme", "g2", ConnectionNames{})
 	if err != nil {
 		t.Fatalf("connect second account: %v", err)
 	}
@@ -218,7 +244,7 @@ func TestCreateGoogleConnectionKeepsGrantWhenStoreFails(t *testing.T) {
 	}}
 	svc := &ConnectionService{Connections: &failingListStore{}, GoogleOAuth: grants}
 
-	if _, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", ""); err == nil {
+	if _, err := svc.CreateGoogleConnection(context.Background(), "acme", "g1", ConnectionNames{}); err == nil {
 		t.Fatal("expected the list failure to surface")
 	}
 	if grants.grant == nil {

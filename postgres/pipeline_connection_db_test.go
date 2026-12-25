@@ -19,7 +19,8 @@ import (
 func (f *mirrorFixture) connection(t *testing.T, id, name string) {
 	t.Helper()
 	if err := f.r.CreateConnection(context.Background(), &workspace.Connection{
-		ID: id, CustomerSlug: f.slug, Type: workspace.ConnectionTypeGoogle, Name: name, Status: "active",
+		ID: id, CustomerSlug: f.slug, Type: workspace.ConnectionTypeGoogle,
+		Name: workspace.DerivePipelineName(name), DisplayName: name, Status: "active",
 		Credentials: json.RawMessage(`{"refresh_token":"1//r","email":"` + name + `","client_id":"cid"}`),
 	}); err != nil {
 		t.Fatal(err)
@@ -87,7 +88,8 @@ func TestPipelineConnectionColumn_WrittenAndRead(t *testing.T) {
 	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.git.repo("pipelines")["pipelines/budget.yaml"]; !strings.Contains(c, "\nconnection: me@example.com\n") {
+	// By its name (migration 000022), never its display name.
+	if c := f.git.repo("pipelines")["pipelines/budget.yaml"]; !strings.Contains(c, "\nconnection: me-example-com\n") {
 		t.Errorf("rendered file:\n%s", c)
 	}
 }
@@ -138,7 +140,7 @@ func TestPipelineConnectionColumn_DeleteGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ConnectionID != "" || got.UnresolvedConnection != "me@example.com" {
+	if got.ConnectionID != "" || got.UnresolvedConnection != "me-example-com" {
 		t.Errorf("archived pipeline: connection %q, unresolved %q; want none and the name kept", got.ConnectionID, got.UnresolvedConnection)
 	}
 }

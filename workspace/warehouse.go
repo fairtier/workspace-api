@@ -1,12 +1,15 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fairtier/workspace-api/core"
@@ -16,83 +19,234 @@ import (
 var warehouseNameRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // WarehouseService orchestrates warehouse management in Lakekeeper.
+//
+// A warehouse's name (the API's "slug") is its name in the catalog: a
+// lowercase DNS label, fixed at create, the name a query engine attaches it
+// under. Lakekeeper keeps nothing else about it that a person names, so the
+// display name lives here (Labels, migration 000022); a warehouse without a
+// label shows its name.
 type WarehouseService struct {
 	Workspaces Resolver
 	Lakekeeper LakekeeperClient
 	Tokens     TokenProvider
-	Logger     *slog.Logger
+	// Labels keeps display names. Nil: every warehouse shows its name, and
+	// a display name is neither stored nor changed.
+	Labels WarehouseLabelStore
+	Logger *slog.Logger
 }
 
-// ListWarehouses returns all warehouses for the caller's customer.
-func (s *WarehouseService) ListWarehouses(ctx context.Context, callerID core.UserID) ([]core.Warehouse, error) {
+// WarehouseLabelStore keeps the display names of a workspace's warehouses,
+// keyed by Lakekeeper's warehouse id. A label whose warehouse is gone from
+// the catalog is never shown.
+type WarehouseLabelStore interface {
+	// ListWarehouseLabels returns warehouse id → display name.
+	ListWarehouseLabels(ctx context.Context, customerSlug string) (map[string]string, error)
+	// SetWarehouseLabel stores the display name of the warehouse with that id
+	// and name, replacing a label another id left under the same name (a
+	// warehouse deleted and created again outside this service).
+	SetWarehouseLabel(ctx context.Context, customerSlug string, w core.Warehouse) error
+}
+
+// WarehouseNames is what a create asks a new warehouse to be called.
+type WarehouseNames struct {
+	// Name (the API's slug) defaults to one derived from DisplayName, made
+	// free with -2, -3 …; given, it must be a valid label.
+	Name string
+	// DisplayName defaults to the name.
+	DisplayName string
+}
+
+// warehouseCatalog is a resolved workspace's catalog and the token to call it.
+type warehouseCatalog struct {
+	ws    *Workspace
+	url   string
+	token string
+}
+
+func (s *WarehouseService) catalog(ctx context.Context, callerID core.UserID) (*warehouseCatalog, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
-
 	if ws.LakekeeperURL == "" {
 		return nil, ErrCustomerNotProvisioned
 	}
-
 	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
 	if err != nil {
 		return nil, fmt.Errorf("get lakekeeper token: %w", err)
 	}
+	return &warehouseCatalog{ws: ws, url: ws.LakekeeperServiceURL(), token: token}, nil
+}
 
-	warehouses, err := s.Lakekeeper.ListWarehouses(ctx, ws.LakekeeperServiceURL(), token)
+// ListWarehouses returns all warehouses for the caller's customer.
+func (s *WarehouseService) ListWarehouses(ctx context.Context, callerID core.UserID) ([]core.Warehouse, error) {
+	c, err := s.catalog(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.list(ctx, c)
+}
+
+// list is the catalog's warehouses with their display names.
+func (s *WarehouseService) list(ctx context.Context, c *warehouseCatalog) ([]core.Warehouse, error) {
+	warehouses, err := s.Lakekeeper.ListWarehouses(ctx, c.url, c.token)
 	if err != nil {
 		return nil, fmt.Errorf("list warehouses: %w", err)
 	}
-
+	labels := map[string]string{}
+	if s.Labels != nil {
+		if labels, err = s.Labels.ListWarehouseLabels(ctx, c.ws.Slug); err != nil {
+			return nil, fmt.Errorf("list warehouse labels: %w", err)
+		}
+	}
+	for i := range warehouses {
+		warehouses[i].DisplayName = cmp.Or(labels[warehouses[i].ID], warehouses[i].Name)
+	}
 	return warehouses, nil
+}
+
+// GetWarehouse returns one warehouse by id, or with id empty by name (its
+// slug); ErrWarehouseNotFound when the catalog has none.
+func (s *WarehouseService) GetWarehouse(ctx context.Context, callerID core.UserID, id, name string) (*core.Warehouse, error) {
+	c, err := s.catalog(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.get(ctx, c, id, name)
+}
+
+func (s *WarehouseService) get(ctx context.Context, c *warehouseCatalog, id, name string) (*core.Warehouse, error) {
+	warehouses, err := s.list(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	for i := range warehouses {
+		if w := &warehouses[i]; (id != "" && w.ID == id) || (id == "" && w.Name == name) {
+			return w, nil
+		}
+	}
+	return nil, ErrWarehouseNotFound
+}
+
+// UpdateWarehouse renames a warehouse's display name; an empty one keeps it.
+// expectedName, when set, must be the warehouse's name, which never changes:
+// a different one is refused and nothing is saved.
+func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string) (*core.Warehouse, error) {
+	c, err := s.catalog(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.get(ctx, c, id, "")
+	if err != nil {
+		return nil, err
+	}
+	if expectedName != "" && expectedName != w.Name {
+		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("warehouse", w.Name)}
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" || displayName == w.DisplayName {
+		return w, nil
+	}
+	if s.Labels == nil {
+		return nil, errors.New("warehouse display names are not stored on this server")
+	}
+	w.DisplayName = displayName
+	if err := s.Labels.SetWarehouseLabel(ctx, c.ws.Slug, *w); err != nil {
+		return nil, fmt.Errorf("set warehouse display name: %w", err)
+	}
+	return w, nil
 }
 
 // CreateWarehouse creates a new warehouse in the caller's Lakekeeper instance.
 // If customS3 is nil, the workspace's effective S3 config is used.
 // If keyPrefix is empty, it defaults to the warehouse name.
-func (s *WarehouseService) CreateWarehouse(ctx context.Context, callerID core.UserID, name, keyPrefix string, customS3 *core.S3Config) (*core.Warehouse, error) {
-	if err := validateCreateWarehouseInput(name, keyPrefix, customS3); err != nil {
+func (s *WarehouseService) CreateWarehouse(ctx context.Context, callerID core.UserID, names WarehouseNames, keyPrefix string, customS3 *core.S3Config) (*core.Warehouse, error) {
+	names.DisplayName = strings.TrimSpace(names.DisplayName)
+	if err := validateCreateWarehouse(names, keyPrefix, customS3); err != nil {
 		return nil, err
 	}
 
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	c, err := s.catalog(ctx, callerID)
 	if err != nil {
-		return nil, fmt.Errorf("get customer: %w", err)
+		return nil, err
 	}
-
-	if ws.LakekeeperURL == "" {
-		return nil, ErrCustomerNotProvisioned
-	}
-
-	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
+	name, err := s.newWarehouseName(ctx, c, names)
 	if err != nil {
-		return nil, fmt.Errorf("get lakekeeper token: %w", err)
+		return nil, err
 	}
 
-	s3 := resolveWarehouseS3(ws, name, keyPrefix, customS3)
+	s3 := resolveWarehouseS3(c.ws, name, keyPrefix, customS3)
 
-	warehouseName, err := s.Lakekeeper.CreateWarehouse(ctx, ws.LakekeeperServiceURL(), token, name, s3)
+	warehouseName, err := s.Lakekeeper.CreateWarehouse(ctx, c.url, c.token, name, s3)
 	if err != nil {
 		return nil, fmt.Errorf("create warehouse: %w", err)
 	}
 
-	warehouseID, err := s.Lakekeeper.GetWarehouseID(ctx, ws.LakekeeperServiceURL(), token, warehouseName)
+	warehouseID, err := s.Lakekeeper.GetWarehouseID(ctx, c.url, c.token, warehouseName)
 	if err != nil {
 		return nil, fmt.Errorf("get warehouse ID: %w", err)
 	}
 
-	return &core.Warehouse{
-		ID:   warehouseID,
-		Name: warehouseName,
-	}, nil
+	w := &core.Warehouse{ID: warehouseID, Name: warehouseName, DisplayName: cmp.Or(names.DisplayName, warehouseName)}
+	s.labelNew(ctx, c.ws.Slug, w)
+	return w, nil
 }
 
-// validateCreateWarehouseInput validates the warehouse name and, when set,
-// the key prefix and the client-supplied S3 config.
-func validateCreateWarehouseInput(name, keyPrefix string, customS3 *core.S3Config) error {
-	if err := validateWarehouseName(name); err != nil {
-		return err
+// labelNew stores a new warehouse's display name. The warehouse exists
+// either way; a lost label shows its name, and an update sets it again.
+func (s *WarehouseService) labelNew(ctx context.Context, customerSlug string, w *core.Warehouse) {
+	if s.Labels == nil || w.DisplayName == w.Name {
+		return
 	}
+	if err := s.Labels.SetWarehouseLabel(ctx, customerSlug, *w); err != nil {
+		if s.Logger != nil {
+			s.Logger.WarnContext(ctx, "store warehouse display name", "warehouse", w.ID, "err", err)
+		}
+		w.DisplayName = w.Name
+	}
+}
+
+// validateCreateWarehouse checks a create's names (a name or a display name
+// to derive one from) and storage.
+func validateCreateWarehouse(names WarehouseNames, keyPrefix string, customS3 *core.S3Config) error {
+	if names.Name == "" && names.DisplayName == "" {
+		return ErrInvalidWarehouseName
+	}
+	if names.Name != "" {
+		if err := validateWarehouseName(names.Name); err != nil {
+			return err
+		}
+	}
+	return validateWarehouseStorage(keyPrefix, customS3)
+}
+
+// newWarehouseName settles a new warehouse's name: the given one, refused
+// when the catalog has it, else one derived from the display name and made
+// free against the catalog's.
+func (s *WarehouseService) newWarehouseName(ctx context.Context, c *warehouseCatalog, names WarehouseNames) (string, error) {
+	existing, err := s.Lakekeeper.ListWarehouses(ctx, c.url, c.token)
+	if err != nil {
+		return "", fmt.Errorf("list warehouses: %w", err)
+	}
+	taken := func(n string) bool {
+		return slices.ContainsFunc(existing, func(w core.Warehouse) bool { return w.Name == n })
+	}
+	if names.Name != "" {
+		if taken(names.Name) {
+			return "", ErrWarehouseAlreadyExists
+		}
+		return names.Name, nil
+	}
+	name, msg := newResourceName("", names.DisplayName, "warehouse", "warehouse", taken)
+	if msg != "" {
+		return "", &ErrInvalidName{Field: "slug", Msg: msg}
+	}
+	return name, nil
+}
+
+// validateWarehouseStorage validates the key prefix and the client-supplied
+// S3 config, when set.
+func validateWarehouseStorage(keyPrefix string, customS3 *core.S3Config) error {
 	if keyPrefix != "" {
 		if err := validateKeyPrefix(keyPrefix); err != nil {
 			return err

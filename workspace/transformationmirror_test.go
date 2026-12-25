@@ -21,7 +21,19 @@ func newFakeTransformationRenderStore() *fakeTransformationRenderStore {
 }
 
 func (f *fakeTransformationRenderStore) UpsertTransformationDefinitionRender(_ context.Context, r *workspace.TransformationDefinitionRender) error {
-	f.rows[r.TransformationID] = *r
+	row := *r
+	row.PendingDisplayName = f.rows[r.TransformationID].PendingDisplayName // a render keeps it, as the upsert does
+	f.rows[r.TransformationID] = row
+	return nil
+}
+
+func (f *fakeTransformationRenderStore) SetTransformationPendingDisplayName(_ context.Context, id workspace.TransformationID, display string) error {
+	row, ok := f.rows[id]
+	if !ok {
+		return nil // UPDATE … WHERE transformation_id: no row, nothing to set
+	}
+	row.PendingDisplayName = display
+	f.rows[id] = row
 	return nil
 }
 

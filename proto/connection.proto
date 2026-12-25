@@ -18,6 +18,10 @@ service ConnectionService {
   // ListConnections returns the workspace's connections, newest first.
   rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse) {}
 
+  // GetConnection returns one connection, by id or by slug (import by name).
+  // NOT_FOUND when the workspace has none.
+  rpc GetConnection(GetConnectionRequest) returns (GetConnectionResponse) {}
+
   // CreateConnection creates a connection from a provider-specific source.
   // For Google, the source is a grant_id from the "Sign in with Google"
   // popup — one-time use, minted by /oauth/google/callback.
@@ -27,8 +31,16 @@ service ConnectionService {
   // documented fix for an expired or app-rotated grant, so it must not be the
   // one thing the API refuses. Identity is the granting account, not the
   // display name. ALREADY_EXISTS is therefore reserved for a genuine clash —
-  // an explicit name already taken by a different account.
+  // an explicit slug or display name already taken by a different account. A
+  // reconnect keeps the connection's slug and display name, whatever the
+  // request asks for.
   rpc CreateConnection(CreateConnectionRequest) returns (CreateConnectionResponse) {}
+
+  // UpdateConnection changes a connection's display name. The slug cannot
+  // change: a request whose slug is set and differs is refused
+  // (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
+  // connection, and their files keep naming it by its slug.
+  rpc UpdateConnection(UpdateConnectionRequest) returns (UpdateConnectionResponse) {}
 
   // DeleteConnection removes a connection. Refused with FailedPrecondition
   // while a pipeline still references it — detach or delete those first.
@@ -42,7 +54,8 @@ message Connection {
   string id = 1;
   // Type key: "google" today.
   string type = 2;
-  // Display name; defaults to the granting account's email.
+  // The display name, the same as display_name. Kept for clients that know
+  // neither display_name nor slug; read display_name.
   string name = 3;
   string status = 4;
   // Granting account email, for display (google connections).
@@ -57,6 +70,15 @@ message Connection {
   // Sheets only, reconnect to add Drive" at the moment of choosing, instead of
   // letting a scheduled run on the box discover it in a 403.
   repeated string scopes = 7;
+  // What the Console shows and renames. Mutable, unique per workspace;
+  // defaults to the granting account's email.
+  string display_name = 8;
+  // The connection's name: a lowercase DNS label
+  // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+  // create. A pipeline's file names its connection by it (connection: <slug>).
+  // A different slug is a different connection: rename is delete and create,
+  // and id stays the server's identifier of this one connection.
+  string slug = 9;
 }
 
 message ListConnectionsRequest {}
@@ -65,17 +87,52 @@ message ListConnectionsResponse {
   repeated Connection connections = 1;
 }
 
+message GetConnectionRequest {
+  // Exactly one of id and slug.
+  string id = 1;
+  // The connection's slug (Connection.slug).
+  string slug = 2;
+}
+
+message GetConnectionResponse {
+  Connection connection = 1;
+}
+
 message CreateConnectionRequest {
-  // Optional display name; defaults to the granting account's email.
+  // The display name, when display_name is empty: what clients that know
+  // neither display_name nor slug send.
   string name = 1;
   // Provider-specific source of the authorization.
   oneof source {
     // A grant_id from the Google consent popup (one-time use).
     string google_grant_id = 2;
   }
+  // What the Console shows (see Connection.display_name). Empty: name, and
+  // when both are empty, the granting account's email.
+  string display_name = 3;
+  // The connection's permanent name (see Connection.slug). Empty: derived
+  // from the display name (letters without their accents, everything else
+  // that is not a letter or a digit as "-", cut to 63), with "-2", "-3" and
+  // so on when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT
+  // or ALREADY_EXISTS otherwise.
+  string slug = 4;
 }
 
 message CreateConnectionResponse {
+  Connection connection = 1;
+}
+
+message UpdateConnectionRequest {
+  string id = 1;
+  // The new display name; empty keeps the current one.
+  string display_name = 2;
+  // Optional: the slug the caller expects the connection to have. The slug
+  // cannot change, so any other value is refused (INVALID_ARGUMENT) and
+  // nothing is saved; empty is not checked.
+  string slug = 3;
+}
+
+message UpdateConnectionResponse {
   Connection connection = 1;
 }
 

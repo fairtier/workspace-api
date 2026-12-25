@@ -29,7 +29,14 @@ see README § "Pipeline names and the name dlt gets". The mirror writes no
 every write, and the credentials keep that copy for rollback), and a file's
 line is applied back through one function,
 `applyFileConnection` (`workspace/pipelineconnection.go`; README § "The
-connection a pipeline uses"). A pipeline delete
+connection a pipeline uses"). Connections and warehouses have the same
+`Name`/`DisplayName` split (migration 000022): the line names the
+connection's immutable name, and `connectionIndex.resolve` still takes a
+display name until the file format is published. What the adopt passes
+must not lose across a restart is in the database, never in a mirror's
+memory: a held display name on the render row (`PendingDisplayName`), a
+pipeline whose credential file an attach has not reached
+(`credentials_render_pending`, `PipelineMirror.RenderPending`). A pipeline delete
 archives the row (`ArchivedAt`); every `PipelineRepository` read but
 `GetPipelineIncludingArchived` and `ListArchivedPipelinesByCustomer` sees live
 rows only, so a new reader is archive-safe by default — see README § "Deleting

@@ -31,6 +31,9 @@ var domainErrorCodes = []struct {
 	{workspace.ErrPipelineRunNotFound, connect.CodeNotFound},
 	{workspace.ErrPipelineNotArchived, connect.CodeFailedPrecondition},
 	{workspace.ErrResourceInUse, connect.CodeFailedPrecondition},
+	{workspace.ErrConnectionGone, connect.CodeFailedPrecondition},
+	{workspace.ErrWarehouseNotFound, connect.CodeNotFound},
+	{workspace.ErrWarehouseAlreadyExists, connect.CodeAlreadyExists},
 	{workspace.ErrPurgeNotAdmin, connect.CodePermissionDenied},
 	{workspace.ErrTransformationNotFound, connect.CodeNotFound},
 	{workspace.ErrTransformationAlreadyExists, connect.CodeAlreadyExists},
@@ -84,6 +87,7 @@ func validationDomainError(err error) (error, bool) {
 	var invalidWorkflow *workspace.ErrInvalidWorkflow
 	var invalidTransformation *workspace.ErrInvalidTransformation
 	var inUse *workspace.ErrInUse
+	var invalidName *workspace.ErrInvalidName
 
 	switch {
 	case errors.As(err, &inUse):
@@ -98,6 +102,8 @@ func validationDomainError(err error) (error, bool) {
 		return validationError(err, invalidWorkflow.Field, invalidWorkflow.Msg), true
 	case errors.As(err, &invalidTransformation):
 		return validationError(err, invalidTransformation.Field, invalidTransformation.Msg), true
+	case errors.As(err, &invalidName):
+		return validationError(err, invalidName.Field, invalidName.Msg), true
 	default:
 		return nil, false
 	}

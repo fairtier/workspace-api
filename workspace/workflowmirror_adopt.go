@@ -125,36 +125,90 @@ func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string
 	if err := m.deleteMissing(ctx, st); err != nil {
 		return err
 	}
-	return m.applyPendingDisplayNames(ctx)
+	return m.applyPendingDisplayNames(ctx, customerSlug)
 }
 
 // applyPendingDisplayNames gives each imported workflow waiting for its
-// file's display name that name, once no other workflow holds it.
-func (m *WorkflowMirror) applyPendingDisplayNames(ctx context.Context) error {
-	for id, display := range m.pendingDisplay {
-		w, err := m.Workflows.GetWorkflow(ctx, WorkflowID(id))
-		if errors.Is(err, ErrWorkflowNotFound) {
-			delete(m.pendingDisplay, id)
+// file's display name that name, once no other workflow holds it. One whose
+// holder is not on its way out (its file is in the repo, or the deletions
+// just kept it) is reported once and stops waiting.
+func (m *WorkflowMirror) applyPendingDisplayNames(ctx context.Context, customerSlug string) error {
+	rows, err := m.DefinitionRenders.GetWorkflowDefinitionRenders(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("get workflow definition renders: %w", err)
+	}
+	for id, row := range rows {
+		if row.PendingDisplayName == "" {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("get workflow %s: %w", id, err)
+		if err := m.applyPendingDisplayName(ctx, customerSlug, id, row.PendingDisplayName, rows); err != nil {
+			return err
 		}
-		if w.DisplayName != w.Name {
-			delete(m.pendingDisplay, id) // renamed since, in the Console or the file
-			continue
-		}
-		w.DisplayName, w.UpdatedAt = display, time.Now()
-		err = m.Workflows.UpdateWorkflow(ctx, w)
-		if errors.Is(err, ErrWorkflowAlreadyExists) {
-			continue // still held: the next pass tries again
-		}
-		if err != nil {
-			return fmt.Errorf("give %s its display name: %w", id, err)
-		}
-		delete(m.pendingDisplay, id)
 	}
 	return nil
+}
+
+func (m *WorkflowMirror) applyPendingDisplayName(ctx context.Context, customerSlug string, id WorkflowID, display string, rows map[WorkflowID]WorkflowDefinitionRender) error {
+	w, err := m.Workflows.GetWorkflow(ctx, id)
+	if errors.Is(err, ErrWorkflowNotFound) {
+		return nil // the row goes with it
+	}
+	if err != nil {
+		return fmt.Errorf("get workflow %s: %w", id, err)
+	}
+	if w.DisplayName != w.Name {
+		m.setPendingDisplayName(ctx, id, "") // renamed since, in the Console or the file
+		return nil
+	}
+	w.DisplayName, w.UpdatedAt = display, time.Now()
+	err = m.Workflows.UpdateWorkflow(ctx, w)
+	if errors.Is(err, ErrWorkflowAlreadyExists) {
+		return m.displayNameStillHeld(ctx, customerSlug, w, display, rows)
+	}
+	if err != nil {
+		return fmt.Errorf("give %s its display name: %w", id, err)
+	}
+	m.setPendingDisplayName(ctx, id, "")
+	return nil
+}
+
+// displayNameStillHeld waits for a holder whose deletion is held, and
+// otherwise tells the user the display name is taken and stops waiting: the
+// next render writes the workflow's name into its file.
+func (m *WorkflowMirror) displayNameStillHeld(ctx context.Context, customerSlug string, w *Workflow, display string, rows map[WorkflowID]WorkflowDefinitionRender) error {
+	all, err := m.Workflows.ListWorkflowsByCustomer(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("list workflows: %w", err)
+	}
+	holder := ""
+	for _, o := range all {
+		if o.ID != w.ID && o.DisplayName == display {
+			if rows[o.ID].DeletionHeld {
+				return nil // on its way out: the next pass tries again
+			}
+			holder = o.Name
+		}
+	}
+	if holder == "" {
+		return nil // freed since the update: the next pass takes it
+	}
+	m.setPendingDisplayName(ctx, w.ID, "")
+	m.notify(ctx, customerSlug, "Workflow display name already taken",
+		fmt.Sprintf("%s asks for the display name %q, which the workflow %s already has, so it shows its name %s instead. Give one of them another display name, in the Console or in its file.",
+			workflowsDir+w.Name+".yaml", display, holder, w.Name),
+		workflowLink(w.ID))
+	return nil
+}
+
+// setPendingDisplayName records the display name w waits for, or clears it
+// with "". Best-effort, like TransformationMirror.setPendingDisplayName.
+func (m *WorkflowMirror) setPendingDisplayName(ctx context.Context, id WorkflowID, display string) {
+	if m.DefinitionRenders == nil {
+		return
+	}
+	if err := m.DefinitionRenders.SetWorkflowPendingDisplayName(ctx, id, display); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "record pending workflow display name", "workflow", id, "err", err)
+	}
 }
 
 // deleteMissing deletes the workflows whose file is gone and not held.
@@ -303,7 +357,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	recordAdoption(ctx, planeWorkflows, outcomeImported, attrRepoPath.String(filePath), attrWorkflowID.String(string(id)))
 	m.recordDefinitionRender(ctx, id, filePath, blobSHA)
 	if wanted != "" {
-		m.pendingDisplay.set(string(id), wanted)
+		m.setPendingDisplayName(ctx, id, wanted)
 	}
 	st.byID[id] = w
 	m.notify(ctx, customerSlug, "Workflow added from your repo",

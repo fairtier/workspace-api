@@ -39,6 +39,12 @@ const (
 	// WarehouseServiceCreateWarehouseProcedure is the fully-qualified name of the WarehouseService's
 	// CreateWarehouse RPC.
 	WarehouseServiceCreateWarehouseProcedure = "/warehouse.v1.WarehouseService/CreateWarehouse"
+	// WarehouseServiceGetWarehouseProcedure is the fully-qualified name of the WarehouseService's
+	// GetWarehouse RPC.
+	WarehouseServiceGetWarehouseProcedure = "/warehouse.v1.WarehouseService/GetWarehouse"
+	// WarehouseServiceUpdateWarehouseProcedure is the fully-qualified name of the WarehouseService's
+	// UpdateWarehouse RPC.
+	WarehouseServiceUpdateWarehouseProcedure = "/warehouse.v1.WarehouseService/UpdateWarehouse"
 )
 
 // WarehouseServiceClient is a client for the warehouse.v1.WarehouseService service.
@@ -48,6 +54,13 @@ type WarehouseServiceClient interface {
 	// CreateWarehouse creates a new Iceberg warehouse in the tenant's Lakekeeper
 	// catalog. Storage can be inherited from the workspace or provided explicitly.
 	CreateWarehouse(context.Context, *connect.Request[v1.CreateWarehouseRequest]) (*connect.Response[v1.CreateWarehouseResponse], error)
+	// GetWarehouse returns one warehouse, by id or by slug (import by name).
+	// NOT_FOUND when the catalog has none.
+	GetWarehouse(context.Context, *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error)
+	// UpdateWarehouse changes a warehouse's display name. The slug cannot
+	// change: a request whose slug is set and differs is refused
+	// (INVALID_ARGUMENT) and nothing is saved.
+	UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error)
 }
 
 // NewWarehouseServiceClient constructs a client for the warehouse.v1.WarehouseService service. By
@@ -73,6 +86,18 @@ func NewWarehouseServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(warehouseServiceMethods.ByName("CreateWarehouse")),
 			connect.WithClientOptions(opts...),
 		),
+		getWarehouse: connect.NewClient[v1.GetWarehouseRequest, v1.GetWarehouseResponse](
+			httpClient,
+			baseURL+WarehouseServiceGetWarehouseProcedure,
+			connect.WithSchema(warehouseServiceMethods.ByName("GetWarehouse")),
+			connect.WithClientOptions(opts...),
+		),
+		updateWarehouse: connect.NewClient[v1.UpdateWarehouseRequest, v1.UpdateWarehouseResponse](
+			httpClient,
+			baseURL+WarehouseServiceUpdateWarehouseProcedure,
+			connect.WithSchema(warehouseServiceMethods.ByName("UpdateWarehouse")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -80,6 +105,8 @@ func NewWarehouseServiceClient(httpClient connect.HTTPClient, baseURL string, op
 type warehouseServiceClient struct {
 	listWarehouses  *connect.Client[v1.ListWarehousesRequest, v1.ListWarehousesResponse]
 	createWarehouse *connect.Client[v1.CreateWarehouseRequest, v1.CreateWarehouseResponse]
+	getWarehouse    *connect.Client[v1.GetWarehouseRequest, v1.GetWarehouseResponse]
+	updateWarehouse *connect.Client[v1.UpdateWarehouseRequest, v1.UpdateWarehouseResponse]
 }
 
 // ListWarehouses calls warehouse.v1.WarehouseService.ListWarehouses.
@@ -92,6 +119,16 @@ func (c *warehouseServiceClient) CreateWarehouse(ctx context.Context, req *conne
 	return c.createWarehouse.CallUnary(ctx, req)
 }
 
+// GetWarehouse calls warehouse.v1.WarehouseService.GetWarehouse.
+func (c *warehouseServiceClient) GetWarehouse(ctx context.Context, req *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error) {
+	return c.getWarehouse.CallUnary(ctx, req)
+}
+
+// UpdateWarehouse calls warehouse.v1.WarehouseService.UpdateWarehouse.
+func (c *warehouseServiceClient) UpdateWarehouse(ctx context.Context, req *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error) {
+	return c.updateWarehouse.CallUnary(ctx, req)
+}
+
 // WarehouseServiceHandler is an implementation of the warehouse.v1.WarehouseService service.
 type WarehouseServiceHandler interface {
 	// ListWarehouses returns all warehouses in the tenant's Lakekeeper catalog.
@@ -99,6 +136,13 @@ type WarehouseServiceHandler interface {
 	// CreateWarehouse creates a new Iceberg warehouse in the tenant's Lakekeeper
 	// catalog. Storage can be inherited from the workspace or provided explicitly.
 	CreateWarehouse(context.Context, *connect.Request[v1.CreateWarehouseRequest]) (*connect.Response[v1.CreateWarehouseResponse], error)
+	// GetWarehouse returns one warehouse, by id or by slug (import by name).
+	// NOT_FOUND when the catalog has none.
+	GetWarehouse(context.Context, *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error)
+	// UpdateWarehouse changes a warehouse's display name. The slug cannot
+	// change: a request whose slug is set and differs is refused
+	// (INVALID_ARGUMENT) and nothing is saved.
+	UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error)
 }
 
 // NewWarehouseServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -120,12 +164,28 @@ func NewWarehouseServiceHandler(svc WarehouseServiceHandler, opts ...connect.Han
 		connect.WithSchema(warehouseServiceMethods.ByName("CreateWarehouse")),
 		connect.WithHandlerOptions(opts...),
 	)
+	warehouseServiceGetWarehouseHandler := connect.NewUnaryHandler(
+		WarehouseServiceGetWarehouseProcedure,
+		svc.GetWarehouse,
+		connect.WithSchema(warehouseServiceMethods.ByName("GetWarehouse")),
+		connect.WithHandlerOptions(opts...),
+	)
+	warehouseServiceUpdateWarehouseHandler := connect.NewUnaryHandler(
+		WarehouseServiceUpdateWarehouseProcedure,
+		svc.UpdateWarehouse,
+		connect.WithSchema(warehouseServiceMethods.ByName("UpdateWarehouse")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/warehouse.v1.WarehouseService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case WarehouseServiceListWarehousesProcedure:
 			warehouseServiceListWarehousesHandler.ServeHTTP(w, r)
 		case WarehouseServiceCreateWarehouseProcedure:
 			warehouseServiceCreateWarehouseHandler.ServeHTTP(w, r)
+		case WarehouseServiceGetWarehouseProcedure:
+			warehouseServiceGetWarehouseHandler.ServeHTTP(w, r)
+		case WarehouseServiceUpdateWarehouseProcedure:
+			warehouseServiceUpdateWarehouseHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -141,4 +201,12 @@ func (UnimplementedWarehouseServiceHandler) ListWarehouses(context.Context, *con
 
 func (UnimplementedWarehouseServiceHandler) CreateWarehouse(context.Context, *connect.Request[v1.CreateWarehouseRequest]) (*connect.Response[v1.CreateWarehouseResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("warehouse.v1.WarehouseService.CreateWarehouse is not implemented"))
+}
+
+func (UnimplementedWarehouseServiceHandler) GetWarehouse(context.Context, *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("warehouse.v1.WarehouseService.GetWarehouse is not implemented"))
+}
+
+func (UnimplementedWarehouseServiceHandler) UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("warehouse.v1.WarehouseService.UpdateWarehouse is not implemented"))
 }

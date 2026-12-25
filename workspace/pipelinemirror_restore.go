@@ -199,6 +199,9 @@ func (m *PipelineMirror) storeRestored(ctx context.Context, st *pipelineAdoptSta
 	if moved {
 		store, outcome = m.Pipelines.MovePipeline, outcomeMoved
 	}
+	if change.attached {
+		m.markRenderPending(ctx, restored.ID)
+	}
 	if err := store(ctx, restored); err != nil {
 		if errors.Is(err, ErrPipelineAlreadyExists) || errors.Is(err, ErrPipelineNotFound) {
 			m.refuseImport(ctx, restored.CustomerSlug, filePath, blobSHA, "another pipeline already has its name or display name")

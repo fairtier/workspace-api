@@ -183,6 +183,15 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	if f.ID != string(current.ID) {
 		return nil, "the file's id field does not match this pipeline"
 	}
+	// The worker reads the file, not this row, and without a dlt_name line it
+	// runs the pipeline under its display name (or its id's name): a file
+	// rendered before the field existed is fine while that is the same name.
+	// Any other name makes the worker start the pipeline over, without its
+	// load state; putting the line back keeps the state it had. (Postgres
+	// names every row, so only a test's row has no dlt name to compare.)
+	if name, _ := importedDltName(f.DltName, &Pipeline{ID: current.ID, Name: f.Name}); current.DltName != "" && name != current.DltName {
+		return nil, "the file changes the name dlt keeps the pipeline's load state under, which cannot change; put back the line dlt_name: " + current.DltName
+	}
 	if f.SourceType != current.SourceType {
 		// Includes file_upload pipelines, whose files are rendered in their
 		// rewritten "filesystem" form — their identity lives in the Console.

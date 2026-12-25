@@ -41,12 +41,13 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	}
 
 	err = r.DB.QueryRowContext(ctx,
-		`INSERT INTO pipelines (customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		 RETURNING id`,
+		`INSERT INTO pipelines (customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
+		 RETURNING id, dlt_name`,
 		p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.CreatedAt, p.UpdatedAt,
-	).Scan(&p.ID)
+		p.DltName,
+	).Scan(&p.ID, &p.DltName)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
@@ -60,10 +61,10 @@ func (r *Repository) GetPipeline(ctx context.Context, id workspace.PipelineID) (
 	var p workspace.Pipeline
 	var storedCreds string
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, created_at, updated_at
+		`SELECT id, customer_slug, name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, created_at, updated_at
 		 FROM pipelines WHERE id = $1`,
 		id,
-	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.SourceType, &p.SourceConfig, &storedCreds,
+	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
 		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrPipelineNotFound
@@ -83,7 +84,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 	// LEFT JOIN LATERAL the most recent run (any status) per pipeline so the
 	// list view can show real last-run status/time without N+1 GetPipeline calls.
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT p.id, p.customer_slug, p.name, p.source_type, p.source_config, p.dataset_name,
+		`SELECT p.id, p.customer_slug, p.name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
 		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.created_at, p.updated_at,
 		        lr.last_run_time, lr.last_run_status
 		 FROM pipelines p
@@ -107,7 +108,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 		var p workspace.Pipeline
 		var lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
-		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.SourceType, &p.SourceConfig,
+		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DltName, &p.SourceType, &p.SourceConfig,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CreatedAt, &p.UpdatedAt,
 			&lastRunTime, &lastRunStatus); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)

@@ -40,7 +40,7 @@ const pipelineSourceNote = `source_type is one of rest_api, sql_database, filesy
 
 Credentials are never passed to this tool, and you must never ask the person for one. In a rest_api config, put a reference {"$secret": "<name>"} wherever a credential goes, e.g. "auth": {"type": "bearer", "token": {"$secret": "api_token"}} or a header "X-API-Key": {"$secret": "api_key"}; the value behind the name is entered by a person in the Console. A plain token, password or key in the config, or a credential-named key in any other type's config, is refused. Other types keep their credentials (connection string, access keys, Google sign-in) entirely outside source_config.`
 
-const pipelineCredentialsNote = `A pipeline is only ever saved complete. When the save would need a credential nobody has entered yet — a {"$secret"} name with no stored value, stored secrets that would go to a new host, or a sql_database / filesystem / google_sheets source's own credentials — nothing is saved and the call fails with failed_precondition, naming the pipeline, the secret names and the host they will be sent to. Everything else in the definition has passed the server's checks by then. Pass that on to the person: they enter those values in the Console. On success, credentials.missing lists anything a person still has to enter before the pipeline can run (normally nothing).`
+const pipelineCredentialsNote = `A pipeline is only ever saved complete. When the save would need a credential nobody has entered yet — a {"$secret"} name with no stored value, stored secrets that would go to a new host, or a sql_database / filesystem / google_sheets source's own credentials — nothing is saved and the call fails with failed_precondition, naming the pipeline, the secret names and the host they will be sent to. Everything else in the definition has passed the server's checks by then. Pass that on to the person: they enter those values in the Console. The same goes for an update of a pipeline that has no credentials stored (a person cleared them): it is refused until they are entered, except a call that only sets enabled to false. On success, credentials.missing is empty.`
 
 const createPipelineDesc = `Create a pipeline: a dlt ingestion job that loads one source into Iceberg tables in the namespace named by dataset_name. The definition goes through exactly the checks the Console's save does; a refusal names the offending field (invalid_argument), so fix that field and call again.
 
@@ -157,6 +157,18 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 	if !in.SourceConfig.set() {
 		cfg = p.SourceConfig
 	}
+	what := fmt.Sprintf("Pipeline %q (id %s) was not changed", p.Name, in.ID)
+	ask := fmt.Sprintf("open pipeline %q in the Console, make this change there and enter", p.Name)
+	// The API keeps whatever is stored without checking it against the new
+	// definition when nothing is entered, so a pipeline with nothing stored
+	// (a person cleared it, or the change now needs a credential) would be
+	// saved unable to run. Refuse that here, except for switching it off.
+	if missing := missingCredentials(p.SourceType, cfg, cur.Msg); len(missing) > 0 && !in.onlyDisables() {
+		return pipelineSaveOut{}, credentialsNeeded(&workspace.ErrInvalidSourceCredentials{
+			Field: "source_credentials", Msg: "no credentials are stored for what this definition needs: " + strings.Join(missing, ", "),
+			EnterSecrets: restAPIOnly(p.SourceType, missing),
+		}, what, ask)
+	}
 	// No source_credentials and no clear_credentials: the API keeps what is
 	// stored and checks that it still fits the changed definition.
 	_, err = b.Pipelines.UpdatePipeline(ctx, connect.NewRequest(&pipelinev1.UpdatePipelineRequest{
@@ -171,50 +183,69 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 		Enabled:          valueOr(in.Enabled, p.Enabled),
 	}))
 	if err != nil {
-		return pipelineSaveOut{}, credentialsNeeded(err, fmt.Sprintf("Pipeline %q (id %s) was not changed", p.Name, in.ID),
-			fmt.Sprintf("open pipeline %q in the Console, make this change there and enter", p.Name))
+		return pipelineSaveOut{}, credentialsNeeded(err, what, ask)
 	}
 	return savedPipeline(ctx, b, in.ID)
 }
 
-// savedPipeline reads the pipeline back as get_pipeline shows it, with what
-// it still lacks.
-func savedPipeline(ctx context.Context, b Backends, id string) (pipelineSaveOut, error) {
-	got, err := getPipeline(ctx, b, idIn{ID: id})
-	if err != nil {
-		return pipelineSaveOut{}, err
-	}
-	// The unredacted config stays in process: it decides what is missing
-	// and is not returned.
-	resp, err := b.Pipelines.GetPipeline(ctx, connect.NewRequest(&pipelinev1.GetPipelineRequest{Id: id}))
-	if err != nil {
-		return pipelineSaveOut{}, err
-	}
-	return pipelineSaveOut{Pipeline: got.Pipeline, Credentials: credentialsOf(resp.Msg)}, nil
+// onlyDisables reports whether the call does nothing but switch the
+// pipeline off, which is allowed even while it lacks credentials.
+func (in updatePipelineIn) onlyDisables() bool {
+	return in.Enabled != nil && !*in.Enabled && in.Name == nil && !in.SourceConfig.set() && in.DatasetName == nil &&
+		in.Schedule == nil && in.WriteDisposition == nil && in.MergeStrategy == nil
 }
 
-// credentialsOf says what a saved pipeline still needs. Stored credentials
-// passed the API's checks on this save; without any, the API's own validator
-// for the type says whether the source needs some.
+func restAPIOnly(sourceType string, names []string) []string {
+	if sourceType != "rest_api" {
+		return nil
+	}
+	return names
+}
+
+// savedPipeline reads the pipeline back as get_pipeline shows it, with what
+// it still lacks. The save has happened by then, so a failed read says so:
+// an agent told "error" would create the pipeline a second time.
+func savedPipeline(ctx context.Context, b Backends, id string) (pipelineSaveOut, error) {
+	resp, err := b.Pipelines.GetPipeline(ctx, connect.NewRequest(&pipelinev1.GetPipelineRequest{Id: id}))
+	if err != nil {
+		return pipelineSaveOut{}, fmt.Errorf("the pipeline was saved (id %s) but could not be read back (%w); call get_pipeline with that id, do not save it again", id, err)
+	}
+	return pipelineSaveOut{
+		Pipeline:    getPipelineOutOf(resp.Msg).Pipeline,
+		Credentials: credentialsOf(resp.Msg),
+	}, nil
+}
+
+// credentialsOf says what a saved pipeline still needs.
 func credentialsOf(resp *pipelinev1.GetPipelineResponse) pipelineCredentials {
 	p := resp.GetPipeline()
-	cfg := json.RawMessage(p.GetSourceConfig())
-	out := pipelineCredentials{Missing: []string{}}
+	out := pipelineCredentials{Missing: missingCredentials(p.GetSourceType(), p.GetSourceConfig(), resp)}
 	if p.GetSourceType() == "rest_api" {
-		out.SecretNames = workspace.RestAPISecretNames(cfg)
-	}
-	if resp.GetHasCredentials() || resp.GetConnectionId() != "" {
-		return out
-	}
-	if p.GetSourceType() == "rest_api" {
-		out.Missing = append(out.Missing, out.SecretNames...)
-		return out
-	}
-	var ce *workspace.ErrInvalidSourceCredentials
-	if err := workspace.ValidateSourceCredentials(p.GetSourceType(), cfg, nil); errors.As(err, &ce) {
-		out.Missing = append(out.Missing, ce.Field)
+		out.SecretNames = workspace.RestAPISecretNames(json.RawMessage(p.GetSourceConfig()))
 	}
 	return out
+}
+
+// missingCredentials is what a definition of sourceType with config would
+// still need a person to enter, given what the pipeline in stored holds.
+// Stored credentials count as enough: the API checks them on every save
+// that changes where they go. With none stored, a rest_api config needs a
+// value for every secret it references, and any other type whatever its
+// own validator asks for.
+func missingCredentials(sourceType, config string, stored *pipelinev1.GetPipelineResponse) []string {
+	missing := []string{}
+	if stored.GetHasCredentials() || stored.GetConnectionId() != "" {
+		return missing
+	}
+	cfg := json.RawMessage(config)
+	if sourceType == "rest_api" {
+		return append(missing, workspace.RestAPISecretNames(cfg)...)
+	}
+	var ce *workspace.ErrInvalidSourceCredentials
+	if err := workspace.ValidateSourceCredentials(sourceType, cfg, nil); errors.As(err, &ce) {
+		missing = append(missing, ce.Field)
+	}
+	return missing
 }
 
 // maxSourceConfigBytes caps an agent's source_config.

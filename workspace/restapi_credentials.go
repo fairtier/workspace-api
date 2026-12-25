@@ -244,7 +244,7 @@ func checkRestAPIOriginChange(refs, origins []string, stored, entered restAPICre
 		Msg: fmt.Sprintf("rest_api: the secrets of this pipeline were entered for %s; this config sends them to %s. Enter every secret again (%s is missing) to use them there",
 			originList(stored.Origins), originList(moved), reused),
 		EnterSecrets: enter,
-		SendsTo:      moved,
+		SendsTo:      origins,
 	}
 }
 

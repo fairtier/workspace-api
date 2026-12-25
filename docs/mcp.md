@@ -122,11 +122,29 @@ refuses, with the Console showing what to enter, would be the way to let an
 agent create such a pipeline (see the follow-ups); until then the agent hands
 the person its draft and the secret names, and the person creates it.
 
+The API alone would let one case through: a save that enters nothing keeps
+whatever is stored *without checking it against the new definition* — right
+for the Console's "empty = keep", wrong when nothing is stored. So
+`update_pipeline` first works out what the changed definition would need
+with nothing stored (every `$secret` name of a rest_api config, or what the
+type's own credential validator asks for: a connection string, access keys,
+a duckdb template's `attach_params`) and refuses the same way when the
+pipeline has no credentials or connection stored. A call that only sets
+`enabled: false` is let through, so an agent can still switch such a
+pipeline off. A pipeline whose credentials file is managed in the repository
+(edited there, so the API cannot read it) counts as having none here: the
+update is refused and a person makes it in the Console.
+
+Known limit: when credentials *are* stored, a non-rest_api config change
+that keeps their destination but needs more of them (a duckdb template that
+gains a `{password}` placeholder its stored `attach_params` lack) is saved,
+as it is from the Console, and fails at the first run.
+
 On success both tools return the pipeline as `get_pipeline` shows it, plus
-`credentials`: the `$secret` names its config references and `missing`, what
-a person still has to enter before it can run — normally nothing; it is
-non-empty for a pipeline whose credentials a person cleared earlier, which a
-save that enters nothing keeps cleared.
+`credentials`: the `$secret` names its config references and `missing`,
+which after a save is empty. If the save succeeded but the pipeline cannot
+be read back, the error says it was saved, with its id, so the agent does
+not create it twice.
 
 Two agent-specific checks come first. A `source_config` holding the text
 `[redacted]` is refused: that is how `get_pipeline` shows a hidden value, and

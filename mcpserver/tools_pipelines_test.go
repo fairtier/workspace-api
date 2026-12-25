@@ -357,23 +357,63 @@ func TestMCP_SourceConfigNumbersSurvive(t *testing.T) {
 	}
 }
 
-func TestMCP_UpdatePipelineReportsMissingCredentials(t *testing.T) {
+func TestMCP_UpdatePipelineWithoutStoredCredentialsIsRefused(t *testing.T) {
 	s, repo := pipelineEnv(t)
 	// A sql_database pipeline whose credentials a person cleared: the API
-	// keeps "none" on a save that enters nothing, so the save succeeds and
-	// the output says what is missing.
+	// would keep "none" on a save that enters nothing, so the tool refuses
+	// anything but switching it off.
 	id := repo.seed(workspace.Pipeline{
-		Name: "crm", SourceType: "sql_database", DatasetName: "crm", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
+		Name: "crm", SourceType: "sql_database", DatasetName: "crm", CustomerSlug: "acme", WriteDisposition: "append",
 		SourceConfig: json.RawMessage(`{"tables":["accounts"]}`),
 	})
-	res := call(t, s, "update_pipeline", map[string]any{"id": id, "name": "crm accounts"})
+	got := toolErr(t, s, "update_pipeline", map[string]any{"id": id, "enabled": true, "schedule": "0 * * * *"})
+	mustContain(t, got, "failed_precondition", `Pipeline "crm" (id `+id+`) was not changed`, "source_credentials", "Console")
+	if repo.updates != 0 {
+		t.Fatal("the row was written")
+	}
+
+	res := call(t, s, "update_pipeline", map[string]any{"id": id, "enabled": false})
+	if res.IsError {
+		t.Fatalf("disabling was refused: %s", text(res))
+	}
+	if repo.row(t, id).Enabled {
+		t.Error("still enabled")
+	}
+}
+
+func TestMCP_UpdatePipelineThatNowNeedsCredentialsIsRefused(t *testing.T) {
+	s, repo := pipelineEnv(t)
+	// A duckdb source that needed no credentials, changed to an attach
+	// template with placeholders nothing fills.
+	id := repo.seed(workspace.Pipeline{
+		Name: "shop", SourceType: "duckdb", DatasetName: "shop", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
+		SourceConfig: json.RawMessage(`{"extension":"mysql","attach":"host=public.example.com user=ro database=demo","tables":[{"name":"orders"}]}`),
+	})
+	cfg := map[string]any{"extension": "mysql", "attach": "host={host} user={user} password={password} database=shop", "tables": []any{map[string]any{"name": "orders"}}}
+	got := toolErr(t, s, "update_pipeline", map[string]any{"id": id, "source_config": cfg})
+	mustContain(t, got, "failed_precondition", "attach_params", "Console")
+	if repo.updates != 0 {
+		t.Error("the row was written")
+	}
+}
+
+func TestMCP_UpdatePipelineKeepsOmittedFields(t *testing.T) {
+	s, repo := pipelineEnv(t)
+	id := repo.seed(workspace.Pipeline{
+		Name: "orders", SourceType: "rest_api", DatasetName: "shop", CustomerSlug: "acme", Enabled: true,
+		WriteDisposition: "merge", MergeStrategy: "upsert", Schedule: "0 2 * * *",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com","paginator":{"type":"single_page"}},"resources":[{"name":"orders","primary_key":"id","endpoint":{"path":"orders"}}]}`),
+	})
+	res := call(t, s, "update_pipeline", map[string]any{"id": id, "name": "orders v2"})
 	if res.IsError {
 		t.Fatalf("update_pipeline: %s", text(res))
 	}
-	out := structured[pipelineSaveOut](t, res)
-	if strings.Join(out.Credentials.Missing, ",") != "source_credentials" {
-		t.Errorf("missing = %v", out.Credentials.Missing)
+	row := repo.row(t, id)
+	if row.Name != "orders v2" || !row.Enabled || row.WriteDisposition != "merge" || row.MergeStrategy != "upsert" ||
+		row.Schedule != "0 2 * * *" || row.DatasetName != "shop" || row.SourceType != "rest_api" {
+		t.Errorf("row = %+v", row)
 	}
+	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": id, "source_type": "sql_database"}), "source_type")
 }
 
 func TestPipelineToolSchemas(t *testing.T) {

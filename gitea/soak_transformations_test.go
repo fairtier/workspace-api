@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/gitea"
 	"github.com/fairtier/workspace-api/workspace"
@@ -103,6 +104,10 @@ func (s *soakTransformationStore) CreateTransformationRun(context.Context, *work
 
 func (s *soakTransformationStore) UpdateTransformationRun(context.Context, *workspace.TransformationRun) error {
 	return nil
+}
+
+func (s *soakTransformationStore) FailStuckTransformationRuns(context.Context, string, time.Duration, string) ([]workspace.TransformationRun, error) {
+	return nil, nil
 }
 
 func (s *soakTransformationStore) GetPendingTransformationRun(context.Context, workspace.TransformationID) (*workspace.TransformationRun, error) {

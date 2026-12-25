@@ -90,7 +90,9 @@ func (l WorkerRunLimits) MaxRunDuration() (d time.Duration, ok bool) {
 	return d, true
 }
 
-// StuckRunTimeoutFor resolves the sweep's timeout from the worker's limits and
+// StuckRunTimeoutFor resolves a stuck-run sweep's timeout from the worker's
+// limits (pipeline runs: DefaultWorkerRunLimits and its overrides;
+// transformation runs: TransformationWorkerRunLimits) and
 // an explicitly configured one (override, 0 = none). The result is never
 // below limits.MaxRunDuration()+StuckRunGrace: a smaller override is raised
 // to that floor, since a sweep that fires first fails runs that are still
@@ -101,13 +103,13 @@ func StuckRunTimeoutFor(limits WorkerRunLimits, override time.Duration) (timeout
 	maxRun, bounded := limits.MaxRunDuration()
 	if !bounded {
 		if override > 0 {
-			return override, "the pipeline worker sets no run time limit, so the stuck-run sweep may fail a run that is still loading"
+			return override, "the worker sets no run time limit, so the stuck-run sweep may fail a run that is still running"
 		}
-		return 0, "the pipeline worker sets no run time limit, so the stuck-run sweep is off: no age proves a run dead"
+		return 0, "the worker sets no run time limit, so the stuck-run sweep is off: no age proves a run dead"
 	}
 	floor := maxRun + StuckRunGrace
 	if override > 0 && override < floor {
-		return floor, fmt.Sprintf("stuck-run timeout %s is shorter than the pipeline worker's longest legitimate run (%s); raised to %s",
+		return floor, fmt.Sprintf("stuck-run timeout %s is shorter than the worker's longest legitimate run (%s); raised to %s",
 			override, maxRun, floor)
 	}
 	if override > 0 {

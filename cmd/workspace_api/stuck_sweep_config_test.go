@@ -93,3 +93,51 @@ func TestWorkflowStuckPolicyFromWorkerEnv(t *testing.T) {
 		})
 	}
 }
+
+// The transformation sweep follows the worker's TRANSFORMATION_RUN_TIMEOUT_SECONDS
+// (one attempt, no retries); the pipeline variables do not move it.
+func TestTransformationStuckRunTimeoutFromWorkerEnv(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	tests := []struct {
+		name string
+		env  map[string]string
+		want time.Duration
+	}{
+		{name: "nothing set: worker default of 2h plus grace", want: 3 * time.Hour},
+		{
+			name: "worker limit raised", env: map[string]string{"TRANSFORMATION_RUN_TIMEOUT_SECONDS": "14400"},
+			want: 4*time.Hour + workspace.StuckRunGrace,
+		},
+		{
+			name: "pipeline limits do not apply", env: map[string]string{"PIPELINE_RUN_TIMEOUT_SECONDS": "60", "PIPELINE_SUBPROCESS": "false"},
+			want: workspace.DefaultTransformationStuckRunTimeout,
+		},
+		{
+			name: "explicit override below the worker is raised", env: map[string]string{"TRANSFORMATION_RUN_STUCK_TIMEOUT": "30m"},
+			want: workspace.DefaultTransformationStuckRunTimeout,
+		},
+		{
+			name: "explicit override above the worker is kept", env: map[string]string{"TRANSFORMATION_RUN_STUCK_TIMEOUT": "6h"},
+			want: 6 * time.Hour,
+		},
+		{name: "unbounded worker: sweep off", env: map[string]string{"TRANSFORMATION_RUN_TIMEOUT_SECONDS": "0"}, want: 0},
+		{
+			name: "unbounded worker honours an explicit timeout",
+			env:  map[string]string{"TRANSFORMATION_RUN_TIMEOUT_SECONDS": "0", "TRANSFORMATION_RUN_STUCK_TIMEOUT": "12h"},
+			want: 12 * time.Hour,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, name := range []string{
+				"TRANSFORMATION_RUN_TIMEOUT_SECONDS", "TRANSFORMATION_RUN_STUCK_TIMEOUT",
+				"PIPELINE_RUN_TIMEOUT_SECONDS", "PIPELINE_SUBPROCESS",
+			} {
+				t.Setenv(name, tt.env[name])
+			}
+			if got := transformationStuckRunTimeout(logger); got != tt.want {
+				t.Errorf("transformationStuckRunTimeout() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

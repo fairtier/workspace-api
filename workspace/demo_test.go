@@ -41,7 +41,7 @@ func (f *fakeDemoPipelines) TriggerPipeline(_ context.Context, _ core.UserID, id
 	return &workspace.PipelineRun{PipelineID: id, Status: "pending"}, nil
 }
 
-func (f *fakeDemoPipelines) DeletePipeline(_ context.Context, _ core.UserID, id workspace.PipelineID) error {
+func (f *fakeDemoPipelines) DiscardPipeline(_ context.Context, _ core.UserID, id workspace.PipelineID) error {
 	f.deleted = append(f.deleted, id)
 	return nil
 }

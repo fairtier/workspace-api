@@ -39,6 +39,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -75,7 +76,15 @@ func (s *soakStore) CreatePipeline(_ context.Context, p *workspace.Pipeline) err
 	return nil
 }
 
-func (s *soakStore) GetPipeline(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+func (s *soakStore) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	p, err := s.GetPipelineIncludingArchived(ctx, id)
+	if err == nil && p.ArchivedAt != nil {
+		return nil, workspace.ErrPipelineNotFound
+	}
+	return p, err
+}
+
+func (s *soakStore) GetPipelineIncludingArchived(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.rows[id]
@@ -86,11 +95,72 @@ func (s *soakStore) GetPipeline(_ context.Context, id workspace.PipelineID) (*wo
 	return &cp, nil
 }
 
+func (s *soakStore) ListArchivedPipelinesByCustomer(_ context.Context, customerSlug string) ([]workspace.Pipeline, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workspace.Pipeline
+	for _, row := range s.rows {
+		if row.CustomerSlug == customerSlug && row.ArchivedAt != nil {
+			out = append(out, *row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (s *soakStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[id]
+	if !ok || row.ArchivedAt != nil {
+		return workspace.ErrPipelineNotFound
+	}
+	row.ArchivedAt = &at
+	delete(s.renders.rows, id)
+	return nil
+}
+
+func (s *soakStore) UnarchivePipeline(_ context.Context, p *workspace.Pipeline) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[p.ID]
+	if !ok || row.ArchivedAt == nil {
+		return workspace.ErrPipelineNotFound
+	}
+	cp := *p
+	cp.ArchivedAt, cp.CredentialsExternal = nil, row.CredentialsExternal
+	s.rows[p.ID] = &cp
+	return nil
+}
+
+func (s *soakStore) MovePipeline(_ context.Context, p *workspace.Pipeline) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[p.ID]
+	if !ok || row.ArchivedAt != nil {
+		return workspace.ErrPipelineNotFound
+	}
+	cp := *p
+	cp.ArchivedAt, cp.CredentialsExternal = nil, row.CredentialsExternal
+	s.rows[p.ID] = &cp
+	return nil
+}
+
+func (s *soakStore) PurgePipeline(_ context.Context, id workspace.PipelineID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if row, ok := s.rows[id]; !ok || row.ArchivedAt == nil {
+		return workspace.ErrPipelineNotFound
+	}
+	delete(s.rows, id)
+	return nil
+}
+
 func (s *soakStore) GetPipelineByName(_ context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.rows {
-		if row.CustomerSlug == customerSlug && row.Name == name {
+		if row.CustomerSlug == customerSlug && row.Name == name && row.ArchivedAt == nil {
 			cp := *row
 			return &cp, nil
 		}
@@ -103,7 +173,7 @@ func (s *soakStore) ListPipelinesByCustomer(_ context.Context, customerSlug stri
 	defer s.mu.Unlock()
 	var out []workspace.Pipeline
 	for _, row := range s.rows {
-		if row.CustomerSlug == customerSlug {
+		if row.CustomerSlug == customerSlug && row.ArchivedAt == nil {
 			out = append(out, *row)
 		}
 	}
@@ -117,7 +187,7 @@ func (s *soakStore) UpdatePipeline(_ context.Context, p *workspace.Pipeline) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing, ok := s.rows[p.ID]
-	if !ok {
+	if !ok || existing.ArchivedAt != nil {
 		return workspace.ErrPipelineNotFound
 	}
 	cp := *p
@@ -152,7 +222,7 @@ func (s *soakStore) ListPipelineCredentialsByCustomer(_ context.Context, custome
 	defer s.mu.Unlock()
 	out := map[workspace.PipelineID]json.RawMessage{}
 	for id, row := range s.rows {
-		if row.CustomerSlug == customerSlug && len(row.SourceCredentials) > 0 {
+		if row.CustomerSlug == customerSlug && row.ArchivedAt == nil && len(row.SourceCredentials) > 0 {
 			out[id] = row.SourceCredentials
 		}
 	}

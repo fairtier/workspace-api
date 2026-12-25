@@ -328,6 +328,7 @@ stays refused until someone adds it. Never on it:
 | `BoxRepoService.SetPushMirror` | A mirror forwards a whole repository, and everything committed to it later, to an address of the caller's choosing with no further write. Reading, deleting and syncing an existing mirror are allowed. |
 | The worker's RPCs (`GetPipelineConfigs`, `Report*Run`, source tests, …) | They carry source and git credentials; the public port refuses every caller of them anyway. |
 | `OAuthClientService.SetOAuthClient` | Every Google pipeline signs in through that client pair. Reading and deleting it are allowed. |
+| `PipelineService.PurgePipeline` | It destroys the run history a delete keeps, and only a workspace administrator may: a person's act. Deleting (archiving) a pipeline is allowed. |
 | `AssistService`, `PipelineAssistService` | They spend inference that the workspace's host may pay for, and a machine has no use for a draft. |
 
 A read or write token on the API gets `PERMISSION_DENIED` too, and any token

@@ -91,13 +91,17 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 	}), nil
 }
 
-func (s *PipelineServer) ListPipelines(ctx context.Context, _ *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error) {
+func (s *PipelineServer) ListPipelines(ctx context.Context, req *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	pipelines, err := s.Service.ListPipelines(ctx, callerID)
+	list := s.Service.ListPipelines
+	if req.Msg.Archived {
+		list = s.Service.ListArchivedPipelines
+	}
+	pipelines, err := list(ctx, callerID)
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -221,6 +225,25 @@ func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Reques
 	}
 
 	return connect.NewResponse(&pipelinev1.DeletePipelineResponse{}), nil
+}
+
+// PurgePipeline is a person's act: an access token is refused here as well
+// as by the interceptor (accessTokenRefused).
+func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request[pipelinev1.PurgePipelineRequest]) (*connect.Response[pipelinev1.PurgePipelineResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	if err := s.Service.PurgePipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id)); err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&pipelinev1.PurgePipelineResponse{}), nil
 }
 
 func (s *PipelineServer) TriggerPipeline(ctx context.Context, req *connect.Request[pipelinev1.TriggerPipelineRequest]) (*connect.Response[pipelinev1.TriggerPipelineResponse], error) {
@@ -592,6 +615,9 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)
+	}
+	if p.ArchivedAt != nil {
+		pb.ArchivedAt = p.ArchivedAt.UTC().Format(time.RFC3339)
 	}
 	return pb
 }

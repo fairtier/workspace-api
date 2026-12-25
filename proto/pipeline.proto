@@ -23,18 +23,31 @@ service PipelineService {
   // credentials, and schedule.
   rpc CreatePipeline(CreatePipelineRequest) returns (CreatePipelineResponse) {}
 
-  // ListPipelines returns all pipelines for the authenticated user's tenant.
+  // ListPipelines returns the live pipelines of the authenticated user's
+  // workspace, or with archived set its archived (deleted) ones.
   rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {}
 
-  // GetPipeline returns a single pipeline, by id or by slug, with its recent
-  // execution history.
+  // GetPipeline returns a single pipeline with its recent execution history:
+  // by id, live or archived (archived_at says which), or by slug, live only.
   rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse) {}
 
   // UpdatePipeline modifies an existing pipeline's configuration.
   rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse) {}
 
-  // DeletePipeline permanently removes a pipeline and its run history.
+  // DeletePipeline archives a pipeline: it stops running, its files leave
+  // the workspace's pipelines repository, and its slug and display name are
+  // free for a new pipeline. The pipeline stays readable by id with its run
+  // history, and its dlt_name stays reserved: a definition file that comes
+  // back carrying it restores the pipeline, with its history and load state.
+  // A workflow step running it is removed, and a transformation chained
+  // after it is no longer triggered. Deleting an archived pipeline does
+  // nothing.
   rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {}
+
+  // PurgePipeline removes an archived pipeline for good, run history
+  // included. Workspace administrators only (PERMISSION_DENIED otherwise);
+  // FAILED_PRECONDITION for a pipeline that is not archived.
+  rpc PurgePipeline(PurgePipelineRequest) returns (PurgePipelineResponse) {}
 
   // TriggerPipeline manually starts a pipeline execution outside its schedule.
   // Idempotent: when a run is already queued or running, that run is returned
@@ -152,6 +165,10 @@ message Pipeline {
   // pipeline by. A different slug is a different pipeline: rename is delete
   // and create. id stays the server's identifier of this one pipeline.
   string slug = 16;
+  // RFC 3339 time the pipeline was deleted (archived); empty while it is
+  // live. An archived pipeline is never run and cannot be edited, and a live
+  // pipeline may have its slug and display name.
+  string archived_at = 17;
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -240,7 +257,11 @@ message CreatePipelineResponse {
   Pipeline pipeline = 1;
 }
 
-message ListPipelinesRequest {}
+message ListPipelinesRequest {
+  // List the archived (deleted) pipelines instead of the live ones, the most
+  // recently archived first.
+  bool archived = 1;
+}
 
 message ListPipelinesResponse {
   repeated Pipeline pipelines = 1;
@@ -307,6 +328,12 @@ message DeletePipelineRequest {
 }
 
 message DeletePipelineResponse {}
+
+message PurgePipelineRequest {
+  string id = 1;
+}
+
+message PurgePipelineResponse {}
 
 message TriggerPipelineRequest {
   string id = 1;

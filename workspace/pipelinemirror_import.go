@@ -48,16 +48,18 @@ func (m *PipelineMirror) importUnrendered(ctx context.Context, client RepoFileCl
 		return nil
 	}
 	tracked := trackedPaths(st.renders, func(r PipelineDefinitionRender) string { return r.Path })
-	taken := newImportedSet[PipelineID]()
-	for _, p := range st.pipelines {
-		taken.add(p.ID, p.Name)
-		taken.dltNames[p.DltName] = true
-		taken.displayNames[p.DisplayName] = true
+	taken := liveImportedSet(st.pipelines)
+
+	// Moves and returning files first (pipelinemirror_restore.go): they
+	// carry a dlt_name a row already holds, which an import would refuse.
+	restored, err := m.restoreUnrendered(ctx, client, customerSlug, st, tracked, taken)
+	if err != nil {
+		return err
 	}
 
 	imported := 0
 	for _, filePath := range sortedPaths(st.yamlTree) {
-		if tracked[filePath] {
+		if tracked[filePath] || restored[filePath] {
 			continue // this database rendered it; drift is the adopt pass's job
 		}
 		ok, err := m.importFile(ctx, client, customerSlug, filePath, st, taken)
@@ -73,6 +75,18 @@ func (m *PipelineMirror) importUnrendered(ctx context.Context, client RepoFileCl
 		m.Logger.InfoContext(ctx, "pipelines imported from repo", "customer", customerSlug, "count", imported)
 	}
 	return nil
+}
+
+// liveImportedSet is what the live pipelines hold, which an import may not
+// reuse.
+func liveImportedSet(pipelines []Pipeline) importedSet[PipelineID] {
+	taken := newImportedSet[PipelineID]()
+	for _, p := range pipelines {
+		taken.add(p.ID, p.Name)
+		taken.dltNames[p.DltName] = true
+		taken.displayNames[p.DisplayName] = true
+	}
+	return taken
 }
 
 // importFile reads one untracked definition file and creates its row,

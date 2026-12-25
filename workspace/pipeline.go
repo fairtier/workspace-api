@@ -61,6 +61,12 @@ type Pipeline struct {
 	CredentialsEntered bool
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// ArchivedAt is when the pipeline was deleted, nil while it is live. An
+	// archived pipeline keeps its row and run history; it is never served to
+	// the worker or rendered to the box repo, its name and display name are
+	// free for a new pipeline, and its dlt_name stays reserved: a file that
+	// comes back carrying it un-archives the row (pipelinemirror_restore.go).
+	ArchivedAt *time.Time
 
 	// Transient fields set by GetEnabledPipelines.
 	TriggerNow   bool
@@ -108,15 +114,47 @@ type RunWarning struct {
 }
 
 // PipelineRepository persists pipeline configurations and run results.
+//
+// Every read and write but the ones that say so sees live pipelines only: an
+// archived pipeline is ErrPipelineNotFound to GetPipeline, UpdatePipeline and
+// the rest, as a deleted row used to be.
 type PipelineRepository interface {
 	CreatePipeline(ctx context.Context, p *Pipeline) error
 	GetPipeline(ctx context.Context, id PipelineID) (*Pipeline, error)
-	// GetPipelineByName returns a workspace's pipeline by its name (slug);
-	// ErrPipelineNotFound when there is none.
+	// GetPipelineIncludingArchived returns a pipeline by id whether it is
+	// live or archived (ArchivedAt says which).
+	GetPipelineIncludingArchived(ctx context.Context, id PipelineID) (*Pipeline, error)
+	// GetPipelineByName returns a workspace's live pipeline by its name
+	// (slug); ErrPipelineNotFound when there is none.
 	GetPipelineByName(ctx context.Context, customerSlug, name string) (*Pipeline, error)
 	ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]Pipeline, error)
+	// ListArchivedPipelinesByCustomer returns the archived pipelines, the
+	// most recently archived first.
+	ListArchivedPipelinesByCustomer(ctx context.Context, customerSlug string) ([]Pipeline, error)
 	UpdatePipeline(ctx context.Context, p *Pipeline) error
+	// DeletePipeline removes a row for real, run history included: a
+	// create's compensation only. A user's delete is ArchivePipeline.
 	DeletePipeline(ctx context.Context, id PipelineID) error
+
+	// ArchivePipeline archives a live pipeline: the row and its run history
+	// stay, its workflow steps and transformation triggers go as a deleted
+	// row's did, a pending run fails, and its render bookkeeping goes, so the
+	// next converge deletes its files. ErrPipelineNotFound when no live
+	// pipeline has the id. The service's delete calls it under LockSaves; so
+	// will the adopt pass when a file deleted in git archives its pipeline,
+	// with the lock it already holds.
+	ArchivePipeline(ctx context.Context, id PipelineID, at time.Time) error
+	// UnarchivePipeline makes an archived pipeline live again with p's name
+	// and definition, keeping its id, dlt_name and history.
+	// ErrPipelineAlreadyExists when a live pipeline has the name or display
+	// name; ErrPipelineNotFound when the row is not archived.
+	UnarchivePipeline(ctx context.Context, p *Pipeline) error
+	// MovePipeline gives a live pipeline p's name and definition: the file
+	// it is defined by moved to another path, carrying its dlt_name.
+	MovePipeline(ctx context.Context, p *Pipeline) error
+	// PurgePipeline deletes an archived pipeline for real, history included.
+	// ErrPipelineNotFound when the row is not archived.
+	PurgePipeline(ctx context.Context, id PipelineID) error
 
 	// GetEnabledPipelines returns the pipelines the worker should act on: every
 	// enabled pipeline, plus any disabled one with a pending (manually
@@ -218,6 +256,9 @@ type PipelineService struct {
 	// Schemas refuses a dataset made for transformations and is told about
 	// saves (transformation_schemas.go). Nil: neither.
 	Schemas *TransformationSchemas
+	// Members says who administers the workspace: only an administrator may
+	// purge an archived pipeline. Nil refuses every purge as unavailable.
+	Members MemberDirectory
 	Logger  *slog.Logger
 }
 
@@ -467,14 +508,29 @@ func (s *PipelineService) ListPipelines(ctx context.Context, callerID core.UserI
 	return pipelines, nil
 }
 
-// GetPipeline returns a pipeline by ID, verifying ownership.
+// ListArchivedPipelines returns the caller's workspace's archived pipelines,
+// the most recently archived first.
+func (s *PipelineService) ListArchivedPipelines(ctx context.Context, callerID core.UserID) ([]Pipeline, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	pipelines, err := s.Pipelines.ListArchivedPipelinesByCustomer(ctx, ws.Slug)
+	if err != nil {
+		return nil, fmt.Errorf("list archived pipelines: %w", err)
+	}
+	return pipelines, nil
+}
+
+// GetPipeline returns a pipeline by ID, live or archived, verifying
+// ownership: an archived pipeline stays readable, with its run history.
 func (s *PipelineService) GetPipeline(ctx context.Context, callerID core.UserID, id PipelineID) (*Pipeline, []PipelineRun, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("get customer: %w", err)
 	}
 
-	pipeline, err := s.Pipelines.GetPipeline(ctx, id)
+	pipeline, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("get pipeline: %w", err)
 	}
@@ -706,13 +762,69 @@ func (s *PipelineService) resolveUpdateCredentials(ctx context.Context, customer
 	return s.swapGoogleOAuthGrant(ctx, customerSlug, p)
 }
 
-// DeletePipeline deletes a pipeline, verifying ownership.
+// DeletePipeline archives a pipeline, verifying ownership: its row and run
+// history stay, its files leave the box repo, and its name is free for a new
+// pipeline (ArchivePipeline). Deleting an archived pipeline does nothing.
+// PurgePipeline removes one for good.
 func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return fmt.Errorf("get customer: %w", err)
 	}
 
+	// Under the lock the adopt pass holds, so that a file coming back can't
+	// un-archive the row between this archive and the converge after it.
+	defer s.Schemas.LockSaves()()
+	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
+	if err != nil {
+		return fmt.Errorf("get pipeline: %w", err)
+	}
+	if existing.CustomerSlug != ws.Slug {
+		return ErrPipelineNotFound
+	}
+	if existing.ArchivedAt != nil {
+		return nil
+	}
+
+	if err := s.Pipelines.ArchivePipeline(ctx, id, time.Now()); err != nil {
+		return fmt.Errorf("archive pipeline: %w", err)
+	}
+
+	// Compensation un-archives the row as it was. What the archive did to
+	// what referred to it (workflow steps, transformation triggers, a pending
+	// run) stays done, as a deleted row's FK cascade did before archive.
+	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
+		return s.Pipelines.UnarchivePipeline(ctx, existing)
+	})
+}
+
+// PurgePipeline deletes an archived pipeline for good, its run history with
+// it, and frees its dlt_name. Only a workspace administrator may, and only
+// once the pipeline is archived: its files already left the repo then, so
+// there is nothing to commit.
+func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return fmt.Errorf("get customer: %w", err)
+	}
+	if err := s.requireAdmin(ctx, callerID); err != nil {
+		return err
+	}
+	return s.purgeArchived(ctx, ws.Slug, id)
+}
+
+// DiscardPipeline removes a pipeline the workspace made for itself (the demo
+// project): it archives it, as DeletePipeline does, and purges it straight
+// away when nobody ever edited it, since then nothing of the user's is lost.
+// No administrator check, and an access token may reach it (RemoveDemoProject):
+// that is why an edited pipeline, which may point at the user's own source
+// by now, is only archived. A retry after the archive and before the purge
+// leaves it archived. Not for a user's pipeline: that is DeletePipeline.
+func (s *PipelineService) DiscardPipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return fmt.Errorf("get customer: %w", err)
+	}
 	existing, err := s.Pipelines.GetPipeline(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)
@@ -720,18 +832,55 @@ func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.User
 	if existing.CustomerSlug != ws.Slug {
 		return ErrPipelineNotFound
 	}
-
-	if err := s.Pipelines.DeletePipeline(ctx, id); err != nil {
-		return fmt.Errorf("delete pipeline: %w", err)
+	pristine := existing.UpdatedAt.Equal(existing.CreatedAt)
+	if err := s.DeletePipeline(ctx, callerID, id); err != nil {
+		return err
 	}
+	if !pristine {
+		return nil
+	}
+	return s.purgeArchived(ctx, ws.Slug, id)
+}
 
-	// Compensation re-inserts the definition under a new row id; the run
-	// history is already gone (FK cascade) — same loss as a successful
-	// delete, but the definition survives, matching the repo state the
-	// failed commit left behind.
-	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
-		return s.Pipelines.CreatePipeline(ctx, existing)
-	})
+func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id PipelineID) error {
+	defer s.Schemas.LockSaves()()
+	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
+	if err != nil {
+		return fmt.Errorf("get pipeline: %w", err)
+	}
+	if existing.CustomerSlug != slug {
+		return ErrPipelineNotFound
+	}
+	if existing.ArchivedAt == nil {
+		return ErrPipelineNotArchived
+	}
+	if err := s.Pipelines.PurgePipeline(ctx, id); err != nil {
+		return fmt.Errorf("purge pipeline: %w", err)
+	}
+	return nil
+}
+
+// requireAdmin refuses a caller the workspace's directory does not mark as an
+// administrator. No directory, or one that cannot be asked, refuses as
+// unavailable.
+func (s *PipelineService) requireAdmin(ctx context.Context, callerID core.UserID) error {
+	if s.Members == nil {
+		return fmt.Errorf("%w: no member directory is configured", ErrMembersUnavailable)
+	}
+	m, err := s.Members.GetMember(ctx, callerID)
+	if errors.Is(err, ErrNotMember) {
+		return ErrPurgeNotAdmin
+	}
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.ErrorContext(ctx, "ask the workspace's member list", "err", err)
+		}
+		return ErrMembersUnavailable
+	}
+	if !m.Admin {
+		return ErrPurgeNotAdmin
+	}
+	return nil
 }
 
 // ListPipelineVersions returns the newest-first history of a pipeline's
@@ -799,6 +948,8 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	// A delete racing this read is settled by CreatePipelineRun, which
+	// queues a pending run for a live pipeline only.
 	existing, err := s.Pipelines.GetPipeline(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
@@ -1116,7 +1267,9 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 	if callerSlug == "" {
 		return nil
 	}
-	pipeline, err := s.Pipelines.GetPipeline(ctx, run.PipelineID)
+	// An archived pipeline's run still reports: one that was running when
+	// the pipeline was deleted finishes into its history.
+	pipeline, err := s.Pipelines.GetPipelineIncludingArchived(ctx, run.PipelineID)
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)
 	}
@@ -1182,7 +1335,7 @@ func (s *PipelineService) notifyRun(ctx context.Context, run *PipelineRun) {
 	if !s.shouldNotifyRun(run) {
 		return
 	}
-	pipeline, err := s.Pipelines.GetPipeline(ctx, run.PipelineID)
+	pipeline, err := s.Pipelines.GetPipelineIncludingArchived(ctx, run.PipelineID)
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.WarnContext(ctx, "notify run: get pipeline", "pipeline_id", run.PipelineID, "err", err)

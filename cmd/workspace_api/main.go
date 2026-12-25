@@ -366,6 +366,14 @@ func run() error {
 	// Its SQL tools get their own QueryServer, which runs every statement in
 	// a DuckFlight read-only session; the Console's stays read-write.
 	mcpCfg := loadMCPConfig(os.Getenv, ws)
+	// Only a workspace administrator may purge an archived pipeline; the
+	// workspace's own Casdoor says who is one, as it does for access tokens.
+	pipelineSvc.Members = &casdoor.MemberDirectory{
+		Endpoint:     mcpCfg.CasdoorDialURL,
+		ClientID:     ws.OIDCClientID,
+		ClientSecret: ws.OIDCClientSecret,
+		Org:          ws.CasdoorOrg,
+	}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
 	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
 		mcpserver.Backends{

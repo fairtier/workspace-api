@@ -64,30 +64,40 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	return nil
 }
 
+// GetPipeline returns a live pipeline by id; an archived one is
+// ErrPipelineNotFound (GetPipelineIncludingArchived reads it).
 func (r *Repository) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	return r.getPipeline(ctx, `WHERE id = $1 AND archived_at IS NULL`, id)
+}
+
+// GetPipelineIncludingArchived returns a pipeline by id, live or archived.
+func (r *Repository) GetPipelineIncludingArchived(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 	return r.getPipeline(ctx, `WHERE id = $1`, id)
 }
 
-// GetPipelineByName returns a workspace's pipeline by its name (slug).
+// GetPipelineByName returns a workspace's live pipeline by its name (slug).
+// Archived rows may share the name; none of them is returned.
 func (r *Repository) GetPipelineByName(ctx context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
-	return r.getPipeline(ctx, `WHERE customer_slug = $1 AND name = $2`, customerSlug, name)
+	return r.getPipeline(ctx, `WHERE customer_slug = $1 AND name = $2 AND archived_at IS NULL`, customerSlug, name)
 }
 
 func (r *Repository) getPipeline(ctx context.Context, where string, args ...any) (*workspace.Pipeline, error) {
 	var p workspace.Pipeline
 	var storedCreds string
+	var archivedAt sql.NullTime
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, created_at, updated_at
+		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, created_at, updated_at, archived_at
 		 FROM pipelines `+where,
 		args...,
 	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
-		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt)
+		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrPipelineNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get pipeline: %w", err)
 	}
+	p.ArchivedAt = timePtr(archivedAt)
 
 	p.SourceCredentials, err = r.decryptCredentials(storedCreds)
 	if err != nil {
@@ -96,13 +106,24 @@ func (r *Repository) getPipeline(ctx context.Context, where string, args ...any)
 	return &p, nil
 }
 
+// ListPipelinesByCustomer returns a workspace's live pipelines, oldest first.
 func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
+	return r.listPipelines(ctx, `p.archived_at IS NULL ORDER BY p.created_at`, customerSlug)
+}
+
+// ListArchivedPipelinesByCustomer returns a workspace's archived pipelines,
+// the most recently archived first.
+func (r *Repository) ListArchivedPipelinesByCustomer(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
+	return r.listPipelines(ctx, `p.archived_at IS NOT NULL ORDER BY p.archived_at DESC, p.created_at`, customerSlug)
+}
+
+func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug string) ([]workspace.Pipeline, error) {
 	// LEFT JOIN LATERAL the most recent run (any status) per pipeline so the
 	// list view can show real last-run status/time without N+1 GetPipeline calls.
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
 		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.created_at, p.updated_at,
-		        lr.last_run_time, lr.last_run_status
+		        p.archived_at, lr.last_run_time, lr.last_run_status
 		 FROM pipelines p
 		 LEFT JOIN LATERAL (
 		     SELECT COALESCE(started_at, created_at) AS last_run_time, status AS last_run_status
@@ -111,7 +132,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 		     ORDER BY created_at DESC
 		     LIMIT 1
 		 ) lr ON true
-		 WHERE p.customer_slug = $1 ORDER BY p.created_at`,
+		 WHERE p.customer_slug = $1 AND `+filter,
 		customerSlug,
 	)
 	if err != nil {
@@ -122,17 +143,15 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 	var pipelines []workspace.Pipeline
 	for rows.Next() {
 		var p workspace.Pipeline
-		var lastRunTime sql.NullTime
+		var archivedAt, lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
 		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CreatedAt, &p.UpdatedAt,
-			&lastRunTime, &lastRunStatus); err != nil {
+			&archivedAt, &lastRunTime, &lastRunStatus); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)
 		}
-		if lastRunTime.Valid {
-			t := lastRunTime.Time
-			p.LastRunTime = &t
-		}
+		p.ArchivedAt = timePtr(archivedAt)
+		p.LastRunTime = timePtr(lastRunTime)
 		p.LastRunStatus = lastRunStatus.String
 		pipelines = append(pipelines, p)
 	}
@@ -146,7 +165,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 // credentials (Console list path).
 func (r *Repository) ListPipelineCredentialsByCustomer(ctx context.Context, customerSlug string) (map[workspace.PipelineID]json.RawMessage, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, source_credentials FROM pipelines WHERE customer_slug = $1`,
+		`SELECT id, source_credentials FROM pipelines WHERE customer_slug = $1 AND archived_at IS NULL`,
 		customerSlug,
 	)
 	if err != nil {
@@ -179,7 +198,7 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	res, err := r.DB.ExecContext(ctx,
 		`UPDATE pipelines SET display_name = $1, source_type = $2, source_config = $3, source_credentials = $4, dataset_name = $5, schedule = $6, write_disposition = $7, merge_strategy = $8, enabled = $9, updated_at = $10,
 		     destination_unverified = destination_unverified AND NOT $12
-		 WHERE id = $11`,
+		 WHERE id = $11 AND archived_at IS NULL`,
 		p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt, p.ID, p.CredentialsEntered,
 	)
@@ -196,6 +215,9 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	return nil
 }
 
+// DeletePipeline deletes a pipeline row for real, live or archived, and its
+// run history with it (FK cascade). Only a create's compensation and a purge
+// use it; a user's delete archives (ArchivePipeline).
 func (r *Repository) DeletePipeline(ctx context.Context, id workspace.PipelineID) error {
 	res, err := r.DB.ExecContext(ctx,
 		`DELETE FROM pipelines WHERE id = $1`, id,
@@ -239,7 +261,7 @@ func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug strin
 		     ORDER BY r.created_at DESC
 		     LIMIT 1
 		 ) lr ON true
-		 WHERE p.customer_slug = $1 AND (p.enabled = true OR pr.id IS NOT NULL)
+		 WHERE p.customer_slug = $1 AND p.archived_at IS NULL AND (p.enabled = true OR pr.id IS NOT NULL)
 		 ORDER BY p.created_at`,
 		customerSlug,
 	)
@@ -285,13 +307,24 @@ func (r *Repository) CreatePipelineRun(ctx context.Context, run *workspace.Pipel
 	// it is recorded. On a box the dlt-worker writes the run row itself and
 	// then reports the same id back here; letting the column default mint a
 	// second uuid would show the customer two rows for one run.
+	//
+	// A pending run is queued only for a live pipeline: the row lock it takes
+	// orders it against ArchivePipeline, which fails the pending runs it
+	// finds, so a trigger racing a delete can't leave one pending for good.
+	// A worker's report of a run it had started is recorded whatever the
+	// pipeline's state.
 	err = r.DB.QueryRowContext(ctx,
 		`INSERT INTO pipeline_runs (id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings)
-		 VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9)
+		 SELECT COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9
+		 WHERE $3 <> 'pending'
+		    OR EXISTS (SELECT 1 FROM pipelines WHERE id = $2 AND archived_at IS NULL FOR SHARE)
 		 RETURNING id`,
 		nullUUID(run.ID), run.PipelineID, run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.CreatedAt,
 		warnings,
 	).Scan(&run.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.ErrPipelineNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: create pipeline run: %w", err)
 	}

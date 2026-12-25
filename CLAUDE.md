@@ -20,7 +20,11 @@ targets' file slugs, never ids — keep the mirror and the API on the one
 validator (`ValidateWorkflowDefinition`). A pipeline's file slug is its
 immutable `Name` (`slug` on the wire; the proto's `name` field stays the
 display name for old clients); `DisplayName` is the label a rename changes —
-see README § "Pipeline names and the name dlt gets". It is designed to be
+see README § "Pipeline names and the name dlt gets". A pipeline delete
+archives the row (`ArchivedAt`); every `PipelineRepository` read but
+`GetPipelineIncludingArchived` and `ListArchivedPipelinesByCustomer` sees live
+rows only, so a new reader is archive-safe by default — see README § "Deleting
+a pipeline archives it". It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same
@@ -31,8 +35,8 @@ user-facing handlers as tools to a person's own agent; see
 (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
 **allowlist of single procedures** (`server.accessTokenRPCs`), and it must never hold
 `AccessTokenService`, `LakekeeperUserService` (or anything else that manages
-users, roles or credentials), `SetPushMirror`, `SetOAuthClient`, the assist
-services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
+users, roles or credentials), `SetPushMirror`, `SetOAuthClient`,
+`PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
 workspace elsewhere. The handlers behind those refuse a token themselves too
 (`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a
 new RPC until it is put on one side. A token row is never

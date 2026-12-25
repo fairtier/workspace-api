@@ -72,6 +72,8 @@ const (
 	outcomeAdopted      = "adopted"
 	outcomeRefused      = "refused"
 	outcomeImported     = "imported"
+	outcomeRestored     = "restored"
+	outcomeMoved        = "moved"
 	outcomeDeleted      = "deleted"
 	outcomeExternal     = "flagged_external"
 	outcomeRateLimited  = "rate_limited"

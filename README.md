@@ -209,14 +209,36 @@ again:
 | `rest_api` | its secrets are bound to the origins they were entered for; see [docs/pipeline-sources.md](./docs/pipeline-sources.md#credentials) |
 | `filesystem` | `bucket_url` |
 | `duckdb` | `attach`, the extensions and the tables' queries: a query can send what the engine holds (a DuckDB `secret`, the attached database) to a URL of its own |
-| `sql_database`, `google_sheets`, `file_upload` | none: the host is in the credential, or there is only one |
+| `file_upload` | none to edit: the worker gets it as `filesystem` with the workspace's storage keys, bound to the pipeline's own upload prefix |
+| `sql_database`, `google_sheets` | none: the host is in the credential, or there is only one |
 
 Credentials this service cannot read (a `.credentials.age` file managed in the
 repository) count as present: a repository edit that moves one of these fields
 is refused, even when it re-encrypts the file too; make that change in the
-Console. The refusal keeps this service's copy of the pipeline; the pipeline
-worker runs the definitions in its own checkout, so on a workspace whose
-`pipelines` repository others can push to, guard that repository too.
+Console. The refusal keeps this service's copy of the pipeline, while the
+pipeline worker runs the definitions in its own checkout, so the worker holds
+the same line: a `filesystem` or `duckdb` credential is served (in the poll and
+in the rendered `.credentials.age` file) with the destination of the saved
+definition under `destination`, and the worker refuses to run it with a
+definition that points elsewhere:
+
+```json
+{"access_key_id": "…", "secret_access_key": "…", "endpoint_url": "…",
+ "destination": {"source_type": "filesystem", "bucket_url": "s3://bucket/prefix/"}}
+{"attach_params": {…}, "secret": {…},
+ "destination": {"source_type": "duckdb", "attach": "host={host} …",
+                 "extensions": ["mysql"], "queries": ["", "SELECT …"]}}
+```
+
+`queries` has one entry per table, `""` for a table with the default query.
+The binding is derived when the credential is served, never stored, and a
+request that carries one is refused: the saved definition is the one the
+credentials were entered for, since every change to it that keeps them passes
+the check above. A credential file this service did not render (or rendered
+before 0.50.0) has no binding; the worker runs it with a
+`credentials_unbound` warning until the credentials are entered again, and
+refuses an unbound credential that arrives by the poll. The worker's side is
+dlt-worker's `credential_binding.py`.
 
 A transformation's stored git credentials are kept only while `repo_url`
 stays on the same host.

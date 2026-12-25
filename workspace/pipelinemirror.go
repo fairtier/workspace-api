@@ -365,7 +365,8 @@ func (m *PipelineMirror) loadCredentialState(ctx context.Context, customerSlug s
 // credentialPlaintext applies serve-time parity to a stored credential:
 // OAuth google_sheets rows store only the refresh token, but the worker
 // also needs the customer's client pair to refresh access tokens, so the
-// rendered file carries it too.
+// rendered file carries it too. A filesystem or duckdb credential is bound
+// to its destination (bindCredentials).
 //
 // When the pair cannot be resolved — no app connected, or the credential was
 // minted by a different one — the file is rendered WITHOUT it rather than with
@@ -376,9 +377,9 @@ func (m *PipelineMirror) credentialPlaintext(ctx context.Context, oauth *oauthCl
 	pipeline := *p
 	pipeline.SourceCredentials = raw
 	if injected, ok := oauth.inject(ctx, &pipeline); ok {
-		return injected
+		raw = injected
 	}
-	return raw
+	return bindCredentials(p.SourceType, p.SourceConfig, raw)
 }
 
 // PipelineVersion is one historical rendering of a pipeline definition in

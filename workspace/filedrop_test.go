@@ -425,6 +425,11 @@ func TestGetEnabledPipelinesRewritesFileUpload(t *testing.T) {
 		if creds.AccessKeyID != "AKIA" || creds.SecretAccessKey != "SECRET" || creds.Region != "auto" {
 			t.Errorf("credentials = %+v", creds)
 		}
+		// Bound to the pipeline's own upload prefix: a push that points the
+		// definition at another bucket is refused by the worker.
+		if want := `"destination":{"bucket_url":"s3://ft-acme/uploads/pid-1/","source_type":"filesystem"}`; !strings.Contains(string(p.SourceCredentials), want) {
+			t.Errorf("credentials not bound, want %s in %s", want, p.SourceCredentials)
+		}
 		if out[1].SourceType != "rest_api" {
 			t.Errorf("passthrough pipeline = %+v", out[1])
 		}

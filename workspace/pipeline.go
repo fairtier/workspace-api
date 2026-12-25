@@ -731,14 +731,7 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 	out := pipelines[:0]
 	for _, p := range pipelines {
 		if p.SourceType != SourceTypeFileUpload {
-			if s.StripPollCredentials {
-				// Phase 3 kill-switch: the worker reads these from its
-				// age-encrypted checkout files instead (OAuth client
-				// included — the mirror injects it before encrypting).
-				p.SourceCredentials = nil
-			} else if injected, ok := oauth.inject(ctx, &p); ok {
-				p.SourceCredentials = injected
-			}
+			p.SourceCredentials = s.pollCredentials(ctx, oauth, &p)
 			out = append(out, p)
 			continue
 		}
@@ -755,6 +748,22 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 		s.appendFileUploadPipeline(ctx, p, *storage, &out)
 	}
 	return out, nil
+}
+
+// pollCredentials returns a pipeline's credentials as the poll serves them.
+func (s *PipelineService) pollCredentials(ctx context.Context, oauth *oauthClientResolver, p *Pipeline) json.RawMessage {
+	if s.StripPollCredentials {
+		// Phase 3 kill-switch: the worker reads these from its
+		// age-encrypted checkout files instead (OAuth client
+		// included — the mirror injects it before encrypting).
+		return nil
+	}
+	creds := p.SourceCredentials
+	if injected, ok := oauth.inject(ctx, p); ok {
+		creds = injected
+	}
+	// After the injection: a gdrive duckdb source gets both.
+	return bindCredentials(p.SourceType, p.SourceConfig, creds)
 }
 
 // oauthClientResolver looks a customer's own Google OAuth app up at most once
@@ -927,6 +936,7 @@ func (s *PipelineService) appendFileUploadPipeline(ctx context.Context, p Pipeli
 		return
 	}
 	if ok {
+		p.SourceCredentials = bindCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials)
 		*out = append(*out, p)
 	}
 }

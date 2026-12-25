@@ -85,6 +85,9 @@ func validateSourceConfig(sourceType string, raw json.RawMessage, writeDispositi
 // public http(s) origin has nothing to authenticate to, and demanding a
 // credential there would mean inventing one.
 func ValidateSourceCredentials(sourceType string, config, raw json.RawMessage) error {
+	if err := refuseEnteredBinding(sourceType, raw); err != nil {
+		return err
+	}
 	switch sourceType {
 	case "rest_api":
 		return validateRestAPICredentialsShape(raw, false)

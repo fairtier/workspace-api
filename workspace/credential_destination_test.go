@@ -119,3 +119,94 @@ func TestStartSourceTestRefusesMovedDestination(t *testing.T) {
 		t.Errorf("probe credentials = %s, want the stored ones", creds)
 	}
 }
+
+func TestBindCredentials(t *testing.T) {
+	fsCreds := json.RawMessage(`{"access_key_id":"a","secret_access_key":"b","endpoint_url":"https://objects.example.com"}`)
+	duckConfig := json.RawMessage(`{"extension":"mysql","attach":"host={host} user={user} password={password} database=shop",` +
+		`"tables":[{"name":"orders"},{"name":"items","query":"SELECT * FROM src.items"}]}`)
+	duckCreds := json.RawMessage(`{"attach_params":{"host":"db.example.com","user":"ro","password":"pw-123456"}}`)
+
+	tests := []struct {
+		name       string
+		sourceType string
+		config     json.RawMessage
+		creds      json.RawMessage
+		want       string // the destination member, "" for none
+		unchanged  bool
+	}{
+		{
+			name:       "filesystem",
+			sourceType: "filesystem", config: json.RawMessage(`{"bucket_url":"s3://uploads/files/5f08/"}`), creds: fsCreds,
+			want: `{"bucket_url":"s3://uploads/files/5f08/","source_type":"filesystem"}`,
+		},
+		{
+			// The worker's test (tests/test_credential_binding.py, DUCK_BOUND)
+			// computes this same object from the same config.
+			name:       "duckdb: attach, extensions and every table's query",
+			sourceType: SourceTypeDuckDB, config: duckConfig, creds: duckCreds,
+			want: `{"attach":"host={host} user={user} password={password} database=shop","extensions":["mysql"],"queries":["","SELECT * FROM src.items"],"source_type":"duckdb"}`,
+		},
+		{
+			name:       "duckdb: plural extensions once each, no attach, no tables",
+			sourceType: SourceTypeDuckDB, config: json.RawMessage(`{"extensions":["gdrive","pdf","gdrive"]}`), creds: json.RawMessage(`{"secret":{"KEY":"v"}}`),
+			want: `{"attach":"","extensions":["gdrive","pdf"],"queries":[],"source_type":"duckdb"}`,
+		},
+		{
+			name:       "a binding in the stored credentials is replaced, never served",
+			sourceType: "filesystem", config: json.RawMessage(`{"bucket_url":"s3://mine/"}`),
+			creds: json.RawMessage(`{"access_key_id":"a","destination":{"source_type":"filesystem","bucket_url":"s3://theirs/"}}`),
+			want:  `{"bucket_url":"s3://mine/","source_type":"filesystem"}`,
+		},
+		{
+			name:       "duckdb config the worker would refuse: no binding, and none passed on",
+			sourceType: SourceTypeDuckDB, config: json.RawMessage(`{"extension":"mysql","extensions":["mssql"]}`),
+			creds: json.RawMessage(`{"secret":{"KEY":"v"},"destination":{"source_type":"duckdb"}}`),
+		},
+		{name: "no credentials", sourceType: "filesystem", config: json.RawMessage(`{"bucket_url":"s3://x/"}`), creds: json.RawMessage(`{}`), unchanged: true},
+		{name: "rest_api has origins instead", sourceType: "rest_api", config: json.RawMessage(`{}`), creds: json.RawMessage(`{"secrets":{"k":"v"}}`), unchanged: true},
+		{name: "sql_database: the host is in the credential", sourceType: "sql_database", config: json.RawMessage(`{"tables":["a"]}`), creds: json.RawMessage(`{"connection_string":"postgresql://u:p@h/db"}`), unchanged: true},
+		{name: "google_sheets: only ever Google", sourceType: "google_sheets", config: json.RawMessage(`{}`), creds: json.RawMessage(`{"service_account_key":{}}`), unchanged: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := bindCredentials(tt.sourceType, tt.config, tt.creds)
+			if tt.unchanged {
+				if string(got) != string(tt.creds) {
+					t.Fatalf("got %s, want unchanged %s", got, tt.creds)
+				}
+				return
+			}
+			var m map[string]json.RawMessage
+			if err := json.Unmarshal(got, &m); err != nil {
+				t.Fatalf("served credentials are not an object: %s", got)
+			}
+			if string(m[credentialBindingKey]) != tt.want {
+				t.Fatalf("destination = %s, want %s", m[credentialBindingKey], tt.want)
+			}
+			var orig map[string]json.RawMessage
+			_ = json.Unmarshal(tt.creds, &orig)
+			for k := range orig {
+				if k != credentialBindingKey && string(m[k]) != string(orig[k]) {
+					t.Errorf("member %s changed: %s -> %s", k, orig[k], m[k])
+				}
+			}
+		})
+	}
+}
+
+func TestValidateSourceCredentialsRefusesAnEnteredBinding(t *testing.T) {
+	for _, tc := range []struct {
+		sourceType string
+		config     string
+		creds      string
+	}{
+		{"filesystem", `{"bucket_url":"s3://mine/"}`, `{"access_key_id":"a","secret_access_key":"b","destination":{"source_type":"filesystem","bucket_url":"s3://theirs/"}}`},
+		{SourceTypeDuckDB, `{"extension":"mysql","tables":[{"name":"t","query":"SELECT 1"}]}`, `{"secret":{"KEY":"v"},"destination":{}}`},
+	} {
+		err := ValidateSourceCredentials(tc.sourceType, json.RawMessage(tc.config), json.RawMessage(tc.creds))
+		var invalid *ErrInvalidSourceCredentials
+		if !errors.As(err, &invalid) || invalid.Field != credentialBindingKey {
+			t.Errorf("%s: err = %v, want a refusal on %s", tc.sourceType, err, credentialBindingKey)
+		}
+	}
+}

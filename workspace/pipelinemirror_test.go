@@ -729,7 +729,10 @@ func TestPipelineMirror_FileUpload(t *testing.T) {
 			t.Fatalf("missing credential file, files: %v", sortedKeys(repo.files))
 		}
 		got := string(decryptArmored(t, identity, cipher))
-		for _, want := range []string{`"access_key_id":"AKIA"`, `"secret_access_key":"shh"`, "acct.r2.cloudflarestorage.com"} {
+		for _, want := range []string{
+			`"access_key_id":"AKIA"`, `"secret_access_key":"shh"`, "acct.r2.cloudflarestorage.com",
+			`"destination":{"bucket_url":"s3://ft-acme/uploads/11111111-aaaa/","source_type":"filesystem"}`,
+		} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("storage credentials missing %q: %s", want, got)
 			}

@@ -1263,15 +1263,7 @@ func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug stri
 // the API by name can hold another pipeline's.
 func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlug string, run *PipelineRun) error {
 	if run.PipelineID == "" {
-		if callerSlug == "" || run.PipelineDltName == "" {
-			return ErrPipelineNotFound
-		}
-		pipeline, err := s.Pipelines.GetPipelineByDltName(ctx, callerSlug, run.PipelineDltName)
-		if err != nil {
-			return fmt.Errorf("get pipeline: %w", err)
-		}
-		run.PipelineID = pipeline.ID
-		return nil
+		return s.resolveReportedDltName(ctx, callerSlug, run)
 	}
 	if callerSlug == "" && run.PipelineDltName == "" {
 		return nil
@@ -1291,6 +1283,19 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 	if callerSlug != "" && pipeline.CustomerSlug != callerSlug {
 		return ErrPipelineNotFound
 	}
+	return nil
+}
+
+// resolveReportedDltName sets run.PipelineID from the report's dlt_name.
+func (s *PipelineService) resolveReportedDltName(ctx context.Context, callerSlug string, run *PipelineRun) error {
+	if callerSlug == "" || run.PipelineDltName == "" {
+		return ErrPipelineNotFound
+	}
+	pipeline, err := s.Pipelines.GetPipelineByDltName(ctx, callerSlug, run.PipelineDltName)
+	if err != nil {
+		return fmt.Errorf("get pipeline: %w", err)
+	}
+	run.PipelineID = pipeline.ID
 	return nil
 }
 

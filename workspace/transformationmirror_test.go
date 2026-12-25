@@ -60,14 +60,16 @@ func transformationMirrorFor(ws *workspace.Workspace, repo *fakeMirrorRepo, stor
 		},
 		Pipelines: &mockPipelineReader{
 			getPipelineFn: func(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
-				if id == "pipe-acme" {
+				if id == "5c0ffee0-0000-4000-8000-0000000000a1" {
 					return &workspace.Pipeline{ID: id, CustomerSlug: "acme"}, nil
 				}
-				if id == "pipe-other" {
+				if id == "5c0ffee0-0000-4000-8000-0000000000b2" {
 					return &workspace.Pipeline{ID: id, CustomerSlug: "other"}, nil
 				}
 				return nil, workspace.ErrPipelineNotFound
 			},
+			// The acme pipeline by name, for files that name the trigger so.
+			pipelines: []workspace.Pipeline{{ID: "5c0ffee0-0000-4000-8000-0000000000a1", CustomerSlug: "acme", Name: "orders", DisplayName: "Orders"}},
 		},
 		DefinitionRenders: store,
 		Notifications:     notifier,
@@ -81,7 +83,8 @@ func nightlyMarts() workspace.Transformation {
 	return workspace.Transformation{
 		ID:           "22222222-bbbb",
 		CustomerSlug: "acme",
-		Name:         "Nightly Marts",
+		Name:         "nightly-marts",
+		DisplayName:  "Nightly Marts",
 		RepoRef:      "main",
 		Schedule:     "0 2 * * *",
 		DBTSelector:  "marts",
@@ -201,13 +204,13 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("valid foreign edit is adopted into the cache", func(t *testing.T) {
 		repo, store, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nschedule: 0 4 * * *\ntrigger_after_pipeline: pipe-acme\ndbt_selector: marts+\nenabled: false\n")
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nschedule: 0 4 * * *\ntrigger_after_pipeline: 5c0ffee0-0000-4000-8000-0000000000a1\ndbt_selector: marts+\nenabled: false\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
 		}
 		got := (*transformations)[0]
-		if got.Schedule != "0 4 * * *" || got.DBTSelector != "marts+" || got.Enabled || got.TriggerAfterPipelineID != "pipe-acme" {
+		if got.Schedule != "0 4 * * *" || got.DBTSelector != "marts+" || got.Enabled || got.TriggerAfterPipelineID != "5c0ffee0-0000-4000-8000-0000000000a1" {
 			t.Errorf("row not adopted: %+v", got)
 		}
 		if row := store.rows[got.ID]; row.BlobSHA != repo.shas[path] {
@@ -249,7 +252,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("foreign-tenant trigger pipeline is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\ntrigger_after_pipeline: pipe-other\nenabled: true\n")
+		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\ntrigger_after_pipeline: 5c0ffee0-0000-4000-8000-0000000000b2\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -303,7 +306,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if got := (*transformations)[0]; got.Name != "Nightly Marts" {
+		if got := (*transformations)[0]; got.DisplayName != "Nightly Marts" {
 			t.Errorf("id-mismatch edit must not touch the row: %+v", got)
 		}
 		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "id field") {
@@ -400,7 +403,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 			},
 			Mirror: &hardFailMirror{err: workspace.ErrBoxUnreachable},
 		}
-		_, err := svc.CreateTransformation(context.Background(), "u1", &workspace.Transformation{Name: "T"})
+		_, err := svc.CreateTransformation(context.Background(), "u1", &workspace.Transformation{DisplayName: "T"})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
 		}
@@ -410,7 +413,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 	})
 
 	t.Run("update restores previous row on mirror failure", func(t *testing.T) {
-		existing := &workspace.Transformation{ID: "t1", CustomerSlug: "acme", Name: "old"}
+		existing := &workspace.Transformation{ID: "t1", CustomerSlug: "acme", Name: "old", DisplayName: "old"}
 		var updates []string
 		svc := &workspace.TransformationService{
 			Workspaces: acmeCustomerReader(),
@@ -419,13 +422,13 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 					return existing, nil
 				},
 				updateTransformationFn: func(_ context.Context, tr *workspace.Transformation) error {
-					updates = append(updates, tr.Name)
+					updates = append(updates, tr.DisplayName)
 					return nil
 				},
 			},
 			Mirror: &hardFailMirror{err: workspace.ErrBoxUnreachable},
 		}
-		_, err := svc.UpdateTransformation(context.Background(), "u1", &workspace.Transformation{ID: "t1", Name: "new"})
+		_, err := svc.UpdateTransformation(context.Background(), "u1", &workspace.Transformation{ID: "t1", DisplayName: "new"})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
 			t.Fatalf("err = %v, want ErrBoxUnreachable", err)
 		}
@@ -435,7 +438,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 	})
 
 	t.Run("delete recreates row on mirror failure", func(t *testing.T) {
-		existing := &workspace.Transformation{ID: "t1", CustomerSlug: "acme", Name: "T"}
+		existing := &workspace.Transformation{ID: "t1", CustomerSlug: "acme", Name: "t", DisplayName: "T"}
 		var recreated bool
 		svc := &workspace.TransformationService{
 			Workspaces: acmeCustomerReader(),
@@ -445,7 +448,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 				},
 				deleteTransformationFn: func(context.Context, workspace.TransformationID) error { return nil },
 				createTransformationFn: func(_ context.Context, tr *workspace.Transformation) error {
-					recreated = tr.Name == "T"
+					recreated = tr.Name == "t" && tr.DisplayName == "T"
 					return nil
 				},
 			},
@@ -469,7 +472,7 @@ func TestTransformationService_GitPrimary(t *testing.T) {
 			},
 			Mirror: mirror,
 		}
-		if _, err := svc.CreateTransformation(context.Background(), "u1", &workspace.Transformation{Name: "T"}); err != nil {
+		if _, err := svc.CreateTransformation(context.Background(), "u1", &workspace.Transformation{DisplayName: "T"}); err != nil {
 			t.Fatalf("CreateTransformation: %v", err)
 		}
 		if mirror.calls != 1 {

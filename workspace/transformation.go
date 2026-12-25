@@ -28,9 +28,15 @@ func (id TransformationID) String() string { return string(id) }
 type Transformation struct {
 	ID           TransformationID
 	CustomerSlug string
-	Name         string
-	RepoURL      string
-	RepoRef      string
+	// Name is the transformation's name (the API's slug): a lowercase DNS
+	// label, unique per workspace and fixed at create (resource_name.go). It
+	// is the path of its file in the box repo, transformations/<name>.yaml.
+	Name string
+	// DisplayName is what the Console shows and renames; unique per
+	// workspace (as the name was before migration 000018).
+	DisplayName string
+	RepoURL     string
+	RepoRef     string
 	// GitCredentials is a JSON object like {"username","token"} for a
 	// connected repo. Encrypted at rest, only ever sent to the box worker.
 	GitCredentials json.RawMessage
@@ -39,8 +45,10 @@ type Transformation struct {
 	// reports a successful run. The chaining happens inside the dlt-worker,
 	// which executes both.
 	TriggerAfterPipelineID PipelineID
-	// TriggerAfterPipelineName is that pipeline's name (slug), read-only:
-	// filled for the worker, which knows pipelines by their file names.
+	// TriggerAfterPipelineName is that pipeline's name (slug). Filled on
+	// every read (the worker knows pipelines by their file names); on a save
+	// it may name the pipeline instead of TriggerAfterPipelineID, and must
+	// agree with it when both are set.
 	TriggerAfterPipelineName string
 	DBTSelector              string
 	Enabled                  bool
@@ -89,6 +97,9 @@ type TransformationRun struct {
 type TransformationRepository interface {
 	CreateTransformation(ctx context.Context, t *Transformation) error
 	GetTransformation(ctx context.Context, id TransformationID) (*Transformation, error)
+	// GetTransformationByName returns a workspace's transformation by its
+	// name (slug); ErrTransformationNotFound when there is none.
+	GetTransformationByName(ctx context.Context, customerSlug, name string) (*Transformation, error)
 	ListTransformationsByCustomer(ctx context.Context, customerSlug string) ([]Transformation, error)
 	UpdateTransformation(ctx context.Context, t *Transformation) error
 	DeleteTransformation(ctx context.Context, id TransformationID) error
@@ -117,10 +128,18 @@ type PipelineReader interface {
 	GetPipeline(ctx context.Context, id PipelineID) (*Pipeline, error)
 }
 
+// PipelineNameReader looks a pipeline up by its name (slug), the way files
+// and new clients refer to it.
+type PipelineNameReader interface {
+	GetPipelineByName(ctx context.Context, customerSlug, name string) (*Pipeline, error)
+}
+
 // TransformationPipelines is what transformations need of pipelines: the
-// trigger pipeline's owner, and the datasets their schemas may not take.
+// trigger pipeline's owner (by id or by name), and the datasets their
+// schemas may not take.
 type TransformationPipelines interface {
 	PipelineReader
+	PipelineNameReader
 	PipelineLister
 }
 
@@ -220,18 +239,34 @@ func (s *TransformationService) commitOrCompensate(ctx context.Context, callerID
 
 // validateTrigger verifies that a non-empty trigger pipeline belongs to the
 // caller's ws, so a transformation can't be chained onto another
-// tenant's pipeline.
-func (s *TransformationService) validateTrigger(ctx context.Context, customerSlug string, id PipelineID) error {
-	if id == "" {
+// tenant's pipeline. A trigger given by name is resolved to its id first; given
+// by both, they must name the same pipeline.
+func (s *TransformationService) validateTrigger(ctx context.Context, customerSlug string, t *Transformation) error {
+	if t.TriggerAfterPipelineName != "" {
+		p, err := s.Pipelines.GetPipelineByName(ctx, customerSlug, t.TriggerAfterPipelineName)
+		if errors.Is(err, ErrPipelineNotFound) {
+			return &ErrInvalidTransformation{Field: "trigger_after_pipeline_slug", Msg: fmt.Sprintf("no pipeline is named %q", t.TriggerAfterPipelineName)}
+		}
+		if err != nil {
+			return fmt.Errorf("get trigger pipeline: %w", err)
+		}
+		if t.TriggerAfterPipelineID != "" && t.TriggerAfterPipelineID != p.ID {
+			return &ErrInvalidTransformation{Field: "trigger_after_pipeline_slug", Msg: "trigger_after_pipeline_id and trigger_after_pipeline_slug name different pipelines"}
+		}
+		t.TriggerAfterPipelineID = p.ID
 		return nil
 	}
-	pipeline, err := s.Pipelines.GetPipeline(ctx, id)
+	if t.TriggerAfterPipelineID == "" {
+		return nil
+	}
+	pipeline, err := s.Pipelines.GetPipeline(ctx, t.TriggerAfterPipelineID)
 	if err != nil {
 		return fmt.Errorf("get trigger pipeline: %w", err)
 	}
 	if pipeline.CustomerSlug != customerSlug {
 		return ErrPipelineNotFound
 	}
+	t.TriggerAfterPipelineName = pipeline.Name
 	return nil
 }
 
@@ -296,7 +331,62 @@ func (s *TransformationService) validateRepoAndTrigger(ctx context.Context, cust
 	if err := validateRepoURL(t.RepoURL); err != nil {
 		return err
 	}
-	return s.validateTrigger(ctx, customerSlug, t.TriggerAfterPipelineID)
+	return s.validateTrigger(ctx, customerSlug, t)
+}
+
+// nameTransformation settles a new transformation's name and display name.
+// A name given is checked; none is derived from the display name and made
+// free with -2, -3 …. An empty display name is the name.
+func (s *TransformationService) nameTransformation(ctx context.Context, customerSlug string, t *Transformation) error {
+	taken := map[string]bool{}
+	if t.Name == "" {
+		existing, err := s.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return fmt.Errorf("list transformations: %w", err)
+		}
+		for _, e := range existing {
+			taken[e.Name] = true
+		}
+	}
+	name, msg := newResourceName(t.Name, t.DisplayName, "transformation", "transformation", func(n string) bool { return taken[n] })
+	if msg != "" {
+		return &ErrInvalidTransformation{Field: "slug", Msg: msg}
+	}
+	t.Name = name
+	if t.DisplayName == "" {
+		t.DisplayName = t.Name
+	}
+	return nil
+}
+
+// existingForUpdate reads the row an update replaces, the caller's own, and
+// holds the update to its name.
+func (s *TransformationService) existingForUpdate(ctx context.Context, customerSlug string, t *Transformation) (*Transformation, error) {
+	existing, err := s.Transformations.GetTransformation(ctx, t.ID)
+	if err != nil {
+		return nil, fmt.Errorf("get transformation: %w", err)
+	}
+	if existing.CustomerSlug != customerSlug {
+		return nil, ErrTransformationNotFound
+	}
+	if err := keepTransformationName(t, existing); err != nil {
+		return nil, err
+	}
+	return existing, nil
+}
+
+// keepTransformationName holds an update to the transformation's name, which
+// is fixed at create: one given must be the transformation's (a
+// precondition), and an empty display name keeps the current one.
+func keepTransformationName(t, existing *Transformation) error {
+	if t.Name != "" && t.Name != existing.Name {
+		return &ErrInvalidTransformation{Field: "slug", Msg: nameChangeMsg("transformation", existing.Name)}
+	}
+	t.Name = existing.Name
+	if t.DisplayName == "" {
+		t.DisplayName = existing.DisplayName
+	}
+	return nil
 }
 
 // CreateTransformation creates a new transformation for the caller's ws.
@@ -315,6 +405,9 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	}
 	t.Enabled = true
 
+	if err := s.nameTransformation(ctx, ws.Slug, t); err != nil {
+		return nil, err
+	}
 	if err := s.validateRepoAndTrigger(ctx, ws.Slug, t); err != nil {
 		return nil, err
 	}
@@ -376,6 +469,27 @@ func (s *TransformationService) GetTransformation(ctx context.Context, callerID 
 	return t, runs, nil
 }
 
+// GetTransformationByName returns the caller's workspace's transformation by
+// its name (slug), with its recent runs.
+func (s *TransformationService) GetTransformationByName(ctx context.Context, callerID core.UserID, name string) (*Transformation, []TransformationRun, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get customer: %w", err)
+	}
+	if !ValidResourceName(name) {
+		return nil, nil, ErrTransformationNotFound
+	}
+	t, err := s.Transformations.GetTransformationByName(ctx, ws.Slug, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get transformation: %w", err)
+	}
+	runs, err := s.Transformations.ListRecentTransformationRuns(ctx, t.ID, 10)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list recent runs: %w", err)
+	}
+	return t, runs, nil
+}
+
 // UpdateTransformation updates a transformation, verifying ownership.
 func (s *TransformationService) UpdateTransformation(ctx context.Context, callerID core.UserID, t *Transformation) (*Transformation, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
@@ -386,12 +500,9 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	// Read, check and write under one lock with pipeline saves, so that a dataset
 	// and a schema of the same name can't both pass.
 	defer s.Schemas.LockSaves()()
-	existing, err := s.Transformations.GetTransformation(ctx, t.ID)
+	existing, err := s.existingForUpdate(ctx, ws.Slug, t)
 	if err != nil {
-		return nil, fmt.Errorf("get transformation: %w", err)
-	}
-	if existing.CustomerSlug != ws.Slug {
-		return nil, ErrTransformationNotFound
+		return nil, err
 	}
 
 	t.CustomerSlug = ws.Slug
@@ -586,7 +697,7 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 		return
 	}
 
-	title, body := transformationRunNotificationText(t.Name, run)
+	title, body := transformationRunNotificationText(t.DisplayName, run)
 
 	n := Notification{
 		CustomerSlug: t.CustomerSlug,

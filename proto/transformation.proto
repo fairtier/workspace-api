@@ -33,7 +33,8 @@ service TransformationService {
   // user's tenant.
   rpc ListTransformations(ListTransformationsRequest) returns (ListTransformationsResponse) {}
 
-  // GetTransformation returns a single transformation with its recent runs.
+  // GetTransformation returns a single transformation, by id or by slug,
+  // with its recent runs.
   rpc GetTransformation(GetTransformationRequest) returns (GetTransformationResponse) {}
 
   // UpdateTransformation modifies an existing transformation's configuration.
@@ -69,7 +70,8 @@ message Transformation {
   string id = 1;
   // Tenant slug this transformation belongs to.
   string customer_slug = 2;
-  // Human-readable name.
+  // The display name, the same as display_name. Kept for clients that know
+  // neither display_name nor slug; read display_name.
   string name = 3;
   // HTTPS clone URL of the dbt project repo. Empty = the box-hosted Gitea
   // repo (fairtier-admin/transformations), whose URL and read token live on
@@ -104,6 +106,19 @@ message Transformation {
   // letters, digits and underscores; "main" can't be used (DuckDB reads it as
   // the catalog's default schema).
   repeated string schemas = 14;
+  // What the Console shows and renames. Mutable, unique per workspace.
+  string display_name = 15;
+  // The transformation's name: a lowercase DNS label
+  // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+  // create. It is the file's path in the workspace's transformations
+  // repository (transformations/<slug>.yaml) and what workflow files name the
+  // transformation by. A different slug is a different transformation:
+  // rename is delete and create. id stays the server's identifier of this one
+  // transformation.
+  string slug = 16;
+  // The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
+  // or empty.
+  string trigger_after_pipeline_slug = 17;
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -141,6 +156,8 @@ message TransformationRun {
 // --- User-facing requests/responses ---
 
 message CreateTransformationRequest {
+  // The display name, when display_name is empty: what clients that know
+  // neither display_name nor slug send.
   string name = 1;
   // Empty = hosted box repo.
   string repo_url = 2;
@@ -154,6 +171,19 @@ message CreateTransformationRequest {
   string dbt_selector = 7;
   // See Transformation.schemas.
   repeated string schemas = 8;
+  // What the Console shows (see Transformation.display_name). Empty: name,
+  // and when both are empty, the slug.
+  string display_name = 9;
+  // The transformation's permanent name (see Transformation.slug). Empty:
+  // derived from the display name (letters without their accents, everything
+  // else that is not a letter or a digit as "-", cut to 63), with "-2", "-3"
+  // and so on when taken. Given, it must be a valid, free slug:
+  // INVALID_ARGUMENT or ALREADY_EXISTS otherwise.
+  string slug = 10;
+  // The pipeline to run after, by its slug (Pipeline.slug), in place of
+  // trigger_after_pipeline_id. Given with it, both must name the same
+  // pipeline (INVALID_ARGUMENT otherwise).
+  string trigger_after_pipeline_slug = 11;
 }
 
 message CreateTransformationResponse {
@@ -167,7 +197,10 @@ message ListTransformationsResponse {
 }
 
 message GetTransformationRequest {
+  // Exactly one of id and slug.
   string id = 1;
+  // The transformation's slug (Transformation.slug): import by name.
+  string slug = 2;
 }
 
 message GetTransformationResponse {
@@ -177,6 +210,8 @@ message GetTransformationResponse {
 
 message UpdateTransformationRequest {
   string id = 1;
+  // The display name, for clients that know no display_name: ignored when
+  // display_name is set, and empty keeps the current one.
   string name = 2;
   string repo_url = 3;
   string repo_ref = 4;
@@ -189,6 +224,16 @@ message UpdateTransformationRequest {
   // See Transformation.schemas. Unset keeps the current list (a client that
   // doesn't know the field can't clear it); set with no names clears it.
   SchemaList schemas = 10;
+  // The new display name; empty keeps the current one (or takes name).
+  string display_name = 11;
+  // Optional: the slug the caller expects the transformation to have. The
+  // slug cannot change, so any other value is refused (INVALID_ARGUMENT) and
+  // nothing is saved; empty is not checked.
+  string slug = 12;
+  // The pipeline to run after, by its slug, in place of
+  // trigger_after_pipeline_id (see CreateTransformationRequest). Both empty:
+  // no trigger.
+  string trigger_after_pipeline_slug = 13;
 }
 
 // SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
@@ -228,6 +273,7 @@ message GetTransformationConfigsResponse {
 // TransformationConfigItem includes git_credentials (only sent to workers).
 message TransformationConfigItem {
   string id = 1;
+  // The display name (Transformation.display_name).
   string name = 2;
   // Empty = hosted box repo: the worker falls back to its TRANSFORM_REPO_URL
   // env (the box-local Gitea URL + token minted by the dlt seed Job).
@@ -248,6 +294,8 @@ message TransformationConfigItem {
   // The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
   // the stem of its file in the worker's checkout; empty when there is none.
   string trigger_after_pipeline_slug = 13;
+  // The transformation's slug (Transformation.slug).
+  string slug = 14;
 }
 
 message ReportTransformationRunRequest {

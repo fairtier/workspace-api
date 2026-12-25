@@ -35,8 +35,8 @@ service WorkflowService {
   // its steps and the status of its most recent run.
   rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse) {}
 
-  // GetWorkflow returns one workflow with its most recent runs (newest first,
-  // step runs included).
+  // GetWorkflow returns one workflow, by id or by slug, with its most recent
+  // runs (newest first, step runs included).
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse) {}
 
   // UpdateWorkflow replaces a workflow's definition, steps included.
@@ -99,12 +99,15 @@ message WorkflowStep {
   // UUID of the pipeline or transformation (per kind) this step runs. It must
   // belong to the same workspace as the workflow.
   string ref_id = 2;
-  // Output only: the referenced pipeline's or transformation's current name.
-  // Ignored on input.
+  // Output only: the referenced pipeline's or transformation's current
+  // display name. Ignored on input.
   string name = 3;
   // Output only: zero-based position in the workflow. On input, order is the
   // order of the repeated field.
   int32 position = 4;
+  // Output only: the referenced pipeline's or transformation's slug, the key
+  // a workflow file names it by. Ignored on input.
+  string ref_slug = 5;
 }
 
 // Workflow is a named, linear sequence of pipeline/transformation steps.
@@ -113,7 +116,8 @@ message Workflow {
   string id = 1;
   // Tenant slug this workflow belongs to.
   string customer_slug = 2;
-  // Human-readable name, unique within the workspace.
+  // The display name, the same as display_name. Kept for clients that know
+  // neither display_name nor slug; read display_name.
   string name = 3;
   string description = 4;
   // Five-field cron expression (UTC), or empty for manual runs only. @macros
@@ -141,6 +145,15 @@ message Workflow {
   // is a real step, hence the presence.
   optional int32 last_failed_step_position = 13;
   string last_failed_step_name = 14;
+  // What the Console shows and renames. Mutable, unique per workspace.
+  string display_name = 15;
+  // The workflow's name: a lowercase DNS label
+  // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+  // create. It is the file's path in the workspace's transformations
+  // repository (workflows/<slug>.yaml). A different slug is a different
+  // workflow: rename is delete and create. id stays the server's identifier
+  // of this one workflow.
+  string slug = 16;
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -191,6 +204,8 @@ message WorkflowRun {
 // --- User-facing requests/responses ---
 
 message CreateWorkflowRequest {
+  // The display name, when display_name is empty: what clients that know
+  // neither display_name nor slug send.
   string name = 1;
   string description = 2;
   string schedule = 3;
@@ -200,6 +215,15 @@ message CreateWorkflowRequest {
   // Whether the schedule is on. Absent means true (the behaviour before this
   // field existed); set false to create a workflow paused.
   optional bool enabled = 5;
+  // What the Console shows (see Workflow.display_name). Empty: name, and when
+  // both are empty, the slug.
+  string display_name = 6;
+  // The workflow's permanent name (see Workflow.slug). Empty: derived from
+  // the display name (letters without their accents, everything else that is
+  // not a letter or a digit as "-", cut to 63), with "-2", "-3" and so on
+  // when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
+  // ALREADY_EXISTS otherwise.
+  string slug = 7;
 }
 
 message CreateWorkflowResponse {
@@ -213,7 +237,10 @@ message ListWorkflowsResponse {
 }
 
 message GetWorkflowRequest {
+  // Exactly one of id and slug.
   string id = 1;
+  // The workflow's slug (Workflow.slug): import by name.
+  string slug = 2;
 }
 
 message GetWorkflowResponse {
@@ -224,12 +251,20 @@ message GetWorkflowResponse {
 
 message UpdateWorkflowRequest {
   string id = 1;
+  // The display name, for clients that know no display_name: ignored when
+  // display_name is set, and empty keeps the current one.
   string name = 2;
   string description = 3;
   string schedule = 4;
   bool enabled = 5;
   // Replaces the whole step list. Same rules as on create.
   repeated WorkflowStep steps = 6;
+  // The new display name; empty keeps the current one (or takes name).
+  string display_name = 7;
+  // Optional: the slug the caller expects the workflow to have. The slug
+  // cannot change, so any other value is refused (INVALID_ARGUMENT) and
+  // nothing is saved; empty is not checked.
+  string slug = 8;
 }
 
 message UpdateWorkflowResponse {
@@ -296,18 +331,20 @@ message WorkflowConfigStep {
   string kind = 2;
   // UUID of the pipeline or transformation to run.
   string ref_id = 3;
-  // Current name of the referenced pipeline or transformation.
+  // Current display name of the referenced pipeline or transformation.
   string name = 4;
   // Whether the referenced pipeline or transformation is enabled. A step
   // whose target is disabled fails without running it.
   bool ref_enabled = 5;
-  // The referenced pipeline's slug (Pipeline.slug), the stem of its file in
-  // the worker's checkout; empty for a transformation step.
+  // The referenced pipeline's or transformation's slug: for a pipeline the
+  // stem of its file in the worker's checkout (Pipeline.slug), for a
+  // transformation Transformation.slug (empty from releases before it).
   string ref_slug = 6;
 }
 
 message WorkflowConfigItem {
   string id = 1;
+  // The display name (Workflow.display_name).
   string name = 2;
   // Cron expression, or empty for manual runs only.
   string schedule = 3;
@@ -326,6 +363,8 @@ message WorkflowConfigItem {
   string last_run_at = 8;
   // Status of that run, empty if never run.
   string last_run_status = 9;
+  // The workflow's slug (Workflow.slug).
+  string slug = 10;
 }
 
 // WorkflowStepRunReport is one step's state in a ReportWorkflowRun call.

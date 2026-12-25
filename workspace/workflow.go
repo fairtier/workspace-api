@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/fairtier/workspace-api/core"
@@ -55,8 +56,14 @@ const MaxWorkflowSteps = 20
 type Workflow struct {
 	ID           WorkflowID
 	CustomerSlug string
-	Name         string
-	Description  string
+	// Name is the workflow's name (the API's slug): a lowercase DNS label,
+	// unique per workspace and fixed at create (resource_name.go). It is the
+	// path of its file in the box repo, workflows/<name>.yaml.
+	Name string
+	// DisplayName is what the Console shows and renames; unique per
+	// workspace (as the name was before migration 000018).
+	DisplayName string
+	Description string
 	// Schedule is a cron expression; empty means manual runs only.
 	Schedule  string
 	Enabled   bool
@@ -127,7 +134,7 @@ type WorkflowStep struct {
 	TransformationID TransformationID
 
 	// Read-only, filled by the store from the referenced row: its display
-	// name, whether it is enabled and, for a pipeline, its name (slug).
+	// name, whether it is enabled and its name (slug).
 	Name       string
 	RefEnabled bool
 	RefName    string
@@ -198,6 +205,9 @@ type WorkflowRepository interface {
 	CreateWorkflow(ctx context.Context, w *Workflow) error
 	// GetWorkflow returns the workflow with its steps (names resolved).
 	GetWorkflow(ctx context.Context, id WorkflowID) (*Workflow, error)
+	// GetWorkflowByName returns a workspace's workflow by its name (slug);
+	// ErrWorkflowNotFound when there is none.
+	GetWorkflowByName(ctx context.Context, customerSlug, name string) (*Workflow, error)
 	ListWorkflowsByCustomer(ctx context.Context, customerSlug string) ([]Workflow, error)
 	// UpdateWorkflow rewrites the workflow and replaces its steps atomically.
 	UpdateWorkflow(ctx context.Context, w *Workflow) error
@@ -326,6 +336,9 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
+	if err := s.nameWorkflow(ctx, ws.Slug, w); err != nil {
+		return nil, err
+	}
 
 	w.CustomerSlug = ws.Slug
 	now := time.Now()
@@ -341,6 +354,45 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 		return nil, err
 	}
 	return s.reload(ctx, w)
+}
+
+// nameWorkflow settles a new workflow's name and display name. A name given
+// is checked; none is derived from the display name and made free with -2,
+// -3 …. An empty display name is the name.
+func (s *WorkflowService) nameWorkflow(ctx context.Context, customerSlug string, w *Workflow) error {
+	taken := map[string]bool{}
+	if w.Name == "" {
+		existing, err := s.Workflows.ListWorkflowsByCustomer(ctx, customerSlug)
+		if err != nil {
+			return fmt.Errorf("list workflows: %w", err)
+		}
+		for _, e := range existing {
+			taken[e.Name] = true
+		}
+	}
+	name, msg := newResourceName(w.Name, w.DisplayName, "workflow", "workflow", func(n string) bool { return taken[n] })
+	if msg != "" {
+		return &ErrInvalidWorkflow{Field: "slug", Msg: msg}
+	}
+	w.Name = name
+	if w.DisplayName == "" {
+		w.DisplayName = w.Name
+	}
+	return nil
+}
+
+// keepWorkflowName holds an update to the workflow's name, which is fixed at
+// create: one given must be the workflow's (a precondition), and an empty
+// display name keeps the current one.
+func keepWorkflowName(w, existing *Workflow) error {
+	if w.Name != "" && w.Name != existing.Name {
+		return &ErrInvalidWorkflow{Field: "slug", Msg: nameChangeMsg("workflow", existing.Name)}
+	}
+	w.Name = existing.Name
+	if strings.TrimSpace(w.DisplayName) == "" {
+		w.DisplayName = existing.DisplayName
+	}
+	return nil
 }
 
 // reload re-reads a just-written workflow so the response carries resolved
@@ -379,7 +431,12 @@ func (s *WorkflowService) GetWorkflow(ctx context.Context, callerID core.UserID,
 	if err != nil {
 		return nil, nil, err
 	}
-	runs, err := s.Workflows.ListWorkflowRuns(ctx, id, recentWorkflowRuns, nil)
+	return s.withRecentRuns(ctx, w)
+}
+
+// withRecentRuns returns w with its most recent runs.
+func (s *WorkflowService) withRecentRuns(ctx context.Context, w *Workflow) (*Workflow, []WorkflowRun, error) {
+	runs, err := s.Workflows.ListWorkflowRuns(ctx, w.ID, recentWorkflowRuns, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list recent workflow runs: %w", err)
 	}
@@ -390,10 +447,30 @@ func (s *WorkflowService) GetWorkflow(ctx context.Context, callerID core.UserID,
 	return w, runs, nil
 }
 
+// GetWorkflowByName returns the caller's workspace's workflow by its name
+// (slug), with its most recent runs.
+func (s *WorkflowService) GetWorkflowByName(ctx context.Context, callerID core.UserID, name string) (*Workflow, []WorkflowRun, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get customer: %w", err)
+	}
+	if !ValidResourceName(name) {
+		return nil, nil, ErrWorkflowNotFound
+	}
+	w, err := s.Workflows.GetWorkflowByName(ctx, ws.Slug, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get workflow: %w", err)
+	}
+	return s.withRecentRuns(ctx, w)
+}
+
 // UpdateWorkflow replaces a workflow's definition, verifying ownership.
 func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.UserID, w *Workflow) (*Workflow, error) {
 	ws, existing, err := s.ownedWorkflow(ctx, callerID, w.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := keepWorkflowName(w, existing); err != nil {
 		return nil, err
 	}
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
@@ -762,7 +839,7 @@ func (s *WorkflowService) notifyFailure(ctx context.Context, w *Workflow, run *W
 	n := Notification{
 		CustomerSlug: w.CustomerSlug,
 		Type:         "workflow_run",
-		Title:        fmt.Sprintf("Workflow %q failed", w.Name),
+		Title:        fmt.Sprintf("Workflow %q failed", w.DisplayName),
 		Body:         workflowFailureBody(run),
 		Link:         "/workflows?workflow=" + string(w.ID),
 	}

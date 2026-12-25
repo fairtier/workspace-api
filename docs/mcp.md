@@ -159,11 +159,11 @@ commit message), so the repository history does not tell the two apart.
 
 ### Authoring a workflow: tool or file
 
-Workflows are files too (`workflows/<slug>.yaml` in the `transformations`
+Workflows are files too (`workflows/<name>.yaml` in the `transformations`
 repository, see [workflows.md](./workflows.md#workflows-as-files)), and that
 repository is on the repo tools' allowlist, so an agent with the write scope
-*can* author one with `write_repo_file`: steps name targets by their file
-slugs (`pipeline: orders`), no id needed. Agents should still use
+*can* author one with `write_repo_file`: the path is the workflow's name, and
+steps name targets by theirs (`pipeline: orders`), no id needed. Agents should still use
 **`create_workflow` / `update_workflow`**, and the tool descriptions say so:
 
 - the API validates **on the call** and answers with the offending field; a

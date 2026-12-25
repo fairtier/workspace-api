@@ -26,7 +26,7 @@ type stuckTransformationRepo struct {
 func newStuckTransformationRepo(swept []workspace.TransformationRun, err error) *stuckTransformationRepo {
 	r := &stuckTransformationRepo{swept: swept, err: err}
 	r.getTransformationFn = func(_ context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
-		return &workspace.Transformation{ID: id, CustomerSlug: "acme", Name: "fokume"}, nil
+		return &workspace.Transformation{ID: id, CustomerSlug: "acme", Name: "fokume", DisplayName: "fokume"}, nil
 	}
 	r.failStuckTransformationRunsFn = func(_ context.Context, slug string, olderThan time.Duration, msg string) ([]workspace.TransformationRun, error) {
 		r.calls++

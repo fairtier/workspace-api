@@ -510,7 +510,8 @@ func (s *DemoService) commitRepoFiles(ctx context.Context, callerID core.UserID,
 // trips ingest succeeds (box-hosted transformations repo).
 func (s *DemoService) createTransformation(ctx context.Context, callerID core.UserID, seed *DemoSeed) error {
 	t := &Transformation{
-		Name:                   "NYC Taxi Pulse",
+		Name:                   "nyc-taxi-pulse",
+		DisplayName:            "NYC Taxi Pulse",
 		RepoURL:                "", // box-hosted transformations repo
 		TriggerAfterPipelineID: seed.TripsPipelineID,
 		// Where the starter project's dbt_project.yml puts models/staging and

@@ -73,8 +73,8 @@ type WorkflowServiceClient interface {
 	// ListWorkflows returns all workflows of the caller's workspace, each with
 	// its steps and the status of its most recent run.
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
-	// GetWorkflow returns one workflow with its most recent runs (newest first,
-	// step runs included).
+	// GetWorkflow returns one workflow, by id or by slug, with its most recent
+	// runs (newest first, step runs included).
 	GetWorkflow(context.Context, *connect.Request[v1.GetWorkflowRequest]) (*connect.Response[v1.GetWorkflowResponse], error)
 	// UpdateWorkflow replaces a workflow's definition, steps included.
 	UpdateWorkflow(context.Context, *connect.Request[v1.UpdateWorkflowRequest]) (*connect.Response[v1.UpdateWorkflowResponse], error)
@@ -265,8 +265,8 @@ type WorkflowServiceHandler interface {
 	// ListWorkflows returns all workflows of the caller's workspace, each with
 	// its steps and the status of its most recent run.
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
-	// GetWorkflow returns one workflow with its most recent runs (newest first,
-	// step runs included).
+	// GetWorkflow returns one workflow, by id or by slug, with its most recent
+	// runs (newest first, step runs included).
 	GetWorkflow(context.Context, *connect.Request[v1.GetWorkflowRequest]) (*connect.Response[v1.GetWorkflowResponse], error)
 	// UpdateWorkflow replaces a workflow's definition, steps included.
 	UpdateWorkflow(context.Context, *connect.Request[v1.UpdateWorkflowRequest]) (*connect.Response[v1.UpdateWorkflowResponse], error)

@@ -67,7 +67,8 @@ type TransformationServiceClient interface {
 	// ListTransformations returns all transformations for the authenticated
 	// user's tenant.
 	ListTransformations(context.Context, *connect.Request[v1.ListTransformationsRequest]) (*connect.Response[v1.ListTransformationsResponse], error)
-	// GetTransformation returns a single transformation with its recent runs.
+	// GetTransformation returns a single transformation, by id or by slug,
+	// with its recent runs.
 	GetTransformation(context.Context, *connect.Request[v1.GetTransformationRequest]) (*connect.Response[v1.GetTransformationResponse], error)
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)
@@ -211,7 +212,8 @@ type TransformationServiceHandler interface {
 	// ListTransformations returns all transformations for the authenticated
 	// user's tenant.
 	ListTransformations(context.Context, *connect.Request[v1.ListTransformationsRequest]) (*connect.Response[v1.ListTransformationsResponse], error)
-	// GetTransformation returns a single transformation with its recent runs.
+	// GetTransformation returns a single transformation, by id or by slug,
+	// with its recent runs.
 	GetTransformation(context.Context, *connect.Request[v1.GetTransformationRequest]) (*connect.Response[v1.GetTransformationResponse], error)
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)

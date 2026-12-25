@@ -24,11 +24,16 @@ import (
 //     once per commit. The next Console save still overwrites, as for
 //     transformations.
 //   - a rendered file that moved (a file elsewhere carries its id, the old
-//     path is gone) → a rename: adopted like an edit, at the new path.
+//     path is gone) → adopted like an edit, at the new path. The workflow
+//     keeps its name (the name is fixed at create), so the next converge
+//     writes the file back to workflows/<name>.yaml. Until release B of
+//     workspace as code, which makes a move a delete and a create; this keeps
+//     the run history meanwhile.
 //   - a file with no render row and an id this database does not know, or no
-//     id → a new workflow (Importer only, i.e. on the box): created with the
-//     file's id, or a fresh one for a hand-written file without one. Refused
-//     files are reported once per commit.
+//     id → a new workflow (Importer only, i.e. on the box), named by the
+//     file's stem: created with the file's id, or a fresh one for a
+//     hand-written file without one. Refused files are reported once per
+//     commit.
 //   - a rendered file that is gone and was not moved → the workflow is
 //     deleted (Importer only). Never on an empty repo listing, which is a
 //     reset or unreadable repo rather than anyone's intent, and never when
@@ -195,10 +200,10 @@ func (m *WorkflowMirror) adoptKnownID(ctx context.Context, customerSlug, filePat
 	}
 	if _, stillThere := st.yamlTree[row.Path]; stillThere {
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA,
-			fmt.Sprintf("its id is the id of the workflow %q, which already has its file at %s; remove the id line to create a new workflow from this file", w.Name, row.Path))
+			fmt.Sprintf("its id is the id of the workflow %q, which already has its file at %s; remove the id line to create a new workflow from this file", w.DisplayName, row.Path))
 		return false, nil
 	}
-	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, customerSlug, st.keys)
+	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, w.Name, w.DisplayName, customerSlug, st.keys)
 	if err != nil {
 		return false, err
 	}
@@ -217,13 +222,21 @@ func (m *WorkflowMirror) adoptKnownID(ctx context.Context, customerSlug, filePat
 	// A second copy later in this pass is then a duplicate, not a rename.
 	st.renders[w.ID] = WorkflowDefinitionRender{WorkflowID: w.ID, Path: filePath, BlobSHA: blobSHA}
 	m.notify(ctx, customerSlug, "Workflow updated from your repo",
-		fmt.Sprintf("%s was moved to %s outside the Console; the workflow now follows the new file.", row.Path, filePath),
+		fmt.Sprintf("%s was moved to %s outside the Console, and its content has been applied to the workflow. A workflow's name is fixed, so the next save in the Console writes it back to %s%s.yaml; to give it another name, create a new workflow.", row.Path, filePath, workflowsDir, w.Name),
 		workflowLink(w.ID))
 	return true, nil
 }
 
-// importFile creates a workflow from a new file (box only).
+// importFile creates a workflow from a new file (box only), named by the
+// file's stem.
 func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath, blobSHA string, f *workflowFile, st *workflowAdoptState) error {
+	name := fileStem(filePath)
+	if reason := importableWorkflowName(name, f, st); reason != "" {
+		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
+		return nil
+	} else if st.nameTaken(name) {
+		return nil // that workflow's own file, without render bookkeeping
+	}
 	id := WorkflowID(f.ID)
 	if id == "" {
 		id = WorkflowID(uuid.NewString())
@@ -231,7 +244,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, "its id is not a UUID (leave the id line out of a new workflow; one is assigned)")
 		return nil
 	}
-	w, reason, err := m.workflowFromFile(ctx, f, id, customerSlug, st.keys)
+	w, reason, err := m.workflowFromFile(ctx, f, id, name, name, customerSlug, st.keys)
 	if err != nil {
 		return err
 	}
@@ -239,11 +252,16 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	}
+	// Display names are unique (as names were before migration 000018): one
+	// already taken shows the name instead.
+	if st.displayNameTaken(w.DisplayName) {
+		w.DisplayName = name
+	}
 	w.CreatedAt = time.Now()
 	w.UpdatedAt = w.CreatedAt
 	if err := m.Importer.ImportWorkflow(ctx, w); err != nil {
 		if errors.Is(err, ErrWorkflowAlreadyExists) {
-			m.refuseFile(ctx, customerSlug, filePath, blobSHA, "another workflow already uses that name")
+			m.refuseFile(ctx, customerSlug, filePath, blobSHA, "another workflow already has that id, name or display name")
 			return nil
 		}
 		return fmt.Errorf("import %s: %w", filePath, err)
@@ -252,9 +270,47 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	m.recordDefinitionRender(ctx, id, filePath, blobSHA)
 	st.byID[id] = w
 	m.notify(ctx, customerSlug, "Workflow added from your repo",
-		fmt.Sprintf("%s was added outside the Console; the workflow %q has been created from it.", filePath, w.Name),
+		fmt.Sprintf("%s was added outside the Console; the workflow %q has been created from it.", filePath, w.DisplayName),
 		workflowLink(id))
 	return nil
+}
+
+// importableWorkflowName is why a new file's stem cannot name a new
+// workflow, or "". A stem an existing workflow has is refused unless the file
+// is that workflow's own (no id, and the workflow has no render row yet),
+// which the caller then skips.
+func importableWorkflowName(name string, f *workflowFile, st *workflowAdoptState) string {
+	if !ValidResourceName(name) {
+		return "the file name is not a valid workflow name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
+	}
+	for _, other := range st.byID {
+		if other.Name != name {
+			continue
+		}
+		if _, tracked := st.renders[other.ID]; f.ID == "" && !tracked {
+			return ""
+		}
+		return fmt.Sprintf("another workflow already has the name %q", name)
+	}
+	return ""
+}
+
+func (st *workflowAdoptState) nameTaken(name string) bool {
+	for _, w := range st.byID {
+		if w.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *workflowAdoptState) displayNameTaken(display string) bool {
+	for _, w := range st.byID {
+		if w.DisplayName == display {
+			return true
+		}
+	}
+	return false
 }
 
 // adoptTracked inspects one rendered workflow's file for a foreign commit or
@@ -302,7 +358,7 @@ func (m *WorkflowMirror) applyEdit(ctx context.Context, content string, w *Workf
 	if f.ID != "" && f.ID != string(w.ID) {
 		return "the file's id field does not match this workflow", nil
 	}
-	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, w.CustomerSlug, st.keys)
+	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, w.Name, w.DisplayName, w.CustomerSlug, st.keys)
 	if err != nil || adopted == nil {
 		return reason, err
 	}
@@ -316,7 +372,7 @@ func (m *WorkflowMirror) storeAdopted(ctx context.Context, adopted, current *Wor
 	adopted.UpdatedAt = time.Now()
 	err := m.Workflows.UpdateWorkflow(ctx, adopted)
 	if errors.Is(err, ErrWorkflowAlreadyExists) {
-		return "another workflow already uses that name", nil
+		return "another workflow already uses that display name", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("adopt workflow %s: %w", current.ID, err)
@@ -440,7 +496,7 @@ func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePat
 	}
 	recordAdoption(ctx, planeWorkflows, outcomeDeleted, attrRepoPath.String(filePath), attrWorkflowID.String(string(w.ID)))
 	m.notify(ctx, w.CustomerSlug, "Workflow deleted from your repo",
-		fmt.Sprintf("%s was removed outside the Console, so the workflow %q and its run history have been deleted. Restore the file from git history to bring the definition back.", filePath, w.Name),
+		fmt.Sprintf("%s was removed outside the Console, so the workflow %q and its run history have been deleted. Restore the file from git history to bring the definition back.", filePath, w.DisplayName),
 		"/workflows")
 	return nil
 }

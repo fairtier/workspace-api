@@ -26,7 +26,8 @@ func importTransformation() workspace.Transformation {
 	return workspace.Transformation{
 		ID:           importTransformationID,
 		CustomerSlug: "acme",
-		Name:         "Nightly Marts",
+		Name:         "nightly-marts",
+		DisplayName:  "Nightly Marts",
 		RepoURL:      "https://git.customer-acme.fairtier.com/fairtier-admin/transformations.git",
 		RepoRef:      "main",
 		Schedule:     "0 2 * * *",
@@ -80,7 +81,7 @@ func TestTransformationMirror_ImportUnrendered(t *testing.T) {
 		if got.ID != tr.ID {
 			t.Errorf("id = %q, want the id the file carries (%q)", got.ID, tr.ID)
 		}
-		if got.CustomerSlug != "acme" || got.Name != tr.Name || got.RepoURL != tr.RepoURL ||
+		if got.CustomerSlug != "acme" || got.Name != tr.Name || got.DisplayName != tr.DisplayName || got.RepoURL != tr.RepoURL ||
 			got.RepoRef != tr.RepoRef || got.Schedule != tr.Schedule || got.DBTSelector != tr.DBTSelector || !got.Enabled {
 			t.Errorf("imported row does not match the file: %+v", got)
 		}

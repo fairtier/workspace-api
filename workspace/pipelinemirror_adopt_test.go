@@ -216,7 +216,7 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("a foreign edit to a transformation's schema is refused", func(t *testing.T) {
 		repo, _, notifier, _, m, updated := setup(t)
-		ts := []workspace.Transformation{{ID: "t1", Name: "Pulse", Schemas: []string{"marts"}}}
+		ts := []workspace.Transformation{{ID: "t1", Name: "pulse", DisplayName: "Pulse", Schemas: []string{"marts"}}}
 		m.Transformations = memTransformations(&ts, nil)
 		repo.tamper(path, strings.Replace(repo.files[path], "dataset_name: raw", "dataset_name: Marts", 1))
 

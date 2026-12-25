@@ -96,15 +96,21 @@ type TransformationMirror struct {
 }
 
 // transformationFile is the rendered YAML shape of one transformation
-// execution config. The id is the stable key (file names follow the display
-// name and can move on rename); git credentials are deliberately absent.
+// execution config; git credentials are deliberately absent. The file names
+// its transformation by its path (transformations/<name>.yaml). Until release
+// B of workspace as code it still carries id: and, as name:, the display name,
+// and trigger_after_pipeline as the pipeline's id; readers also take a file
+// without id:, with display_name:, and with the pipeline's name as the
+// trigger.
 type transformationFile struct {
-	ID      string `yaml:"id"`
-	Name    string `yaml:"name"`
-	RepoURL string `yaml:"repo_url,omitempty"`
-	RepoRef string `yaml:"repo_ref"`
+	ID          string `yaml:"id"`
+	Name        string `yaml:"name"`
+	DisplayName string `yaml:"display_name,omitempty"`
+	RepoURL     string `yaml:"repo_url,omitempty"`
+	RepoRef     string `yaml:"repo_ref"`
 	// Schedule is a cron expression; empty means trigger-only.
-	Schedule             string `yaml:"schedule,omitempty"`
+	Schedule string `yaml:"schedule,omitempty"`
+	// TriggerAfterPipeline names the pipeline by id or by name.
 	TriggerAfterPipeline string `yaml:"trigger_after_pipeline,omitempty"`
 	DBTSelector          string `yaml:"dbt_selector,omitempty"`
 	Enabled              bool   `yaml:"enabled"`
@@ -318,9 +324,11 @@ func renderTransformationFiles(transformations []Transformation) (map[string]tra
 }
 
 func renderTransformationFile(t *Transformation) (string, error) {
+	// Release A of workspace as code: still id:, the display name as name:
+	// and the trigger pipeline's id, the shape every reader before it knows.
 	f := transformationFile{
 		ID:                   string(t.ID),
-		Name:                 t.Name,
+		Name:                 t.DisplayName,
 		RepoURL:              t.RepoURL,
 		RepoRef:              t.RepoRef,
 		Schedule:             t.Schedule,
@@ -336,30 +344,21 @@ func renderTransformationFile(t *Transformation) (string, error) {
 	return pipelineFileHeader + string(out), nil
 }
 
-// transformationFileSlugs assigns each transformation its file slug. Every
-// member of a name-collision group gets an -<id[:8]> suffix (not just the
-// later one), so which transformation was created first never changes an
-// existing path.
+// transformationFileSlugs assigns each transformation its file slug: its
+// name, which is unique and never changes, so no file moves.
 func transformationFileSlugs(transformations []Transformation) map[TransformationID]string {
-	baseCount := make(map[string]int, len(transformations))
-	for _, t := range transformations {
-		baseCount[transformationFileSlug(t)]++
-	}
-
 	slugs := make(map[TransformationID]string, len(transformations))
 	for _, t := range transformations {
-		slug := transformationFileSlug(t)
-		if baseCount[slug] > 1 {
-			slug += "-" + shortID(string(t.ID))
-		}
-		slugs[t.ID] = slug
+		slugs[t.ID] = t.Name
 	}
 	return slugs
 }
 
-func transformationFileSlug(t Transformation) string {
-	if slug := nameFileSlug(t.Name); slug != "" {
-		return slug
+// displayName is the display name a file carries: display_name:, or
+// name: as files written before names were the identity have it.
+func (f transformationFile) displayName() string {
+	if f.DisplayName != "" {
+		return f.DisplayName
 	}
-	return shortID(string(t.ID))
+	return f.Name
 }

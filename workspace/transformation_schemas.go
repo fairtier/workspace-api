@@ -124,7 +124,7 @@ func transformationSchemaOwners(transformations []Transformation, skip Transform
 		}
 		for _, s := range t.Schemas {
 			if _, ok := out[s]; !ok {
-				out[s] = t.Name
+				out[s] = t.DisplayName
 			}
 		}
 	}

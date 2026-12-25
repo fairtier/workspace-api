@@ -173,8 +173,11 @@ func triggerPipeline(ctx context.Context, b Backends, in idIn) (triggerPipelineO
 }
 
 type transformationSummary struct {
-	ID                     string `json:"id"`
-	Name                   string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// The file stem (transformations/<slug>.yaml), what workflow files name
+	// it by.
+	Slug                   string `json:"slug,omitempty"`
 	RepoURL                string `json:"repo_url,omitempty"`
 	RepoRef                string `json:"repo_ref,omitempty"`
 	Schedule               string `json:"schedule,omitempty"`
@@ -213,7 +216,7 @@ type triggerTransformationOut struct {
 
 func transformationSummaryOf(t *transformationv1.Transformation) transformationSummary {
 	return transformationSummary{
-		ID: t.Id, Name: t.Name, RepoURL: redactString(t.RepoUrl), RepoRef: t.RepoRef, Schedule: t.Schedule,
+		ID: t.Id, Name: t.Name, Slug: t.Slug, RepoURL: redactString(t.RepoUrl), RepoRef: t.RepoRef, Schedule: t.Schedule,
 		TriggerAfterPipelineID: t.TriggerAfterPipelineId, DbtSelector: t.DbtSelector, Enabled: t.Enabled,
 		LastRunStatus: t.LastRunStatus, LastRunAt: t.LastRunAt,
 	}

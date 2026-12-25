@@ -46,7 +46,8 @@ func (f *fakeWorkflowStore) tick() time.Time {
 
 func (f *fakeWorkflowStore) nameTaken(w *workspace.Workflow) bool {
 	for _, other := range f.workflows {
-		if other.ID != w.ID && other.CustomerSlug == w.CustomerSlug && other.Name == w.Name {
+		if other.ID != w.ID && other.CustomerSlug == w.CustomerSlug &&
+			(other.Name == w.Name || other.DisplayName == w.DisplayName) {
 			return true
 		}
 	}
@@ -73,6 +74,16 @@ func (f *fakeWorkflowStore) GetWorkflow(_ context.Context, id workspace.Workflow
 	return &cp, nil
 }
 
+func (f *fakeWorkflowStore) GetWorkflowByName(_ context.Context, slug, name string) (*workspace.Workflow, error) {
+	for _, w := range f.workflows {
+		if w.CustomerSlug == slug && w.Name == name {
+			cp := *w
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrWorkflowNotFound
+}
+
 func (f *fakeWorkflowStore) ListWorkflowsByCustomer(_ context.Context, slug string) ([]workspace.Workflow, error) {
 	var out []workspace.Workflow
 	for _, w := range f.workflows {
@@ -84,8 +95,12 @@ func (f *fakeWorkflowStore) ListWorkflowsByCustomer(_ context.Context, slug stri
 }
 
 func (f *fakeWorkflowStore) UpdateWorkflow(_ context.Context, w *workspace.Workflow) error {
-	if _, ok := f.workflows[w.ID]; !ok {
+	current, ok := f.workflows[w.ID]
+	if !ok {
 		return workspace.ErrWorkflowNotFound
+	}
+	if w.Name != current.Name {
+		return fmt.Errorf("fake store: a workflow's name cannot change (%s to %s)", current.Name, w.Name)
 	}
 	if f.nameTaken(w) {
 		return workspace.ErrWorkflowAlreadyExists
@@ -337,7 +352,7 @@ func trStep(id string) workspace.WorkflowStep {
 
 func (fx workflowFixture) create(t *testing.T, name string, steps ...workspace.WorkflowStep) *workspace.Workflow {
 	t.Helper()
-	w, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{Name: name, Enabled: true, Steps: steps})
+	w, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{DisplayName: name, Enabled: true, Steps: steps})
 	if err != nil {
 		t.Fatalf("CreateWorkflow(%q) error = %v", name, err)
 	}
@@ -380,17 +395,17 @@ func TestWorkflowService_CreateValidation(t *testing.T) {
 		w         workspace.Workflow
 		wantField string
 	}{
-		{"name required", workspace.Workflow{Name: " ", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "name"},
-		{"no steps", workspace.Workflow{Name: "x"}, "steps"},
-		{"too many steps", workspace.Workflow{Name: "x", Steps: tooMany}, "steps"},
-		{"bad kind", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{{Kind: "sql"}}}, "steps[0].kind"},
-		{"bad uuid", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{pipeStep("nope")}}, "steps[0].ref_id"},
-		{"duplicate step", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme), trStep(trAcme), pipeStep(pipeAcme)}}, "steps[2].ref_id"},
-		{"missing ref", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{pipeStep(missing)}}, "steps[0].ref_id"},
-		{"kind/ref mismatch", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{trStep(pipeAcme)}}, "steps[0].ref_id"},
-		{"cross-tenant ref", workspace.Workflow{Name: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme), pipeStep(pipeEvil)}}, "steps[1].ref_id"},
-		{"bad cron", workspace.Workflow{Name: "x", Schedule: "every day", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "schedule"},
-		{"long description", workspace.Workflow{Name: "x", Description: strings.Repeat("a", 2001), Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "description"},
+		{"name required", workspace.Workflow{DisplayName: " ", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "name"},
+		{"no steps", workspace.Workflow{DisplayName: "x"}, "steps"},
+		{"too many steps", workspace.Workflow{DisplayName: "x", Steps: tooMany}, "steps"},
+		{"bad kind", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{{Kind: "sql"}}}, "steps[0].kind"},
+		{"bad uuid", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep("nope")}}, "steps[0].ref_id"},
+		{"duplicate step", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme), trStep(trAcme), pipeStep(pipeAcme)}}, "steps[2].ref_id"},
+		{"missing ref", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep(missing)}}, "steps[0].ref_id"},
+		{"kind/ref mismatch", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{trStep(pipeAcme)}}, "steps[0].ref_id"},
+		{"cross-tenant ref", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme), pipeStep(pipeEvil)}}, "steps[1].ref_id"},
+		{"bad cron", workspace.Workflow{DisplayName: "x", Schedule: "every day", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "schedule"},
+		{"long description", workspace.Workflow{DisplayName: "x", Description: strings.Repeat("a", 2001), Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "description"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -410,13 +425,13 @@ func TestWorkflowService_CreateValidation(t *testing.T) {
 func TestWorkflowService_DuplicateName(t *testing.T) {
 	fx := newWorkflowFixture()
 	fx.create(t, "nightly", pipeStep(pipeAcme))
-	_, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{Name: "nightly", Steps: []workspace.WorkflowStep{pipeStep(pipe2)}})
+	_, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{DisplayName: "nightly", Steps: []workspace.WorkflowStep{pipeStep(pipe2)}})
 	if !errors.Is(err, workspace.ErrWorkflowAlreadyExists) {
 		t.Fatalf("error = %v, want ErrWorkflowAlreadyExists", err)
 	}
 	// Names are unique per workspace, not globally.
 	fx.store.workflows["other"] = &workspace.Workflow{ID: "other", CustomerSlug: "evil", Name: "elsewhere"}
-	if _, err := fx.svc.CreateWorkflow(context.Background(), "user-evil", &workspace.Workflow{Name: "nightly", Steps: []workspace.WorkflowStep{pipeStep(pipeEvil)}}); err != nil {
+	if _, err := fx.svc.CreateWorkflow(context.Background(), "user-evil", &workspace.Workflow{DisplayName: "nightly", Steps: []workspace.WorkflowStep{pipeStep(pipeEvil)}}); err != nil {
 		t.Fatalf("same name in another workspace: %v", err)
 	}
 }
@@ -444,7 +459,7 @@ func TestWorkflowService_TenantIsolation(t *testing.T) {
 	if _, _, err := fx.svc.GetWorkflow(ctx, "user-evil", w.ID); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Errorf("Get: %v", err)
 	}
-	if _, err := fx.svc.UpdateWorkflow(ctx, "user-evil", &workspace.Workflow{ID: w.ID, Name: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeEvil)}}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
+	if _, err := fx.svc.UpdateWorkflow(ctx, "user-evil", &workspace.Workflow{ID: w.ID, DisplayName: "x", Steps: []workspace.WorkflowStep{pipeStep(pipeEvil)}}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Errorf("Update: %v", err)
 	}
 	if err := fx.svc.DeleteWorkflow(ctx, "user-evil", w.ID); !errors.Is(err, workspace.ErrWorkflowNotFound) {
@@ -475,7 +490,7 @@ func TestWorkflowService_Update(t *testing.T) {
 	fx := newWorkflowFixture()
 	w := fx.create(t, "nightly", pipeStep(pipeAcme))
 	got, err := fx.svc.UpdateWorkflow(context.Background(), "user-acme", &workspace.Workflow{
-		ID: w.ID, Name: "nightly", Schedule: "0 2 * * *", Enabled: false,
+		ID: w.ID, DisplayName: "nightly", Schedule: "0 2 * * *", Enabled: false,
 		Steps: []workspace.WorkflowStep{trStep(trAcme), pipeStep(pipeAcme)},
 	})
 	if err != nil {

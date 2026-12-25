@@ -21,7 +21,7 @@ workspace's git repository, and edits made there are adopted back — see
 
 | Table | Holds |
 | --- | --- |
-| `workflows` | `customer_slug`, `name` (unique per workspace), `description`, `schedule` (`''` = manual only), `enabled`. |
+| `workflows` | `customer_slug`, `name` (the slug: a DNS label, unique per workspace, fixed at create, the file's stem), `display_name` (unique per workspace), `description`, `schedule` (`''` = manual only), `enabled`. |
 | `workflow_steps` | `(workflow_id, position)`, `kind` (`pipeline` \| `transformation`), and exactly one of `pipeline_id` / `transformation_id` (FKs). A target appears at most once per workflow. |
 | `workflow_runs` | `status` (`pending` \| `running` \| `success` \| `failed`), `trigger` (`manual` \| `schedule`), timestamps, `error_message`. |
 | `workflow_step_runs` | `(workflow_run_id, position)`, a snapshot of `kind` / `ref_id` / `name`, `status` (`pending` \| `running` \| `success` \| `failed` \| `skipped`), the `pipeline_run_id` or `transformation_run_id` the step produced, timestamps, `error_message`. |
@@ -88,9 +88,10 @@ scrolls a long body).
 
 ## Workflows as files
 
-Every workflow is rendered to `workflows/<slug>.yaml` in the box's
-**`transformations`** repository, next to the `transformations/<slug>.yaml`
-execution configs. That repository and not `pipelines`, because it is the one
+Every workflow is rendered to `workflows/<name>.yaml` in the box's
+**`transformations`** repository, next to the `transformations/<name>.yaml`
+execution configs. The path is the workflow's name (README § "Transformation
+and workflow names"): a lowercase DNS label fixed at create. That repository and not `pipelines`, because it is the one
 a person — and an agent, through `write_repo_file` — may edit: `pipelines`
 is platform-rendered and not editable from the Console or MCP. The dbt project
 around the directory is never touched; dbt reads only its own paths.
@@ -117,20 +118,19 @@ steps:
 
 | Key | Meaning |
 | --- | --- |
-| `id` | The workflow's identity, which the file name is not (it follows the name). **Leave it out** of a new hand-written file: one is assigned. Never copy it into a second file. |
-| `name` | Required, unique in the workspace. The file name is derived from it (lowercased, non-alphanumerics → `-`; names that slug alike get an `-<id[:8]>` suffix). |
+| *(the path)* | `workflows/<name>.yaml`: the workflow's name, 1 to 63 of `a-z 0-9 -`, a letter or digit at both ends. A new file at a path that is no such name is refused. |
+| `id` | Written by the mirror until release B of workspace as code, and read when present: it must be this workflow's. **Leave it out** of a new hand-written file: one is assigned. Never copy it into a second file. |
+| `display_name`, `name` | The display name, unique in the workspace: `display_name:` when present, else `name:` (what the mirror writes until release B). Neither: the name. |
 | `description`, `schedule` | As in the API; `schedule` is a five-field UTC cron expression or absent (manual only). |
 | `enabled` | Defaults to `true` when absent, as `CreateWorkflow` does. |
 | `steps` | 1–20 entries in run order, each **exactly one** of `pipeline: <key>` or `transformation: <key>`. |
 
 A step names its target by the target's **file slug**: the file name of
 `pipelines/<slug>.yaml` or `transformations/<slug>.yaml` without `.yaml`
-(a transformation named "Orders EU" is `orders-eu`). A pipeline's slug is
-its name, which never changes, so a pipeline step never goes stale; a
-transformation's follows its name. That is the key a person can read off the
-repositories; ids stay in the API and the database. A target's id is accepted
-too, so a file keeps working if a transformation is renamed under it, but the
-mirror always writes slugs.
+— the target's name, which never changes, so a step never goes stale. That is
+the key a person can read off the repositories; ids stay in the API and the
+database. A target's id is still accepted, but the mirror always writes
+names.
 
 **What the adopt sweep does** (every `PIPELINE_ADOPT_SWEEP_INTERVAL`, after
 the pipeline and transformation passes so a step resolves against what they
@@ -145,12 +145,14 @@ just imported):
   names pipeline "ordrs", which does not exist in this workspace …"), once per
   commit.
 - **A new file** (no id, or an id this database does not know) creates the
-  workflow, keeping the id when there is one. A file that cannot be taken is
-  left in place and refused with a notification.
+  workflow named by its stem, keeping the id when there is one. A file that
+  cannot be taken (a stem that is no name or another workflow's, or invalid
+  content) is left in place and refused with a notification.
 - **A moved file** (a file elsewhere carries the id of a workflow whose
-  rendered file is gone) is a rename: adopted as an edit, not a delete plus a
-  create. Paths follow names, though, so the next save renders it back at its
-  slug.
+  rendered file is gone) is adopted as an edit, not a delete plus a create, so
+  the run history stays. The name is fixed, though, so the next save renders
+  it back at `workflows/<name>.yaml`. (Release B of workspace as code makes a
+  move a delete and a create.)
 - **A removed file** deletes the workflow and its run history, as
   `DeleteWorkflow` does, with a notification — never when the repository
   lists no files at all (a reset or unreadable repo, not anyone's intent).
@@ -310,10 +312,7 @@ real outcome.
 
 - **Files: the edges.** Workflows that existed before the mirror are written
   out at the next save of any workflow, pipeline or transformation (the
-  transformation mirror's bootstrap rule). A transformation renamed *by a
-  git edit* leaves workflow files naming its old slug until the next save
-  re-renders them; editing such a file before then is refused with the old key
-  named. (A pipeline's slug cannot change.)
+  transformation mirror's bootstrap rule).
   The once-per-commit guard for refused *new* files is in memory, so a restart
   reports them again. Agents should prefer the API tools — see
   [mcp.md](./mcp.md#authoring-a-workflow-tool-or-file).

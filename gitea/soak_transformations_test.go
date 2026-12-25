@@ -67,6 +67,18 @@ func (s *soakTransformationStore) GetTransformation(_ context.Context, id worksp
 	return &cp, nil
 }
 
+func (s *soakTransformationStore) GetTransformationByName(_ context.Context, customerSlug, name string) (*workspace.Transformation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.rows {
+		if t.CustomerSlug == customerSlug && t.Name == name {
+			cp := *t
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrTransformationNotFound
+}
+
 func (s *soakTransformationStore) ListTransformationsByCustomer(_ context.Context, customerSlug string) ([]workspace.Transformation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,6 +169,10 @@ func (soakPipelineReader) GetPipeline(_ context.Context, id workspace.PipelineID
 	if id == "pipe-acme" {
 		return &workspace.Pipeline{ID: id, CustomerSlug: "acme"}, nil
 	}
+	return nil, workspace.ErrPipelineNotFound
+}
+
+func (soakPipelineReader) GetPipelineByName(context.Context, string, string) (*workspace.Pipeline, error) {
 	return nil, workspace.ErrPipelineNotFound
 }
 

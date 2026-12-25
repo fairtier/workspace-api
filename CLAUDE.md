@@ -24,7 +24,9 @@ see README § "Pipeline names and the name dlt gets". A pipeline delete
 archives the row (`ArchivedAt`); every `PipelineRepository` read but
 `GetPipelineIncludingArchived` and `ListArchivedPipelinesByCustomer` sees live
 rows only, so a new reader is archive-safe by default — see README § "Deleting
-a pipeline archives it". It is designed to be
+a pipeline archives it". Transformations and workflows have the same
+`Name`/`DisplayName` split (README § "Transformation and workflow names",
+`workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same

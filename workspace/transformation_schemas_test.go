@@ -525,13 +525,13 @@ func TestTransformationService_SchemasOnSave(t *testing.T) {
 		cat.down = false
 		ts := []workspace.Transformation{{ID: "t1", CustomerSlug: "acme", Name: "x", Schemas: []string{"legacy"}}}
 		svc, saved := newSvc(cat, &ts, []workspace.Pipeline{{Name: "p", DisplayName: "p", DatasetName: "legacy"}})
-		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", Name: "y", KeepSchemas: true}); err != nil {
+		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", DisplayName: "y", KeepSchemas: true}); err != nil {
 			t.Fatal(err)
 		}
 		if got := (*saved)[0].Schemas; !slices.Equal(got, []string{"legacy"}) {
 			t.Errorf("schemas = %v, want kept", got)
 		}
-		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", Name: "y"}); err != nil {
+		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", DisplayName: "y"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := (*saved)[1].Schemas; len(got) != 0 {
@@ -541,7 +541,7 @@ func TestTransformationService_SchemasOnSave(t *testing.T) {
 }
 
 func TestPipelineService_RefusesTransformationSchema(t *testing.T) {
-	ts := []workspace.Transformation{{ID: "t1", Name: "Pulse", Schemas: []string{"marts"}}}
+	ts := []workspace.Transformation{{ID: "t1", Name: "pulse", DisplayName: "Pulse", Schemas: []string{"marts"}}}
 	svc := &workspace.PipelineService{
 		Workspaces:      acmeCustomerReader(),
 		Pipelines:       &mockPipelineRepo{},

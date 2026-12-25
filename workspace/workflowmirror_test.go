@@ -148,7 +148,7 @@ func newWorkflowMirrorFixture(t *testing.T) *workflowMirrorFixture {
 			{ID: pipe2, CustomerSlug: "acme", Name: "customers", DisplayName: "Customers"},
 			{ID: pipeEvil, CustomerSlug: "evil", Name: "evil", DisplayName: "Evil"},
 		},
-		transformations: []workspace.Transformation{{ID: trAcme, CustomerSlug: "acme", Name: "Nightly Marts"}},
+		transformations: []workspace.Transformation{{ID: trAcme, CustomerSlug: "acme", Name: "nightly-marts", DisplayName: "Nightly Marts"}},
 	}
 	renders := &fakeWorkflowRenderStore{rows: map[workspace.WorkflowID]workspace.WorkflowDefinitionRender{}, store: store}
 	repo := newFakeMirrorRepo(map[string]string{"dbt_project.yml": "name: acme\n"})
@@ -183,7 +183,7 @@ func newWorkflowMirrorFixture(t *testing.T) *workflowMirrorFixture {
 
 func (fx *workflowMirrorFixture) create(t *testing.T, name, schedule string, steps ...workspace.WorkflowStep) *workspace.Workflow {
 	t.Helper()
-	w, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{Name: name, Schedule: schedule, Enabled: true, Steps: steps})
+	w, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{DisplayName: name, Schedule: schedule, Enabled: true, Steps: steps})
 	if err != nil {
 		t.Fatalf("CreateWorkflow: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestWorkflowMirror_RefusesNameTakenByAnother(t *testing.T) {
 	fx.create(t, "Hourly", "", pipeStep(pipe2))
 	fx.repo.tamper(nightlyPath, "name: Hourly\nsteps:\n  - pipeline: orders\n")
 	fx.adopt(t)
-	if len(fx.notes.notes) != 1 || !strings.Contains(fx.notes.notes[0].Body, "another workflow already uses that name") {
+	if len(fx.notes.notes) != 1 || !strings.Contains(fx.notes.notes[0].Body, "another workflow already uses that display name") {
 		t.Errorf("notifications = %+v", fx.notes.notes)
 	}
 }
@@ -394,7 +394,7 @@ func TestWorkflowMirror_AddedFileIsImported(t *testing.T) {
 
 	fx.adopt(t)
 	w := fx.stored(t)
-	if w.Name != "Morning" || !w.Enabled || len(w.Steps) != 2 || uuid.Validate(string(w.ID)) != nil {
+	if w.Name != "morning" || w.DisplayName != "Morning" || !w.Enabled || len(w.Steps) != 2 || uuid.Validate(string(w.ID)) != nil {
 		t.Fatalf("imported = %+v", w)
 	}
 	if row := fx.renders.rows[w.ID]; row.Path != path || row.BlobSHA != "agent1" {
@@ -652,7 +652,7 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, w := range fx.store.workflows {
-			if w.Name == "Evening" {
+			if w.DisplayName == "Evening" {
 				if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", w.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -741,8 +741,8 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 		fx.removeFile(nightlyPath)
 
 		fx.adopt(t)
-		if w := fx.stored(t); w.Name != "Morning" {
-			t.Fatalf("kept %q, want Morning", w.Name)
+		if w := fx.stored(t); w.DisplayName != "Morning" {
+			t.Fatalf("kept %q, want Morning", w.DisplayName)
 		}
 		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow deleted from your repo"}) {
 			t.Errorf("notifications = %v", got)
@@ -760,8 +760,8 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 		fx.removeFile(morningPath)
 
 		fx.adopt(t)
-		if w := fx.stored(t); w.Name != "Nightly" {
-			t.Fatalf("kept %q, want Nightly (moved, not deleted)", w.Name)
+		if w := fx.stored(t); w.DisplayName != "Nightly" {
+			t.Fatalf("kept %q, want Nightly (moved, not deleted)", w.DisplayName)
 		}
 		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow updated from your repo", "Workflow deleted from your repo"}) {
 			t.Errorf("notifications = %v", got)
@@ -784,15 +784,18 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 }
 
 func TestWorkflowMirror_Rename(t *testing.T) {
-	t.Run("Console rename moves the file", func(t *testing.T) {
+	t.Run("Console rename changes the display name, not the file", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		w := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
-		w.Name = "Night Owl"
+		w.DisplayName = "Night Owl"
 		if _, err := fx.svc.UpdateWorkflow(context.Background(), "user-acme", w); err != nil {
 			t.Fatal(err)
 		}
-		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{"workflows/night-owl.yaml"}) {
+		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{nightlyPath}) {
 			t.Errorf("files = %v", got)
+		}
+		if !strings.Contains(fx.repo.files[nightlyPath], "name: Night Owl") {
+			t.Errorf("file does not carry the new display name:\n%s", fx.repo.files[nightlyPath])
 		}
 		fx.adopt(t)
 		if len(fx.store.workflows) != 1 || len(fx.notes.notes) != 0 {
@@ -812,16 +815,16 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 
 		fx.adopt(t)
 		got := fx.stored(t)
-		if got.ID != w.ID || got.Name != "Nightly v2" {
+		if got.ID != w.ID || got.Name != "nightly" || got.DisplayName != "Nightly v2" {
 			t.Fatalf("moved file not adopted as the same workflow: %+v", got)
 		}
 		if row := fx.renders.rows[w.ID]; row.Path != moved {
 			t.Errorf("render row should follow the file: %+v", row)
 		}
-		// Paths follow names: the next converge renders it at its slug and
-		// collects the moved copy (its id is ours).
+		// The name is fixed: the next converge renders it back at its name
+		// and collects the moved copy (its id is ours).
 		fx.sync(t)
-		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{"workflows/nightly-v2.yaml"}) {
+		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{nightlyPath}) {
 			t.Errorf("files = %v", got)
 		}
 	})
@@ -916,7 +919,7 @@ func TestWorkflowService_GitPrimary(t *testing.T) {
 
 	t.Run("create compensates", func(t *testing.T) {
 		fx, _ := setup(t)
-		_, err := fx.svc.CreateWorkflow(ctx, "user-acme", &workspace.Workflow{Name: "Other", Steps: []workspace.WorkflowStep{pipeStep(pipe2)}})
+		_, err := fx.svc.CreateWorkflow(ctx, "user-acme", &workspace.Workflow{DisplayName: "Other", Steps: []workspace.WorkflowStep{pipeStep(pipe2)}})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) || len(fx.store.workflows) != 1 {
 			t.Errorf("err = %v, workflows = %d", err, len(fx.store.workflows))
 		}
@@ -954,15 +957,20 @@ func TestWorkflowService_GitPrimary(t *testing.T) {
 	})
 }
 
-func TestWorkflowMirror_ImportedFileAtOtherPathMovesToItsSlug(t *testing.T) {
+// The path names a new workflow; name: in the file is its display name, and
+// the file stays where it is.
+func TestWorkflowMirror_ImportedFileIsNamedByItsPath(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	const path = "workflows/draft-by-agent.yaml"
 	fx.repo.files[path] = "name: Morning\nsteps:\n  - pipeline: orders\n"
 	fx.repo.shas[path] = "agent1"
 	fx.adopt(t)
+	if w := fx.stored(t); w.Name != "draft-by-agent" || w.DisplayName != "Morning" {
+		t.Fatalf("imported %q (%q), want draft-by-agent (Morning)", w.Name, w.DisplayName)
+	}
 	fx.sync(t)
-	if got := workflowFiles(fx.repo); !slices.Equal(got, []string{"workflows/morning.yaml"}) {
-		t.Fatalf("files = %v, want the id-less draft collected and the workflow at its slug", got)
+	if got := workflowFiles(fx.repo); !slices.Equal(got, []string{path}) {
+		t.Fatalf("files = %v, want the file kept at its path", got)
 	}
 	fx.notes.notes = nil
 	fx.adopt(t)

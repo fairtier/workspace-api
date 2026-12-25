@@ -47,8 +47,10 @@ type workflowStep struct {
 }
 
 type workflowSummary struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// The file stem (workflows/<slug>.yaml).
+	Slug          string         `json:"slug,omitempty"`
 	Description   string         `json:"description,omitempty"`
 	Schedule      string         `json:"schedule,omitempty"`
 	Enabled       bool           `json:"enabled"`
@@ -135,7 +137,7 @@ func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
 		return workflowSummary{}
 	}
 	out := workflowSummary{
-		ID: w.Id, Name: w.Name, Description: w.Description, Schedule: w.Schedule, Enabled: w.Enabled,
+		ID: w.Id, Name: w.Name, Slug: w.Slug, Description: w.Description, Schedule: w.Schedule, Enabled: w.Enabled,
 		Steps: make([]workflowStep, 0, len(w.Steps)), LastRunStatus: w.LastRunStatus, LastRunAt: w.LastRunAt,
 		LastRunError: redactCutURL(redactString(w.LastRunError)), LastFailedStepName: w.LastFailedStepName,
 	}

@@ -112,8 +112,7 @@ it does not. Keep anything else out of that folder; dbt does not need it.
 
 ```yaml
 # Rendered by the FairTier Console — a Console save overwrites this file.
-id: 3f2a9c1e-7b4d-4e8a-9c61-2d5b8e0f4a17
-name: Nightly
+display_name: Nightly
 description: Load orders and customers, then rebuild the marts.
 schedule: 0 2 * * *
 enabled: true
@@ -126,8 +125,8 @@ steps:
 | Key | Meaning |
 | --- | --- |
 | *(the path)* | `workflows/<name>.yaml`: the workflow's name, 1 to 63 of `a-z 0-9 -`, a letter or digit at both ends. A new file at a path that is no such name, or in a folder below `workflows/`, is refused (and never deleted). |
-| `id` | Written by the mirror until release B of workspace as code, and read when present: it must be this workflow's. **Leave it out** of a new hand-written file: one is assigned. Never copy it into a second file. |
-| `display_name`, `name` | The display name, unique in the workspace: `display_name:` when present, else `name:` (what the mirror writes until release B). Neither: the name. |
+| `id` | Not written since release B of workspace as code (0.60.0); the path is the identity. Still read until strict schemas: an edit ignores it, and a new file keeps it as the workflow's id only when no workflow has it (else one is assigned). It must be a UUID. **Leave it out.** |
+| `display_name`, `name` | The display name, unique in the workspace: `display_name:` when present, else `name:` (what the mirror wrote before release B). Neither: the name. |
 | `description`, `schedule` | As in the API; `schedule` is a five-field UTC cron expression or absent (manual only). |
 | `enabled` | Defaults to `true` when absent, as `CreateWorkflow` does. |
 | `steps` | 1–20 entries in run order, each **exactly one** of `pipeline: <key>` or `transformation: <key>`. |
@@ -136,8 +135,8 @@ A step names its target by the target's **file slug**: the file name of
 `pipelines/<slug>.yaml` or `transformations/<slug>.yaml` without `.yaml`
 — the target's name, which never changes, so a step never goes stale. That is
 the key a person can read off the repositories; ids stay in the API and the
-database. A target's id is still accepted, but the mirror always writes
-names.
+database. A target's id is still accepted (until strict schemas), but the
+mirror writes names only: each step's `ref_slug`.
 
 **What the adopt sweep does** (every `PIPELINE_ADOPT_SWEEP_INTERVAL`, after
 the pipeline and transformation passes so a step resolves against what they
@@ -151,15 +150,16 @@ just imported):
   **refused**: the row is left alone and one notification says why ("step 2
   names pipeline "ordrs", which does not exist in this workspace …"), once per
   commit.
-- **A new file** (no id, or an id this database does not know) creates the
-  workflow named by its stem, keeping the id when there is one. A file that
-  cannot be taken (a stem that is no name or another workflow's, or invalid
-  content) is left in place and refused with a notification.
-- **A moved file** (a file elsewhere carries the id of a workflow whose
-  rendered file is gone) is adopted as an edit, not a delete plus a create, so
-  the run history stays. The name is fixed, though, so the next save renders
-  it back at `workflows/<name>.yaml`. (Release B of workspace as code makes a
-  move a delete and a create.)
+- **A new file** creates the workflow named by its stem. A file that cannot
+  be taken (a stem that is no name or another workflow's, or invalid content)
+  is left in place and refused with a notification.
+- **A moved or copied file** is a new file, since release B of workspace as
+  code (0.60.0): the path is the identity, so a move creates a workflow under
+  the new name and deletes the old one with its run history, and a copy
+  creates a second one. An `id:` line the file still carries is not followed.
+  When the old workflow still holds the file's display name at the import, the
+  new one shows its name until the next sweep reads the file again; a copy
+  whose display name stays taken is refused that once, with a notification.
 - **A removed file** deletes the workflow and its run history, as
   `DeleteWorkflow` does, with a notification — never when the repository
   lists no files at all (a reset or unreadable repo, not anyone's intent).
@@ -168,7 +168,8 @@ just imported):
   branch or an agent's sweeping edit than a decision, and each deletion takes
   run history with it, so the sweep treats it like the empty repository: the
   workflows stay, and one notification ("Workflow files removed: nothing
-  deleted") lists the missing files. A moved file does not count as removed.
+  deleted") lists the missing files. A moved file's old path counts as
+  removed, so two files moved in one commit are held too.
 - **A held file stays held** until it is back at its path or its workflow is
   deleted in the Console. Restoring some of a held set does not let the rest
   go: if two files are held and one is restored, the other's workflow is still

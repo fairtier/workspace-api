@@ -225,3 +225,16 @@ func withWorkflowRepoFiles(ctx context.Context, r WorkflowDefinitionRenderReader
 	}
 	return nil
 }
+
+// deferredRenderSHA is the blob sha an import records for its file: the
+// file's, or none when the import could not take all of it yet (a display
+// name another resource still holds, typically the one whose file a move
+// removed in the same commit). Recorded as none, the file reads as a foreign
+// edit on the next pass, which takes the rest once the other resource is
+// gone, or refuses it and says why.
+func deferredRenderSHA(blobSHA string, deferred bool) string {
+	if deferred {
+		return ""
+	}
+	return blobSHA
+}

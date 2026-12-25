@@ -123,10 +123,13 @@ func TestTransformationMirror_SyncCustomer(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %s; files: %v", path, repo.files)
 		}
-		for _, want := range []string{"id: 22222222-bbbb", "name: Nightly Marts", "schedule: 0 2 * * *", "dbt_selector: marts", "enabled: true"} {
+		for _, want := range []string{"display_name: Nightly Marts", "schedule: 0 2 * * *", "dbt_selector: marts", "enabled: true"} {
 			if !strings.Contains(content, want) {
 				t.Errorf("rendered file missing %q:\n%s", want, content)
 			}
+		}
+		if strings.Contains(content, "id:") || strings.Contains(content, "\nname:") {
+			t.Errorf("release B writes neither id: nor name::\n%s", content)
 		}
 		if _, ok := repo.files["transformations/old.yaml"]; ok {
 			t.Error("stale managed file must be deleted")
@@ -310,18 +313,17 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
-	t.Run("foreign id is refused", func(t *testing.T) {
-		repo, _, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: someone-else\nname: Evil\nrepo_ref: main\nenabled: true\n")
+	t.Run("an id: line is read and ignored", func(t *testing.T) {
+		// Release B: the path names the transformation, so an id: an older
+		// file carries, even another one's, does not refuse the edit.
+		repo, _, _, m, transformations := setup(t)
+		repo.tamper(path, "id: someone-else\nname: Renamed\nrepo_ref: main\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if got := (*transformations)[0]; got.DisplayName != "Nightly Marts" {
-			t.Errorf("id-mismatch edit must not touch the row: %+v", got)
-		}
-		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "id field") {
-			t.Errorf("want an id refusal notification, got %+v", notifier.notes)
+		if got := (*transformations)[0]; got.ID != "22222222-bbbb" || got.DisplayName != "Renamed" {
+			t.Errorf("edit not adopted onto the transformation its path names: %+v", got)
 		}
 	})
 

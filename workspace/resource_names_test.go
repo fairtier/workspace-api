@@ -11,10 +11,11 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-// Workspace as code, step 1, release A, for transformations and workflows:
-// the name (the API's slug) is fixed at create and is the file's stem; the
-// display name is what a rename changes. Readers take files with or without
-// id:, and a transformation's trigger by the pipeline's id or name.
+// Workspace as code, step 1, for transformations and workflows: the name (the
+// API's slug) is fixed at create and is the file's stem; the display name is
+// what a rename changes. Since release B the writer drops id: and name:, and
+// names a transformation's trigger by the pipeline's name; readers take files
+// with or without id:, and the trigger by the pipeline's id or name.
 
 const acmeOrdersPipeline = "5c0ffee0-0000-4000-8000-0000000000a1"
 
@@ -97,8 +98,8 @@ func TestWorkflowService_Names(t *testing.T) {
 		if fresh.ID == old.ID || fresh.Name != "nightly" {
 			t.Fatalf("old %s, fresh %s (%s)", old.ID, fresh.ID, fresh.Name)
 		}
-		if !strings.Contains(fx.repo.files[nightlyPath], "id: "+string(fresh.ID)) {
-			t.Errorf("file does not name the new workflow:\n%s", fx.repo.files[nightlyPath])
+		if fx.renders.rows[fresh.ID].Path != nightlyPath {
+			t.Errorf("render row does not name the new workflow: %+v", fx.renders.rows[fresh.ID])
 		}
 		fx.notes.notes = nil
 		fx.adopt(t)
@@ -109,15 +110,13 @@ func TestWorkflowService_Names(t *testing.T) {
 }
 
 // A box whose database starts empty (rebuilt after an outage) is hydrated
-// from the files release A writes: each workflow keeps its id, takes its
+// from the files release A wrote: each workflow keeps its id, takes its
 // stem as its name and name: as its display name, and its steps resolve.
+// The converge then renders them in release B's shape.
 func TestWorkflowMirror_HydratesNamesFromReleaseAFiles(t *testing.T) {
-	central := newWorkflowMirrorFixture(t)
-	w := central.create(t, "Nightly run", "0 2 * * *", pipeStep(pipeAcme), trStep(trAcme))
-	content := central.repo.files["workflows/nightly-run.yaml"]
-	if !strings.Contains(content, "id: "+string(w.ID)) || !strings.Contains(content, "name: Nightly run") || !strings.Contains(content, "transformation: nightly-marts") {
-		t.Fatalf("release A file shape:\n%s", content)
-	}
+	const id = "00000000-0000-4000-8000-0000000000aa"
+	w := &workspace.Workflow{ID: id}
+	content := renderedHeader + "id: " + id + "\nname: Nightly run\nschedule: 0 2 * * *\nenabled: true\nsteps:\n    - pipeline: orders\n    - transformation: nightly-marts\n"
 
 	box := newWorkflowMirrorFixture(t)
 	box.repo.files["workflows/nightly-run.yaml"] = content
@@ -148,6 +147,9 @@ func TestWorkflowMirror_HydratesNamesFromReleaseAFiles(t *testing.T) {
 	}
 	if len(box.store.workflows) != 2 {
 		t.Errorf("workflows = %d, want 2", len(box.store.workflows))
+	}
+	if c := box.repo.files["workflows/nightly-run.yaml"]; strings.Contains(c, "id:") || !strings.Contains(c, "display_name: Nightly run\n") {
+		t.Errorf("converge must render release B's shape:\n%s", c)
 	}
 }
 
@@ -334,11 +336,11 @@ func TestTransformationMirror_AdoptsNewerKeys(t *testing.T) {
 	if got.Name != "nightly-marts" || got.DisplayName != "Marts nightly" || got.TriggerAfterPipelineID != acmeOrdersPipeline {
 		t.Fatalf("adopted %+v (notes %+v)", got, notifier.notes)
 	}
-	// The writer is still release A's: id:, name: and the trigger's id.
+	// Release B's writer: no id:, display_name:, the trigger by name.
 	if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
 		t.Fatal(err)
 	}
-	if f := repo.files[path]; !strings.Contains(f, "id: 22222222-bbbb") || !strings.Contains(f, "name: Marts nightly") || !strings.Contains(f, "trigger_after_pipeline: "+acmeOrdersPipeline) {
+	if f := repo.files[path]; strings.Contains(f, "id:") || !strings.Contains(f, "display_name: Marts nightly\n") || !strings.Contains(f, "trigger_after_pipeline: orders\n") {
 		t.Errorf("rendered:\n%s", f)
 	}
 }

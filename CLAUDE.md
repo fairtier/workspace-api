@@ -17,7 +17,9 @@ generated in dlt-worker and vendored, never edited here). Pipelines,
 transformations and workflows are all mirrored to the box's git repos and
 adopted back (`workspace/*mirror*.go`); workflow files name steps by the
 targets' file slugs, never ids — keep the mirror and the API on the one
-validator (`ValidateWorkflowDefinition`). A pipeline's file slug is its
+validator (`ValidateWorkflowDefinition`). Transformation and workflow files
+carry no `id:` either (release B): the path is the identity, so a moved file
+is a create plus a delete; readers ignore an `id:` line on an edit. A pipeline's file slug is its
 immutable `Name` (`slug` on the wire; the proto's `name` field stays the
 display name for old clients); `DisplayName` is the label a rename changes —
 see README § "Pipeline names and the name dlt gets". The mirror writes no

@@ -119,10 +119,11 @@ type WorkflowMirror struct {
 }
 
 // workflowFile is the YAML shape of one workflow definition. The file names
-// its workflow by its path (workflows/<name>.yaml). Until release B of
-// workspace as code the mirror still writes id: and, as name:, the display
-// name; id: may be left out of a hand-written file (the adopt pass mints one),
-// and display_name: is read as the display name before name:.
+// its workflow by its path (workflows/<name>.yaml). Since release B of
+// workspace as code the mirror writes no id: and no name:, and the display
+// name as display_name:. Readers still take id: (ignored: the path is the
+// identity) and name: as the display name of an older file, until strict
+// schemas.
 type workflowFile struct {
 	ID          string `yaml:"id,omitempty"`
 	Name        string `yaml:"name,omitempty"`
@@ -215,11 +216,10 @@ func (m *WorkflowMirror) sync(ctx context.Context, customerSlug string, author *
 
 // adoptFirst is the adopt pass a converge runs before it renders.
 func (m *WorkflowMirror) adoptFirst(ctx context.Context, customerSlug string) error {
-	moved, err := m.adoptChanges(ctx, customerSlug)
-	if err != nil {
+	if err := m.adoptChanges(ctx, customerSlug); err != nil {
 		return fmt.Errorf("adopt repo changes before converging: %w", err)
 	}
-	if err := m.adoptDeletions(ctx, customerSlug, moved); err != nil {
+	if err := m.adoptDeletions(ctx, customerSlug); err != nil {
 		return fmt.Errorf("adopt repo deletions before converging: %w", err)
 	}
 	return nil
@@ -445,8 +445,9 @@ func (k *workflowTargetKeys) transformationKey(id TransformationID) string {
 }
 
 // resolve maps a file step to a WorkflowStep, or returns the user-facing
-// reason it cannot. A key is a target's file slug; a target's id is accepted
-// as well, so a file stays valid if its target is renamed under it.
+// reason it cannot. A key is a target's name (its file slug); a target's id
+// is still accepted, as in files before release B of workspace as code,
+// until strict schemas.
 func (k *workflowTargetKeys) resolve(i int, s workflowFileStep) (WorkflowStep, string) {
 	switch {
 	case s.Pipeline != "" && s.Transformation != "":
@@ -496,21 +497,23 @@ func renderWorkflowFiles(workflows []Workflow, keys *workflowTargetKeys) (map[st
 
 func renderWorkflowFile(w *Workflow, keys *workflowTargetKeys) (string, error) {
 	enabled := w.Enabled
-	// Release A of workspace as code: still id: and the display name as
-	// name:, the shape every reader before it knows.
+	// Release B of workspace as code: no id: (the path is the name), the
+	// display name as display_name:, steps by their targets' names. Readers
+	// since release A (workspace-api 0.55.0) take this shape.
 	f := workflowFile{
-		ID:          string(w.ID),
-		Name:        w.DisplayName,
+		DisplayName: w.DisplayName,
 		Description: w.Description,
 		Schedule:    w.Schedule,
 		Enabled:     &enabled,
 		Steps:       make([]workflowFileStep, 0, len(w.Steps)),
 	}
 	for _, s := range w.Steps {
+		// The step's ref_slug, read with the workflow; the listing's key for
+		// a step read without it.
 		if s.Kind == StepKindPipeline {
-			f.Steps = append(f.Steps, workflowFileStep{Pipeline: keys.pipelineKey(s.PipelineID)})
+			f.Steps = append(f.Steps, workflowFileStep{Pipeline: cmp.Or(s.RefName, keys.pipelineKey(s.PipelineID))})
 		} else {
-			f.Steps = append(f.Steps, workflowFileStep{Transformation: keys.transformationKey(s.TransformationID)})
+			f.Steps = append(f.Steps, workflowFileStep{Transformation: cmp.Or(s.RefName, keys.transformationKey(s.TransformationID))})
 		}
 	}
 	out, err := yaml.Marshal(f)

@@ -265,14 +265,21 @@ new id and no runs.
 
 Migration `000018` named them as `000015` named pipelines: by the stem of the
 path each file has (`transformations/nyc-taxi-pulse.yaml` → `nyc-taxi-pulse`),
-so no file moves; their old name became the display name. Until release B the
-mirror still writes `id:`, `name: <display name>` and the trigger pipeline's
-id; it reads files with or without `id:`, with `display_name:` or `name:`, and
-with the trigger by id or name, so a file a person writes needs neither an id
-nor a name: the path is the name. A workflow file moved to another path is
-still adopted by its `id:` as an edit (its run history stays), but the
-workflow keeps its name, so the next save writes it back to
-`workflows/<name>.yaml`; to give it another name, create a new one.
+so no file moves; their old name became the display name.
+
+Since release B of workspace as code for them (0.60.0) the mirror writes no
+`id:` and no `name:`: the display name as `display_name:`, a transformation's
+`trigger_after_pipeline` as the pipeline's name, and a workflow's steps by
+their targets' names (`ref_slug`); the startup converge rewrites every file it
+rendered into that shape. Until strict schemas the readers still take `id:`
+(an edit ignores it; an imported file keeps it as the uid when no other
+resource has it), `name:` as the display name, and a pipeline's or a step
+target's id. A file moved to another path is a new resource and a deletion
+of the old one, run history included, behind the same mass-deletion guard
+and the same refusal while something references the old name: a move of a
+transformation a workflow runs goes through in one sweep only when the same
+commit changes the step. A copy is a second resource. The new one takes the
+file's display name once the old one no longer holds it (on the next sweep).
 
 A pipeline's display name can be anything the Console accepts. dlt does not
 see it: dlt keeps a pipeline's working directory, the load state it restores
@@ -615,7 +622,16 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000020`
+Down migrations drop what the up migrations added, data included. Release B
+for transformations and workflows (0.60.0) has no migration: rolling back to
+0.59.0 is starting the older binary. Its startup converge renders pipelines
+only, so the transformation and workflow files keep release B's shape until
+a save of that resource (any target's save, for workflows) writes them back
+with `id:`, `name:` and the trigger's id; meanwhile it reads them (no `id:`,
+`display_name:`, the trigger by name), as every release since 0.55.0 does,
+and takes them for its own renders, so nothing is adopted or notified. What a rollback does not undo: a
+file moved in git while B ran became a new resource with a new uid, and the
+old one, its run history with it, stays deleted. `000020`
 (connection names) restores the per-type unique key and keeps the names it
 gave duplicates (`<name> (<type> <id>)`; none exist while `google` is the only
 type), and drops `unresolved_connection`: a pipeline imported as needs

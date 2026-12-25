@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -14,6 +16,9 @@ type fakeTransformationImporter struct {
 }
 
 func (f *fakeTransformationImporter) ImportTransformation(_ context.Context, t *workspace.Transformation) error {
+	if t.ID == "" { // Postgres mints one
+		t.ID = workspace.TransformationID(uuid.NewString())
+	}
 	f.imported = append(f.imported, *t)
 	return nil
 }
@@ -78,14 +83,15 @@ func TestTransformationMirror_ImportUnrendered(t *testing.T) {
 			t.Fatalf("imported = %d, want 1", len(imp.imported))
 		}
 		got := imp.imported[0]
-		if got.ID != tr.ID {
-			t.Errorf("id = %q, want the id the file carries (%q)", got.ID, tr.ID)
+		// Release B files carry no id: the row gets a fresh one.
+		if got.ID == "" || got.ID == tr.ID {
+			t.Errorf("id = %q, want a fresh one", got.ID)
 		}
 		if got.CustomerSlug != "acme" || got.Name != tr.Name || got.DisplayName != tr.DisplayName || got.RepoURL != tr.RepoURL ||
 			got.RepoRef != tr.RepoRef || got.Schedule != tr.Schedule || got.DBTSelector != tr.DBTSelector || !got.Enabled {
 			t.Errorf("imported row does not match the file: %+v", got)
 		}
-		if row := store.rows[tr.ID]; row.Path != "transformations/nightly-marts.yaml" || row.BlobSHA != repo.shas["transformations/nightly-marts.yaml"] {
+		if row := store.rows[got.ID]; row.Path != "transformations/nightly-marts.yaml" || row.BlobSHA != repo.shas["transformations/nightly-marts.yaml"] {
 			t.Errorf("render bookkeeping not stamped for the imported file: %+v", row)
 		}
 		if repo.puts+repo.deletes != writes {

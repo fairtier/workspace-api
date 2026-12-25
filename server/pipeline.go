@@ -529,11 +529,13 @@ func (s *PipelineServer) GetPipelineConfigs(ctx context.Context, req *connect.Re
 }
 
 // reportedPipelineID is the report's pipeline_id, parsed; empty when the
-// report names the pipeline by its slug alone.
+// report names the pipeline by its dlt_name.
 func reportedPipelineID(msg *pipelinev1.ReportPipelineRunRequest) (workspace.PipelineID, error) {
 	if msg.PipelineId == "" {
-		if msg.PipelineSlug == "" {
-			return "", connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id or pipeline_slug is required"))
+		if msg.DltName == "" {
+			// A slug alone is not enough: it may have passed to another
+			// pipeline since the run started.
+			return "", connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id or dlt_name is required"))
 		}
 		return "", nil
 	}
@@ -575,15 +577,15 @@ func (s *PipelineServer) ReportPipelineRun(ctx context.Context, req *connect.Req
 	}
 
 	run := &workspace.PipelineRun{
-		ID:           runID,
-		PipelineID:   pipelineID,
-		PipelineName: req.Msg.PipelineSlug,
-		Status:       req.Msg.Status,
-		StartedAt:    startedAt,
-		CompletedAt:  completedAt,
-		RowsLoaded:   req.Msg.RowsLoaded,
-		ErrorMessage: req.Msg.ErrorMessage,
-		Warnings:     runWarningsFromPB(req.Msg.Warnings),
+		ID:              runID,
+		PipelineID:      pipelineID,
+		PipelineDltName: req.Msg.DltName,
+		Status:          req.Msg.Status,
+		StartedAt:       startedAt,
+		CompletedAt:     completedAt,
+		RowsLoaded:      req.Msg.RowsLoaded,
+		ErrorMessage:    req.Msg.ErrorMessage,
+		Warnings:        runWarningsFromPB(req.Msg.Warnings),
 	}
 
 	if err := s.Service.ReportPipelineRun(ctx, callerSlug, run); err != nil {

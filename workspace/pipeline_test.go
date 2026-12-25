@@ -106,6 +106,21 @@ func (m *mockPipelineRepo) GetPipelineByName(ctx context.Context, customerSlug, 
 	return nil, workspace.ErrPipelineNotFound
 }
 
+// GetPipelineByDltName scans listPipelinesByCustomerFn (the mock has no
+// archived rows).
+func (m *mockPipelineRepo) GetPipelineByDltName(ctx context.Context, customerSlug, dltName string) (*workspace.Pipeline, error) {
+	ps, err := m.ListPipelinesByCustomer(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ps {
+		if ps[i].DltName == dltName {
+			return &ps[i], nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
+}
+
 // ListPipelinesByCustomer is empty when no function is set: a create looks
 // the taken names up. Like Postgres's list it carries no credentials; the
 // Get methods' defaults return the rows whole.

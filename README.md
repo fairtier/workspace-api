@@ -268,6 +268,17 @@ Its name and display name are free for a new pipeline. Its dlt name is not:
 it is the pipeline's load state, and it stays reserved so that the pipeline
 can come back.
 
+So a run's report (`ReportPipelineRun`) names its pipeline by `pipeline_id`
+or by `dlt_name`, which no other pipeline of the workspace has while the row
+exists: a run of a pipeline deleted while it ran lands in that pipeline's
+history, never on a new pipeline that took its name. Never by
+`pipeline_slug` alone (`INVALID_ARGUMENT`): a slug passes to another
+pipeline on a delete, a move or an un-archive, so the pipeline holding it
+can be older than the run and still not be the run's. With both an id and a
+`dlt_name`, they must name the same pipeline. A purge frees the `dlt_name`;
+a file that brings it back makes a pipeline with the same load state, which
+a late report by `dlt_name` then reaches.
+
 - **A file that comes back un-archives it.** On the box (where the import
   pass runs), a definition file the database does not track that carries an
   archived pipeline's `dlt_name` brings that row back: same id, same run

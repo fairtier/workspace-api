@@ -81,6 +81,12 @@ func (r *Repository) GetPipelineByName(ctx context.Context, customerSlug, name s
 	return r.getPipeline(ctx, `WHERE customer_slug = $1 AND name = $2 AND archived_at IS NULL`, customerSlug, name)
 }
 
+// GetPipelineByDltName returns a workspace's pipeline by its dlt_name, live
+// or archived: pipelines_customer_slug_dlt_name_key covers both.
+func (r *Repository) GetPipelineByDltName(ctx context.Context, customerSlug, dltName string) (*workspace.Pipeline, error) {
+	return r.getPipeline(ctx, `WHERE customer_slug = $1 AND dlt_name = $2`, customerSlug, dltName)
+}
+
 func (r *Repository) getPipeline(ctx context.Context, where string, args ...any) (*workspace.Pipeline, error) {
 	var p workspace.Pipeline
 	var storedCreds string

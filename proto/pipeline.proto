@@ -198,6 +198,13 @@ message Pipeline {
   // deletion_pending means the several-files-at-once guard holds it, even if
   // something also names it.
   bool deletion_refused = 20;
+  // "Needs connection": the name of the connection the pipeline's file names
+  // (connection: <name>) when this workspace has no connection of that name.
+  // The pipeline runs from its credentials file meanwhile; once a connection
+  // of that name exists it is attached without a change to the file. Empty
+  // when the pipeline uses no connection or uses one this workspace has
+  // (GetPipelineResponse.connection_id).
+  string unresolved_connection = 21;
 }
 
 // PipelineRun records a single execution of a pipeline.

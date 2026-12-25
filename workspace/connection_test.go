@@ -74,12 +74,6 @@ func (f *fakeGrantStore) DeleteExpiredGoogleOAuthGrants(context.Context) (int64,
 	return 0, nil
 }
 
-type fakeCredentialReader map[PipelineID]json.RawMessage
-
-func (f fakeCredentialReader) ListPipelineCredentialsByCustomer(context.Context, string) (map[PipelineID]json.RawMessage, error) {
-	return f, nil
-}
-
 type fakeOAuthClients struct{ client *OAuthClient }
 
 func (f *fakeOAuthClients) UpsertOAuthClient(context.Context, *OAuthClient) error { return nil }
@@ -237,30 +231,6 @@ type failingListStore struct{ fakeConnectionStore }
 
 func (*failingListStore) ListConnections(context.Context, string) ([]Connection, error) {
 	return nil, errors.New("postgres is down")
-}
-
-func TestDeleteConnectionRefusesWhileReferenced(t *testing.T) {
-	store := &fakeConnectionStore{}
-	conn := googleConn("c1", "acme", "rt-1", "alice@corp.com", "client-1")
-	_ = store.CreateConnection(context.Background(), conn)
-
-	referencing, _ := json.Marshal(googleSheetsCreds{OAuth: &googleOAuthCredential{ConnectionID: "c1"}})
-	svc := &ConnectionService{
-		Connections:         store,
-		PipelineCredentials: fakeCredentialReader{"p1": referencing},
-	}
-	if err := svc.DeleteConnection(context.Background(), "acme", "c1"); !errors.Is(err, ErrConnectionInUse) {
-		t.Fatalf("expected ErrConnectionInUse, got %v", err)
-	}
-
-	// Unreferenced → deleted.
-	svc.PipelineCredentials = fakeCredentialReader{}
-	if err := svc.DeleteConnection(context.Background(), "acme", "c1"); err != nil {
-		t.Fatalf("DeleteConnection: %v", err)
-	}
-	if _, err := store.GetConnection(context.Background(), "acme", "c1"); !errors.Is(err, ErrConnectionNotFound) {
-		t.Fatal("connection should be gone")
-	}
 }
 
 // TestResolverConnectionParity is the contract the dlt-worker depends on: a

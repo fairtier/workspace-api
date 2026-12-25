@@ -428,9 +428,8 @@ func run() error {
 		Connections: &server.ConnectionServer{
 			Workspaces: resolver,
 			Service: &workspace.ConnectionService{
-				Connections:         repo,
-				GoogleOAuth:         repo,
-				PipelineCredentials: repo,
+				Connections: repo,
+				GoogleOAuth: repo,
 			},
 			Mirror: pipelineMirror,
 			Logger: logger,
@@ -863,7 +862,22 @@ func openDatabase(logger *slog.Logger) (*sql.DB, crypto.Encryptor, error) {
 		_ = db.Close()
 		return nil, nil, err
 	}
-	return db, enc, nil
+	return db, enc, syncPipelineConnections(db, enc, logger)
+}
+
+// syncPipelineConnections fills pipelines.connection_id from the stored
+// credentials (migration 000021), after the rewrap, which may have changed
+// the key they need. On error it closes db, as openDatabase does.
+func syncPipelineConnections(db *sql.DB, enc crypto.Encryptor, logger *slog.Logger) error {
+	n, err := (&postgres.Repository{DB: db, Encryptor: enc}).SyncPipelineConnections(context.Background())
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("sync pipeline connections: %w", err)
+	}
+	if n > 0 {
+		logger.Info("pipeline connections set from their credentials", "pipelines", n)
+	}
+	return nil
 }
 
 // rewrapCredentials re-encrypts anything not under the current primary key,
@@ -902,7 +916,8 @@ func buildInternalOpts(_ context.Context, logger *slog.Logger, ws *workspace.Wor
 	}
 
 	boxTrust := core.NewPinnedBoxTrust(ws.CasdoorIssuer, ws.Slug, jwks)
-	return connectHandlerOptions(otelInterceptor,
+	return connectHandlerOptions(
+		otelInterceptor,
 		core.NewInternalAuthInterceptor(jwks, boxTrust, logger),
 		core.RequireInternalApp(internalWorkerApp(os.Getenv)),
 	), nil

@@ -716,13 +716,12 @@ func googleConnectionRef(sourceType string, raw json.RawMessage) (string, bool) 
 	return o.ConnectionID, true
 }
 
-// ConnectionID returns the workspace Connection this pipeline's stored
-// credentials reference, or "" when it holds its own credentials (or none).
-// A reference is not credential material, so unlike the credentials
-// themselves it is safe to hand back to the editor — and necessary there: an
-// editor that cannot show which account is attached cannot offer to detach it.
-func (p *Pipeline) ConnectionID() string {
-	id, _ := googleConnectionRef(p.SourceType, p.SourceCredentials)
+// CredentialConnectionRef is the workspace connection a Google-backed
+// pipeline's credentials reference (oauth.connection_id), or "". The store
+// writes it into pipelines.connection_id with every write of the credentials
+// (Pipeline.ConnectionID), which is what every reader reads.
+func CredentialConnectionRef(sourceType string, creds json.RawMessage) string {
+	id, _ := googleConnectionRef(sourceType, creds)
 	return id
 }
 

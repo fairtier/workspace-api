@@ -88,8 +88,10 @@ type ConnectionStore interface {
 	// ListConnections returns the workspace's connections, newest first.
 	ListConnections(ctx context.Context, customerSlug string) ([]Connection, error)
 
-	// DeleteConnection removes the connection. Deleting one that does not
-	// exist is not an error.
+	// DeleteConnection removes the connection, or returns ErrConnectionInUse
+	// while a live pipeline uses it; an archived one that did keeps the
+	// connection's name as its UnresolvedConnection. Deleting one that does
+	// not exist is not an error.
 	DeleteConnection(ctx context.Context, customerSlug, id string) error
 }
 
@@ -127,10 +129,6 @@ type ConnectionService struct {
 	// GoogleOAuth redeems the one-time grant produced by the consent popup —
 	// the same store PipelineService uses. Nil disables Google connections.
 	GoogleOAuth GoogleOAuthGrantStore
-	// PipelineCredentials, when set, backs the delete guard: a connection
-	// referenced by a pipeline credential refuses deletion. Same store the
-	// mirror renders from, so the guard sees exactly what the renderer would.
-	PipelineCredentials PipelineCredentialReader
 }
 
 // CreateGoogleConnection redeems a "Sign in with Google" grant into a
@@ -269,25 +267,14 @@ func (s *ConnectionService) ListConnections(ctx context.Context, customerSlug st
 	return s.Connections.ListConnections(ctx, customerSlug)
 }
 
-// DeleteConnection removes a connection unless a pipeline credential still
-// references it. The guard is best-effort by construction (a pipeline saved
-// in the same instant can slip past), but it turns the common case — "delete
-// while three pipelines use it" — into a named error instead of three broken
-// pipelines.
+// DeleteConnection removes a connection unless a live pipeline uses it
+// (pipelines.connection_id): the store checks and deletes under a lock on the
+// connection, so a pipeline attached in the same instant cannot slip past
+// (ErrConnectionInUse). An archived pipeline that used it keeps its name as
+// its unresolved connection.
 func (s *ConnectionService) DeleteConnection(ctx context.Context, customerSlug, id string) error {
 	if s.Connections == nil {
 		return ErrConnectionsNotConfigured
-	}
-	if s.PipelineCredentials != nil {
-		creds, err := s.PipelineCredentials.ListPipelineCredentialsByCustomer(ctx, customerSlug)
-		if err != nil {
-			return fmt.Errorf("list pipeline credentials: %w", err)
-		}
-		for _, raw := range creds {
-			if credentialReferencesConnection(raw, id) {
-				return ErrConnectionInUse
-			}
-		}
 	}
 	return s.Connections.DeleteConnection(ctx, customerSlug, id)
 }
@@ -346,23 +333,4 @@ func (c *Connection) googleCredentials() (*googleConnectionCredentials, error) {
 		return nil, errors.New("google connection has no refresh token")
 	}
 	return &gc, nil
-}
-
-// credentialReferencesConnection reports whether a stored pipeline credential
-// JSON references the given connection id. Type-agnostic on purpose: it
-// checks the oauth.connection_id shape wherever it appears, which is what
-// keeps the delete guard correct for every Google-backed source type — the
-// google_sheets envelope and the duckdb/gdrive one both name the member
-// "oauth", so neither needs its own branch here.
-func credentialReferencesConnection(raw json.RawMessage, connectionID string) bool {
-	if isEmptyJSON(raw) {
-		return false
-	}
-	var env struct {
-		OAuth *googleOAuthCredential `json:"oauth"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil || env.OAuth == nil {
-		return false
-	}
-	return env.OAuth.ConnectionID == connectionID
 }

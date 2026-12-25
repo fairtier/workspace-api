@@ -47,6 +47,10 @@ func TestPipelineDestinationUnverified(t *testing.T) {
 		out := map[string]bool{}
 		for _, p := range ps {
 			out[p.Name] = p.DestinationUnverified
+			// The poll serves the dlt_name: a created pipeline is given one.
+			if p.Name == "created" && p.DltName == "" {
+				t.Errorf("enabled pipeline %s read without its dlt_name", p.Name)
+			}
 		}
 		return out
 	}

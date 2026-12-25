@@ -536,6 +536,7 @@ func (s *PipelineServer) GetPipelineConfigs(ctx context.Context, req *connect.Re
 			PendingRunId:          p.PendingRunID,
 			LastRunAt:             lastRunAt,
 			CredentialDestination: string(p.CredentialDestination),
+			DltName:               p.DltName,
 		})
 	}
 

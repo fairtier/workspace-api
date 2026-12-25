@@ -239,6 +239,10 @@ with `. % { }` and other characters a file name can't have. That name is the
 `dlt_name` in the pipeline's file. A pipeline created here gets
 `pipeline_<its id as 32 hex digits>`, and it is never changed afterwards, also
 not by a rename, so a rename keeps the pipeline's state.
+The worker poll (`GetPipelineConfigs`) serves it next to `pipeline_slug`, so
+a worker that joins a definition file to its poll item by slug can check the
+join: a checkout that lags a delete and a re-create under the same slug still
+carries the old pipeline's `dlt_name`, and must not run under the new id.
 
 Pipelines that existed before migration `000013` keep the name they have been
 running under, their display name; only one dlt refused, which therefore

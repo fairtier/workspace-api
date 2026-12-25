@@ -253,7 +253,7 @@ func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug strin
 		        p.source_credentials, p.dataset_name, p.schedule, p.write_disposition,
 		        p.merge_strategy, p.enabled, p.destination_unverified, p.created_at, p.updated_at,
 		        COALESCE(pr.id::text, '') AS pending_run_id,
-		        lr.last_run_at
+		        lr.last_run_at, COALESCE(p.dlt_name, '')
 		 FROM pipelines p
 		 LEFT JOIN LATERAL (
 		     SELECT r.id FROM pipeline_runs r
@@ -284,7 +284,7 @@ func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug strin
 		var lastRunAt sql.NullTime
 		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.SourceType, &p.SourceConfig, &storedCreds,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt,
-			&pendingRunID, &lastRunAt); err != nil {
+			&pendingRunID, &lastRunAt, &p.DltName); err != nil {
 			return nil, fmt.Errorf("postgres: scan enabled pipeline: %w", err)
 		}
 		p.SourceCredentials, err = r.decryptCredentials(storedCreds)

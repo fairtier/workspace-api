@@ -2251,13 +2251,14 @@ type PipelineConfigItem struct {
 	// not: the worker refuses to run credentials, from either place, with a
 	// definition in its checkout that points elsewhere.
 	CredentialDestination string `protobuf:"bytes,14,opt,name=credential_destination,json=credentialDestination,proto3" json:"credential_destination,omitempty"`
-	// The name dlt knows this pipeline by (Pipeline's dlt_name: its working
-	// directory and the load state it restores), fixed for the pipeline's
-	// life; empty only for a row that has none recorded. A worker joining a
+	// The name dlt knows this pipeline by (its working directory and the load
+	// state it restores), fixed for the pipeline's life. A worker joining a
 	// definition file to this item by pipeline_slug checks it against the
-	// file's dlt_name line: a checkout that lags a delete-and-recreate under
-	// the same slug carries the old pipeline's dlt_name, and must not run
-	// under the new pipeline's id.
+	// dlt name it would run that file under (the file's dlt_name line, or the
+	// name it derives without one): a checkout that lags a delete-and-recreate
+	// under the same slug carries the old pipeline's, and must not run under
+	// the new pipeline's id. Empty only from a workspace-api that predates
+	// this field: the join cannot be checked then, which is not a mismatch.
 	DltName       string `protobuf:"bytes,16,opt,name=dlt_name,json=dltName,proto3" json:"dlt_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

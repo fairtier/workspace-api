@@ -111,17 +111,11 @@ const (
 	TokenOwnedByWorkspace TokenOwnerKind = "workspace"
 )
 
-// tokenPrincipalPrefix starts the subject a workspace-owned token acts as.
-// No Casdoor user ID has this shape (a bare UUID, or "<org>/<name>"), and the
-// API refuses a sign-in that claims it (IsTokenPrincipal), so the principal
-// can only ever come from a token row.
-const tokenPrincipalPrefix = "ftw-token:"
-
 // IsTokenPrincipal reports whether id is the principal of a workspace-owned
-// access token rather than a person.
-func IsTokenPrincipal(id core.UserID) bool {
-	return strings.HasPrefix(string(id), tokenPrincipalPrefix)
-}
+// access token rather than a person (core.UserID.IsTokenPrincipal). Every
+// sign-in verifier refuses such a subject (core's Casdoor claim checks), so
+// it only ever comes from a token row.
+func IsTokenPrincipal(id core.UserID) bool { return id.IsTokenPrincipal() }
 
 // AccessToken is a stored token's metadata. The secret itself is never held
 // here: only its SHA-256, which the store indexes.
@@ -151,7 +145,7 @@ func (t *AccessToken) WorkspaceOwned() bool { return t.OwnerKind == TokenOwnedBy
 // person's token, the token's own principal for a workspace's.
 func (t *AccessToken) Principal() core.UserID {
 	if t.WorkspaceOwned() {
-		return core.UserID(tokenPrincipalPrefix + t.ID)
+		return core.TokenPrincipal(t.ID)
 	}
 	return t.UserSub
 }
@@ -519,9 +513,11 @@ func (s *AccessTokenService) checkUsable(ctx context.Context, t *AccessToken) er
 
 // checkWorkspaceOwned: nobody to ask about, since the workspace owns the
 // token and only expiry or an administrator's revocation ends it. Its row must
-// still be this deployment's workspace.
+// still be this deployment's workspace, decided as for a person's token: by
+// what the resolver answers for the caller the token acts as. A resolver that
+// does not know the principal (a multi-tenant one) refuses it.
 func (s *AccessTokenService) checkWorkspaceOwned(ctx context.Context, t *AccessToken) error {
-	ws, err := s.Workspaces.GetWorkspace(ctx, t.CustomerSlug)
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, t.Principal())
 	if err != nil || ws.Slug != t.CustomerSlug {
 		return ErrInvalidAccessToken
 	}

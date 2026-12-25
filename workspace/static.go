@@ -45,7 +45,10 @@ func (r *StaticResolver) GetWorkspace(_ context.Context, slug string) (*Workspac
 }
 
 // GetWorkspaceByUser returns the single workspace for every human caller, and
-// ErrWorkspaceNotFound for service accounts.
+// ErrWorkspaceNotFound for service accounts. A workspace-owned access token's
+// principal (core.TokenPrincipal) is answered like a person: it never comes
+// from a sign-in (core refuses the shape there), only from this deployment's
+// own token rows.
 //
 // Centrally the customers-table lookup doubles as the principal check: a
 // subject with no provisioned user row is rejected. A static deployment has

@@ -140,6 +140,10 @@ func checkCasdoorUserClaims(claims jwt.MapClaims, org string) (string, error) {
 	if UserID(sub).IsServiceAccount() {
 		return "", errors.New("service-account token is not a user identity")
 	}
+	// Only a token row may yield an access token's principal.
+	if UserID(sub).IsTokenPrincipal() {
+		return "", errors.New("invalid subject")
+	}
 	if org != "" && stringClaim(claims, "owner") != org {
 		return "", errors.New("token is not for a member of this workspace's organization")
 	}

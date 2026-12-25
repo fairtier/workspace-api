@@ -66,8 +66,10 @@ jobs:
         with:
           # Pinned rather than floating on latest: the config enables the
           # gofumpt formatter, and a linter bump can add formatting rules that
-          # turn an unrelated PR red. Keep in step with the monorepo's
-          # golangci-version input in .github/workflows/pr-checks.yml.
+          # turn an unrelated PR red. It is also a hard floor: golangci-lint
+          # refuses to run when the Go it was built with is below go.mod's `go`
+          # directive (v2.15.0 fails with "can't load config"). It is built with
+          # go1.27.0, so raise it when the `go` line crosses a minor.
           # v2.15.0 is the floor for the go1.27.2+ toolchain: v2.13.2 cannot
           # read its stdlib export data and fails every package on typecheck.
           version: v2.15.0

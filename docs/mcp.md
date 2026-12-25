@@ -72,7 +72,9 @@ and `get_transformation` show it as `deletion_pending`, `deletion_refused`
 says why (true: it waits for its dependants; false: the mass-deletion guard
 holds it), and `used_by` lists the dependants (`kind`, `id`, `slug`,
 `display_name`, from `ListPipelineDependants` /
-`ListTransformationDependants`, the delete's own query). `list_notifications` carries the same refusal as a sentence.
+`ListTransformationDependants`, the delete's own query).
+`list_notifications` says the same in a sentence, a different one for each
+of the two cases.
 
 ### Prompts
 

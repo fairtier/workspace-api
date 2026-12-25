@@ -165,8 +165,9 @@ type RepoFileState struct {
 	RefusedBlobSHA  string
 	DeletionPending bool
 	// DeletionRefused: the deletion is refused for a reference (ErrInUse).
-	// A held file is never reference-checked (the guard comes first), so a
-	// hold wins over an earlier refusal.
+	// A held file is never reference-checked (the guard comes first), and a
+	// hold rewrites the row as held and not refused; the !DeletionHeld in
+	// the readers is only defensive.
 	DeletionRefused bool
 }
 

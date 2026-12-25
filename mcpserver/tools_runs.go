@@ -23,7 +23,7 @@ const triggerTransformationDesc = `Queue a run of one transformation now (dbt bu
 
 // usedByNote explains used_by and deletion_pending, the same on get_pipeline
 // and get_transformation.
-const usedByNote = `used_by lists what still names it — workflows with a step that runs it, and for a pipeline the transformations set to run after it — each with kind, id, slug and display_name; a delete of something used is refused until those no longer name it. deletion_pending true means its definition file was removed from the repository but it has not been deleted yet. deletion_refused says why: true, the deletion waits for used_by to stop naming it and then goes through on its own; false, several definition files went missing at once and the deletion is held until each file is back or a person deletes it in the Console — then used_by may still list dependants, but removing them does not release the hold.`
+const usedByNote = `used_by lists what still names it — workflows with a step that runs it, and for a pipeline the transformations set to run after it — each with kind, id, slug and display_name; a delete of something used is refused until those no longer name it. deletion_pending true means its definition file was removed from the repository but it has not been deleted yet. While deletion_pending is true, deletion_refused says why: true, the deletion waits for used_by to stop naming it and then goes through on its own; false, several definition files went missing at once and the deletion is held until each file is back or a person deletes it in the Console (which is itself refused while used_by is not empty) — removing the dependants alone does not release the hold.`
 
 // usedBy is one dependant of a pipeline or a transformation.
 type usedBy struct {

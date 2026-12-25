@@ -6,11 +6,11 @@
 # a build argument, and with the literal tag it proposes the newest Go release.
 # Go 1.27.5 carries security fixes to encoding/json, mime/multipart and
 # net/http, which this server uses. Keep it equal to `toolchain go1.27.5` in
-# go.mod: Dependabot's gomod ecosystem does not bump `go`/`toolchain` on its own, so finish
-# a Dependabot bump of this FROM by raising the toolchain line in the same PR
-# (CI resolves its toolchain from go.mod, so until then it tests on the older
-# patch). The `go 1.27.0` directive stays the minimum, so library consumers are
-# not forced onto a patch release.
+# go.mod: Dependabot's gomod ecosystem does not bump `go`/`toolchain` on its
+# own, so finish a Dependabot bump of this FROM by raising the toolchain line in
+# the same PR (CI resolves its toolchain from go.mod; its Lint job fails until
+# the two match). The `go 1.27.0` directive stays the minimum, so library
+# consumers are not forced onto a patch release.
 
 ############################
 # STEP 1 build the binary

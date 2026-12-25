@@ -314,6 +314,33 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		}
 	})
 
+	t.Run("sql_database config without backend stays without one", func(t *testing.T) {
+		var updated *workspace.Pipeline
+
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return existing, nil
+				},
+				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					updated = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+
+		cfg := `{"tables":["orders"]}`
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(cfg)}
+		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p); err != nil {
+			t.Fatalf("UpdatePipeline() error = %v", err)
+		}
+		if string(updated.SourceConfig) != cfg {
+			t.Errorf("SourceConfig = %s, want %s: an update must never add a backend", updated.SourceConfig, cfg)
+		}
+	})
+
 	t.Run("preserves creds when empty object", func(t *testing.T) {
 		var updated *workspace.Pipeline
 

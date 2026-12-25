@@ -143,7 +143,7 @@ func validateSQLDatabaseBackend(raw json.RawMessage) error {
 		(backend != SQLDatabaseBackendSQLAlchemy && backend != SQLDatabaseBackendPyArrow) {
 		return &ErrInvalidSourceConfig{
 			Field: "backend",
-			Msg:   fmt.Sprintf("sql_database: backend must be %q or %q (or absent, which means %q), not %s", SQLDatabaseBackendSQLAlchemy, SQLDatabaseBackendPyArrow, SQLDatabaseBackendSQLAlchemy, raw),
+			Msg:   fmt.Sprintf("sql_database: backend must be %q or %q (or absent, which means %q), not %s", SQLDatabaseBackendSQLAlchemy, SQLDatabaseBackendPyArrow, SQLDatabaseBackendSQLAlchemy, truncateRunes(string(raw), 40)),
 		}
 	}
 	return nil

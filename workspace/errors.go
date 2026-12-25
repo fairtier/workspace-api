@@ -18,9 +18,15 @@ var (
 	ErrInvalidKeyPrefix       = errors.New("invalid key prefix: must be lowercase alphanumeric with hyphens, 1-63 characters")
 	ErrInvalidS3Endpoint      = errors.New("invalid S3 endpoint: must be an http(s) URL with a public host")
 
-	ErrPipelineNotFound            = errors.New("pipeline not found")
-	ErrPipelineAlreadyExists       = errors.New("pipeline already exists")
-	ErrPipelineRunNotFound         = errors.New("pipeline run not found")
+	ErrPipelineNotFound      = errors.New("pipeline not found")
+	ErrPipelineAlreadyExists = errors.New("pipeline already exists")
+	ErrPipelineRunNotFound   = errors.New("pipeline run not found")
+	// ErrPipelineNotArchived refuses to purge a live pipeline: purge removes
+	// an archived one for good, and a delete archives first.
+	ErrPipelineNotArchived = errors.New("pipeline is not archived; delete it first, then purge it")
+	// ErrPurgeNotAdmin refuses a purge to a member who does not administer
+	// the workspace: it destroys run history that a delete keeps.
+	ErrPurgeNotAdmin               = errors.New("only a workspace administrator can purge an archived pipeline")
 	ErrTransformationNotFound      = errors.New("transformation not found")
 	ErrTransformationAlreadyExists = errors.New("transformation already exists")
 	ErrTransformationRunNotFound   = errors.New("transformation run not found")

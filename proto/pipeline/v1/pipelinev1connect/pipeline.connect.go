@@ -48,6 +48,9 @@ const (
 	// PipelineServiceDeletePipelineProcedure is the fully-qualified name of the PipelineService's
 	// DeletePipeline RPC.
 	PipelineServiceDeletePipelineProcedure = "/pipeline.v1.PipelineService/DeletePipeline"
+	// PipelineServicePurgePipelineProcedure is the fully-qualified name of the PipelineService's
+	// PurgePipeline RPC.
+	PipelineServicePurgePipelineProcedure = "/pipeline.v1.PipelineService/PurgePipeline"
 	// PipelineServiceTriggerPipelineProcedure is the fully-qualified name of the PipelineService's
 	// TriggerPipeline RPC.
 	PipelineServiceTriggerPipelineProcedure = "/pipeline.v1.PipelineService/TriggerPipeline"
@@ -88,15 +91,27 @@ type PipelineServiceClient interface {
 	// CreatePipeline defines a new data pipeline with source configuration,
 	// credentials, and schedule.
 	CreatePipeline(context.Context, *connect.Request[v1.CreatePipelineRequest]) (*connect.Response[v1.CreatePipelineResponse], error)
-	// ListPipelines returns all pipelines for the authenticated user's tenant.
+	// ListPipelines returns the live pipelines of the authenticated user's
+	// workspace, or with archived set its archived (deleted) ones.
 	ListPipelines(context.Context, *connect.Request[v1.ListPipelinesRequest]) (*connect.Response[v1.ListPipelinesResponse], error)
-	// GetPipeline returns a single pipeline, by id or by slug, with its recent
-	// execution history.
+	// GetPipeline returns a single pipeline with its recent execution history:
+	// by id, live or archived (archived_at says which), or by slug, live only.
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)
-	// DeletePipeline permanently removes a pipeline and its run history.
+	// DeletePipeline archives a pipeline: it stops running, its files leave
+	// the workspace's pipelines repository, and its slug and display name are
+	// free for a new pipeline. The pipeline stays readable by id with its run
+	// history, and its dlt_name stays reserved: a definition file that comes
+	// back carrying it restores the pipeline, with its history and load state.
+	// A workflow step running it is removed, and a transformation chained
+	// after it is no longer triggered. Deleting an archived pipeline does
+	// nothing.
 	DeletePipeline(context.Context, *connect.Request[v1.DeletePipelineRequest]) (*connect.Response[v1.DeletePipelineResponse], error)
+	// PurgePipeline removes an archived pipeline for good, run history
+	// included. Workspace administrators only (PERMISSION_DENIED otherwise);
+	// FAILED_PRECONDITION for a pipeline that is not archived.
+	PurgePipeline(context.Context, *connect.Request[v1.PurgePipelineRequest]) (*connect.Response[v1.PurgePipelineResponse], error)
 	// TriggerPipeline manually starts a pipeline execution outside its schedule.
 	// Idempotent: when a run is already queued or running, that run is returned
 	// instead of queueing another.
@@ -193,6 +208,12 @@ func NewPipelineServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(pipelineServiceMethods.ByName("DeletePipeline")),
 			connect.WithClientOptions(opts...),
 		),
+		purgePipeline: connect.NewClient[v1.PurgePipelineRequest, v1.PurgePipelineResponse](
+			httpClient,
+			baseURL+PipelineServicePurgePipelineProcedure,
+			connect.WithSchema(pipelineServiceMethods.ByName("PurgePipeline")),
+			connect.WithClientOptions(opts...),
+		),
 		triggerPipeline: connect.NewClient[v1.TriggerPipelineRequest, v1.TriggerPipelineResponse](
 			httpClient,
 			baseURL+PipelineServiceTriggerPipelineProcedure,
@@ -269,6 +290,7 @@ type pipelineServiceClient struct {
 	getPipeline            *connect.Client[v1.GetPipelineRequest, v1.GetPipelineResponse]
 	updatePipeline         *connect.Client[v1.UpdatePipelineRequest, v1.UpdatePipelineResponse]
 	deletePipeline         *connect.Client[v1.DeletePipelineRequest, v1.DeletePipelineResponse]
+	purgePipeline          *connect.Client[v1.PurgePipelineRequest, v1.PurgePipelineResponse]
 	triggerPipeline        *connect.Client[v1.TriggerPipelineRequest, v1.TriggerPipelineResponse]
 	listPipelineVersions   *connect.Client[v1.ListPipelineVersionsRequest, v1.ListPipelineVersionsResponse]
 	restorePipelineVersion *connect.Client[v1.RestorePipelineVersionRequest, v1.RestorePipelineVersionResponse]
@@ -305,6 +327,11 @@ func (c *pipelineServiceClient) UpdatePipeline(ctx context.Context, req *connect
 // DeletePipeline calls pipeline.v1.PipelineService.DeletePipeline.
 func (c *pipelineServiceClient) DeletePipeline(ctx context.Context, req *connect.Request[v1.DeletePipelineRequest]) (*connect.Response[v1.DeletePipelineResponse], error) {
 	return c.deletePipeline.CallUnary(ctx, req)
+}
+
+// PurgePipeline calls pipeline.v1.PipelineService.PurgePipeline.
+func (c *pipelineServiceClient) PurgePipeline(ctx context.Context, req *connect.Request[v1.PurgePipelineRequest]) (*connect.Response[v1.PurgePipelineResponse], error) {
+	return c.purgePipeline.CallUnary(ctx, req)
 }
 
 // TriggerPipeline calls pipeline.v1.PipelineService.TriggerPipeline.
@@ -367,15 +394,27 @@ type PipelineServiceHandler interface {
 	// CreatePipeline defines a new data pipeline with source configuration,
 	// credentials, and schedule.
 	CreatePipeline(context.Context, *connect.Request[v1.CreatePipelineRequest]) (*connect.Response[v1.CreatePipelineResponse], error)
-	// ListPipelines returns all pipelines for the authenticated user's tenant.
+	// ListPipelines returns the live pipelines of the authenticated user's
+	// workspace, or with archived set its archived (deleted) ones.
 	ListPipelines(context.Context, *connect.Request[v1.ListPipelinesRequest]) (*connect.Response[v1.ListPipelinesResponse], error)
-	// GetPipeline returns a single pipeline, by id or by slug, with its recent
-	// execution history.
+	// GetPipeline returns a single pipeline with its recent execution history:
+	// by id, live or archived (archived_at says which), or by slug, live only.
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)
-	// DeletePipeline permanently removes a pipeline and its run history.
+	// DeletePipeline archives a pipeline: it stops running, its files leave
+	// the workspace's pipelines repository, and its slug and display name are
+	// free for a new pipeline. The pipeline stays readable by id with its run
+	// history, and its dlt_name stays reserved: a definition file that comes
+	// back carrying it restores the pipeline, with its history and load state.
+	// A workflow step running it is removed, and a transformation chained
+	// after it is no longer triggered. Deleting an archived pipeline does
+	// nothing.
 	DeletePipeline(context.Context, *connect.Request[v1.DeletePipelineRequest]) (*connect.Response[v1.DeletePipelineResponse], error)
+	// PurgePipeline removes an archived pipeline for good, run history
+	// included. Workspace administrators only (PERMISSION_DENIED otherwise);
+	// FAILED_PRECONDITION for a pipeline that is not archived.
+	PurgePipeline(context.Context, *connect.Request[v1.PurgePipelineRequest]) (*connect.Response[v1.PurgePipelineResponse], error)
 	// TriggerPipeline manually starts a pipeline execution outside its schedule.
 	// Idempotent: when a run is already queued or running, that run is returned
 	// instead of queueing another.
@@ -468,6 +507,12 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 		connect.WithSchema(pipelineServiceMethods.ByName("DeletePipeline")),
 		connect.WithHandlerOptions(opts...),
 	)
+	pipelineServicePurgePipelineHandler := connect.NewUnaryHandler(
+		PipelineServicePurgePipelineProcedure,
+		svc.PurgePipeline,
+		connect.WithSchema(pipelineServiceMethods.ByName("PurgePipeline")),
+		connect.WithHandlerOptions(opts...),
+	)
 	pipelineServiceTriggerPipelineHandler := connect.NewUnaryHandler(
 		PipelineServiceTriggerPipelineProcedure,
 		svc.TriggerPipeline,
@@ -546,6 +591,8 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 			pipelineServiceUpdatePipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceDeletePipelineProcedure:
 			pipelineServiceDeletePipelineHandler.ServeHTTP(w, r)
+		case PipelineServicePurgePipelineProcedure:
+			pipelineServicePurgePipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceTriggerPipelineProcedure:
 			pipelineServiceTriggerPipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceListPipelineVersionsProcedure:
@@ -595,6 +642,10 @@ func (UnimplementedPipelineServiceHandler) UpdatePipeline(context.Context, *conn
 
 func (UnimplementedPipelineServiceHandler) DeletePipeline(context.Context, *connect.Request[v1.DeletePipelineRequest]) (*connect.Response[v1.DeletePipelineResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.DeletePipeline is not implemented"))
+}
+
+func (UnimplementedPipelineServiceHandler) PurgePipeline(context.Context, *connect.Request[v1.PurgePipelineRequest]) (*connect.Response[v1.PurgePipelineResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.PurgePipeline is not implemented"))
 }
 
 func (UnimplementedPipelineServiceHandler) TriggerPipeline(context.Context, *connect.Request[v1.TriggerPipelineRequest]) (*connect.Response[v1.TriggerPipelineResponse], error) {

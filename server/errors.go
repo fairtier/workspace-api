@@ -29,6 +29,8 @@ var domainErrorCodes = []struct {
 	{workspace.ErrPipelineNotFound, connect.CodeNotFound},
 	{workspace.ErrPipelineAlreadyExists, connect.CodeAlreadyExists},
 	{workspace.ErrPipelineRunNotFound, connect.CodeNotFound},
+	{workspace.ErrPipelineNotArchived, connect.CodeFailedPrecondition},
+	{workspace.ErrPurgeNotAdmin, connect.CodePermissionDenied},
 	{workspace.ErrTransformationNotFound, connect.CodeNotFound},
 	{workspace.ErrTransformationAlreadyExists, connect.CodeAlreadyExists},
 	{workspace.ErrTransformationRunNotFound, connect.CodeNotFound},

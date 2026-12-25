@@ -187,7 +187,7 @@ A pipeline has three names, and only one is shown.
   A pipeline that should be called something else is a new pipeline: delete
   `orders` and create `orders` again, and it is a new pipeline with a new id,
   a new dlt name and no runs, so its first run loads from the start.
-  `GetPipeline` takes the name instead of the id.
+  `GetPipeline` takes the name instead of the id (live pipelines only).
 - **The display name** (`display_name`, and `name` for clients that predate
   it) is the label, free text, unique in the workspace. Renaming a pipeline
   changes only this, and its file stays where it is.
@@ -224,6 +224,40 @@ new pipeline. Put the line back. The worker reads the line from dlt-worker
 0.28.0; an older worker uses the display name, so a pipeline created here
 before the worker is upgraded switches names and starts over once the new
 worker runs it. Upgrade the worker first.
+
+### Deleting a pipeline archives it
+
+`DeletePipeline` archives (migration `000017`): the row and its run history
+stay, its files leave the pipelines repository on the same save, and the
+worker is never served it again (a run still pending is failed; one already
+running reports into the history). What referred to it goes as it did when a
+delete removed the row: a workflow step running it is removed, and a
+transformation chained after it is no longer triggered. An archived pipeline
+is listed apart (`ListPipelines` with `archived`) and readable by id with its
+runs; nothing edits, runs or tests it, and by name it is not found.
+
+Its name and display name are free for a new pipeline. Its dlt name is not:
+it is the pipeline's load state, and it stays reserved so that the pipeline
+can come back.
+
+- **A file that comes back un-archives it.** On the box (where the import
+  pass runs), a definition file the database does not track that carries an
+  archived pipeline's `dlt_name` brings that row back: same id, same run
+  history, same load state, the file's definition (checked as a repository
+  edit is), under the file's name, so a file reverted to another path brings
+  it back under that name. A name a live pipeline has is refused.
+- **A moved file moves its pipeline.** An untracked file carrying the
+  `dlt_name` of a live pipeline whose own file is gone from the repository is
+  that pipeline, moved (`git mv`): it takes the new name and keeps its id,
+  history and load state. A box-managed `.credentials.age` has to be moved
+  beside it too; the old one is kept until it is. A copy, with the old file
+  still there, is neither and is not imported.
+- Both run before the import pass, which would refuse such a file because
+  the `dlt_name` is taken. A file deleted in git does not archive its
+  pipeline yet; the next save renders it again.
+- **Purge** (`PurgePipeline`, workspace administrators only, an archived
+  pipeline only) deletes the row for good, run history included, and frees
+  the `dlt_name`.
 
 ### Stored credentials and where a source points
 
@@ -437,7 +471,9 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000016`
+Down migrations drop what the up migrations added, data included. `000017`
+(pipeline archive) deletes every archived pipeline with its run history, as
+the older release's delete would have. `000016`
 (access token owners) first revokes every token the workspace owns, reason
 `admin`: the older release would otherwise run each as its creator's
 personal token. Mint them again after rolling forward. `000015`

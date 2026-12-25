@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/workspace"
@@ -27,6 +28,40 @@ type mockPipelineRepo struct {
 	updatePipelineRunFn       func(ctx context.Context, run *workspace.PipelineRun) error
 	listRecentRunsFn          func(ctx context.Context, pipelineID workspace.PipelineID, limit int) ([]workspace.PipelineRun, error)
 	getActiveRunFn            func(ctx context.Context, pipelineID workspace.PipelineID) (*workspace.PipelineRun, error)
+	listArchivedFn            func(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error)
+	archivePipelineFn         func(ctx context.Context, id workspace.PipelineID) error
+	unarchivePipelineFn       func(ctx context.Context, p *workspace.Pipeline) error
+	movePipelineFn            func(ctx context.Context, p *workspace.Pipeline) error
+	purgePipelineFn           func(ctx context.Context, id workspace.PipelineID) error
+}
+
+// GetPipelineIncludingArchived is getPipelineFn: a mock row is archived
+// when its ArchivedAt says so.
+func (m *mockPipelineRepo) GetPipelineIncludingArchived(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	return m.getPipelineFn(ctx, id)
+}
+
+func (m *mockPipelineRepo) ListArchivedPipelinesByCustomer(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
+	if m.listArchivedFn == nil {
+		return nil, nil
+	}
+	return m.listArchivedFn(ctx, customerSlug)
+}
+
+func (m *mockPipelineRepo) ArchivePipeline(ctx context.Context, id workspace.PipelineID, _ time.Time) error {
+	return m.archivePipelineFn(ctx, id)
+}
+
+func (m *mockPipelineRepo) UnarchivePipeline(ctx context.Context, p *workspace.Pipeline) error {
+	return m.unarchivePipelineFn(ctx, p)
+}
+
+func (m *mockPipelineRepo) MovePipeline(ctx context.Context, p *workspace.Pipeline) error {
+	return m.movePipelineFn(ctx, p)
+}
+
+func (m *mockPipelineRepo) PurgePipeline(ctx context.Context, id workspace.PipelineID) error {
+	return m.purgePipelineFn(ctx, id)
 }
 
 func (m *mockPipelineRepo) CreatePipeline(ctx context.Context, p *workspace.Pipeline) error {
@@ -738,8 +773,8 @@ func TestPipelineService_RestAPICredentials(t *testing.T) {
 }
 
 func TestPipelineService_DeletePipeline(t *testing.T) {
-	t.Run("deletes owned pipeline", func(t *testing.T) {
-		deleteCalled := false
+	t.Run("archives owned pipeline", func(t *testing.T) {
+		archived := false
 
 		svc := &workspace.PipelineService{
 			Workspaces: &mockCustomerReader{
@@ -751,8 +786,8 @@ func TestPipelineService_DeletePipeline(t *testing.T) {
 				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
 					return &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme"}, nil
 				},
-				deletePipelineFn: func(context.Context, workspace.PipelineID) error {
-					deleteCalled = true
+				archivePipelineFn: func(context.Context, workspace.PipelineID) error {
+					archived = true
 					return nil
 				},
 			},
@@ -762,8 +797,8 @@ func TestPipelineService_DeletePipeline(t *testing.T) {
 		if err := svc.DeletePipeline(context.Background(), "user-1", "pipe-1"); err != nil {
 			t.Fatalf("DeletePipeline() error = %v", err)
 		}
-		if !deleteCalled {
-			t.Error("DeletePipeline should have been called on repository")
+		if !archived {
+			t.Error("a delete should archive the pipeline")
 		}
 	})
 

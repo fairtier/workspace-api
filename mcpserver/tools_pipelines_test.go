@@ -60,6 +60,10 @@ func (m *memPipelines) GetPipeline(_ context.Context, id workspace.PipelineID) (
 	return &p, nil
 }
 
+func (m *memPipelines) GetPipelineIncludingArchived(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	return m.GetPipeline(ctx, id)
+}
+
 func (m *memPipelines) UpdatePipeline(_ context.Context, p *workspace.Pipeline) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

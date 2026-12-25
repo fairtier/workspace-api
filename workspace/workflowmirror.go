@@ -235,7 +235,7 @@ func (o ownedWorkflows) owns(id, filePath string) bool {
 	if id != "" {
 		return o.ids[id]
 	}
-	return o.names[fileStem(filePath)]
+	return o.names[fileStem(workflowsDir, filePath)]
 }
 
 // deleteStale removes the workflow files no longer desired — but only those

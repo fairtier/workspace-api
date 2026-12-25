@@ -118,7 +118,7 @@ steps:
 
 | Key | Meaning |
 | --- | --- |
-| *(the path)* | `workflows/<name>.yaml`: the workflow's name, 1 to 63 of `a-z 0-9 -`, a letter or digit at both ends. A new file at a path that is no such name is refused. |
+| *(the path)* | `workflows/<name>.yaml`: the workflow's name, 1 to 63 of `a-z 0-9 -`, a letter or digit at both ends. A new file at a path that is no such name, or in a folder below `workflows/`, is refused (and never deleted). |
 | `id` | Written by the mirror until release B of workspace as code, and read when present: it must be this workflow's. **Leave it out** of a new hand-written file: one is assigned. Never copy it into a second file. |
 | `display_name`, `name` | The display name, unique in the workspace: `display_name:` when present, else `name:` (what the mirror writes until release B). Neither: the name. |
 | `description`, `schedule` | As in the API; `schedule` is a five-field UTC cron expression or absent (manual only). |

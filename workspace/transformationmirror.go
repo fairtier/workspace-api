@@ -13,6 +13,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// transformationsDir holds the transformations' execution configs in the
+// transformations repository.
+const transformationsDir = "transformations/"
+
 // transformationsRepo is the box Gitea repo holding the customer's dbt
 // project (seeded by the box's deploy-time seed job). The mirror manages only
 // the transformations/ directory inside it — the dbt code itself (models/,
@@ -196,7 +200,7 @@ func (m *TransformationMirror) converge(ctx context.Context, client RepoFileClie
 func transformationTreeYAML(tree []RepoFileEntry) map[string]string {
 	files := make(map[string]string)
 	for _, e := range tree {
-		if strings.HasPrefix(e.Path, "transformations/") && strings.HasSuffix(e.Path, ".yaml") {
+		if strings.HasPrefix(e.Path, transformationsDir) && strings.HasSuffix(e.Path, ".yaml") {
 			files[e.Path] = e.SHA
 		}
 	}
@@ -318,7 +322,7 @@ func renderTransformationFiles(transformations []Transformation) (map[string]tra
 		if err != nil {
 			return nil, fmt.Errorf("render transformation %s: %w", t.ID, err)
 		}
-		files["transformations/"+slugs[t.ID]+".yaml"] = transformationDefinitionFile{transformationID: t.ID, content: content}
+		files[transformationsDir+slugs[t.ID]+".yaml"] = transformationDefinitionFile{transformationID: t.ID, content: content}
 	}
 	return files, nil
 }

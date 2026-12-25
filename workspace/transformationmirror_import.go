@@ -41,9 +41,15 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 	}
 	tracked := trackedPaths(st.renders, func(r TransformationDefinitionRender) string { return r.Path })
 	taken := newImportedSet[TransformationID]()
+	// Names whose transformation has its file: an id-less file under such a
+	// name is someone else's, not that transformation's own untracked file.
+	trackedNames := make(map[string]bool)
 	for _, t := range st.transformations {
 		taken.add(t.ID, t.Name)
 		taken.displayNames[t.DisplayName] = true
+		if _, ok := st.renders[t.ID]; ok {
+			trackedNames[t.Name] = true
+		}
 	}
 
 	imported := 0
@@ -51,7 +57,7 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 		if tracked[filePath] {
 			continue // this database rendered it; drift is the adopt pass's job
 		}
-		ok, err := m.importFile(ctx, client, customerSlug, filePath, st.yamlTree[filePath], taken)
+		ok, err := m.importFile(ctx, client, customerSlug, filePath, st.yamlTree[filePath], taken, trackedNames)
 		if err != nil {
 			return imported, err
 		}
@@ -68,12 +74,12 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 
 // importFile reads one untracked execution config and creates its row,
 // reporting whether it did.
-func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA string, taken importedSet[TransformationID]) (bool, error) {
+func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA string, taken importedSet[TransformationID], trackedNames map[string]bool) (bool, error) {
 	content, _, err := client.GetContents(ctx, transformationsRepo, filePath)
 	if err != nil {
 		return false, fmt.Errorf("get %s: %w", filePath, err)
 	}
-	t, reason, err := m.parseImportableTransformation(ctx, content, customerSlug, filePath, taken)
+	t, reason, err := m.parseImportableTransformation(ctx, content, customerSlug, filePath, taken, trackedNames)
 	if err != nil {
 		return false, err
 	}
@@ -92,6 +98,7 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, filePath, blobSHA)
 	taken.add(t.ID, t.Name)
+	trackedNames[t.Name] = true
 	taken.displayNames[t.DisplayName] = true
 	return true, nil
 }
@@ -106,13 +113,13 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 // The path names the transformation: transformations/<name>.yaml, a lowercase
 // DNS label. id: is optional (a file without one gets an id minted on
 // insert); the display name is display_name:, else name:, else the name.
-func (m *TransformationMirror) parseImportableTransformation(ctx context.Context, content, customerSlug, filePath string, taken importedSet[TransformationID]) (*Transformation, string, error) {
+func (m *TransformationMirror) parseImportableTransformation(ctx context.Context, content, customerSlug, filePath string, taken importedSet[TransformationID], trackedNames map[string]bool) (*Transformation, string, error) {
 	var f transformationFile
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML", nil
 	}
-	name := fileStem(filePath)
-	if skip, reason := importTransformationIdentity(f, name, taken); skip {
+	name := fileStem(transformationsDir, filePath)
+	if skip, reason := importTransformationIdentity(f, name, taken, trackedNames); skip {
 		return nil, reason, nil
 	}
 	trigger, reason, err := m.fileRepoAndTrigger(ctx, f, customerSlug)
@@ -153,7 +160,10 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 // importTransformationIdentity checks the file's name and id against the rows
 // there are. skip says not to import it: with a reason, a refusal; without
 // one, a file of a transformation that already has its row.
-func importTransformationIdentity(f transformationFile, name string, taken importedSet[TransformationID]) (skip bool, reason string) {
+func importTransformationIdentity(f transformationFile, name string, taken importedSet[TransformationID], trackedNames map[string]bool) (skip bool, reason string) {
+	if name == "" {
+		return true, nestedFileMsg("transformation", transformationsDir)
+	}
 	if !ValidResourceName(name) {
 		return true, "the file name is not a valid transformation name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
 	}
@@ -164,10 +174,10 @@ func importTransformationIdentity(f transformationFile, name string, taken impor
 		return true, "" // already a row — an untracked render, not a new transformation
 	}
 	if taken.names[name] {
-		if f.ID == "" {
+		if f.ID == "" && !trackedNames[name] {
 			return true, "" // that transformation's own file, without render bookkeeping
 		}
-		return true, "another transformation already has that name"
+		return true, fmt.Sprintf("another transformation already has the name %q", name)
 	}
 	return false, ""
 }

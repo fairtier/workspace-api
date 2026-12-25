@@ -348,3 +348,68 @@ func TestTransformationMirror_AdoptsNewerKeys(t *testing.T) {
 func newCaptureLogger(b *strings.Builder) *slog.Logger {
 	return slog.New(slog.NewTextHandler(b, nil))
 }
+
+// A workflow file in a folder below workflows/ names no workflow: it is
+// refused, and never collected as the file of the workflow its base name
+// matches.
+func TestWorkflowMirror_NestedFileIsNeitherImportedNorOwned(t *testing.T) {
+	fx := newWorkflowMirrorFixture(t)
+	fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+	const nested = "workflows/archive/nightly.yaml"
+	fx.repo.files[nested] = "name: Old nightly\nsteps:\n  - pipeline: customers\n"
+	fx.repo.shas[nested] = "nested1"
+	fx.notes.notes = nil
+	fx.adopt(t)
+	fx.sync(t)
+	fx.adopt(t)
+	if _, ok := fx.repo.files[nested]; !ok {
+		t.Fatal("the nested file was deleted")
+	}
+	if len(fx.store.workflows) != 1 {
+		t.Errorf("workflows = %d, want 1", len(fx.store.workflows))
+	}
+	if len(fx.notes.notes) != 1 || !strings.Contains(fx.notes.notes[0].Body, "directly in workflows/") {
+		t.Errorf("notifications = %+v", fx.notes.notes)
+	}
+}
+
+func TestTransformationMirror_TakenNameIsRefusedUnlessItsOwnFile(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, path, content, wantReason string
+	}{
+		{
+			name:       "nested",
+			path:       "transformations/team/orders.yaml",
+			content:    "name: Orders\nrepo_ref: main\n",
+			wantReason: "directly in transformations/",
+		},
+		{
+			// marts has its file elsewhere (a render row), so an id-less
+			// transformations/marts.yaml is not its own.
+			name:       "the name of a tracked transformation",
+			path:       "transformations/marts.yaml",
+			content:    "name: Other marts\nrepo_ref: main\n",
+			wantReason: "another transformation already has the name",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const ownPath = "transformations/marts-5c0ffee0.yaml"
+			existing := workspace.Transformation{ID: "5c0ffee0-0000-4000-8000-0000000000c3", CustomerSlug: "acme", Name: "marts", DisplayName: "Marts", RepoRef: "main", Enabled: true}
+			repo := newFakeMirrorRepo(map[string]string{tc.path: tc.content})
+			repo.files[ownPath] = "id: " + string(existing.ID) + "\nname: Marts\nrepo_ref: main\nenabled: true\n"
+			repo.shas[ownPath] = "r1"
+			imp := &fakeTransformationImporter{}
+			m, renders := boxTransformationMirror(repo, []workspace.Transformation{existing}, imp)
+			renders.rows[existing.ID] = workspace.TransformationDefinitionRender{TransformationID: existing.ID, Path: ownPath, BlobSHA: "r1"}
+			var logged strings.Builder
+			m.Logger = newCaptureLogger(&logged)
+			if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+				t.Fatal(err)
+			}
+			if len(imp.imported) != 0 || !strings.Contains(logged.String(), tc.wantReason) {
+				t.Fatalf("imported %+v, log %q, want a refusal %q", imp.imported, logged.String(), tc.wantReason)
+			}
+		})
+	}
+}

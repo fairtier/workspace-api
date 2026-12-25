@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"fmt"
-	"path"
 	"strings"
 )
 
@@ -48,7 +47,18 @@ func nameChangeMsg(kind, current string) string {
 }
 
 // fileStem is the name a definition file's path gives it:
-// transformations/orders.yaml → orders.
-func fileStem(filePath string) string {
-	return strings.TrimSuffix(path.Base(filePath), ".yaml")
+// transformations/orders.yaml → orders. Only a file directly in dir is named
+// by its path; a nested one (transformations/team/orders.yaml) names nothing
+// and gets "", which no name is, so it is neither imported nor owned.
+func fileStem(dir, filePath string) string {
+	rest, ok := strings.CutPrefix(filePath, dir)
+	if !ok || strings.Contains(rest, "/") {
+		return ""
+	}
+	return strings.TrimSuffix(rest, ".yaml")
+}
+
+// nestedFileMsg refuses a definition file below the top of its directory.
+func nestedFileMsg(kind, dir string) string {
+	return fmt.Sprintf("a %s file must be directly in %s (%s<name>.yaml), not in a folder below it", kind, dir, dir)
 }

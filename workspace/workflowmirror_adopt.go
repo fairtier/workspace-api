@@ -230,7 +230,7 @@ func (m *WorkflowMirror) adoptKnownID(ctx context.Context, customerSlug, filePat
 // importFile creates a workflow from a new file (box only), named by the
 // file's stem.
 func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath, blobSHA string, f *workflowFile, st *workflowAdoptState) error {
-	name := fileStem(filePath)
+	name := fileStem(workflowsDir, filePath)
 	if reason := importableWorkflowName(name, f, st); reason != "" {
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
@@ -280,6 +280,9 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 // is that workflow's own (no id, and the workflow has no render row yet),
 // which the caller then skips.
 func importableWorkflowName(name string, f *workflowFile, st *workflowAdoptState) string {
+	if name == "" {
+		return nestedFileMsg("workflow", workflowsDir)
+	}
 	if !ValidResourceName(name) {
 		return "the file name is not a valid workflow name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
 	}

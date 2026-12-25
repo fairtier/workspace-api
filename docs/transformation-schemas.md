@@ -99,7 +99,8 @@ All transformations run as one catalog account, so a project can write to the
 schemas another transformation lists. The setting bounds what dbt as a whole
 may write, not one transformation against another (rights per
 transformation are designed but deferred, see
-[below](#per-transformation-catalog-rights-designed-deferred)). dbt can also delete one of
+[below](#per-transformation-catalog-rights-designed-deferred)). dbt can also
+delete one of
 its own empty schemas or change its properties; the next pass creates it again
 or puts the mark back.
 
@@ -165,7 +166,9 @@ Decided 2026-12-25: not built until there is a reason to. This section keeps
 the design so that the work starts from it when one comes.
 
 **Why not now.** The boundary that matters is already closed: dbt can't write
-to a namespace a pipeline loads into, and it can't create namespaces. What is
+to a namespace a pipeline loads into, and it can't create top-level namespaces
+(once it runs with an identity of its own, not the worker's client; see the
+import section). What is
 left is one transformation against another inside the same workspace. Every
 member of a workspace can already edit both and read every table (there is a
 single Admin flag, no per-project access), so per-transformation rights would
@@ -190,17 +193,20 @@ where both would need the same schemas anyway.
   Narrowing them later, as an opt-in, is a `select` per namespace on the
   transformation's own role plus removal from the reader role.
 - Per transformation, three things: a Kubernetes ServiceAccount `dbt-<id>` in
-  the transform namespace, with no Kubernetes rights; its Lakekeeper user; and
+  the transform namespace (`fairtier-transform`), with no Kubernetes rights; its Lakekeeper user; and
   a role `transformation-<id>` with `create` and `modify` on that
   transformation's schemas.
 - workspace-api owns all three, in the reconcile it already runs (startup,
   hourly, after saves and adopt passes). It gets a minimal in-cluster client
-  for ServiceAccounts, limited to that one namespace; without in-cluster
+  for ServiceAccounts, limited to that one namespace. Without in-cluster
   configuration (a workspace-api run outside Kubernetes) the step does
-  nothing. Drift is repaired by comparing the account's UID with the
+  nothing, and since nothing else grants rights any more, dbt runs there fail
+  (pod mode needs Kubernetes anyway). Drift is repaired by comparing the account's UID with the
   registered user (a deleted and re-made account is registered again).
-  Accounts, users and roles with the prefixes that no transformation has any
-  more are swept. A rename changes nothing (the key is the id); a delete
+  Accounts, users and roles named exactly `<prefix><transformation id>` (a
+  UUID) that no transformation has any more are swept; only that full form
+  matches, so the shared `dbt-run` account and the role
+  `transformation-readers` are never caught by the prefixes. A rename changes nothing (the key is the id); a delete
   removes all three.
 - The worker gets the account name in `TransformationConfigItem` and runs the
   pod as that account.
@@ -211,7 +217,8 @@ where both would need the same schemas anyway.
 **Rejected.**
 
 - One account, with a role per transformation selected at run time: the
-  account's token holds every role it is a member of, so the selection binds
+  token carries every role the account is a member of, and whoever holds it
+  (the confined code included) picks the role, so the selection binds
   nothing.
 - Binding the rights at run time in the worker: the worker would need the
   catalog administrator's credential.
@@ -221,7 +228,8 @@ where both would need the same schemas anyway.
 **Size and order, when started.** About two to three weeks. workspace-api
 first, then dlt-worker, then workspace-gitops, a soak, and the removal of the
 shared account, role, grant job and `container` mode last. Rollback is by
-pin. Checks on a test workspace: the accounts, users and grants exist; runs
+pin, unless the workspace-api half adds a migration: then rolling back below
+it needs its down migration, as with every migration. Checks on a test workspace: the accounts, users and grants exist; runs
 are green; the dbt-isolation probe is extended to expect a 403 when writing to
 another transformation's schema; an account deleted by hand is registered
 again; delete cleans up all three.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -101,14 +102,14 @@ func TestPipelineConnectionColumn_FilledAtStart(t *testing.T) {
 	if _, err := f.r.DB.ExecContext(ctx, `UPDATE pipelines SET connection_id = NULL WHERE id = $1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, err := f.r.SyncPipelineConnections(ctx)
+	n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler))
 	if err != nil || n < 1 {
 		t.Fatalf("sync = %d, %v", n, err)
 	}
 	if got, _ := f.r.GetPipeline(ctx, p.ID); got.ConnectionID != id {
 		t.Fatalf("connection after sync = %q, want %q", got.ConnectionID, id)
 	}
-	if _, err := f.r.SyncPipelineConnections(ctx); err != nil {
+	if _, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	var stillSame string
@@ -167,7 +168,7 @@ func TestPipelineConnectionColumn_Down(t *testing.T) {
 	if err := Migrate(f.r.DB); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := f.r.SyncPipelineConnections(ctx); err != nil || n < 1 {
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n < 1 {
 		t.Fatalf("sync after up again = %d, %v", n, err)
 	}
 }

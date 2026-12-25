@@ -15,8 +15,9 @@ import (
 // reference sits in encrypted credentials SQL cannot read. Every write since
 // keeps the two in step, so a later run changes nothing. A row whose
 // credentials do not decrypt is logged and left as it is, so it cannot stop
-// the service from starting; the paths that read it fail as before.
-func (r *Repository) SyncPipelineConnections(ctx context.Context) (int, error) {
+// the service from starting; the paths that read it fail as before, and its
+// connection_id stays as it was.
+func (r *Repository) SyncPipelineConnections(ctx context.Context, logger *slog.Logger) (int, error) {
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT id, source_type, source_credentials, COALESCE(connection_id, ''), customer_slug
 		   FROM pipelines
@@ -34,7 +35,7 @@ func (r *Repository) SyncPipelineConnections(ctx context.Context) (int, error) {
 		}
 		creds, err := r.decryptCredentials(stored)
 		if err != nil {
-			slog.WarnContext(ctx, "pipeline connection not synced: credentials do not decrypt", "pipeline", id, "error", err)
+			logger.WarnContext(ctx, "pipeline connection not synced: credentials do not decrypt", "pipeline", id, "error", err)
 			continue
 		}
 		if ref := workspace.CredentialConnectionRef(sourceType, creds); ref != current {

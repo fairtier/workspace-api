@@ -869,7 +869,7 @@ func openDatabase(logger *slog.Logger) (*sql.DB, crypto.Encryptor, error) {
 // credentials (migration 000021), after the rewrap, which may have changed
 // the key they need. On error it closes db, as openDatabase does.
 func syncPipelineConnections(db *sql.DB, enc crypto.Encryptor, logger *slog.Logger) error {
-	n, err := (&postgres.Repository{DB: db, Encryptor: enc}).SyncPipelineConnections(context.Background())
+	n, err := (&postgres.Repository{DB: db, Encryptor: enc}).SyncPipelineConnections(context.Background(), logger)
 	if err != nil {
 		_ = db.Close()
 		return fmt.Errorf("sync pipeline connections: %w", err)

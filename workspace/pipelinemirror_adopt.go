@@ -180,22 +180,8 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML"
 	}
-	if f.ID != string(current.ID) {
-		return nil, "the file's id field does not match this pipeline"
-	}
-	// The worker reads the file, not this row, and without a dlt_name line it
-	// runs the pipeline under its display name (or its id's name): a file
-	// rendered before the field existed is fine while that is the same name.
-	// Any other name makes the worker start the pipeline over, without its
-	// load state; putting the line back keeps the state it had. (Postgres
-	// names every row, so only a test's row has no dlt name to compare.)
-	if name, _ := importedDltName(f.DltName, &Pipeline{ID: current.ID, Name: f.Name}); current.DltName != "" && name != current.DltName {
-		return nil, "the file changes the name dlt keeps the pipeline's load state under, which cannot change; put back the line dlt_name: " + current.DltName
-	}
-	if f.SourceType != current.SourceType {
-		// Includes file_upload pipelines, whose files are rendered in their
-		// rewritten "filesystem" form — their identity lives in the Console.
-		return nil, "the file changes the pipeline's source type"
+	if reason := adoptedIdentityChange(f, current); reason != "" {
+		return nil, reason
 	}
 	adopted, err := pipelineFromFile(current.ID, f)
 	if err != nil {
@@ -223,10 +209,40 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 		return nil, "its credentials do not fit the new source_config: " + refusalReason(adopted.SourceType, err)
 	}
 	adopted.CustomerSlug = current.CustomerSlug
+	// The name is the path, which this edit did not move; a file with no
+	// display name keeps the current one.
+	adopted.Name = current.Name
+	if adopted.DisplayName == "" {
+		adopted.DisplayName = current.DisplayName
+	}
 	adopted.SourceCredentials = creds
 	adopted.CreatedAt = current.CreatedAt
 	adopted.CredentialsExternal = current.CredentialsExternal
 	return adopted, ""
+}
+
+// adoptedIdentityChange is why an edit cannot be adopted because it changes
+// what the pipeline is rather than how it runs, or "" when it does not.
+func adoptedIdentityChange(f pipelineFile, current *Pipeline) string {
+	// The path names the pipeline; an id: the file still carries must be its.
+	if f.ID != "" && f.ID != string(current.ID) {
+		return "the file's id field does not match this pipeline"
+	}
+	// The worker reads the file, not this row, and without a dlt_name line it
+	// runs the pipeline under its display name (or its id's name): a file
+	// rendered before the field existed is fine while that is the same name.
+	// Any other name makes the worker start the pipeline over, without its
+	// load state; putting the line back keeps the state it had. (Postgres
+	// names every row, so only a test's row has no dlt name to compare.)
+	if name, _ := importedDltName(f.DltName, &Pipeline{ID: current.ID, Name: current.Name, DisplayName: fileDisplayName(f)}); current.DltName != "" && name != current.DltName {
+		return "the file changes the name dlt keeps the pipeline's load state under, which cannot change; put back the line dlt_name: " + current.DltName
+	}
+	if f.SourceType != current.SourceType {
+		// Includes file_upload pipelines, whose files are rendered in their
+		// rewritten "filesystem" form — their identity lives in the Console.
+		return "the file changes the pipeline's source type"
+	}
+	return ""
 }
 
 // refusalReason words a validation error for a notification body that
@@ -296,10 +312,10 @@ func (m *PipelineMirror) notifyReservedDataset(ctx context.Context, p *Pipeline)
 	n := Notification{
 		CustomerSlug: p.CustomerSlug,
 		Type:         "info",
-		Title:        "Rename the dataset of " + p.Name,
+		Title:        "Rename the dataset of " + p.DisplayName,
 		Body: fmt.Sprintf("%s loads into the dataset %q. Its tables are stored in the folder %q, which the workspace uses for its own files, so table files there can be deleted. "+
 			"The pipeline keeps running for now. Open it and choose another dataset name: its next run loads from the start into the new dataset. "+
-			"Then point your queries, transformations and dashboards at the new dataset.", p.Name, p.DatasetName, folder),
+			"Then point your queries, transformations and dashboards at the new dataset.", p.DisplayName, p.DatasetName, folder),
 		Link: "/pipelines?pipeline=" + string(p.ID),
 	}
 	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {

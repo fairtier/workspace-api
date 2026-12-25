@@ -54,10 +54,10 @@ func TestIDDltName(t *testing.T) {
 
 func TestPipelineFileCarriesTheDltName(t *testing.T) {
 	pipe := importPipeline()
-	pipe.Name = "merge-0.27-check"
+	pipe.DisplayName = "merge-0.27-check"
 	pipe.DltName = workspace.IDDltName(pipe.ID)
 	repo := renderedRepo(t, []workspace.Pipeline{pipe})
-	content := repo.files["pipelines/merge-0-27-check.yaml"]
+	content := repo.files["pipelines/orders.yaml"]
 	if !strings.Contains(content, "\ndlt_name: "+pipe.DltName+"\n") {
 		t.Fatalf("rendered file has no dlt_name line:\n%s", content)
 	}
@@ -95,7 +95,7 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 	})
 	t.Run("none: the display name", func(t *testing.T) {
 		pipe := importPipeline()
-		pipe.Name = "merge-check"
+		pipe.DisplayName = "merge-check"
 		got := importOne(t, keep, pipe)
 		if len(got) != 1 || got[0].DltName != "merge-check" {
 			t.Fatalf("imported = %+v, want dlt name merge-check", got)
@@ -103,7 +103,7 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 	})
 	t.Run("none, and a display name dlt refuses: the id's", func(t *testing.T) {
 		pipe := importPipeline()
-		pipe.Name = "merge-0.27-check"
+		pipe.DisplayName = "merge-0.27-check"
 		got := importOne(t, keep, pipe)
 		if len(got) != 1 || got[0].DltName != workspace.IDDltName(pipe.ID) {
 			t.Fatalf("imported = %+v, want dlt name %s", got, workspace.IDDltName(pipe.ID))
@@ -111,9 +111,9 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 	})
 	t.Run("one another pipeline has is refused", func(t *testing.T) {
 		other := importPipeline()
-		other.ID, other.Name, other.DltName = "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", "Orders old", "orders"
-		pipe := importPipeline() // "Orders": no dlt_name line, so the display name...
-		pipe.Name = "orders"     // ...which the renamed pipeline still runs under
+		other.ID, other.Name, other.DisplayName, other.DltName = "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", "orders-old", "Orders old", "orders"
+		pipe := importPipeline()    // no dlt_name line, so the display name...
+		pipe.DisplayName = "orders" // ...which the renamed pipeline still runs under
 		repo := renderedRepo(t, []workspace.Pipeline{pipe})
 		imp := &fakeImporter{}
 		m, _ := boxMirror(repo, []workspace.Pipeline{other}, imp)
@@ -188,8 +188,23 @@ func TestPipelineMirror_AdoptKeepsTheDltName(t *testing.T) {
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if len(*updated) != 1 || (*updated)[0].Name != "Orders v2" {
+		if len(*updated) != 1 || (*updated)[0].DisplayName != "Orders v2" || (*updated)[0].Name != "orders" {
 			t.Fatalf("updates = %+v, want the rename adopted", *updated)
+		}
+	})
+	t.Run("a file without its id: line is adopted by its path", func(t *testing.T) {
+		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
+		edited := strings.Replace(repo.files[path], "id: "+importPipelineID+"\n", "", 1)
+		edited = strings.Replace(edited, "name: Orders\n", "display_name: Orders (EU)\n", 1)
+		if edited == repo.files[path] {
+			t.Fatalf("fixture has no id or name line:\n%s", edited)
+		}
+		repo.tamper(path, edited)
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 1 || (*updated)[0].Name != "orders" || (*updated)[0].DisplayName != "Orders (EU)" {
+			t.Fatalf("updates = %+v, want the edit adopted", *updated)
 		}
 	})
 	t.Run("a file rendered before the field is adopted while the worker's name is the same", func(t *testing.T) {

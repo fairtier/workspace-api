@@ -131,7 +131,8 @@ func TestPipelineMirror_Converge(t *testing.T) {
 	pipe := func(id, name string) workspace.Pipeline {
 		return workspace.Pipeline{
 			ID:           workspace.PipelineID(id),
-			Name:         name,
+			Name:         workspace.DerivePipelineName(name),
+			DisplayName:  name,
 			SourceType:   "rest_api",
 			SourceConfig: json.RawMessage(`{"url":"https://example.com","nested":{"page_size":100}}`),
 			DatasetName:  "raw",
@@ -185,34 +186,40 @@ func TestPipelineMirror_Converge(t *testing.T) {
 		}
 	})
 
-	t.Run("rename moves the file, delete removes it", func(t *testing.T) {
+	t.Run("a display rename keeps the path, delete removes it", func(t *testing.T) {
 		repo := newFakeMirrorRepo(nil)
 		m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{pipe("11111111-aaaa", "Old Name"), pipe("22222222-bbbb", "Doomed")})
 		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
 
-		m2 := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{pipe("11111111-aaaa", "New Name")})
+		renamed := pipe("11111111-aaaa", "Old Name")
+		renamed.DisplayName = "New Name"
+		m2 := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{renamed})
 		if err := m2.SyncCustomer(context.Background(), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := repo.files["pipelines/new-name.yaml"]; !ok {
-			t.Fatal("renamed file missing")
+		content, ok := repo.files["pipelines/old-name.yaml"]
+		if !ok {
+			t.Fatalf("the file must stay at its name, files: %v", repo.files)
 		}
-		for _, gone := range []string{"pipelines/old-name.yaml", "pipelines/doomed.yaml"} {
-			if _, ok := repo.files[gone]; ok {
-				t.Fatalf("%s should have been deleted", gone)
-			}
+		if !strings.Contains(content, "name: New Name") {
+			t.Fatalf("the display name is not rendered:\n%s", content)
+		}
+		if _, ok := repo.files["pipelines/doomed.yaml"]; ok {
+			t.Fatal("pipelines/doomed.yaml should have been deleted")
 		}
 	})
 
-	t.Run("name collisions all get id suffixes", func(t *testing.T) {
+	t.Run("the path is the name, whatever the display names", func(t *testing.T) {
 		repo := newFakeMirrorRepo(nil)
-		m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{pipe("11111111-aaaa", "Sync"), pipe("22222222-bbbb", "sync!")})
+		a, b := pipe("11111111-aaaa", "Sync"), pipe("22222222-bbbb", "sync!")
+		b.Name = "sync-2"
+		m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{a, b})
 		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"pipelines/sync-11111111.yaml", "pipelines/sync-22222222.yaml"} {
+		for _, want := range []string{"pipelines/sync.yaml", "pipelines/sync-2.yaml"} {
 			if _, ok := repo.files[want]; !ok {
 				t.Fatalf("missing %s, files: %v", want, repo.files)
 			}
@@ -332,7 +339,8 @@ func TestPipelineMirror_AgeCredentials(t *testing.T) {
 	pipe := func(id, name string) workspace.Pipeline {
 		return workspace.Pipeline{
 			ID:           workspace.PipelineID(id),
-			Name:         name,
+			Name:         workspace.DerivePipelineName(name),
+			DisplayName:  name,
 			SourceType:   "rest_api",
 			SourceConfig: json.RawMessage(`{"url":"https://example.com"}`),
 			DatasetName:  "raw",
@@ -667,7 +675,8 @@ func boxCustomerWithStorage() *workspace.Workspace {
 func fileUploadPipe(id, name string, files string) workspace.Pipeline {
 	return workspace.Pipeline{
 		ID:               workspace.PipelineID(id),
-		Name:             name,
+		Name:             workspace.DerivePipelineName(name),
+		DisplayName:      name,
 		SourceType:       workspace.SourceTypeFileUpload,
 		SourceConfig:     json.RawMessage(files),
 		DatasetName:      "raw",
@@ -931,8 +940,8 @@ func (h *captureHandler) WithGroup(string) slog.Handler { return h }
 
 func TestPipelineMirror_Versions(t *testing.T) {
 	pipe := workspace.Pipeline{
-		ID:           "11111111-aaaa",
-		Name:         "Orders",
+		ID:   "11111111-aaaa",
+		Name: "orders", DisplayName: "Orders",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"url":"https://example.com"}`),
 		DatasetName:  "raw",
@@ -966,7 +975,7 @@ func TestPipelineMirror_Versions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if p.Name != "Orders" || p.SourceType != "rest_api" || p.DatasetName != "raw" ||
+		if p.DisplayName != "Orders" || p.SourceType != "rest_api" || p.DatasetName != "raw" ||
 			p.Schedule != "0 * * * *" || !p.Enabled {
 			t.Fatalf("bad round-trip: %+v", p)
 		}
@@ -1055,8 +1064,8 @@ func (f *fakeMirrorRepo) tamper(path, content string) {
 
 func TestPipelineMirror_DriftDetection(t *testing.T) {
 	pipe := workspace.Pipeline{
-		ID:           "11111111-aaaa",
-		Name:         "Orders",
+		ID:   "11111111-aaaa",
+		Name: "orders", DisplayName: "Orders",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"url":"https://example.com"}`),
 		DatasetName:  "raw",
@@ -1178,8 +1187,8 @@ func TestPipelineMirror_ConvergeKeepsUnrenderedFiles(t *testing.T) {
 	const handWritten = "name: half finished\nsource_type: rest_api\n"
 
 	pipe := workspace.Pipeline{
-		ID:           workspace.PipelineID("11111111-aaaa"),
-		Name:         "Orders",
+		ID:   workspace.PipelineID("11111111-aaaa"),
+		Name: "orders", DisplayName: "Orders",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"url":"https://example.com"}`),
 		DatasetName:  "raw",

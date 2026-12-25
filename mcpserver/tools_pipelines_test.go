@@ -38,6 +38,18 @@ func (m *memPipelines) CreatePipeline(_ context.Context, p *workspace.Pipeline) 
 	return nil
 }
 
+func (m *memPipelines) ListPipelinesByCustomer(_ context.Context, slug string) ([]workspace.Pipeline, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []workspace.Pipeline
+	for _, p := range m.rows {
+		if p.CustomerSlug == slug {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (m *memPipelines) GetPipeline(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -103,7 +115,7 @@ const storedSecret = "s3cr3t-value-never-shown"
 // https://api.example.com.
 func seedRestAPI(repo *memPipelines) string {
 	return repo.seed(workspace.Pipeline{
-		Name: "posts", SourceType: "rest_api", DatasetName: "blog", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
+		Name: "posts", DisplayName: "posts", SourceType: "rest_api", DatasetName: "blog", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
 		SourceConfig:      json.RawMessage(`{"client":{"base_url":"https://api.example.com","auth":{"type":"api_key","name":"api_key","location":"query","api_key":{"$secret":"api_key"}}},"resources":["posts"]}`),
 		SourceCredentials: json.RawMessage(`{"secrets":{"api_key":"` + storedSecret + `"},"origins":["https://api.example.com"]}`),
 	})
@@ -363,7 +375,7 @@ func TestMCP_UpdatePipelineWithoutStoredCredentialsIsRefused(t *testing.T) {
 	// would keep "none" on a save that enters nothing, so the tool refuses
 	// anything but switching it off.
 	id := repo.seed(workspace.Pipeline{
-		Name: "crm", SourceType: "sql_database", DatasetName: "crm", CustomerSlug: "acme", WriteDisposition: "append",
+		Name: "crm", DisplayName: "crm", SourceType: "sql_database", DatasetName: "crm", CustomerSlug: "acme", WriteDisposition: "append",
 		SourceConfig: json.RawMessage(`{"tables":["accounts"]}`),
 	})
 	got := toolErr(t, s, "update_pipeline", map[string]any{"id": id, "enabled": true, "schedule": "0 * * * *"})
@@ -372,7 +384,7 @@ func TestMCP_UpdatePipelineWithoutStoredCredentialsIsRefused(t *testing.T) {
 	// A rest_api pipeline with nothing stored: the refusal names the
 	// secrets and the origin they go to.
 	rid := repo.seed(workspace.Pipeline{
-		Name: "feed", SourceType: "rest_api", DatasetName: "feed", CustomerSlug: "acme", WriteDisposition: "append",
+		Name: "feed", DisplayName: "feed", SourceType: "rest_api", DatasetName: "feed", CustomerSlug: "acme", WriteDisposition: "append",
 		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com","auth":{"type":"bearer","token":{"$secret":"token"}}},"resources":["items"]}`),
 	})
 	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": rid, "schedule": "0 1 * * *"}),
@@ -395,7 +407,7 @@ func TestMCP_UpdatePipelineThatNowNeedsCredentialsIsRefused(t *testing.T) {
 	// A duckdb source that needed no credentials, changed to an attach
 	// template with placeholders nothing fills.
 	id := repo.seed(workspace.Pipeline{
-		Name: "shop", SourceType: "duckdb", DatasetName: "shop", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
+		Name: "shop", DisplayName: "shop", SourceType: "duckdb", DatasetName: "shop", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
 		SourceConfig: json.RawMessage(`{"extension":"mysql","attach":"host=public.example.com user=ro database=demo","tables":[{"name":"orders"}]}`),
 	})
 	cfg := map[string]any{"extension": "mysql", "attach": "host={host} user={user} password={password} database=shop", "tables": []any{map[string]any{"name": "orders"}}}
@@ -412,7 +424,7 @@ func TestMCP_UpdatePipelineThatNowNeedsCredentialsIsRefused(t *testing.T) {
 func TestMCP_UpdatePipelineKeepsOmittedFields(t *testing.T) {
 	s, repo := pipelineEnv(t)
 	id := repo.seed(workspace.Pipeline{
-		Name: "orders", SourceType: "rest_api", DatasetName: "shop", CustomerSlug: "acme", Enabled: true,
+		Name: "orders", DisplayName: "orders", SourceType: "rest_api", DatasetName: "shop", CustomerSlug: "acme", Enabled: true,
 		WriteDisposition: "merge", MergeStrategy: "upsert", Schedule: "0 2 * * *",
 		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com","paginator":{"type":"single_page"}},"resources":[{"name":"orders","primary_key":"id","endpoint":{"path":"orders"}}]}`),
 	})
@@ -421,7 +433,7 @@ func TestMCP_UpdatePipelineKeepsOmittedFields(t *testing.T) {
 		t.Fatalf("update_pipeline: %s", text(res))
 	}
 	row := repo.row(t, id)
-	if row.Name != "orders v2" || !row.Enabled || row.WriteDisposition != "merge" || row.MergeStrategy != "upsert" ||
+	if row.Name != "orders" || row.DisplayName != "orders v2" || !row.Enabled || row.WriteDisposition != "merge" || row.MergeStrategy != "upsert" ||
 		row.Schedule != "0 2 * * *" || row.DatasetName != "shop" || row.SourceType != "rest_api" {
 		t.Errorf("row = %+v", row)
 	}

@@ -302,7 +302,7 @@ func TestTransformationSchemas_Reconcile(t *testing.T) {
 		{ID: "t1", Name: "a", Schemas: []string{"marts", "staging"}},
 		{ID: "t2", Name: "b", Schemas: []string{"marts", "raw_stripe", "nyc_taxi"}},
 	}
-	pipelines := []workspace.Pipeline{{Name: "taxi", DatasetName: "NYC Taxi"}}
+	pipelines := []workspace.Pipeline{{Name: "taxi", DisplayName: "taxi", DatasetName: "NYC Taxi"}}
 	s := newSchemas(cat, &ts, pipelines, &fakeImports{}, nil)
 
 	res, err := s.Reconcile(context.Background(), "acme")
@@ -393,7 +393,7 @@ func TestTransformationSchemas_ImportEarlierNamespaces(t *testing.T) {
 		"t2": {runWith(map[string]string{"name": "my_notes", "resource_type": "model", "status": "error"})},
 	}
 	imports := &fakeImports{}
-	s := newSchemas(cat, &ts, []workspace.Pipeline{{Name: "taxi", DatasetName: "nyc_taxi"}}, imports, runs)
+	s := newSchemas(cat, &ts, []workspace.Pipeline{{Name: "taxi", DisplayName: "taxi", DatasetName: "nyc_taxi"}}, imports, runs)
 
 	res, err := s.Reconcile(context.Background(), "acme")
 	if err != nil {
@@ -477,7 +477,7 @@ func TestTransformationService_SchemasOnSave(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("refuses a pipeline's dataset", func(t *testing.T) {
-		svc, _ := newSvc(newFakeCatalog(), &[]workspace.Transformation{}, []workspace.Pipeline{{Name: "Stripe", DatasetName: "Raw-Stripe"}})
+		svc, _ := newSvc(newFakeCatalog(), &[]workspace.Transformation{}, []workspace.Pipeline{{Name: "stripe", DisplayName: "Stripe", DatasetName: "Raw-Stripe"}})
 		_, err := svc.CreateTransformation(ctx, "u", &workspace.Transformation{Name: "x", Schemas: []string{"raw_stripe"}})
 		var inv *workspace.ErrInvalidTransformation
 		if !errors.As(err, &inv) || !strings.Contains(inv.Msg, `pipeline "Stripe"`) {
@@ -524,7 +524,7 @@ func TestTransformationService_SchemasOnSave(t *testing.T) {
 		cat.add("legacy", nil) // unmarked, but already listed: not looked at again
 		cat.down = false
 		ts := []workspace.Transformation{{ID: "t1", CustomerSlug: "acme", Name: "x", Schemas: []string{"legacy"}}}
-		svc, saved := newSvc(cat, &ts, []workspace.Pipeline{{Name: "p", DatasetName: "legacy"}})
+		svc, saved := newSvc(cat, &ts, []workspace.Pipeline{{Name: "p", DisplayName: "p", DatasetName: "legacy"}})
 		if _, err := svc.UpdateTransformation(ctx, "u", &workspace.Transformation{ID: "t1", Name: "y", KeepSchemas: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -549,7 +549,7 @@ func TestPipelineService_RefusesTransformationSchema(t *testing.T) {
 		Logger:          slog.Default(),
 	}
 	_, err := svc.CreatePipeline(context.Background(), "u", &workspace.Pipeline{
-		Name: "p", SourceType: "sql_database", DatasetName: " Marts ",
+		Name: "p", DisplayName: "p", SourceType: "sql_database", DatasetName: " Marts ",
 		SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 	})
 	var inv *workspace.ErrInvalidSourceConfig
@@ -578,7 +578,7 @@ func TestPipelineService_RefusesNamespaceMadeForTransformations(t *testing.T) {
 	}
 	create := func(dataset string) error {
 		_, err := svc.CreatePipeline(context.Background(), "u", &workspace.Pipeline{
-			Name: "p", SourceType: "sql_database", DatasetName: dataset,
+			Name: "p", DisplayName: "p", SourceType: "sql_database", DatasetName: dataset,
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 		})
 		return err

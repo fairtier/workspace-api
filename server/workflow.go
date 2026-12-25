@@ -343,6 +343,7 @@ func workflowConfigToPB(w *workspace.Workflow) *workflowv1.WorkflowConfigItem {
 			RefId:      s.RefID(),
 			Name:       s.Name,
 			RefEnabled: s.RefEnabled,
+			RefSlug:    s.RefName,
 		})
 	}
 	return &workflowv1.WorkflowConfigItem{

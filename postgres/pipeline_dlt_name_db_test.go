@@ -102,7 +102,7 @@ func TestPipelineDltNameIsFixedAtCreation(t *testing.T) {
 
 	// The Console accepts this name; dlt refuses it as a pipeline name (PV1100).
 	p := &workspace.Pipeline{
-		CustomerSlug: slug, Name: "merge-0.27-check", SourceType: "rest_api", DatasetName: "ds", SourceConfig: json.RawMessage(`{}`),
+		CustomerSlug: slug, Name: "merge-0-27-check", DisplayName: "merge-0.27-check", SourceType: "rest_api", DatasetName: "ds", SourceConfig: json.RawMessage(`{}`),
 		WriteDisposition: "merge", Enabled: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	if err := r.CreatePipeline(ctx, p); err != nil {
@@ -113,7 +113,7 @@ func TestPipelineDltNameIsFixedAtCreation(t *testing.T) {
 		t.Fatalf("created dlt_name = %q, want %q", p.DltName, want)
 	}
 
-	p.Name = "renamed"
+	p.DisplayName = "renamed"
 	if err := r.UpdatePipeline(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +121,8 @@ func TestPipelineDltNameIsFixedAtCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "renamed" || got.DltName != want {
-		t.Fatalf("after a rename: name %q, dlt_name %q; want renamed, %q", got.Name, got.DltName, want)
+	if got.DisplayName != "renamed" || got.DltName != want {
+		t.Fatalf("after a rename: display name %q, dlt_name %q; want renamed, %q", got.DisplayName, got.DltName, want)
 	}
 	list, err := r.ListPipelinesByCustomer(ctx, slug)
 	if err != nil || len(list) != 1 || list[0].DltName != want {

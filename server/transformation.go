@@ -234,18 +234,19 @@ func (s *TransformationServer) GetTransformationConfigs(ctx context.Context, req
 			lastRunAt = t.LastRunAt.UTC().Format(time.RFC3339)
 		}
 		out = append(out, &transformationv1.TransformationConfigItem{
-			Id:                     string(t.ID),
-			Name:                   t.Name,
-			RepoUrl:                t.RepoURL,
-			RepoRef:                t.RepoRef,
-			GitCredentials:         string(t.GitCredentials),
-			Schedule:               t.Schedule,
-			TriggerAfterPipelineId: string(t.TriggerAfterPipelineID),
-			DbtSelector:            t.DBTSelector,
-			Enabled:                t.Enabled,
-			TriggerNow:             t.TriggerNow,
-			PendingRunId:           t.PendingRunID,
-			LastRunAt:              lastRunAt,
+			Id:                       string(t.ID),
+			Name:                     t.Name,
+			RepoUrl:                  t.RepoURL,
+			RepoRef:                  t.RepoRef,
+			GitCredentials:           string(t.GitCredentials),
+			Schedule:                 t.Schedule,
+			TriggerAfterPipelineId:   string(t.TriggerAfterPipelineID),
+			TriggerAfterPipelineSlug: t.TriggerAfterPipelineName,
+			DbtSelector:              t.DBTSelector,
+			Enabled:                  t.Enabled,
+			TriggerNow:               t.TriggerNow,
+			PendingRunId:             t.PendingRunID,
+			LastRunAt:                lastRunAt,
 		})
 	}
 

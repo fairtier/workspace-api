@@ -53,8 +53,14 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	if req.Msg.Name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	// The display name: display_name, else name (clients older than
+	// display_name and slug), else the slug.
+	displayName := req.Msg.DisplayName
+	if displayName == "" {
+		displayName = req.Msg.Name
+	}
+	if displayName == "" && req.Msg.Slug == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("display_name or slug is required"))
 	}
 	if req.Msg.SourceType == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("source_type is required"))
@@ -64,7 +70,8 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 	}
 
 	p := &workspace.Pipeline{
-		Name:              req.Msg.Name,
+		Name:              req.Msg.Slug,
+		DisplayName:       displayName,
 		SourceType:        req.Msg.SourceType,
 		SourceConfig:      jsonOrEmpty(req.Msg.SourceConfig),
 		SourceCredentials: jsonOrEmpty(req.Msg.SourceCredentials),
@@ -111,11 +118,18 @@ func (s *PipelineServer) GetPipeline(ctx context.Context, req *connect.Request[p
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	if req.Msg.Id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	if (req.Msg.Id == "") == (req.Msg.Slug == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and slug is required"))
 	}
 
-	pipeline, runs, err := s.Service.GetPipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id))
+	var pipeline *workspace.Pipeline
+	var runs []workspace.PipelineRun
+	var err error
+	if req.Msg.Slug != "" {
+		pipeline, runs, err = s.Service.GetPipelineByName(ctx, callerID, req.Msg.Slug)
+	} else {
+		pipeline, runs, err = s.Service.GetPipeline(ctx, callerID, workspace.PipelineID(req.Msg.Id))
+	}
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -158,9 +172,15 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
 
+	// display_name renames; name is what a client older than it sends.
+	displayName := req.Msg.DisplayName
+	if displayName == "" {
+		displayName = req.Msg.Name
+	}
 	p := &workspace.Pipeline{
 		ID:                workspace.PipelineID(req.Msg.Id),
-		Name:              req.Msg.Name,
+		Name:              req.Msg.Slug,
+		DisplayName:       displayName,
 		SourceType:        req.Msg.SourceType,
 		SourceConfig:      jsonOrEmpty(req.Msg.SourceConfig),
 		SourceCredentials: jsonOrEmpty(req.Msg.SourceCredentials),
@@ -471,6 +491,7 @@ func (s *PipelineServer) GetPipelineConfigs(ctx context.Context, req *connect.Re
 		}
 		out = append(out, &pipelinev1.PipelineConfigItem{
 			Id:                    string(p.ID),
+			PipelineSlug:          p.Name,
 			SourceCredentials:     string(p.SourceCredentials),
 			TriggerNow:            p.TriggerNow,
 			PendingRunId:          p.PendingRunID,
@@ -484,17 +505,30 @@ func (s *PipelineServer) GetPipelineConfigs(ctx context.Context, req *connect.Re
 	}), nil
 }
 
+// reportedPipelineID is the report's pipeline_id, parsed; empty when the
+// report names the pipeline by its slug alone.
+func reportedPipelineID(msg *pipelinev1.ReportPipelineRunRequest) (workspace.PipelineID, error) {
+	if msg.PipelineId == "" {
+		if msg.PipelineSlug == "" {
+			return "", connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id or pipeline_slug is required"))
+		}
+		return "", nil
+	}
+	id, err := uuid.Parse(msg.PipelineId)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("pipeline_id: %w", err))
+	}
+	return workspace.PipelineID(id.String()), nil
+}
+
 func (s *PipelineServer) ReportPipelineRun(ctx context.Context, req *connect.Request[pipelinev1.ReportPipelineRunRequest]) (*connect.Response[pipelinev1.ReportPipelineRunResponse], error) {
 	callerSlug, err := s.worker.callerSlug(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if req.Msg.PipelineId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id is required"))
-	}
-	pipelineUUID, err := uuid.Parse(req.Msg.PipelineId)
+	pipelineID, err := reportedPipelineID(req.Msg)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("pipeline_id: %w", err))
+		return nil, err
 	}
 	if req.Msg.Status == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("status is required"))
@@ -519,7 +553,8 @@ func (s *PipelineServer) ReportPipelineRun(ctx context.Context, req *connect.Req
 
 	run := &workspace.PipelineRun{
 		ID:           runID,
-		PipelineID:   workspace.PipelineID(pipelineUUID.String()),
+		PipelineID:   pipelineID,
+		PipelineName: req.Msg.PipelineSlug,
 		Status:       req.Msg.Status,
 		StartedAt:    startedAt,
 		CompletedAt:  completedAt,
@@ -541,7 +576,9 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 	pb := &pipelinev1.Pipeline{
 		Id:               string(p.ID),
 		CustomerSlug:     p.CustomerSlug,
-		Name:             p.Name,
+		Name:             p.DisplayName,
+		DisplayName:      p.DisplayName,
+		Slug:             p.Name,
 		SourceType:       p.SourceType,
 		SourceConfig:     string(p.SourceConfig),
 		DatasetName:      p.DatasetName,

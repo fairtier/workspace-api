@@ -61,8 +61,15 @@ func importedDltName(fileDltName string, p *Pipeline) (name string, ok bool) {
 	if fileDltName != "" {
 		return fileDltName, ValidDltPipelineName(fileDltName)
 	}
-	if ValidDltPipelineName(p.Name) {
-		return p.Name, true
+	// The worker's fallback: the file's display name, else its name (the
+	// stem), else the id's name ("" for a file with no id: Postgres names
+	// the row after the id it mints).
+	legacy := p.DisplayName
+	if legacy == "" {
+		legacy = p.Name
+	}
+	if ValidDltPipelineName(legacy) {
+		return legacy, true
 	}
 	return IDDltName(p.ID), true
 }

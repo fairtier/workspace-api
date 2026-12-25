@@ -68,8 +68,8 @@ func TestAdoptSweeperSweepsImmediately(t *testing.T) {
 
 func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 	pipe := workspace.Pipeline{
-		ID:           "11111111-aaaa",
-		Name:         "Orders",
+		ID:   "11111111-aaaa",
+		Name: "orders", DisplayName: "Orders",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		DatasetName:  "raw",
@@ -359,7 +359,7 @@ func (l *slugLister) ListVMWorkspaceSlugs(context.Context) ([]string, error) {
 // failed, whose repo edits the database rows would overwrite.
 func TestAdoptSweeperConvergesOnStart(t *testing.T) {
 	pipe := workspace.Pipeline{
-		ID: "11111111-aaaa", Name: "Orders", SourceType: "rest_api",
+		ID: "11111111-aaaa", Name: "orders", DisplayName: "Orders", SourceType: "rest_api",
 		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		DatasetName:  "raw", Enabled: true,
 	}

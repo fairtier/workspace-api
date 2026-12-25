@@ -18,6 +18,7 @@ import (
 type mockPipelineRepo struct {
 	createPipelineFn          func(ctx context.Context, p *workspace.Pipeline) error
 	getPipelineFn             func(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error)
+	getPipelineByNameFn       func(ctx context.Context, customerSlug, name string) (*workspace.Pipeline, error)
 	listPipelinesByCustomerFn func(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error)
 	updatePipelineFn          func(ctx context.Context, p *workspace.Pipeline) error
 	deletePipelineFn          func(ctx context.Context, id workspace.PipelineID) error
@@ -36,7 +37,29 @@ func (m *mockPipelineRepo) GetPipeline(ctx context.Context, id workspace.Pipelin
 	return m.getPipelineFn(ctx, id)
 }
 
+// GetPipelineByName defaults to a scan of listPipelinesByCustomerFn.
+func (m *mockPipelineRepo) GetPipelineByName(ctx context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
+	if m.getPipelineByNameFn != nil {
+		return m.getPipelineByNameFn(ctx, customerSlug, name)
+	}
+	ps, err := m.ListPipelinesByCustomer(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ps {
+		if ps[i].Name == name {
+			return &ps[i], nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
+}
+
+// ListPipelinesByCustomer is empty when no function is set: a create looks
+// the taken names up.
 func (m *mockPipelineRepo) ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
+	if m.listPipelinesByCustomerFn == nil {
+		return nil, nil
+	}
 	return m.listPipelinesByCustomerFn(ctx, customerSlug)
 }
 
@@ -109,7 +132,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		}
 
 		p := &workspace.Pipeline{
-			Name:              "test",
+			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 		}
@@ -150,7 +173,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		}
 
 		p := &workspace.Pipeline{
-			Name:              "test",
+			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 			WriteDisposition:  "replace",
@@ -205,7 +228,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 					creds = `{"access_key_id":"k","secret_access_key":"s"}`
 				}
 				p := &workspace.Pipeline{
-					Name:              "test",
+					Name: "test", DisplayName: "test",
 					SourceType:        tt.sourceType,
 					SourceConfig:      json.RawMessage(tt.config),
 					SourceCredentials: json.RawMessage(creds),
@@ -239,7 +262,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 		_, err := svc.CreatePipeline(context.Background(), "user-1", &workspace.Pipeline{
-			Name:              "test",
+			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
 			SourceConfig:      json.RawMessage(`{"backend":"connectorx"}`),
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
@@ -694,7 +717,7 @@ func TestPipelineService_RestAPICredentials(t *testing.T) {
 
 	t.Run("create needs every referenced secret", func(t *testing.T) {
 		p := &workspace.Pipeline{
-			Name: "o", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders2",
+			Name: "o", DisplayName: "o", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "orders2",
 			SourceCredentials: json.RawMessage(`{"secrets":{"api_key":"k"}}`),
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", p)
@@ -1111,7 +1134,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 	existingCreds := json.RawMessage(`{"secrets":{"api_key":"secret"},"origins":["https://example.com"]}`)
 	restored := &workspace.Pipeline{
 		ID:           "p1",
-		Name:         "Orders (yesterday)",
+		DisplayName:  "Orders (yesterday)",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com","auth":{"type":"bearer","token":{"$secret":"api_key"}}},"resources":[{"name":"orders","endpoint":{"path":"orders"}}]}`),
 		DatasetName:  "raw",
@@ -1129,7 +1152,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 			getPipelineFn: func(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 				// Same source type as the restored version — a restore never
 				// changes a pipeline's type (guarded in RestorePipelineVersion).
-				return &workspace.Pipeline{ID: id, CustomerSlug: "acme", SourceType: "rest_api", SourceCredentials: existingCreds}, nil
+				return &workspace.Pipeline{ID: id, CustomerSlug: "acme", Name: "orders", DisplayName: "Orders", SourceType: "rest_api", SourceCredentials: existingCreds}, nil
 			},
 			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
 				updated = p
@@ -1144,7 +1167,7 @@ func TestPipelineService_RestoreVersion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if updated == nil || updated.Name != "Orders (yesterday)" || out.Name != updated.Name {
+		if updated == nil || updated.DisplayName != "Orders (yesterday)" || updated.Name != "orders" || out.DisplayName != updated.DisplayName {
 			t.Fatalf("restore did not save the historical state: %+v", updated)
 		}
 		if string(updated.SourceCredentials) != string(existingCreds) {
@@ -1243,7 +1266,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 
 	t.Run("update restores previous row on mirror failure", func(t *testing.T) {
 		existing := &workspace.Pipeline{
-			ID: "p1", CustomerSlug: "acme", Name: "old",
+			ID: "p1", CustomerSlug: "acme", Name: "old", DisplayName: "old",
 			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://old.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		}
 		var updates []string
@@ -1254,7 +1277,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 					return existing, nil
 				},
 				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
-					updates = append(updates, p.Name)
+					updates = append(updates, p.DisplayName)
 					return nil
 				},
 			},
@@ -1262,7 +1285,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 			Logger: slog.Default(),
 		}
 		_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
-			ID: "p1", Name: "new",
+			ID: "p1", DisplayName: "new",
 			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
@@ -1334,7 +1357,7 @@ func TestPipelineService_ReservedDataset(t *testing.T) {
 
 	t.Run("create", func(t *testing.T) {
 		svc, saved := newService("")
-		_, err := svc.CreatePipeline(ctx, "u1", &workspace.Pipeline{Name: "x", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "Backups"})
+		_, err := svc.CreatePipeline(ctx, "u1", &workspace.Pipeline{Name: "x", DisplayName: "x", SourceType: "rest_api", SourceConfig: cfg, DatasetName: "Backups"})
 		wantRefused(t, err, *saved)
 	})
 	t.Run("rename to a reserved dataset", func(t *testing.T) {

@@ -66,7 +66,7 @@ func googleConnection(id string, scopes ...string) *mockConnectionStore {
 // exactly what the Console's connection picker saves.
 func driveP(connID string) *workspace.Pipeline {
 	return &workspace.Pipeline{
-		Name:              "drive invoices",
+		Name: "drive-invoices", DisplayName: "drive invoices",
 		SourceType:        "duckdb",
 		SourceConfig:      json.RawMessage(`{"extension":"gdrive","tables":[{"name":"invoices","query":"SELECT page, text FROM read_pdf('gdrive://id:abc')"}]}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"connection_id":"` + connID + `"}}`),
@@ -147,7 +147,7 @@ func TestCreatePipeline_SheetsConnectionNeedsNoDriveScope(t *testing.T) {
 	svc := scopeSvc(googleConnection("c-1", "openid", "email", core.GoogleSheetsReadonlyScope), &stored)
 
 	p := &workspace.Pipeline{
-		Name:              "sheet",
+		Name: "sheet", DisplayName: "sheet",
 		SourceType:        "google_sheets",
 		SourceConfig:      json.RawMessage(`{"spreadsheet_url_or_id":"abc"}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"connection_id":"c-1"}}`),

@@ -1161,9 +1161,12 @@ type TransformationConfigItem struct {
 	// UUID of the pending run to update (instead of creating a new one).
 	PendingRunId string `protobuf:"bytes,11,opt,name=pending_run_id,json=pendingRunId,proto3" json:"pending_run_id,omitempty"`
 	// RFC 3339 timestamp of last successful run, empty if never run.
-	LastRunAt     string `protobuf:"bytes,12,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LastRunAt string `protobuf:"bytes,12,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
+	// The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
+	// the stem of its file in the worker's checkout; empty when there is none.
+	TriggerAfterPipelineSlug string `protobuf:"bytes,13,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *TransformationConfigItem) Reset() {
@@ -1276,6 +1279,13 @@ func (x *TransformationConfigItem) GetPendingRunId() string {
 func (x *TransformationConfigItem) GetLastRunAt() string {
 	if x != nil {
 		return x.LastRunAt
+	}
+	return ""
+}
+
+func (x *TransformationConfigItem) GetTriggerAfterPipelineSlug() string {
+	if x != nil {
+		return x.TriggerAfterPipelineSlug
 	}
 	return ""
 }
@@ -1540,7 +1550,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\x1fGetTransformationConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"y\n" +
 	" GetTransformationConfigsResponse\x12U\n" +
-	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\x98\x03\n" +
+	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\xd7\x03\n" +
 	"\x18TransformationConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1555,7 +1565,8 @@ const file_transformation_proto_rawDesc = "" +
 	" \x01(\bR\n" +
 	"triggerNow\x12$\n" +
 	"\x0epending_run_id\x18\v \x01(\tR\fpendingRunId\x12\x1e\n" +
-	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\"\xb3\x03\n" +
+	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x12=\n" +
+	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\"\xb3\x03\n" +
 	"\x1eReportTransformationRunRequest\x12+\n" +
 	"\x11transformation_id\x18\x01 \x01(\tR\x10transformationId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +

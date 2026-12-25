@@ -244,7 +244,7 @@ func TestAssistService_DraftSql(t *testing.T) {
 func failedPipelineFixture() (*workspace.Pipeline, workspace.PipelineRun) {
 	started := time.Date(2026, 8, 24, 6, 0, 0, 0, time.UTC)
 	p := &workspace.Pipeline{
-		Name:       "Stripe",
+		Name: "stripe", DisplayName: "Stripe",
 		SourceType: "rest_api",
 		SourceConfig: json.RawMessage(`{"base_url":"https://api.stripe.com",` +
 			`"auth":{"api_key":"sk_live_XYZ"},"resources":[{"name":"charges","endpoint":"/charges"}],"primary_key":"id"}`),

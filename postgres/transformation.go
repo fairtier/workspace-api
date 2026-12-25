@@ -166,8 +166,9 @@ func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug
 		`SELECT t.id, t.customer_slug, t.name, t.repo_url, t.repo_ref, t.git_credentials,
 		        t.schedule, t.trigger_after_pipeline_id, t.dbt_selector, t.enabled, t.created_at, t.updated_at,
 		        COALESCE(pr.id::text, '') AS pending_run_id,
-		        lr.last_run_at
+		        lr.last_run_at, COALESCE(tp.name, '')
 		 FROM transformations t
+		 LEFT JOIN pipelines tp ON tp.id = t.trigger_after_pipeline_id
 		 LEFT JOIN LATERAL (
 		     SELECT r.id FROM transformation_runs r
 		     WHERE r.transformation_id = t.id AND r.status = 'pending'
@@ -202,7 +203,7 @@ func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug
 		var lastRunAt sql.NullTime
 		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &storedCreds,
 			&t.Schedule, &triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
-			&pendingRunID, &lastRunAt); err != nil {
+			&pendingRunID, &lastRunAt, &t.TriggerAfterPipelineName); err != nil {
 			return nil, fmt.Errorf("postgres: scan enabled transformation: %w", err)
 		}
 		t.TriggerAfterPipelineID = workspace.PipelineID(triggerPipeline.String)

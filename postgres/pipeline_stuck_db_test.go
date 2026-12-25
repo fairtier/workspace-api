@@ -23,8 +23,8 @@ func stuckFixture(t *testing.T, slug string) (*Repository, string) {
 	}
 	var pipelineID string
 	if err := db.QueryRow(
-		`INSERT INTO pipelines (customer_slug, name, source_type, dataset_name)
-		 VALUES ($1, $2, 'rest_api', 'ds') RETURNING id`,
+		`INSERT INTO pipelines (customer_slug, name, display_name, source_type, dataset_name)
+		 VALUES ($1, $2, $2, 'rest_api', 'ds') RETURNING id`,
 		slug, fmt.Sprintf("stuck-%d", time.Now().UnixNano()),
 	).Scan(&pipelineID); err != nil {
 		t.Fatalf("insert pipeline: %v", err)

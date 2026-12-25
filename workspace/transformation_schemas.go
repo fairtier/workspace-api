@@ -108,7 +108,7 @@ func pipelineNamespaces(pipelines []Pipeline) map[string]string {
 			continue
 		}
 		if _, ok := out[dltDatasetFolder(p.DatasetName)]; !ok {
-			out[dltDatasetFolder(p.DatasetName)] = p.Name
+			out[dltDatasetFolder(p.DatasetName)] = p.DisplayName
 		}
 	}
 	return out

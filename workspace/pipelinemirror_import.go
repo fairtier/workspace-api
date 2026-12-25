@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,7 @@ func (m *PipelineMirror) importUnrendered(ctx context.Context, client RepoFileCl
 	for _, p := range st.pipelines {
 		taken.add(p.ID, p.Name)
 		taken.dltNames[p.DltName] = true
+		taken.displayNames[p.DisplayName] = true
 	}
 
 	imported := 0
@@ -81,7 +83,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	if err != nil {
 		return false, fmt.Errorf("get %s: %w", filePath, err)
 	}
-	p, reason := parseImportablePipeline(content, customerSlug, taken)
+	p, reason := parseImportablePipeline(content, customerSlug, filePath, taken)
 	if p == nil {
 		m.reportImportSkip(ctx, filePath, blobSHA, reason)
 		return false, nil
@@ -134,7 +136,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 
 	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
 		if errors.Is(err, ErrPipelineAlreadyExists) {
-			m.reportImportSkip(ctx, filePath, blobSHA, "a pipeline with that id or name already exists")
+			m.reportImportSkip(ctx, filePath, blobSHA, "a pipeline with that id, name or display name already exists")
 			return false, nil
 		}
 		return false, fmt.Errorf("import %s: %w", filePath, err)
@@ -145,6 +147,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
 	taken.add(p.ID, p.Name)
 	taken.dltNames[p.DltName] = true
+	taken.displayNames[p.DisplayName] = true
 	return true, nil
 }
 
@@ -197,33 +200,37 @@ func (m *PipelineMirror) refuseImport(ctx context.Context, customerSlug, filePat
 // It returns nil with a user-facing reason the file cannot be imported, or nil
 // with an empty reason when there is simply nothing to do (the id already has
 // a row, only without render bookkeeping).
-func parseImportablePipeline(content, customerSlug string, taken importedSet[PipelineID]) (*Pipeline, string) {
+//
+// The path names the pipeline: pipelines/<name>.yaml, a lowercase DNS label.
+// id: is optional (a file without one gets an id minted on insert); the
+// display name is display_name:, else name:, else the name.
+func parseImportablePipeline(content, customerSlug, filePath string, taken importedSet[PipelineID]) (*Pipeline, string) {
 	var f pipelineFile
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML"
 	}
-	if uuid.Validate(f.ID) != nil {
-		return nil, "the file has no valid id"
-	}
-	if taken.ids[PipelineID(f.ID)] {
-		return nil, "" // already a row — an untracked render, not a new pipeline
-	}
-	if f.Name == "" {
-		return nil, "the file has no name"
-	}
-	if taken.names[f.Name] {
-		return nil, "another pipeline already uses that name"
+	name := strings.TrimSuffix(path.Base(filePath), ".yaml")
+	if skip, reason := importIdentity(f, name, taken); skip {
+		return nil, reason
 	}
 	p, err := pipelineFromFile(PipelineID(f.ID), f)
 	if err != nil {
 		return nil, "the file's source_config cannot be read"
 	}
+	p.Name = name
 	restoreFileUpload(p)
+	// Before the display name may fall back below: the worker runs a file
+	// without dlt_name under the display name the file has.
 	dltName, ok := importedDltName(f.DltName, p)
 	if !ok {
 		return nil, "the file's dlt_name is not a name dlt can use for a pipeline"
 	}
 	p.DltName = dltName
+	// Display names are unique (as names were before migration 000015): one
+	// already taken, or none, shows the name instead.
+	if p.DisplayName == "" || taken.displayNames[p.DisplayName] {
+		p.DisplayName = name
+	}
 	if err := validatePipelineSourceConfig(p); err != nil {
 		return nil, "the file's source_config is not valid: " + refusalReason(p.SourceType, err)
 	}
@@ -233,6 +240,28 @@ func parseImportablePipeline(content, customerSlug string, taken importedSet[Pip
 	p.CreatedAt = time.Now()
 	p.UpdatedAt = p.CreatedAt
 	return p, ""
+}
+
+// importIdentity checks the file's name and id against the rows there are.
+// skip says not to import it: with a reason, a refusal; without one, a file of
+// a pipeline that already has its row.
+func importIdentity(f pipelineFile, name string, taken importedSet[PipelineID]) (skip bool, reason string) {
+	if !ValidPipelineName(name) {
+		return true, "the file name is not a valid pipeline name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
+	}
+	if f.ID != "" && uuid.Validate(f.ID) != nil {
+		return true, "the file's id is not a valid id; remove the line or put back the one it had"
+	}
+	if f.ID != "" && taken.ids[PipelineID(f.ID)] {
+		return true, "" // already a row — an untracked render, not a new pipeline
+	}
+	if taken.names[name] {
+		if f.ID == "" {
+			return true, "" // that pipeline's own file, without render bookkeeping
+		}
+		return true, "another pipeline already has that name"
+	}
+	return false, ""
 }
 
 // restoreFileUpload reverses the file_upload → filesystem rewrite the render
@@ -293,13 +322,14 @@ func trackedPaths[K comparable, V any](rows map[K]V, path func(V) string) map[st
 // colliding with either is refused before the insert rather than after. A
 // pipeline's dlt name is unique too (dltNames; transformations have none).
 type importedSet[ID comparable] struct {
-	ids      map[ID]bool
-	names    map[string]bool
-	dltNames map[string]bool
+	ids          map[ID]bool
+	names        map[string]bool
+	dltNames     map[string]bool
+	displayNames map[string]bool
 }
 
 func newImportedSet[ID comparable]() importedSet[ID] {
-	return importedSet[ID]{ids: make(map[ID]bool), names: make(map[string]bool), dltNames: make(map[string]bool)}
+	return importedSet[ID]{ids: make(map[ID]bool), names: make(map[string]bool), dltNames: make(map[string]bool), displayNames: make(map[string]bool)}
 }
 
 func (s importedSet[ID]) add(id ID, name string) {

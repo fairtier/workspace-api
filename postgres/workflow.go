@@ -239,7 +239,8 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 	rows, err := q.QueryContext(ctx,
 		`SELECT s.workflow_id, s.position, s.kind,
 		        COALESCE(s.pipeline_id::text, ''), COALESCE(s.transformation_id::text, ''),
-		        COALESCE(p.name, t.name, ''), COALESCE(p.enabled, t.enabled, false)
+		        COALESCE(p.display_name, t.name, ''), COALESCE(p.enabled, t.enabled, false),
+		        COALESCE(p.name, '')
 		 FROM workflow_steps s
 		 LEFT JOIN pipelines p ON p.id = s.pipeline_id
 		 LEFT JOIN transformations t ON t.id = s.transformation_id
@@ -257,7 +258,7 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 		var id workspace.WorkflowID
 		var s workspace.WorkflowStep
 		var kind, pipelineID, transformationID string
-		if err := rows.Scan(&id, &s.Position, &kind, &pipelineID, &transformationID, &s.Name, &s.RefEnabled); err != nil {
+		if err := rows.Scan(&id, &s.Position, &kind, &pipelineID, &transformationID, &s.Name, &s.RefEnabled, &s.RefName); err != nil {
 			return nil, fmt.Errorf("postgres: scan workflow step: %w", err)
 		}
 		s.Kind = workspace.WorkflowStepKind(kind)

@@ -134,7 +134,7 @@ func (f *fakeWorkspace) GetPipeline(ctx context.Context, req *connect.Request[pi
 	}
 	return connect.NewResponse(&pipelinev1.GetPipelineResponse{
 		Pipeline: &pipelinev1.Pipeline{
-			Id: "p1", Name: "orders", SourceType: "rest_api", DatasetName: "sales",
+			Id: "p1", Name: "orders", DisplayName: "orders", SourceType: "rest_api", DatasetName: "sales",
 			SourceConfig: `{"base_url":"https://user:hunter2@api.example.test","headers":{"Authorization":"Bearer sk-live-123"},"resources":[{"name":"orders","endpoint":"/orders"}]}`,
 		},
 		RecentRuns: []*pipelinev1.PipelineRun{

@@ -344,3 +344,46 @@ func testRecipient(t *testing.T) string {
 	}
 	return identity.Recipient().String()
 }
+
+type slugLister struct {
+	calls  int
+	cancel func()
+	after  int
+}
+
+func (l *slugLister) ListVMWorkspaceSlugs(context.Context) ([]string, error) {
+	l.calls++
+	if l.calls >= l.after {
+		l.cancel()
+	}
+	return []string{"acme"}, nil
+}
+
+// ConvergeOnStart renders the repo once after the first adopt pass, so files
+// an older process rendered (without a credential binding) are rendered
+// again without waiting for a save.
+func TestAdoptSweeperConvergesOnStart(t *testing.T) {
+	for _, converge := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		repo := newFakeMirrorRepo(nil)
+		m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{{
+			ID: "11111111-aaaa", Name: "Orders", SourceType: "rest_api",
+			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+			DatasetName:  "raw", Enabled: true,
+		}})
+		lister := &slugLister{cancel: cancel, after: 1}
+		if converge {
+			lister.after = 2 // the sweep's list, then the converge's
+		}
+		s := &workspace.AdoptSweeper{
+			Workspaces: lister, Mirror: m, ConvergeOnStart: converge,
+			Logger: slog.New(slog.DiscardHandler),
+		}
+		s.Run(ctx, time.Hour)
+		cancel()
+		_, rendered := repo.files["pipelines/orders.yaml"]
+		if rendered != converge {
+			t.Errorf("ConvergeOnStart=%v: rendered = %v", converge, rendered)
+		}
+	}
+}

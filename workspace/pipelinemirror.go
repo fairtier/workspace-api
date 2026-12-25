@@ -1004,11 +1004,55 @@ func renderPipelineFile(p *Pipeline) (string, error) {
 			return "", fmt.Errorf("unmarshal source config: %w", err)
 		}
 	}
+	for k, v := range f.SourceConfig {
+		f.SourceConfig[k] = quoteForPyYAML(v)
+	}
 	out, err := yaml.Marshal(f)
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
 	return pipelineFileHeader + string(out), nil
+}
+
+// quoteForPyYAML marks the strings yaml.v3 would write in a form the
+// worker's YAML parser (PyYAML, YAML 1.1) cannot read back, so they are
+// written double-quoted and the worker does not skip the pipeline's file:
+//   - a multi-line string that starts with whitespace, which yaml.v3 writes as
+//     a block scalar with an indentation indicator (`|4-`) that PyYAML
+//     rejects inside a sequence;
+//   - "=" and "<<", plain scalars that mean something else to YAML 1.1 (the
+//     value and merge keys).
+//
+// The shared binding fixture (credential_binding_fixture_test.go) is parsed
+// by the worker's own PyYAML in dlt-worker's tests.
+func quoteForPyYAML(v any) any {
+	switch t := v.(type) {
+	case string:
+		multiLineIndented := strings.Contains(t, "\n") && strings.ContainsRune(" \t\n\r", rune(t[0]))
+		if multiLineIndented || t == "=" || t == "<<" {
+			return doubleQuoted(t)
+		}
+		return t
+	case map[string]any:
+		for k, e := range t {
+			t[k] = quoteForPyYAML(e)
+		}
+		return t
+	case []any:
+		for i, e := range t {
+			t[i] = quoteForPyYAML(e)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// doubleQuoted is a string yaml.v3 writes double-quoted.
+type doubleQuoted string
+
+func (s doubleQuoted) MarshalYAML() (any, error) {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(s), Style: yaml.DoubleQuotedStyle}, nil
 }
 
 // pipelineFileSlug derives a file-name-safe slug from the pipeline name,

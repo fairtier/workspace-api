@@ -243,7 +243,16 @@ pipeline the import pass created from a file in the repository has no saved
 destination anyone entered credentials for, so the poll serves none for it
 (`destination_unverified`, migration 000014) until credentials are entered for
 it in the Console; the worker then runs it only with a credential file that
-carries its own binding. Rows that existed before 0.50.0 count as verified. A
+carries its own binding. Rows that existed before 0.50.0 count as verified.
+On startup, after its first adopt pass, the service renders the pipelines
+repository once, so a credential file it rendered before 0.50.0 gets its
+binding without waiting for a save. The shapes are pinned by a fixture both
+sides test against: `workspace/testdata/credential_binding/cases.json` (the
+rendered file and the binding per case; regenerate with
+`UPDATE_BINDING_FIXTURE=1 go test ./workspace/ -run TestCredentialBindingFixture`),
+which dlt-worker vendors and parses with its own YAML reader. The renderer
+double-quotes the strings that reader would misread (a multi-line string that
+starts with whitespace, `=`, `<<`), which used to make the worker skip the file. A
 filesystem `file_glob` (top-level or a table's) must stay inside `bucket_url`:
 no leading `/`, no `..` segment, no URL, because the worker joins it onto the
 bucket and a leading `/` replaces it. The worker's side, and what it does when

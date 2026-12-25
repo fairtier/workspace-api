@@ -358,6 +358,14 @@ type AdoptSweeper struct {
 	Workflows  *WorkflowMirror
 	Workspaces WorkspaceLister
 	Logger     *slog.Logger
+	// ConvergeOnStart renders each workspace's pipelines repo once, right
+	// after the first adopt pass, so whatever this process renders differently
+	// from the process before it reaches the repo without waiting for a
+	// save: a credential file rendered without a binding to its destination
+	// (before 0.50.0) is rendered again with one, and the worker no longer
+	// depends on reaching this service to check it. After the adopt pass, so
+	// an out-of-band edit is taken in before the converge would overwrite it.
+	ConvergeOnStart bool
 }
 
 // Run sweeps immediately, then on every tick until ctx is done — same shape
@@ -366,12 +374,35 @@ type AdoptSweeper struct {
 func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	first := true
 	for {
 		s.sweep(ctx)
+		if first && s.ConvergeOnStart {
+			s.convergeAll(ctx)
+		}
+		first = false
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+// convergeAll renders every VM workspace's pipelines repo once
+// (ConvergeOnStart). Errors are logged; the next save converges anyway.
+func (s *AdoptSweeper) convergeAll(ctx context.Context) {
+	if s.Mirror == nil {
+		return
+	}
+	slugs, err := s.Workspaces.ListVMWorkspaceSlugs(ctx)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "startup converge: list workspaces", "err", err)
+		return
+	}
+	for _, slug := range slugs {
+		if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
+			s.Logger.WarnContext(ctx, "startup converge", "customer", slug, "err", err)
 		}
 	}
 }

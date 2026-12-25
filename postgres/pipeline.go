@@ -41,12 +41,16 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	}
 
 	err = r.DB.QueryRowContext(ctx,
-		`INSERT INTO pipelines (customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''))
+		`INSERT INTO pipelines (customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name,
+		                        credentials_external, destination_unverified)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15)
 		 RETURNING id, dlt_name`,
+		// The two flags are false for a new pipeline; a delete's compensation
+		// re-creates the row it read, and must not reset them (an imported
+		// definition would come back vouched for).
 		p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.CreatedAt, p.UpdatedAt,
-		p.DltName,
+		p.DltName, p.CredentialsExternal, p.DestinationUnverified,
 	).Scan(&p.ID, &p.DltName)
 	if err != nil {
 		if isUniqueViolation(err) {

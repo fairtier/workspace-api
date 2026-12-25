@@ -71,4 +71,21 @@ func TestPipelineDestinationUnverified(t *testing.T) {
 	if got := flags(); got["imported"] {
 		t.Fatalf("entered credentials must verify the definition: %v", got)
 	}
+
+	// A delete's compensation re-creates the row it read: both flags survive.
+	again := &workspace.Pipeline{
+		CustomerSlug: slug, Name: "recreated", SourceType: "filesystem", DatasetName: "ds3",
+		SourceConfig: json.RawMessage(`{"bucket_url":"s3://c/"}`), Enabled: true,
+		CredentialsExternal: true, DestinationUnverified: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if err := r.CreatePipeline(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GetPipeline(ctx, again.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CredentialsExternal || !got.DestinationUnverified {
+		t.Fatalf("re-created row lost its flags: external=%v unverified=%v", got.CredentialsExternal, got.DestinationUnverified)
+	}
 }

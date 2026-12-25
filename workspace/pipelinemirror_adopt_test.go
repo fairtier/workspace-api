@@ -182,16 +182,9 @@ func TestPipelineMirror_AdoptCustomer(t *testing.T) {
 		withRef.CustomerSlug = "acme"
 		withRef.SourceConfig = json.RawMessage(`{"client":{"base_url":"https://example.com","auth":{"type":"bearer","token":{"$secret":"token"}}},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`)
 		withRef.SourceCredentials = json.RawMessage(`{"secrets":{"token":"t0k"},"origins":["https://example.com"]}`)
-		// As Postgres does: the list carries no credentials, the get does.
-		listed := withRef
-		listed.SourceCredentials = nil
 		m.Pipelines = &mockPipelineRepo{
 			listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
-				return []workspace.Pipeline{listed}, nil
-			},
-			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
-				c := withRef
-				return &c, nil
+				return []workspace.Pipeline{withRef}, nil
 			},
 			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
 				*updated = append(*updated, *p)

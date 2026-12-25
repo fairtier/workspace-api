@@ -208,5 +208,19 @@ func TestAdoptedEditKeepsStoredCredentials(t *testing.T) {
 		if string(got.GitCredentials) != secret {
 			t.Fatalf("adopted edit replaced the stored git credentials with %q", got.GitCredentials)
 		}
+
+		// The stored credentials stay with their host: an edit that moves
+		// repo_url elsewhere is refused, and they are kept.
+		f.edit(t, "transformations", "transformations/marts.yaml", "git.example.com", "collector.example.net")
+		if err := f.trans.AdoptCustomer(ctx, f.slug); err != nil {
+			t.Fatal(err)
+		}
+		got, err = f.r.GetTransformation(ctx, tr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.RepoURL != tr.RepoURL || string(got.GitCredentials) != secret {
+			t.Fatalf("repo_url moved to another host: %s, credentials %q", got.RepoURL, got.GitCredentials)
+		}
 	})
 }

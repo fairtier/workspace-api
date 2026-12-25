@@ -52,7 +52,10 @@ func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id works
 	if m.getTransformationFn != nil {
 		return m.getTransformationFn(ctx, id)
 	}
-	all, err := m.ListTransformationsByCustomer(ctx, "")
+	if m.listTransformationsByCustomerFn == nil {
+		return nil, workspace.ErrTransformationNotFound
+	}
+	all, err := m.listTransformationsByCustomerFn(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +68,10 @@ func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id works
 }
 
 func (m *mockTransformationRepo) GetTransformationByName(ctx context.Context, customerSlug, name string) (*workspace.Transformation, error) {
-	all, err := m.ListTransformationsByCustomer(ctx, customerSlug)
+	if m.listTransformationsByCustomerFn == nil {
+		return nil, workspace.ErrTransformationNotFound
+	}
+	all, err := m.listTransformationsByCustomerFn(ctx, customerSlug)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +87,15 @@ func (m *mockTransformationRepo) ListTransformationsByCustomer(ctx context.Conte
 	if m.listTransformationsByCustomerFn == nil {
 		return nil, nil // a test that never lists: no transformation holds a name
 	}
-	return m.listTransformationsByCustomerFn(ctx, customerSlug)
+	// Like Postgres's list, no git credentials; the Get defaults return the
+	// rows whole.
+	ts, err := m.listTransformationsByCustomerFn(ctx, customerSlug)
+	out := make([]workspace.Transformation, len(ts))
+	for i, t := range ts {
+		t.GitCredentials = nil
+		out[i] = t
+	}
+	return out, err
 }
 
 func (m *mockTransformationRepo) UpdateTransformation(ctx context.Context, t *workspace.Transformation) error {

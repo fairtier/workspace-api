@@ -20,8 +20,8 @@ without one. CI runs them against a `postgres:17` service; locally, point
 rows they make):
 
 ```bash
-docker run -d --rm -e POSTGRES_PASSWORD=test -p 127.0.0.1:5432:5432 postgres:17-alpine
-TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable' go test -race ./postgres/
+docker run -d --rm -e POSTGRES_PASSWORD=test -e POSTGRES_DB=workspace -p 127.0.0.1:55432:5432 postgres:17-alpine
+TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:55432/workspace?sslmode=disable' go test -race ./postgres/
 ```
 
 ## Proto changes

@@ -87,16 +87,23 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 		return false, err
 	}
 	if t == nil {
-		m.reportImportSkip(ctx, filePath, blobSHA, reason)
+		m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
 		return false, nil
+	}
+	ev, err := beginGitChange(ctx, client, customerSlug, gitImport, transformationsRepo, filePath, "", blobSHA)
+	if err != nil {
+		return false, fmt.Errorf("import %s: %w", filePath, err)
 	}
 	if err := m.Importer.ImportTransformation(ctx, t); err != nil {
 		if errors.Is(err, ErrTransformationAlreadyExists) {
-			m.reportImportSkip(ctx, filePath, blobSHA, "a transformation with that id, name or display name already exists")
+			ev.Finish(ctx, AuditInvalid, "already_exists", nil)
+			m.reportImportSkip(ctx, nil, customerSlug, filePath, blobSHA, "a transformation with that id, name or display name already exists")
 			return false, nil
 		}
+		finishGitChange(ctx, ev, "", err)
 		return false, fmt.Errorf("import %s: %w", filePath, err)
 	}
+	finishGitChange(ctx, ev, string(t.ID), nil)
 	recordAdoption(ctx, planeTransformations, outcomeImported,
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, filePath, blobSHA)
@@ -271,9 +278,14 @@ func (m *TransformationMirror) importableTrigger(ctx context.Context, ref, custo
 	return triggerPipeline{p.ID, p.Name}, "", nil
 }
 
-func (m *TransformationMirror) reportImportSkip(ctx context.Context, filePath, blobSHA, reason string) {
-	if reason == "" || m.Logger == nil || !m.importSkips.firstReport(filePath, blobSHA) {
+func (m *TransformationMirror) reportImportSkip(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {
+	if reason == "" || !m.importSkips.firstReport(filePath, blobSHA) {
 		return
 	}
-	m.Logger.WarnContext(ctx, "transformation file not imported", "path", filePath, "reason", reason)
+	if client != nil {
+		recordGitRefusal(ctx, client, customerSlug, gitImportRefused, transformationsRepo, filePath, "", blobSHA, "invalid_argument")
+	}
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "transformation file not imported", "path", filePath, "reason", reason)
+	}
 }

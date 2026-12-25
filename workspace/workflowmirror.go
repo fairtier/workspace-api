@@ -304,7 +304,7 @@ func (m *WorkflowMirror) deleteStale(ctx context.Context, client RepoFileClient,
 		if yaml.Unmarshal([]byte(content), &f) != nil || !ours.owns(f.ID, filePath) {
 			continue // not provably ours to delete
 		}
-		msg := fmt.Sprintf("Delete %s via FairTier Console", filePath)
+		msg := fmt.Sprintf("Delete %s", filePath)
 		if err := client.DeleteContents(ctx, transformationsRepo, filePath, existing[filePath], msg, author); err != nil {
 			return fmt.Errorf("delete %s: %w", filePath, err)
 		}
@@ -356,7 +356,7 @@ func (m *WorkflowMirror) upsertFile(ctx context.Context, client RepoFileClient, 
 
 // putFile writes one rendered file (sha "" creates it) and records the render.
 func (m *WorkflowMirror) putFile(ctx context.Context, client RepoFileClient, filePath string, df workflowDefinitionFile, sha string, author *CommitAuthor) error {
-	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
+	msg := fmt.Sprintf("Render %s", filePath)
 	newSHA, err := client.PutContents(ctx, transformationsRepo, filePath, df.content, sha, msg, author)
 	if err != nil {
 		return fmt.Errorf("put %s: %w", filePath, err)

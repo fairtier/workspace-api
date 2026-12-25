@@ -135,6 +135,9 @@ func (m *PipelineMirror) reportHeld(ctx context.Context, customerSlug string, he
 	if !m.deletionSkips.firstReport(pipelinesDir, strings.Join(held, "\n")) {
 		return
 	}
+	for _, f := range held {
+		recordGitRefusal(ctx, nil, customerSlug, gitDeleteHeld, pipelinesRepo, f, "", "", "failed_precondition")
+	}
 	recordAdoption(ctx, planePipelines, outcomeSkipped, attrReason.String("mass deletion"))
 	if m.Logger != nil {
 		m.Logger.WarnContext(ctx, "pipeline files removed in bulk; archiving nothing", "slug", customerSlug, "files", held)
@@ -158,17 +161,32 @@ func (m *PipelineMirror) adoptDeletion(ctx context.Context, customerSlug string,
 	if err != nil {
 		return fmt.Errorf("get pipeline %s: %w", id, err)
 	}
+	// Asked first, so a deletion held for its dependants is not an event
+	// on every pass: refuseDeletion records it once.
+	if deps, derr := m.Pipelines.PipelineDependants(ctx, id); derr == nil && len(deps) > 0 {
+		m.refuseDeletion(ctx, p, filePath, row, &ErrInUse{Dependants: deps})
+		return nil
+	}
+	ev, err := beginGitChange(ctx, nil, customerSlug, gitDelete, pipelinesRepo, filePath, string(id), "")
+	if err != nil {
+		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
+	}
 	err = m.Pipelines.ArchivePipeline(ctx, id, time.Now(), Precondition{})
 	var inUse *ErrInUse
 	switch {
 	case errors.As(err, &inUse):
+		// Not deleted: the held event below says so, once.
+		ev.Finish(ctx, AuditInvalid, "failed_precondition", nil)
 		m.refuseDeletion(ctx, p, filePath, row, inUse)
 		return nil
 	case errors.Is(err, ErrPipelineNotFound):
+		ev.Finish(ctx, AuditInvalid, "not_found", nil)
 		return nil
 	case err != nil:
+		finishGitChange(ctx, ev, "", err)
 		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}
+	finishGitChange(ctx, ev, "", nil)
 	m.deletionSkips.forget(filePath)
 	recordAdoption(ctx, planePipelines, outcomeDeleted, attrRepoPath.String(filePath), attrPipelineID.String(string(id)))
 	m.notify(ctx, Notification{
@@ -193,6 +211,7 @@ func (m *PipelineMirror) refuseDeletion(ctx context.Context, p *Pipeline, filePa
 	if !m.deletionSkips.firstReport(filePath, refusedDeletionKey(inUse)) {
 		return
 	}
+	recordGitRefusal(ctx, nil, p.CustomerSlug, gitDeleteHeld, pipelinesRepo, filePath, string(p.ID), "", "failed_precondition")
 	recordAdoption(ctx, planePipelines, outcomeRefused, attrRepoPath.String(filePath),
 		attrPipelineID.String(string(p.ID)), attrReason.String("in use"))
 	m.notify(ctx, Notification{

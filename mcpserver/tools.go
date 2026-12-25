@@ -60,6 +60,7 @@ func toolset() []tool {
 		readTool("get_repo_file_status", "Check whether Rill loaded a file", getRepoFileStatusDesc, getRepoFileStatus),
 		// Status.
 		readTool("list_notifications", "List notifications", listNotificationsDesc, listNotifications),
+		readTool("list_changes", "Who changed what", listChangesDesc, listChanges),
 	}
 }
 
@@ -170,7 +171,12 @@ func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write boo
 					if err != nil {
 						return nil, zero, err
 					}
-					out, err := h(ctx, b, in)
+					call, err := beginToolCall(ctx, b, name, write, req, in)
+					if err != nil {
+						return nil, zero, err
+					}
+					out, err := h(call.ctx, b, in)
+					call.finish(err, out)
 					if err != nil {
 						return nil, zero, err
 					}
@@ -199,14 +205,4 @@ func callContext(ctx context.Context, req *mcp.CallToolRequest, write bool) (con
 	ctx = core.ContextWithUserID(ctx, caller.UserID)
 	ctx = core.ContextWithTokenProfile(ctx, caller.Profile)
 	return context.WithValue(ctx, callerCtxKey{}, caller), nil
-}
-
-// auditTrailer is appended to commit messages made through MCP, so the
-// repository's history says which credential made the change.
-func auditTrailer(ctx context.Context) string {
-	c, _ := ctx.Value(callerCtxKey{}).(Caller)
-	if c.Via == "" {
-		return "\n\nVia FairTier MCP"
-	}
-	return fmt.Sprintf("\n\nVia FairTier MCP, %s", c.Via)
 }

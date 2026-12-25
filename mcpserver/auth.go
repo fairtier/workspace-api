@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -67,10 +68,12 @@ func (o *OAuth) enabled() bool { return o != nil && o.Tokens != nil && o.Introsp
 type Caller struct {
 	UserID  core.UserID
 	Profile core.TokenProfile
-	// Via names the credential for audit trails in commit messages, never
-	// the secret: "access token ftw_1a2b3c4d (laptop)" or "OAuth client
+	// Via names the credential, never the secret: "access token
+	// ftw_1a2b3c4d… (laptop)" or "OAuth client
 	// https://claude.ai/oauth/mcp-oauth-client-metadata".
 	Via string
+	// Actor is who the call is, as the audit trail records it.
+	Actor workspace.AuditActor
 }
 
 const callerKey = "fairtier.caller"
@@ -124,9 +127,18 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 		UserID: t.Principal(),
 		// No profile claims: the token row is not an identity document.
 		// Commit attribution falls back to the platform identity, and
-		// the commit message names the token instead (see Caller.Via).
+		// the commit's trailer names the token instead (see Caller.Via).
 		Profile: core.TokenProfile{Subject: string(t.Principal())},
 		Via:     fmt.Sprintf("access token %s… (%s)", t.Prefix, t.Name),
+		Actor: workspace.AuditActor{
+			Kind: workspace.AuditActorPerson, ID: string(t.UserSub),
+			CredentialKind: workspace.AuditCredAccessToken, CredentialID: t.ID,
+			CredentialLabel: fmt.Sprintf("access token %s… (%s)", t.Prefix, t.Name),
+			Client:          workspace.AuditClientMCP,
+		},
+	}
+	if t.WorkspaceOwned() {
+		caller.Actor.Kind, caller.Actor.ID, caller.Actor.Label = workspace.AuditActorToken, string(t.Principal()), t.Name
 	}
 	return &auth.TokenInfo{
 		Scopes:     slices.Clone(t.Scopes),
@@ -175,6 +187,14 @@ func verifyOAuth(ctx context.Context, oauth *OAuth, token string) (*auth.TokenIn
 			UserID:  id.UserID,
 			Profile: id.Profile,
 			Via:     "OAuth client " + id.ClientID,
+			// There is no MCP session to record: /mcp is stateless. The
+			// grant (the client) is the closest thing.
+			Actor: workspace.AuditActor{
+				Kind: workspace.AuditActorPerson, ID: string(id.UserID), Label: server.ProfileLabel(id.Profile),
+				CredentialKind: workspace.AuditCredOAuthGrant, CredentialID: id.ClientID,
+				CredentialLabel: "OAuth client " + id.ClientID,
+				Client:          workspace.AuditClientMCP,
+			},
 		}},
 	}, nil
 }

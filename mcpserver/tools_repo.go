@@ -20,7 +20,7 @@ const readRepoFileDesc = `Read one file from one of the workspace's git reposito
 
 const writeRepoFileDesc = `Create or update one file in one of the workspace's git repositories, as a commit on the default branch. ` + reposNote + `
 
-To update an existing file, pass the sha read_repo_file returned: the write is refused if the file changed since (read it again and merge). Omit sha only to create a new file. The workspace picks up the change on its own: transformations use the new commit on their next run. A write to the rill repository waits up to 20 seconds for Rill to load it and returns Rill's verdict in "rill" (see get_repo_file_status for the states): a rejected file is still committed, and the result says so with Rill's own messages and lines — fix it and write again with the new sha. Commit messages are recorded with the credential that made them.`
+To update an existing file, pass the sha read_repo_file returned: the write is refused if the file changed since (read it again and merge). Omit sha only to create a new file. The workspace picks up the change on its own: transformations use the new commit on their next run. A write to the rill repository waits up to 20 seconds for Rill to load it and returns Rill's verdict in "rill" (see get_repo_file_status for the states): a rejected file is still committed, and the result says so with Rill's own messages and lines — fix it and write again with the new sha. Every commit records the audit event and the credential that made it.`
 
 const listNotificationsDesc = `List the workspace's recent notifications, newest first: pipeline and transformation failures, completed loads and other events the Console shows in its bell, with the unread count. A quick way to see what went wrong recently.`
 
@@ -107,7 +107,9 @@ func writeRepoFile(ctx context.Context, b Backends, in writeRepoFileIn) (writeRe
 	}
 	resp, err := b.Repos.PutFile(ctx, connect.NewRequest(&boxrepov1.PutFileRequest{
 		Repo: in.Repo, Path: in.Path, Content: in.Content, Sha: in.Sha,
-		Message: strings.TrimSpace(in.Message) + auditTrailer(ctx),
+		// The commit's trailer (FairTier-Event, FairTier-Via) names this
+		// call's audit event and credential; see docs/mcp.md § Audit.
+		Message: strings.TrimSpace(in.Message),
 	}))
 	if err != nil {
 		return writeRepoFileOut{}, err

@@ -262,7 +262,7 @@ func transformationTreeYAML(tree []RepoFileEntry) map[string]string {
 // exactly like the pipeline mirror's save-path converge (an explicit Console
 // save is newer intent than an out-of-band edit).
 func (m *TransformationMirror) upsertFile(ctx context.Context, client RepoFileClient, customerSlug, filePath string, df transformationDefinitionFile, existing map[string]string, defRenders map[TransformationID]TransformationDefinitionRender, author *CommitAuthor) error {
-	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
+	msg := fmt.Sprintf("Render %s", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
 		if waitsOnReference(ctx, m.Importer != nil, planeTransformations, string(df.transformationID), defRenders[df.transformationID].DeletionRefused) {

@@ -347,13 +347,20 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	wanted := st.takeDisplayName(w, name)
 	w.CreatedAt = time.Now()
 	w.UpdatedAt = w.CreatedAt
+	ev, err := beginGitChange(ctx, nil, customerSlug, gitImport, transformationsRepo, filePath, string(id), blobSHA)
+	if err != nil {
+		return fmt.Errorf("import %s: %w", filePath, err)
+	}
 	if err := m.Importer.ImportWorkflow(ctx, w); err != nil {
 		if errors.Is(err, ErrWorkflowAlreadyExists) {
+			ev.Finish(ctx, AuditInvalid, "already_exists", nil)
 			m.refuseFile(ctx, customerSlug, filePath, blobSHA, "another workflow already has that id, name or display name")
 			return nil
 		}
+		finishGitChange(ctx, ev, "", err)
 		return fmt.Errorf("import %s: %w", filePath, err)
 	}
+	finishGitChange(ctx, ev, "", nil)
 	recordAdoption(ctx, planeWorkflows, outcomeImported, attrRepoPath.String(filePath), attrWorkflowID.String(string(id)))
 	m.recordDefinitionRender(ctx, id, filePath, blobSHA)
 	if wanted != "" {
@@ -452,7 +459,7 @@ func (m *WorkflowMirror) adoptTracked(ctx context.Context, client RepoFileClient
 	if err != nil {
 		return fmt.Errorf("get %s: %w", row.Path, err)
 	}
-	reason, err := m.applyEdit(ctx, content, w, st)
+	reason, err := m.applyEdit(ctx, client, content, w, st, row.Path, treeSHA)
 	if err != nil {
 		return err
 	}
@@ -471,7 +478,7 @@ func (m *WorkflowMirror) adoptTracked(ctx context.Context, client RepoFileClient
 // applyEdit parses, resolves and validates a rendered file's new content and
 // stores it over w. It returns the user-facing reason when the edit cannot
 // be taken.
-func (m *WorkflowMirror) applyEdit(ctx context.Context, content string, w *Workflow, st *workflowAdoptState) (string, error) {
+func (m *WorkflowMirror) applyEdit(ctx context.Context, client RepoFileClient, content string, w *Workflow, st *workflowAdoptState, filePath, treeSHA string) (string, error) {
 	f, reason := parseWorkflowFile(content)
 	if f == nil {
 		return reason, nil
@@ -482,7 +489,19 @@ func (m *WorkflowMirror) applyEdit(ctx context.Context, content string, w *Workf
 	if err != nil || adopted == nil {
 		return reason, err
 	}
-	return m.storeAdopted(ctx, adopted, w)
+	ev, err := beginGitChange(ctx, client, w.CustomerSlug, gitAdopt, transformationsRepo, filePath, string(w.ID), treeSHA)
+	if err != nil {
+		return "", fmt.Errorf("adopt workflow %s: %w", w.ID, err)
+	}
+	reason, err = m.storeAdopted(ctx, adopted, w)
+	switch {
+	case reason != "":
+		// Refused: the refusal's own event follows.
+		ev.Finish(ctx, AuditInvalid, "already_exists", nil)
+	default:
+		finishGitChange(ctx, ev, "", err)
+	}
+	return reason, err
 }
 
 // storeAdopted writes an adopted definition over the current row. A name
@@ -609,6 +628,9 @@ func (m *WorkflowMirror) reportHeld(ctx context.Context, customerSlug string, st
 	if !m.skips.firstReport(workflowsDir, strings.Join(held, "\n")) {
 		return
 	}
+	for _, f := range held {
+		recordGitRefusal(ctx, nil, customerSlug, gitDeleteHeld, transformationsRepo, f, "", "", "failed_precondition")
+	}
 	recordAdoption(ctx, planeWorkflows, outcomeSkipped, attrReason.String("mass deletion"))
 	if m.Logger != nil {
 		m.Logger.WarnContext(ctx, "workflow files removed in bulk; deleting nothing", "slug", customerSlug, "files", held)
@@ -633,12 +655,19 @@ func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePat
 	if m.Importer == nil || st.repoEmpty || st.held[w.ID] {
 		return nil
 	}
-	if err := m.Workflows.DeleteWorkflow(ctx, w.ID, Precondition{}); err != nil {
-		if errors.Is(err, ErrWorkflowNotFound) {
-			return nil
-		}
+	ev, err := beginGitChange(ctx, nil, w.CustomerSlug, gitDelete, transformationsRepo, filePath, string(w.ID), "")
+	if err != nil {
 		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}
+	if err := m.Workflows.DeleteWorkflow(ctx, w.ID, Precondition{}); err != nil {
+		if errors.Is(err, ErrWorkflowNotFound) {
+			ev.Finish(ctx, AuditInvalid, "not_found", nil)
+			return nil
+		}
+		finishGitChange(ctx, ev, "", err)
+		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
+	}
+	finishGitChange(ctx, ev, "", nil)
 	recordAdoption(ctx, planeWorkflows, outcomeDeleted, attrRepoPath.String(filePath), attrWorkflowID.String(string(w.ID)))
 	m.notify(ctx, w.CustomerSlug, "Workflow deleted from your repo",
 		fmt.Sprintf("%s was removed outside the Console, so the workflow %q and its run history have been deleted. Restore the file from git history to bring the definition back.", filePath, w.DisplayName),
@@ -655,6 +684,7 @@ func (m *WorkflowMirror) refuseTracked(ctx context.Context, w *Workflow, filePat
 		}
 		return
 	}
+	recordGitRefusal(ctx, nil, w.CustomerSlug, gitRefused, transformationsRepo, filePath, string(w.ID), treeSHA, "invalid_argument")
 	recordAdoption(ctx, planeWorkflows, outcomeRefused,
 		attrRepoPath.String(filePath), attrWorkflowID.String(string(w.ID)), attrReason.String(reason))
 	m.notify(ctx, w.CustomerSlug, "Workflow file edit could not be applied",
@@ -668,6 +698,7 @@ func (m *WorkflowMirror) refuseFile(ctx context.Context, customerSlug, filePath,
 	if !m.skips.firstReport(filePath, blobSHA) {
 		return
 	}
+	recordGitRefusal(ctx, nil, customerSlug, gitImportRefused, transformationsRepo, filePath, "", blobSHA, "invalid_argument")
 	recordAdoption(ctx, planeWorkflows, outcomeRefused, attrRepoPath.String(filePath), attrReason.String(reason))
 	if m.Logger != nil {
 		m.Logger.WarnContext(ctx, "workflow file not applied", "path", filePath, "reason", reason)

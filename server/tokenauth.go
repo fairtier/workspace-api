@@ -116,6 +116,9 @@ var accessTokenRPCs = map[string]bool{
 	"/boxrepo.v1.BoxRepoService/SyncPushMirror":                             true,
 	"/oauthclient.v1.OAuthClientService/GetOAuthClient":                     true,
 	"/oauthclient.v1.OAuthClientService/DeleteOAuthClient":                  true,
+	// Change and system events, plus the token's own (AuditServer).
+	"/audit.v1.AuditService/ListAuditEvents": true,
+	"/audit.v1.AuditService/GetAuditEvent":   true,
 }
 
 // accessTokenRefused names what a manage token is refused on purpose, for the

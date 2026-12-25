@@ -318,7 +318,7 @@ message CreatePipelineRequest {
   // JSON string: non-sensitive source configuration.
   string source_config = 3;
   // JSON string: sensitive credentials (API keys, passwords).
-  string source_credentials = 4;
+  string source_credentials = 4 [debug_redact = true];
   string dataset_name = 5;
   string schedule = 6;
   string write_disposition = 7;
@@ -380,7 +380,7 @@ message UpdatePipelineRequest {
   // JSON string: non-sensitive source configuration.
   string source_config = 4;
   // JSON string: sensitive credentials. Empty string = keep existing.
-  string source_credentials = 5;
+  string source_credentials = 5 [debug_redact = true];
   string dataset_name = 6;
   string schedule = 7;
   string write_disposition = 8;
@@ -548,7 +548,7 @@ message PipelineConfigItem {
   // because a synthesized file_upload pipeline's injected storage credentials
   // are not a source_credentials row and are never rendered as a .age file;
   // row-backed pipelines are stripped here (POLL_SOURCE_CREDENTIALS=off).
-  string source_credentials = 5;
+  string source_credentials = 5 [debug_redact = true];
   // True when a pending run exists (manual trigger).
   bool trigger_now = 10;
   // UUID of the pending run to update (instead of creating a new one).
@@ -642,7 +642,7 @@ message TestSourceConnectionRequest {
   string source_config = 2;
   // JSON string. Empty means "use what pipeline_id already has stored", which
   // is what an edit form shows when the user does not retype a password.
-  string source_credentials = 3;
+  string source_credentials = 3 [debug_redact = true];
   // Optional: the pipeline being edited. Only used to resolve omitted
   // credentials, and only for a pipeline of the caller's own workspace.
   string pipeline_id = 4;
@@ -668,7 +668,7 @@ message PendingSourceTest {
   string source_type = 2;
   // JSON strings.
   string source_config = 3;
-  string source_credentials = 4;
+  string source_credentials = 4 [debug_redact = true];
 }
 
 message GetPendingSourceTestsRequest {

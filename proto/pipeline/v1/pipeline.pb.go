@@ -3297,13 +3297,13 @@ const file_pipeline_proto_rawDesc = "" +
 	"dependants\"N\n" +
 	"\x0fVersionConflict\x12'\n" +
 	"\x0fcurrent_version\x18\x01 \x01(\tR\x0ecurrentVersion\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xea\x02\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xef\x02\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
 	"sourceType\x12#\n" +
-	"\rsource_config\x18\x03 \x01(\tR\fsourceConfig\x12-\n" +
-	"\x12source_credentials\x18\x04 \x01(\tR\x11sourceCredentials\x12!\n" +
+	"\rsource_config\x18\x03 \x01(\tR\fsourceConfig\x122\n" +
+	"\x12source_credentials\x18\x04 \x01(\tB\x03\x80\x01\x01R\x11sourceCredentials\x12!\n" +
 	"\fdataset_name\x18\x05 \x01(\tR\vdatasetName\x12\x1a\n" +
 	"\bschedule\x18\x06 \x01(\tR\bschedule\x12+\n" +
 	"\x11write_disposition\x18\a \x01(\tR\x10writeDisposition\x12%\n" +
@@ -3325,14 +3325,14 @@ const file_pipeline_proto_rawDesc = "" +
 	"\vrecent_runs\x18\x02 \x03(\v2\x18.pipeline.v1.PipelineRunR\n" +
 	"recentRuns\x12#\n" +
 	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\x12'\n" +
-	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\xec\x03\n" +
+	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\xf1\x03\n" +
 	"\x15UpdatePipelineRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x03 \x01(\tR\n" +
 	"sourceType\x12#\n" +
-	"\rsource_config\x18\x04 \x01(\tR\fsourceConfig\x12-\n" +
-	"\x12source_credentials\x18\x05 \x01(\tR\x11sourceCredentials\x12!\n" +
+	"\rsource_config\x18\x04 \x01(\tR\fsourceConfig\x122\n" +
+	"\x12source_credentials\x18\x05 \x01(\tB\x03\x80\x01\x01R\x11sourceCredentials\x12!\n" +
 	"\fdataset_name\x18\x06 \x01(\tR\vdatasetName\x12\x1a\n" +
 	"\bschedule\x18\a \x01(\tR\bschedule\x12+\n" +
 	"\x11write_disposition\x18\b \x01(\tR\x10writeDisposition\x12\x18\n" +
@@ -3403,11 +3403,11 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x19GetPipelineConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"[\n" +
 	"\x1aGetPipelineConfigsResponse\x12=\n" +
-	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\xc7\x03\n" +
+	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\xcc\x03\n" +
 	"\x12PipelineConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
-	"\rpipeline_slug\x18\x0f \x01(\tR\fpipelineSlug\x12-\n" +
-	"\x12source_credentials\x18\x05 \x01(\tR\x11sourceCredentials\x12\x1f\n" +
+	"\rpipeline_slug\x18\x0f \x01(\tR\fpipelineSlug\x122\n" +
+	"\x12source_credentials\x18\x05 \x01(\tB\x03\x80\x01\x01R\x11sourceCredentials\x12\x1f\n" +
 	"\vtrigger_now\x18\n" +
 	" \x01(\bR\n" +
 	"triggerNow\x12$\n" +
@@ -3440,12 +3440,12 @@ const file_pipeline_proto_rawDesc = "" +
 	"\adetails\x18\x04 \x03(\tR\adetails\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\x05 \x01(\tR\tcreatedAt\x12!\n" +
-	"\fcompleted_at\x18\x06 \x01(\tR\vcompletedAt\"\xb3\x01\n" +
+	"\fcompleted_at\x18\x06 \x01(\tR\vcompletedAt\"\xb8\x01\n" +
 	"\x1bTestSourceConnectionRequest\x12\x1f\n" +
 	"\vsource_type\x18\x01 \x01(\tR\n" +
 	"sourceType\x12#\n" +
-	"\rsource_config\x18\x02 \x01(\tR\fsourceConfig\x12-\n" +
-	"\x12source_credentials\x18\x03 \x01(\tR\x11sourceCredentials\x12\x1f\n" +
+	"\rsource_config\x18\x02 \x01(\tR\fsourceConfig\x122\n" +
+	"\x12source_credentials\x18\x03 \x01(\tB\x03\x80\x01\x01R\x11sourceCredentials\x12\x1f\n" +
 	"\vpipeline_id\x18\x04 \x01(\tR\n" +
 	"pipelineId\"K\n" +
 	"\x1cTestSourceConnectionResponse\x12+\n" +
@@ -3453,13 +3453,13 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x14GetSourceTestRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"D\n" +
 	"\x15GetSourceTestResponse\x12+\n" +
-	"\x04test\x18\x01 \x01(\v2\x17.pipeline.v1.SourceTestR\x04test\"\x98\x01\n" +
+	"\x04test\x18\x01 \x01(\v2\x17.pipeline.v1.SourceTestR\x04test\"\x9d\x01\n" +
 	"\x11PendingSourceTest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
 	"sourceType\x12#\n" +
-	"\rsource_config\x18\x03 \x01(\tR\fsourceConfig\x12-\n" +
-	"\x12source_credentials\x18\x04 \x01(\tR\x11sourceCredentials\"C\n" +
+	"\rsource_config\x18\x03 \x01(\tR\fsourceConfig\x122\n" +
+	"\x12source_credentials\x18\x04 \x01(\tB\x03\x80\x01\x01R\x11sourceCredentials\"C\n" +
 	"\x1cGetPendingSourceTestsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"U\n" +
 	"\x1dGetPendingSourceTestsResponse\x124\n" +

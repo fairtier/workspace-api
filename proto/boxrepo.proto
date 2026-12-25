@@ -147,7 +147,7 @@ message SetPushMirrorRequest {
   string remote_username = 3;
   // Token/password with write access to the remote repo. Passed through to
   // the box's Gitea; never stored or logged centrally.
-  string remote_password = 4;
+  string remote_password = 4 [debug_redact = true];
 }
 
 message SetPushMirrorResponse {}

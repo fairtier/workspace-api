@@ -856,21 +856,21 @@ const file_warehouse_proto_rawDesc = "" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12)\n" +
 	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"P\n" +
 	"\x17UpdateWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\xf9\x05\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x83\x06\n" +
 	"\bS3Config\x12\x16\n" +
 	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x1d\n" +
 	"\n" +
 	"key_prefix\x18\x02 \x01(\tR\tkeyPrefix\x12\x1a\n" +
 	"\bendpoint\x18\x03 \x01(\tR\bendpoint\x12\x16\n" +
 	"\x06region\x18\x04 \x01(\tR\x06region\x12\"\n" +
-	"\raccess_key_id\x18\x05 \x01(\tR\vaccessKeyId\x12*\n" +
-	"\x11secret_access_key\x18\x06 \x01(\tR\x0fsecretAccessKey\x12/\n" +
+	"\raccess_key_id\x18\x05 \x01(\tR\vaccessKeyId\x12/\n" +
+	"\x11secret_access_key\x18\x06 \x01(\tB\x03\x80\x01\x01R\x0fsecretAccessKey\x12/\n" +
 	"\x11path_style_access\x18\a \x01(\bH\x00R\x0fpathStyleAccess\x88\x01\x01\x12$\n" +
 	"\vsts_enabled\x18\b \x01(\bH\x01R\n" +
 	"stsEnabled\x88\x01\x01\x129\n" +
-	"\x16remote_signing_enabled\x18\t \x01(\bH\x02R\x14remoteSigningEnabled\x88\x01\x01\x120\n" +
+	"\x16remote_signing_enabled\x18\t \x01(\bH\x02R\x14remoteSigningEnabled\x88\x01\x01\x125\n" +
 	"\x14cloudflare_api_token\x18\n" +
-	" \x01(\tR\x12cloudflareApiToken\x122\n" +
+	" \x01(\tB\x03\x80\x01\x01R\x12cloudflareApiToken\x122\n" +
 	"\x15cloudflare_account_id\x18\v \x01(\tR\x13cloudflareAccountId\x12d\n" +
 	"\x1acredential_delegation_mode\x18\f \x01(\x0e2&.warehouse.v1.CredentialDelegationModeR\x18credentialDelegationMode\x12H\n" +
 	"\x10storage_provider\x18\r \x01(\x0e2\x1d.warehouse.v1.StorageProviderR\x0fstorageProvider\x12&\n" +

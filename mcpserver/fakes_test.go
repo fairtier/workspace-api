@@ -21,6 +21,7 @@ import (
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
 	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
+	"github.com/fairtier/workspace-api/workspace"
 )
 
 // fakeWorkspace stands in for every backend and records what reached it, and
@@ -32,6 +33,8 @@ type fakeWorkspace struct {
 	callers []core.UserID
 	queries []string
 	puts    []*boxrepov1.PutFileRequest
+	// scopes is the audit event each call ran under (nil: none).
+	scopes []*workspace.AuditEvent
 	// workflows is the fake's workflow store, keyed by id; updates records
 	// every UpdateWorkflow request as received.
 	workflows map[string]*workflowv1.Workflow
@@ -55,6 +58,7 @@ func (f *fakeWorkspace) record(ctx context.Context, call string) error {
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call)
 	f.callers = append(f.callers, caller)
+	f.scopes = append(f.scopes, workspace.AuditScopeFromContext(ctx).Event())
 	return nil
 }
 

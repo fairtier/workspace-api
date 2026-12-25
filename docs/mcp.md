@@ -43,6 +43,7 @@ A workspace, as the tools describe it to the agent:
 | `read_repo_file` | read | One file's content and blob sha (files up to 256 KB). |
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `list_notifications` | read | Recent notifications and the unread count. |
+| `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
 | `trigger_pipeline` | write | Queue a pipeline run now (a run already queued or running is returned instead). |
 | `create_pipeline` | write | Create a pipeline through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
 | `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy or enabled flag; omitted fields are kept, and so are the stored credentials. |
@@ -171,9 +172,10 @@ is passed on byte for byte, so a large integer (an incremental cursor's
 `initial_value`) is not rounded through a float on the way.
 
 The commit the save makes in the box repository names the person the token
-belongs to as author, as a Console save does; unlike `write_repo_file`'s, it
-carries no `Via FairTier MCP` trailer (the pipeline mirror writes its own
-commit message), so the repository history does not tell the two apart.
+belongs to as author, as a Console save does, and like every commit the
+workspace makes it ends with the trailer of the call's audit event
+(§ Audit): `FairTier-Via: mcp, access token …` tells it apart from a Console
+save.
 
 ### Authoring a workflow: tool or file
 
@@ -601,7 +603,7 @@ naming both. A claim another reader could split differently — a comma, a
 outside RFC 6749's scope-token set — makes the token invalid (`401`):
 Casdoor asked for consent on its own reading (step 5), so this server must
 not find scopes in it that Casdoor did not. Commits made through such a token
-end with `Via FairTier MCP, OAuth client <client ID>`.
+end with `FairTier-Via: mcp, OAuth client <client ID>` (§ Audit).
 
 Tried against Casdoor 4.29.0 (2026-12-12) with a workspace Casdoor federated
 to an upstream one that signs its members in automatically, the
@@ -673,9 +675,38 @@ disabled person. That is the only Casdoor version it was tried with.
   Native clients send no `Origin` and are unaffected.
 - **Scopes.** Each request is served by an MCP server built for its token's
   scopes; write tools check the scope again before doing anything.
-- **Audit.** Commits made by `write_repo_file` end with a trailer naming the
-  credential — `Via FairTier MCP, access token ftw_1a2b3c4d… (laptop)` — never
-  the secret. A token's `last_used_at` is updated at most about once a minute.
+- **Audit.** Every tool call is in the workspace's audit trail (README
+  § "The audit trail"). The tools call the API's handlers directly, past its
+  interceptor, so the MCP layer records them itself, once each:
+  - A **write tool** is a `change` event (`mcp.<tool>`, e.g.
+    `mcp.update_workflow`), written before the tool runs. When it cannot be
+    written the tool is refused ("the workspace's audit log is unavailable,
+    so this change was not made"), and nothing reaches the backend. The event
+    names the person, the credential (an access token by its id, prefix and
+    name; an OAuth client by its id; never a secret) and the client `mcp`;
+    the resource by its id, resolved to its slug; the input fields that were
+    set, never their values; the version expected and the version after.
+  - Every **commit** a tool makes, like every commit the workspace makes,
+    ends with a trailer naming that event and the credential:
+    ```
+    FairTier-Event: 0193f1c2-…
+    FairTier-Via: mcp, access token ftw_1a2b3c4d… (laptop)
+    ```
+    The message the agent wrote comes first, whatever it holds: git reads
+    trailers from the last paragraph only. Commits made before the audit
+    trail end with one line, `Via FairTier MCP, access token …`; whatever
+    reads a history reads both, and treats the old line as unverified.
+  - A **read tool** is an `access` event, written after the call, best
+    effort: that the call was made (tool, credential, outcome), never what it
+    returned, nor its SQL. `access` events are MCP calls by an agent's
+    credential only; they are not a record of who read which data, and the
+    Console's and the API's reads are not recorded at all.
+  - **`list_changes`** answers "who changed what, when" from the trail:
+    `change` and `system` events, newest first, at most 50, filtered by
+    resource kind and name and a time (`since`: RFC 3339 or `24h`, `7d`). It
+    never lists `access` events, so one agent never sees what another read.
+
+  A token's `last_used_at` is updated at most about once a minute.
 
 ## Threat model
 
@@ -853,7 +884,5 @@ characters per error message).
   Drive source references a workspace Connection, which is not a secret; the
   tools could accept that reference. Today they take no credentials of any
   kind.
-- **An audit log** of tool calls (who, which token, which tool, when), beyond the
-  commit trailer and `last_used_at`.
 - **Roles.** Once workspaces have them, scopes should map onto them rather than
   onto "full member".

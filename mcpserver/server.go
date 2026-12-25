@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -33,6 +34,7 @@ import (
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
 	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
+	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -87,6 +89,12 @@ type WorkflowBackend interface {
 	SetWorkflowEnabled(context.Context, *connect.Request[workflowv1.SetWorkflowEnabledRequest]) (*connect.Response[workflowv1.SetWorkflowEnabledResponse], error)
 }
 
+// ChangeBackend reads the audit trail's change and system events
+// (server.AuditServer).
+type ChangeBackend interface {
+	ListChanges(ctx context.Context, kind, name string, since time.Time, limit int) ([]workspace.AuditEvent, error)
+}
+
 type NotificationBackend interface {
 	ListNotifications(context.Context, *connect.Request[notificationv1.ListNotificationsRequest]) (*connect.Response[notificationv1.ListNotificationsResponse], error)
 }
@@ -105,6 +113,13 @@ type Backends struct {
 	// SQLSafety reports what keeps the Query backend's SQL read-only, for
 	// workspace_status. Nil reports "unknown".
 	SQLSafety func(context.Context) SQLSafety
+	// Audit, optional, records every tool call in the audit trail: a write
+	// tool as a change (refused when it cannot be recorded), a read tool as
+	// an access event. It also serves list_changes.
+	Audit *server.AuditRecorder
+	// Changes reads the trail for list_changes. Optional: nil hides the
+	// tool's data (it answers that the trail is not available).
+	Changes ChangeBackend
 }
 
 // SQLSafety is what keeps agent SQL read-only right now.
@@ -151,7 +166,7 @@ const (
 )
 
 // Register mounts /mcp and its protected-resource metadata on mux.
-func Register(mux *http.ServeMux, b Backends, opts Options) {
+func Register(mux interface{ Handle(string, http.Handler) }, b Backends, opts Options) {
 	mux.Handle(Path, NewHandler(b, opts))
 	meta := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               opts.ResourceURL,

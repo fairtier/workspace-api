@@ -101,7 +101,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	}
 	p, reason := parseImportablePipeline(content, customerSlug, filePath, taken)
 	if p == nil {
-		m.reportImportSkip(ctx, filePath, blobSHA, reason)
+		m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
 		return false, nil
 	}
 	reason, err = m.importRefusal(ctx, customerSlug, filePath, content, st, p, taken)
@@ -109,17 +109,24 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		return false, err
 	}
 	if reason != "" {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
+		m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
 		return false, nil
 	}
 
-	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
-		if errors.Is(err, ErrPipelineAlreadyExists) {
-			m.reportImportSkip(ctx, filePath, blobSHA, "a pipeline with that id, name or display name already exists")
-			return false, nil
-		}
+	ev, err := beginGitChange(ctx, client, customerSlug, gitImport, pipelinesRepo, filePath, "", blobSHA)
+	if err != nil {
 		return false, fmt.Errorf("import %s: %w", filePath, err)
 	}
+	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
+		if errors.Is(err, ErrPipelineAlreadyExists) {
+			ev.Finish(ctx, AuditInvalid, "already_exists", nil)
+			m.reportImportSkip(ctx, nil, customerSlug, filePath, blobSHA, "a pipeline with that id, name or display name already exists")
+			return false, nil
+		}
+		finishGitChange(ctx, ev, "", err)
+		return false, fmt.Errorf("import %s: %w", filePath, err)
+	}
+	finishGitChange(ctx, ev, string(p.ID), nil)
 	recordAdoption(ctx, planePipelines, outcomeImported,
 		attrRepoPath.String(filePath), attrPipelineID.String(string(p.ID)),
 		attrSourceType.String(p.SourceType))
@@ -220,10 +227,11 @@ func checkImportedDataset(content string, p *Pipeline) error {
 
 // refuseImport is reportImportSkip for a reason the user has to act on: it also
 // raises a notification, once per (path, blob sha) for the life of the process.
-func (m *PipelineMirror) refuseImport(ctx context.Context, customerSlug, filePath, blobSHA, reason string) {
+func (m *PipelineMirror) refuseImport(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {
 	if !m.importSkips.firstReport(filePath, blobSHA) {
 		return
 	}
+	recordGitRefusal(ctx, client, customerSlug, gitImportRefused, pipelinesRepo, filePath, "", blobSHA, "invalid_argument")
 	if m.Logger != nil {
 		m.Logger.WarnContext(ctx, "pipeline file not imported", "path", filePath, "reason", reason)
 	}
@@ -422,11 +430,17 @@ func (s importedSet[ID]) add(id ID, name string) {
 	s.names[name] = true
 }
 
-func (m *PipelineMirror) reportImportSkip(ctx context.Context, filePath, blobSHA, reason string) {
-	if reason == "" || m.Logger == nil || !m.importSkips.firstReport(filePath, blobSHA) {
+func (m *PipelineMirror) reportImportSkip(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {
+	if reason == "" || !m.importSkips.firstReport(filePath, blobSHA) {
 		return
 	}
-	m.Logger.WarnContext(ctx, "pipeline file not imported", "path", filePath, "reason", reason)
+	if client != nil {
+		// A file that does not parse: refused, like any other.
+		recordGitRefusal(ctx, client, customerSlug, gitImportRefused, pipelinesRepo, filePath, "", blobSHA, "invalid_argument")
+	}
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "pipeline file not imported", "path", filePath, "reason", reason)
+	}
 }
 
 // importSkips suppresses repeat logs for a repo file the import pass cannot

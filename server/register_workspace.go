@@ -11,6 +11,7 @@ import (
 	"github.com/fairtier/workspace-api/oauthgoogle"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
+	"github.com/fairtier/workspace-api/proto/audit/v1/auditv1connect"
 	"github.com/fairtier/workspace-api/proto/boxcredential/v1/boxcredentialv1connect"
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/connection/v1/connectionv1connect"
@@ -29,6 +30,14 @@ import (
 	"github.com/fairtier/workspace-api/proto/workspace_health/v1/workspacehealthv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
+
+// Router is where the plane's routes are mounted: an *http.ServeMux, or a
+// recorder in the test that classifies every route for the audit trail
+// (auditRPCs, auditHTTPRoutes).
+type Router interface {
+	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
 
 // ConnectReadMaxBytes caps one ConnectRPC request message on every handler
 // this binary mounts. Connect reads a whole message into memory before any
@@ -84,6 +93,9 @@ type WorkspacePlaneServers struct {
 	// rill repo. Optional: nil does not mount the service, and a Console
 	// then reports a save without checking it.
 	Dashboards *DashboardServer
+	// Audit reads the workspace's audit trail. Optional: nil does not mount
+	// the service.
+	Audit *AuditServer
 }
 
 // RegisterWorkspacePlane mounts the workspace plane's Connect services on the
@@ -95,7 +107,7 @@ type WorkspacePlaneServers struct {
 // NewInternal*Server (workerAuth), which only RegisterWorkspaceInternal does.
 // Handing one of those instances to the public mux would re-open the leak,
 // so — as with the internal mux — that is a startup panic, not a subtle bug.
-func RegisterWorkspacePlane(mux *http.ServeMux, s WorkspacePlaneServers, opts connect.HandlerOption) {
+func RegisterWorkspacePlane(mux Router, s WorkspacePlaneServers, opts connect.HandlerOption) {
 	mustBePublicHandlers(s)
 	// Deliberately without opts: a health check that needs a JWT is useless to
 	// the operator asking whether auth itself is up.
@@ -127,6 +139,9 @@ func RegisterWorkspacePlane(mux *http.ServeMux, s WorkspacePlaneServers, opts co
 	}
 	if s.Dashboards != nil {
 		mux.Handle(dashboardv1connect.NewDashboardServiceHandler(s.Dashboards, opts))
+	}
+	if s.Audit != nil {
+		mux.Handle(auditv1connect.NewAuditServiceHandler(s.Audit, opts))
 	}
 }
 
@@ -171,7 +186,7 @@ type WorkspaceInternalServers struct {
 // Handlers that were not built for this mux are a wiring bug that would
 // silently answer every worker poll with PermissionDenied, so it panics at
 // startup rather than serving a dead internal API.
-func RegisterWorkspaceInternal(mux *http.ServeMux, s WorkspaceInternalServers, opts connect.HandlerOption) {
+func RegisterWorkspaceInternal(mux Router, s WorkspaceInternalServers, opts connect.HandlerOption) {
 	if s.Pipelines == nil || !s.Pipelines.worker.internal {
 		panic("RegisterWorkspaceInternal: Pipelines must come from NewInternalPipelineServer")
 	}
@@ -198,21 +213,24 @@ func RegisterWorkspaceInternal(mux *http.ServeMux, s WorkspaceInternalServers, o
 // workspaces/grants/oauthClients back the Google OAuth flow; all three may be
 // nil when googleOAuth is nil (the handlers then answer 501 before touching any
 // of them, which is the clean Console fallback to the service-account path).
+// audit (nil: none) records the two that change something; auditHTTPRoutes
+// must classify every route mounted here.
 // The OAuth app is the CUSTOMER's on every tier — they register their own Google
 // client and it is looked up per tenant — so this deployment supplies only the
 // redirect URL and the state-signing key.
-func RegisterWorkspacePlainHTTP(mux *http.ServeMux, logger *slog.Logger, auth core.UserAuth, db *sql.DB,
+func RegisterWorkspacePlainHTTP(mux Router, logger *slog.Logger, auth core.UserAuth, db *sql.DB,
 	workspaces workspace.Resolver, grants workspace.GoogleOAuthGrantStore,
 	oauthClients workspace.OAuthClientStore,
 	fileDropSvc *workspace.FileDropService, googleOAuth *oauthgoogle.Client, consoleOrigin string,
+	audit *AuditRecorder,
 ) {
-	mux.HandleFunc("POST /filedrop/{pipelineID}/{filename}", FileDropUploadHandler(logger, auth, fileDropSvc))
+	mux.HandleFunc(fileDropRoute, FileDropUploadHandler(logger, auth, fileDropSvc, audit))
 
 	// "Sign in with Google" for Google Sheets sources (outside ConnectRPC:
 	// /start returns the consent URL as JSON, /callback is Google's redirect
 	// target and postMessages the grant back to the Console popup).
 	mux.HandleFunc("GET /oauth/google/start", GoogleOAuthStartHandler(logger, auth, googleOAuth, workspaces, oauthClients))
-	mux.HandleFunc("GET /oauth/google/callback", GoogleOAuthCallbackHandler(logger, googleOAuth, grants, oauthClients, consoleOrigin))
+	mux.HandleFunc(googleCallbackRoute, GoogleOAuthCallbackHandler(logger, googleOAuth, grants, oauthClients, consoleOrigin, audit))
 	mux.HandleFunc("/healthz", LivenessHandler())
 	mux.HandleFunc("/readyz", ReadinessHandler(logger, db))
 }
@@ -230,7 +248,7 @@ func RegisterWorkspacePlainHTTP(mux *http.ServeMux, logger *slog.Logger, auth co
 // Unauthenticated by design (see WorkspaceBootstrap), and mounted beside the
 // probes for the same reason they are: a caller must be able to ask before it
 // holds a token.
-func RegisterWorkspaceBootstrap(mux *http.ServeMux, logger *slog.Logger, doc *WorkspaceBootstrap) {
+func RegisterWorkspaceBootstrap(mux Router, logger *slog.Logger, doc *WorkspaceBootstrap) {
 	if doc == nil {
 		return
 	}
@@ -256,4 +274,5 @@ var WorkspaceServiceNames = []string{
 	queryv1connect.QueryServiceName,
 	transformationv1connect.TransformationServiceName,
 	workflowv1connect.WorkflowServiceName,
+	auditv1connect.AuditServiceName,
 }

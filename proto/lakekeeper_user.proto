@@ -36,7 +36,7 @@ message AddUserResponse {
   // OAuth2 client ID for the client_credentials grant flow.
   string client_id = 2;
   // OAuth2 client secret. Shown only once at creation — store it securely.
-  string client_secret = 3;
+  string client_secret = 3 [debug_redact = true];
 }
 
 message RemoveUserRequest {

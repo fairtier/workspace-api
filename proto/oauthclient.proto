@@ -68,7 +68,7 @@ message SetOAuthClientRequest {
   // OAuth client id from the customer's provider project.
   string client_id = 2;
   // OAuth client secret. Write-only — never returned by GetOAuthClient.
-  string client_secret = 3;
+  string client_secret = 3 [debug_redact = true];
 }
 
 message SetOAuthClientResponse {

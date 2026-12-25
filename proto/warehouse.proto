@@ -96,7 +96,7 @@ message S3Config {
   // Access key ID for direct S3 access.
   string access_key_id = 5;
   // Secret access key for direct S3 access.
-  string secret_access_key = 6;
+  string secret_access_key = 6 [debug_redact = true];
   // Whether to use path-style S3 access (required for some providers).
   optional bool path_style_access = 7;
   // Whether STS credential vending is enabled. Internal only.
@@ -104,7 +104,7 @@ message S3Config {
   // Whether Lakekeeper remote signing is enabled. Internal only.
   optional bool remote_signing_enabled = 9;
   // Cloudflare API token for R2 management. Internal only.
-  string cloudflare_api_token = 10;
+  string cloudflare_api_token = 10 [debug_redact = true];
   // Cloudflare account ID (used with R2 credential vending).
   string cloudflare_account_id = 11;
   // Credential delegation mode.

@@ -139,6 +139,8 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `FAIRTIER_ALERT_RELAY_URL` | | Pipeline failure emails through the FairTier API's alert relay (hosted deployments; set by the platform, not by hand). Unset: a failed run raises the in-app notification only. |
 | `FAIRTIER_RELAY_TOKEN_URL`, `FAIRTIER_RELAY_OIDC_CLIENT_ID`, `FAIRTIER_RELAY_OIDC_CLIENT_SECRET` | | The one identity every FairTier API relay authenticates with — this workspace's own Casdoor token endpoint and OAuth client pair. The `FAIRTIER_ASSIST_TOKEN_URL` / `_OIDC_CLIENT_*` names are still read as a fallback. |
 | `DEMO_R2_*` | | Object storage holding the sample dataset for the starter project. |
+| `AUDIT_CLIENT_IP_HEADER` | | The header your reverse proxy writes the client's address into (for example `X-Forwarded-For`); the audit trail records its last value. Unset (the default) records no address: a header the client sets itself is not evidence. |
+| `AUDIT_RETENTION_DAYS`, `AUDIT_ACCESS_RETENTION_DAYS`, `AUDIT_MAX_ROWS` | | How long the [audit trail](#the-audit-trail) keeps change, credential and system events (default `400` days) and MCP access events (default `90`), and the row cap above which the oldest go first, access events before the rest (default `2000000`). `0` turns that rule off. `AUDIT_SWEEP_INTERVAL` (default `5m`) sets how often unfinished events are closed; pruning runs once a day. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | | OTLP collector to send traces and metrics to. Unset means no telemetry is produced at all — see [Observability](#observability). |
 
 A Console token (the bearer on every ConnectRPC call, the file-drop upload and
@@ -545,6 +547,107 @@ Versions are not written into files. A file's own version is its blob SHA,
 which `write_repo_file` and git already check, and a server-made number in a
 file would turn every save into a file change.
 
+### The audit trail
+
+Every change to the workspace's configuration made through workspace-api is
+an event in the workspace's own Postgres (`audit_events`), whoever makes it
+and through whatever client: the Console, the API with an access token, MCP,
+and git edits the workspace adopts. Each event says who (a person, a
+workspace-owned token, git, or the workspace itself), through which client
+and credential (a sign-in, an access token by its prefix and name, an OAuth
+client; never a secret), what (the action, the resource's kind, slug and uid,
+the version before and after, the request fields that were sent), whether it
+went through (`ok`, `denied`, `invalid`, `conflict`, `failed`; an error's
+Connect code, never its text), and the commits it made. It is read with
+`audit.v1.AuditService` (`ListAuditEvents`, `GetAuditEvent`) and MCP's
+`list_changes` tool.
+
+What is covered, and how:
+
+- **Every ConnectRPC change**, by an interceptor after authentication.
+  Each RPC is classified in `server/audit.go` (`auditRPCs`): a change, a
+  credential change (tokens, catalog users, the push mirror, the OAuth
+  client), or not recorded (reads, a person's read marks, the worker's
+  RPCs, drafts). A test walks every route of the public mux and fails on one
+  nobody classified, and an RPC missing from the table is recorded as an
+  `unclassified` change rather than not at all. `ExecuteQuery` is recorded
+  when the statement is not read-only, as its first keyword and size.
+- **The plain-HTTP changes**, in their handlers: a file-drop upload and the
+  Google sign-in callback that stores a grant.
+- **Every commit.** The workspace writes git through one wrapper, which
+  appends a trailer to each commit message:
+  ```
+  FairTier-Event: <event id>
+  FairTier-Via: <client>, <credential>
+  ```
+  and lists the commit on that event. A commit to another file than the
+  request's own resource (a converge re-rendering a workflow after a
+  pipeline's save, the demo project's files) is a `system` child event with
+  the request's event as `parent_id`. A sweep's or the startup converge's
+  commits are `system` events of their own. Anyone with push access can
+  write a trailer into a commit of their own, so a trailer is verified, not
+  trusted: `GetAuditEvent` with `commit_sha` is `NOT_FOUND` unless that event
+  made or adopted the commit.
+- **Git edits the workspace takes in** (an edited, added, moved, restored or
+  removed definition file): a `system` event by `git` (`git.adopt`,
+  `git.import`, `git.restore`, `git.move`, `git.delete`,
+  `git.credentials_external`) listing the commits git made to the file since
+  the workspace's own last one (at most 20) and the newest one's author as
+  `claimed_author`. A refused edit or a held deletion is one event
+  (`git.refused`, `git.import_refused`, `git.delete_held`) when it is first
+  reported. Who pushed is not known here: the author is what the commit says.
+- **MCP tool calls** (docs/mcp.md § Audit): a write tool is a change event;
+  a read tool is an `access` event. `access` events are MCP tool calls by an
+  agent's credential only: they record that the call was made, never what it
+  returned, and they are not a record of who read what data (the Console's
+  and the API's reads are not recorded).
+
+A change is recorded in two phases. The event is written as `pending` before
+anything changes, and when that write fails the change is refused with
+`UNAVAILABLE` ("the audit log is unavailable; nothing was changed"); only a
+database error refuses, never what a client sent (headers are cut to size
+and stripped of control and invisible characters, an address that does not
+parse is not stored). It is completed afterwards, with the outcome, the
+version after and the commits; an event still `pending` after 15 minutes
+(the process died, or the completion could not be written) becomes
+`unknown`: the change may have happened, and the resource's version, or git
+for a file, says whether. A git edit whose event cannot be written is not
+taken in, and the next sweep tries again.
+
+What is never recorded: a value of a request beyond the resource's identity
+and the version expected. A secret field (`[debug_redact = true]` in the
+protos; a test fails on a field that looks secret and is not marked) is its
+name and, with `CREDENTIAL_ENCRYPTION_KEY` set, an HMAC fingerprint under that
+key, which tells "the same secret again" apart from "a new one" within this
+workspace and nothing more; without the key, only that it was sent. SQL is
+its kind and size. An uploaded file is the pipeline it went to. No engine or
+upstream error text is stored. A test fills every field of every recorded
+request with a sentinel, fails the handler with the sentinel in its error,
+and checks that none of it lands in the trail.
+
+Who sees what: a workspace administrator (Casdoor's `isAdmin`) sees every
+event. Any other member sees the `change` and `system` events and their own,
+the events of their tokens included; an access token with `workspace:manage`
+sees the `change` and `system` events and its own. `list_changes` lists
+`change` and `system` events only.
+
+**What it does not cover.** The guarantee is about changes made through
+workspace-api. Writes on the data plane are not configuration changes and
+are not in it: SQL through DuckFlight directly, tables written through the
+catalog by a pipeline, dbt or your own Iceberg client (Lakekeeper's own audit
+log is the place for those, a later item). Nor is anything done around the
+API by whoever operates the machine: `kubectl`, `psql`, a git push straight to
+the repository (seen only when the workspace adopts it), or moving the
+machine to another release. On a managed workspace that is FairTier staff;
+on your own, that is you.
+
+The table is append-only: a trigger refuses every delete outside the
+retention sweep (`SET LOCAL fairtier.audit_prune = 'on'`) and every update
+but the completion of a pending row. Retention is `AUDIT_RETENTION_DAYS`,
+`AUDIT_ACCESS_RETENTION_DAYS` and `AUDIT_MAX_ROWS`; a backup of the database
+carries the trail with it, so size backups for it (roughly a kilobyte an
+event).
+
 ### Stored credentials and where a source points
 
 A pipeline's source credentials are write-only: no API returns them, and a save,
@@ -757,7 +860,13 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. The
+Down migrations drop what the up migrations added, data included, with one
+exception: `000025` (the audit trail, the release after 0.62.0) keeps its
+table on the way down, so a rollback never loses the record of what was
+done. `down 1` only lowers the recorded version; the older release ignores
+the table, its changes go unrecorded while it runs, and going up again
+finds the table and the events in it as they were. Every later migration of
+`audit_events` must be additive in the same way. The
 release after 0.60.1 adds two. `000023` (durable mirror marks) drops a display
 name an imported transformation or workflow still waits for (it keeps its
 name as its display name) and the mark of a pipeline whose credential file an

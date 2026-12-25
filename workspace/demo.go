@@ -276,7 +276,10 @@ func (s *DemoService) LoadDemoProject(ctx context.Context, callerID core.UserID,
 	if err := s.Seeds.SaveDemoSeed(ctx, claim); err != nil {
 		return nil, fmt.Errorf("claim demo load: %w", err)
 	}
-	s.run(func() { s.loadWorker(callerID, ws.Slug, tier) })
+	// The worker outlives the request; its commits stay attributed to the
+	// request's audit event (each one a child event of it).
+	audit := DetachedAuditContext(ctx)
+	s.run(func() { s.loadWorker(audit, callerID, ws.Slug, tier) })
 
 	return &DemoStatus{Available: true, Loading: true, Tier: tier.Name}, nil
 }
@@ -320,15 +323,15 @@ func (s *DemoService) cleanupAbandoned(ctx context.Context, callerID core.UserID
 // loadWorker performs the actual seeding off the request path. On success it
 // flips the seed row to "ready"; on any failure it rolls back every artifact
 // it created and clears the seed row so the workspace is left clean to retry.
-func (s *DemoService) loadWorker(callerID core.UserID, customerSlug string, tier demo.Tier) {
-	ctx, cancel := context.WithTimeout(context.Background(), demoLoadTimeout)
+func (s *DemoService) loadWorker(audit context.Context, callerID core.UserID, customerSlug string, tier demo.Tier) {
+	ctx, cancel := context.WithTimeout(audit, demoLoadTimeout)
 	defer cancel()
 
 	seed := &DemoSeed{CustomerSlug: customerSlug, Tier: tier.Name, Status: DemoStatusLoading, CreatedAt: time.Now().UTC()}
 	var err error
 	defer func() {
 		if err != nil {
-			s.failLoad(callerID, seed, err)
+			s.failLoad(audit, callerID, seed, err)
 		}
 	}()
 
@@ -353,11 +356,11 @@ func (s *DemoService) loadWorker(callerID core.UserID, customerSlug string, tier
 // failLoad rolls back a failed background load: it tears down whatever the
 // worker managed to create and deletes the seed row (a clean slate to retry).
 // Uses a fresh, bounded context — the worker's may be cancelled/expired.
-func (s *DemoService) failLoad(callerID core.UserID, seed *DemoSeed, cause error) {
+func (s *DemoService) failLoad(audit context.Context, callerID core.UserID, seed *DemoSeed, cause error) {
 	if s.Logger != nil {
 		s.Logger.Error("demo load failed; rolling back", "customer", seed.CustomerSlug, "err", cause)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), demoCleanupGrace)
+	ctx, cancel := context.WithTimeout(DetachedAuditContext(audit), demoCleanupGrace)
 	defer cancel()
 	if terr := s.teardown(ctx, callerID, seed); terr != nil && s.Logger != nil {
 		s.Logger.Error("demo load rollback: teardown", "customer", seed.CustomerSlug, "err", terr)
@@ -567,15 +570,16 @@ func (s *DemoService) RemoveDemoProject(ctx context.Context, callerID core.UserI
 	if err := s.Seeds.SaveDemoSeed(ctx, seed); err != nil {
 		return fmt.Errorf("claim demo removal: %w", err)
 	}
-	s.run(func() { s.removeWorker(callerID, seed) })
+	audit := DetachedAuditContext(ctx)
+	s.run(func() { s.removeWorker(audit, callerID, seed) })
 	return nil
 }
 
 // removeWorker performs the teardown off the request path. On success it
 // deletes the seed row; on failure it flips the seed back to "ready" so the
 // workspace can retry (teardown is idempotent, so a retry converges).
-func (s *DemoService) removeWorker(callerID core.UserID, seed *DemoSeed) {
-	ctx, cancel := context.WithTimeout(context.Background(), demoLoadTimeout)
+func (s *DemoService) removeWorker(audit context.Context, callerID core.UserID, seed *DemoSeed) {
+	ctx, cancel := context.WithTimeout(audit, demoLoadTimeout)
 	defer cancel()
 
 	if err := s.teardown(ctx, callerID, seed); err != nil {

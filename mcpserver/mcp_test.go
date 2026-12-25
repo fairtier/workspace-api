@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -36,6 +38,8 @@ type testEnv struct {
 	pats       *workspace.AccessTokenService
 	members    *workspace.StaticMemberDirectory
 	introspect *fakeIntrospector
+	// audit is the trail every tool call is recorded in.
+	audit *workspace.MemoryAuditLog
 	// sign signs arbitrary claims with the key the server trusts.
 	sign func(jwt.MapClaims) string
 }
@@ -61,6 +65,8 @@ func newTestEnvWith(t *testing.T, override func(*Backends)) *testEnv {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	backends := fake.backends()
+	audit := &workspace.MemoryAuditLog{}
+	backends.Audit = &server.AuditRecorder{Auditor: &workspace.Auditor{Log: audit, Workspaces: pats.Workspaces, Members: members}}
 	if override != nil {
 		override(&backends)
 	}
@@ -74,7 +80,7 @@ func newTestEnvWith(t *testing.T, override func(*Backends)) *testEnv {
 		}),
 		Version: "test",
 	})
-	return &testEnv{srv: srv, fake: fake, pats: pats, members: members, introspect: introspect, sign: sign}
+	return &testEnv{srv: srv, fake: fake, pats: pats, members: members, introspect: introspect, sign: sign, audit: audit}
 }
 
 // oauthClaims are what the workspace's Casdoor puts in an access token
@@ -195,7 +201,7 @@ var (
 	readTools = []string{
 		"workspace_status", "list_tables", "describe_table", "run_query", "list_pipelines", "get_pipeline",
 		"list_transformations", "get_transformation", "list_workflows", "get_workflow", "list_workflow_runs",
-		"list_repo_files", "read_repo_file", "get_repo_file_status", "list_notifications",
+		"list_repo_files", "read_repo_file", "get_repo_file_status", "list_notifications", "list_changes",
 	}
 	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
 )
@@ -213,8 +219,8 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 		t.Errorf("read token sees %v, want %v", got, want)
 	}
 
-	if len(got) != 15 {
-		t.Errorf("read token sees %d tools, want 15", len(got))
+	if len(got) != 16 {
+		t.Errorf("read token sees %d tools, want 16", len(got))
 	}
 	if slices.Contains(got, "delete_workflow") {
 		t.Error("a delete_workflow tool exists")
@@ -224,7 +230,7 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 	slices.Sort(got)
 	want = append(slices.Clone(readTools), writeTools...)
 	slices.Sort(want)
-	if !slices.Equal(got, want) || len(got) != 23 {
+	if !slices.Equal(got, want) || len(got) != 24 {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 
@@ -491,12 +497,21 @@ func TestMCP_WriteToolsReachBackendAsCaller(t *testing.T) {
 			t.Errorf("backend saw caller %q", c)
 		}
 	}
-	msg := env.fake.puts[0].Message
-	if !strings.HasPrefix(msg, "add model\n\nVia FairTier MCP, access token "+tok.Prefix) {
-		t.Errorf("commit message %q does not name the token", msg)
+	// The message goes to the repo service as written: the trailer naming
+	// the event and the token is added where the commit is made, from the
+	// event the call runs under.
+	if msg := env.fake.puts[0].Message; msg != "add model" {
+		t.Errorf("commit message = %q", msg)
 	}
-	if strings.Contains(msg, writePAT) {
-		t.Fatal("commit message carries the secret")
+	ev := env.fake.scopes[len(env.fake.scopes)-1]
+	if ev == nil || ev.Action != "mcp.write_repo_file" || ev.Actor.CredentialID != tok.ID ||
+		!strings.HasPrefix(ev.Actor.Via(), "mcp, access token "+tok.Prefix) {
+		t.Fatalf("PutFile ran under event %+v, want mcp.write_repo_file by the token", ev)
+	}
+	for _, e := range env.audit.Events() {
+		if strings.Contains(fmt.Sprintf("%+v", e), writePAT) {
+			t.Fatal("the audit trail carries the secret")
+		}
 	}
 }
 

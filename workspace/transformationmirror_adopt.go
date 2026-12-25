@@ -174,9 +174,9 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 	if err != nil || current == nil {
 		return false, err
 	}
-	if reason, err := m.takeEdit(ctx, content, current, row.Path); err != nil || reason != "" {
+	if reason, err := m.takeEdit(ctx, client, content, current, row.Path, treeSHA); err != nil || reason != "" {
 		if reason != "" {
-			m.refuseAdoption(ctx, t, row.Path, treeSHA, reason)
+			m.refuseAdoption(ctx, client, t, row.Path, treeSHA, reason)
 		}
 		return false, err
 	}
@@ -190,16 +190,23 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 // takeEdit parses a foreign edit and writes it over its row, or returns the
 // user-facing reason it can't: a display name another transformation holds
 // is a refusal, not an error.
-func (m *TransformationMirror) takeEdit(ctx context.Context, content string, current *Transformation, filePath string) (string, error) {
+func (m *TransformationMirror) takeEdit(ctx context.Context, client RepoFileClient, content string, current *Transformation, filePath, treeSHA string) (string, error) {
 	adopted, reason, err := m.parseAdoptableTransformation(ctx, content, current)
 	if err != nil || adopted == nil {
 		return reason, err
 	}
+	ev, err := beginGitChange(ctx, client, current.CustomerSlug, gitAdopt, transformationsRepo, filePath, string(current.ID), treeSHA)
+	if err != nil {
+		return "", fmt.Errorf("adopt %s: %w", filePath, err)
+	}
 	adopted.UpdatedAt = time.Now()
 	err = m.Transformations.UpdateTransformation(ctx, adopted)
 	if errors.Is(err, ErrTransformationAlreadyExists) {
+		// Refused: the refusal's own event follows.
+		ev.Finish(ctx, AuditInvalid, "already_exists", nil)
 		return fmt.Sprintf("another transformation already uses the display name %q", adopted.DisplayName), nil
 	}
+	finishGitChange(ctx, ev, "", err)
 	if err != nil {
 		return "", fmt.Errorf("adopt %s: %w", filePath, err)
 	}
@@ -305,13 +312,14 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 
 // refuseAdoption records the refused sha (once-per-commit notification
 // guard) and tells the user their edit could not be taken over.
-func (m *TransformationMirror) refuseAdoption(ctx context.Context, t *Transformation, filePath, treeSHA, reason string) {
+func (m *TransformationMirror) refuseAdoption(ctx context.Context, client RepoFileClient, t *Transformation, filePath, treeSHA, reason string) {
 	if err := m.DefinitionRenders.MarkTransformationDefinitionRefused(ctx, t.ID, treeSHA); err != nil {
 		if m.Logger != nil {
 			m.Logger.WarnContext(ctx, "mark transformation refused", "transformation", t.ID, "err", err)
 		}
 		return
 	}
+	recordGitRefusal(ctx, client, t.CustomerSlug, gitRefused, transformationsRepo, filePath, string(t.ID), treeSHA, "invalid_argument")
 	recordAdoption(ctx, planeTransformations, outcomeRefused,
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)), attrReason.String(reason))
 	if m.Notifications == nil {

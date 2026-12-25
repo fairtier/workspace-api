@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -99,7 +100,22 @@ func GoogleOAuthStartHandler(logger *slog.Logger, auth core.UserAuth, client *oa
 // token, stores a short-lived grant, and returns a tiny HTML page that
 // postMessages {grant_id, email} back to the Console opener (restricted to
 // consoleOrigin) and closes. The refresh token never reaches the browser.
-func GoogleOAuthCallbackHandler(logger *slog.Logger, client *oauthgoogle.Client, grants workspace.GoogleOAuthGrantStore, clients workspace.OAuthClientStore, consoleOrigin string) http.HandlerFunc {
+//
+// A stored grant is a credential the workspace now holds, recorded in the
+// audit trail when audit is set; a failure to record it stores nothing.
+// saveGoogleGrant stores a grant, recorded in the audit trail as a
+// credential change, and not stored when it cannot be recorded.
+func saveGoogleGrant(ctx context.Context, r *http.Request, audit *AuditRecorder, grants workspace.GoogleOAuthGrantStore, grant *workspace.GoogleOAuthGrant) error {
+	ctx, scope, err := audit.beginHTTP(ctx, googleCallbackRoute, r, core.UserID(grant.UserSub), "")
+	if err != nil {
+		return err
+	}
+	err = grants.CreateGoogleOAuthGrant(ctx, grant)
+	finishHTTP(ctx, scope, err)
+	return err
+}
+
+func GoogleOAuthCallbackHandler(logger *slog.Logger, client *oauthgoogle.Client, grants workspace.GoogleOAuthGrantStore, clients workspace.OAuthClientStore, consoleOrigin string, audit *AuditRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		if client == nil || clients == nil {
@@ -165,7 +181,7 @@ func GoogleOAuthCallbackHandler(logger *slog.Logger, client *oauthgoogle.Client,
 			CreatedAt: now,
 			ExpiresAt: now.Add(grantTTL),
 		}
-		if err := grants.CreateGoogleOAuthGrant(ctx, grant); err != nil {
+		if err := saveGoogleGrant(ctx, r, audit, grants, grant); err != nil {
 			logger.ErrorContext(ctx, "oauth: store grant", "err", err)
 			renderOAuthResult(w, consoleOrigin, oauthResult{Error: "could not save the Google connection"})
 			return
@@ -174,6 +190,9 @@ func GoogleOAuthCallbackHandler(logger *slog.Logger, client *oauthgoogle.Client,
 		renderOAuthResult(w, consoleOrigin, oauthResult{GrantID: grant.GrantID, Email: grant.Email})
 	}
 }
+
+// googleCallbackRoute is the consent callback's route on the public mux.
+const googleCallbackRoute = "GET /oauth/google/callback"
 
 // googleConsentError turns Google's refusal code into a sentence naming the
 // fix. Every branch is OUR words keyed by Google's code — the description Google

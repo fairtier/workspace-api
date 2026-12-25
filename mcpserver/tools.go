@@ -111,7 +111,9 @@ func inputSchema[In any]() *jsonschema.Schema {
 func outputSchema[Out any]() *jsonschema.Schema {
 	rt := reflect.TypeFor[Out]()
 	if rt.Kind() == reflect.Pointer {
-		rt = rt.Elem()
+		// With a schema given, the SDK no longer turns a nil *T result into
+		// T's zero value, so a nil result would fail its own schema.
+		panic(fmt.Sprintf("tool result type %v: return a struct, not a pointer", rt))
 	}
 	s, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
 	if err != nil {

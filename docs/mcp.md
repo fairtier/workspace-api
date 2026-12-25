@@ -656,8 +656,9 @@ disabled person. That is the only Casdoor version it was tried with.
   a later release (`deletion_pending`, `unresolved_connection`, ...). With
   closed outputs, every session older than the release failed each call of
   the changed tool with "Structured content does not match the tool's output
-  schema" until it reconnected. So a result may only gain fields: removing or
-  retyping one is a breaking change for such sessions.
+  schema" until it reconnected. So a result may only gain fields: removing a
+  required one (every field without `omitempty`) or changing a field's type
+  is a breaking change for such sessions.
   `TestMCP_OutputSchemasStayOpen` walks every tool's output schema and fails
   on a closed object.
 - **Origin.** A request that carries an `Origin` header must come from

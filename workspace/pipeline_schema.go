@@ -149,6 +149,56 @@ func validateSQLDatabaseBackend(raw json.RawMessage) error {
 	return nil
 }
 
+// keepStoredSQLDatabaseBackend applies keepSQLDatabaseBackend to an update
+// of a sql_database pipeline; other source types are left alone.
+func keepStoredSQLDatabaseBackend(p, existing *Pipeline) error {
+	if p.SourceType != "sql_database" || existing.SourceType != "sql_database" {
+		return nil
+	}
+	cfg, err := keepSQLDatabaseBackend(existing.SourceConfig, p.SourceConfig)
+	if err != nil {
+		return err
+	}
+	p.SourceConfig = cfg
+	return nil
+}
+
+// keepSQLDatabaseBackend carries a stored sql_database pipeline's backend
+// into an update whose config names none (absent or null). The backend is a
+// default the server chose on create, not something the person wrote, so
+// re-sending the config without it must not switch the reader; an explicit
+// value, "sqlalchemy" included, still does. A stored config without a backend
+// stays without one. incoming must already have passed
+// validateSQLDatabaseConfig; an unreadable stored config is left alone. When
+// the backend is added, the config comes back compacted, its top-level keys in
+// sorted order, as in defaultSQLDatabaseBackend.
+func keepSQLDatabaseBackend(stored, incoming json.RawMessage) (json.RawMessage, error) {
+	if isEmptyJSON(stored) {
+		return incoming, nil
+	}
+	var old map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &old); err != nil {
+		return incoming, nil
+	}
+	backend, ok := old["backend"]
+	if !ok || strings.TrimSpace(string(backend)) == "null" || validateSQLDatabaseBackend(backend) != nil {
+		// Nothing to keep, or a value saved before backends were checked
+		// that an explicit save would refuse: not carried over.
+		return incoming, nil
+	}
+	cfg := map[string]json.RawMessage{}
+	if !isEmptyJSON(incoming) {
+		if err := json.Unmarshal(incoming, &cfg); err != nil {
+			return nil, fmt.Errorf("sql_database: decode sourceConfig: %w", err)
+		}
+	}
+	if b, ok := cfg["backend"]; ok && strings.TrimSpace(string(b)) != "null" {
+		return incoming, nil
+	}
+	cfg["backend"] = backend
+	return json.Marshal(cfg)
+}
+
 // defaultSQLDatabaseBackend gives a new sql_database pipeline the pyarrow
 // backend when its config names none. Only creation does this: an existing
 // pipeline without one keeps sqlalchemy. raw must already have passed

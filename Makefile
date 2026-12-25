@@ -21,7 +21,7 @@ proto:
 # dlt-worker, vendored at this dlt-worker release tag. Re-vendor with
 # `make rest-api-schema` after moving the pin; CI re-fetches at the pin and
 # fails on any difference. docs/pipeline-sources.md explains the split.
-DLT_WORKER_VERSION := v0.25.0
+DLT_WORKER_VERSION := v0.27.0
 DLT_WORKER_REPO := https://github.com/fairtier/dlt-worker
 
 rest-api-schema:

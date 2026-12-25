@@ -161,6 +161,7 @@ func run() error {
 		Notifications:       notificationSvc,
 		Ownership:           repo,
 		Connections:         repo,
+		RenderPending:       repo,
 		// The .age render injects the customer's own OAuth client pair into
 		// google_sheets credentials; without this store the file carries the
 		// refresh token but no client_secret and every run fails at the
@@ -342,6 +343,7 @@ func run() error {
 		Workspaces: resolver,
 		Lakekeeper: lkClient,
 		Tokens:     tokenProvider,
+		Labels:     repo,
 		Logger:     logger,
 	}
 

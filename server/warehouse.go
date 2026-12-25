@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -28,11 +29,8 @@ func (s *WarehouseServer) ListWarehouses(ctx context.Context, _ *connect.Request
 	}
 
 	out := make([]*warehousev1.Warehouse, 0, len(warehouses))
-	for _, w := range warehouses {
-		out = append(out, &warehousev1.Warehouse{
-			Id:   w.ID,
-			Name: w.Name,
-		})
+	for i := range warehouses {
+		out = append(out, warehouseProto(&warehouses[i]))
 	}
 
 	return connect.NewResponse(&warehousev1.ListWarehousesResponse{
@@ -40,9 +38,43 @@ func (s *WarehouseServer) ListWarehouses(ctx context.Context, _ *connect.Request
 	}), nil
 }
 
+func (s *WarehouseServer) GetWarehouse(ctx context.Context, req *connect.Request[warehousev1.GetWarehouseRequest]) (*connect.Response[warehousev1.GetWarehouseResponse], error) {
+	if (req.Msg.Id == "") == (req.Msg.Slug == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and slug is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	w, err := s.Service.GetWarehouse(ctx, callerID, req.Msg.Id, req.Msg.Slug)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&warehousev1.GetWarehouseResponse{Warehouse: warehouseProto(w)}), nil
+}
+
+func (s *WarehouseServer) UpdateWarehouse(ctx context.Context, req *connect.Request[warehousev1.UpdateWarehouseRequest]) (*connect.Response[warehousev1.UpdateWarehouseResponse], error) {
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	w, err := s.Service.UpdateWarehouse(ctx, callerID, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&warehousev1.UpdateWarehouseResponse{Warehouse: warehouseProto(w)}), nil
+}
+
 func (s *WarehouseServer) CreateWarehouse(ctx context.Context, req *connect.Request[warehousev1.CreateWarehouseRequest]) (*connect.Response[warehousev1.CreateWarehouseResponse], error) {
-	if req.Msg.Name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	slug := req.Msg.Slug
+	if slug == "" {
+		slug = req.Msg.Name
+	}
+	if slug == "" && req.Msg.DisplayName == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a slug or a display name is required"))
 	}
 
 	callerID := core.UserIDFromContext(ctx)
@@ -56,17 +88,26 @@ func (s *WarehouseServer) CreateWarehouse(ctx context.Context, req *connect.Requ
 		customS3 = &s3
 	}
 
-	warehouse, err := s.Service.CreateWarehouse(ctx, callerID, req.Msg.Name, req.Msg.KeyPrefix, customS3)
+	names := workspace.WarehouseNames{Name: slug, DisplayName: req.Msg.DisplayName}
+	warehouse, err := s.Service.CreateWarehouse(ctx, callerID, names, req.Msg.KeyPrefix, customS3)
 	if err != nil {
 		return nil, domainError(err)
 	}
 
 	return connect.NewResponse(&warehousev1.CreateWarehouseResponse{
-		Warehouse: &warehousev1.Warehouse{
-			Id:   warehouse.ID,
-			Name: warehouse.Name,
-		},
+		Warehouse: warehouseProto(warehouse),
 	}), nil
+}
+
+// warehouseProto is the wire form of a warehouse; name repeats the slug for
+// clients that know no slug.
+func warehouseProto(w *core.Warehouse) *warehousev1.Warehouse {
+	return &warehousev1.Warehouse{
+		Id:          w.ID,
+		Name:        w.Name,
+		Slug:        w.Name,
+		DisplayName: cmp.Or(w.DisplayName, w.Name),
+	}
 }
 
 // warehouseS3ToCore converts the warehouse proto's S3Config (a wire-compatible

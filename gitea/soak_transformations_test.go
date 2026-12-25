@@ -166,6 +166,18 @@ func (f *soakTransformationRenderStore) MarkTransformationDefinitionRefused(_ co
 	return nil
 }
 
+func (f *soakTransformationRenderStore) SetTransformationPendingDisplayName(_ context.Context, id workspace.TransformationID, display string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.PendingDisplayName = display
+	f.rows[id] = row
+	return nil
+}
+
 func (f *soakTransformationRenderStore) MarkTransformationDefinitionDeletion(_ context.Context, id workspace.TransformationID, held, refused bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -178,21 +190,32 @@ func (f *soakTransformationRenderStore) MarkTransformationDefinitionDeletion(_ c
 	return nil
 }
 
-// soakPipelineReader resolves the one pipeline id the trigger scenarios use.
+// soakPipelineReader resolves the one pipeline the trigger scenarios use:
+// id pipe-acme, named orders (a file names it by name since release B).
 type soakPipelineReader struct{}
 
+var soakTriggerPipeline = workspace.Pipeline{ID: "pipe-acme", CustomerSlug: "acme", Name: "orders", DisplayName: "Orders"}
+
 func (soakPipelineReader) GetPipeline(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
-	if id == "pipe-acme" {
-		return &workspace.Pipeline{ID: id, CustomerSlug: "acme"}, nil
+	if id == soakTriggerPipeline.ID {
+		p := soakTriggerPipeline
+		return &p, nil
 	}
 	return nil, workspace.ErrPipelineNotFound
 }
 
-func (soakPipelineReader) GetPipelineByName(context.Context, string, string) (*workspace.Pipeline, error) {
+func (soakPipelineReader) GetPipelineByName(_ context.Context, slug, name string) (*workspace.Pipeline, error) {
+	if slug == soakTriggerPipeline.CustomerSlug && name == soakTriggerPipeline.Name {
+		p := soakTriggerPipeline
+		return &p, nil
+	}
 	return nil, workspace.ErrPipelineNotFound
 }
 
-func (soakPipelineReader) ListPipelinesByCustomer(context.Context, string) ([]workspace.Pipeline, error) {
+func (soakPipelineReader) ListPipelinesByCustomer(_ context.Context, slug string) ([]workspace.Pipeline, error) {
+	if slug == soakTriggerPipeline.CustomerSlug {
+		return []workspace.Pipeline{soakTriggerPipeline}, nil
+	}
 	return nil, nil
 }
 
@@ -271,7 +294,7 @@ func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 
 	t.Run("git-first save commits the repo synchronously", func(t *testing.T) {
 		tr := &workspace.Transformation{
-			Name:        "Nightly Marts",
+			DisplayName: "Nightly Marts", // the name derives from it: nightly-marts
 			Schedule:    "0 2 * * *",
 			DBTSelector: "marts",
 		}
@@ -301,13 +324,13 @@ func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 	})
 
 	t.Run("gitea-down save hard-fails and compensates the row", func(t *testing.T) {
-		doomed := &workspace.Transformation{Name: "Doomed"}
+		doomed := &workspace.Transformation{DisplayName: "Doomed"}
 		if _, err := deadSvc.CreateTransformation(ctx, "user-1", doomed); err == nil {
 			t.Fatal("create must fail when the box is unreachable")
 		}
 		rows, _ := store.ListTransformationsByCustomer(ctx, "acme")
 		for _, r := range rows {
-			if r.Name == "Doomed" {
+			if r.DisplayName == "Doomed" {
 				t.Fatal("failed create left its cache row behind")
 			}
 		}
@@ -329,7 +352,7 @@ func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 	t.Run("foreign valid edit is adopted into the cache", func(t *testing.T) {
 		content, sha := repoFile(t, yamlPath)
 		edited := strings.Replace(content, "0 4 * * *", "0 6 * * *", 1)
-		edited = strings.Replace(edited, "enabled: true", "trigger_after_pipeline: pipe-acme\nenabled: true", 1)
+		edited = strings.Replace(edited, "enabled: true", "trigger_after_pipeline: orders\nenabled: true", 1)
 		if edited == content {
 			t.Fatalf("schedule not found in rendered file:\n%s", content)
 		}

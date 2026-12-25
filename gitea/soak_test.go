@@ -511,9 +511,16 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 			t.Fatalf("create: %v", err)
 		}
 		content, _ := repoFile(t, yamlPath)
-		for _, want := range []string{"id: " + string(orders.ID), "name: Orders Sync", "0 * * * *"} {
+		// Release B of workspace as code: the path is the name, so the file
+		// carries no id: and no name:, only the display name.
+		for _, want := range []string{"display_name: Orders Sync", "0 * * * *"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("rendered file missing %q:\n%s", want, content)
+			}
+		}
+		for _, stale := range []string{"\nid: ", "\nname: "} {
+			if strings.Contains(content, stale) {
+				t.Fatalf("rendered file still has %q:\n%s", strings.TrimSpace(stale), content)
 			}
 		}
 

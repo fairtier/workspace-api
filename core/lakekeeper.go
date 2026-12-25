@@ -15,8 +15,13 @@ type CatalogNamespace struct {
 
 // Warehouse represents an Iceberg warehouse in Lakekeeper.
 type Warehouse struct {
-	ID   string
+	ID string
+	// Name is the warehouse's name in the catalog, fixed at create (the
+	// workspace API's slug).
 	Name string
+	// DisplayName is the label the workspace API keeps beside it; Name when
+	// none was set. Lakekeeper has no such field.
+	DisplayName string
 }
 
 // LakekeeperUser represents a user registered in Lakekeeper.

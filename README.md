@@ -219,8 +219,27 @@ hand.
 
 A pipeline whose Google credentials come from a workspace connection names it
 in its file, `connection: <the connection's name>`; no secret, and no id. A
-connection's name is unique in the workspace, whatever its type (migration
-`000020`). The reference this service keeps is `pipelines.connection_id`
+connection's **name** (`slug` on the wire, migration `000022`) is a lowercase
+DNS label, unique in the workspace whatever its type and **fixed at create**:
+`UpdateConnection` changes only the **display name** (`display_name`, and
+`name` for older clients; unique in the workspace too, defaulting to the
+granting account's email), refuses a request whose `slug` differs, and the
+database refuses the change too. `CreateConnection` takes both (the name
+derives from the display name when it is not given, `-2` … when taken), a
+reconnect of the same account keeps both, and `GetConnection` takes the slug
+instead of the id. Migration `000022` named the connections there were by the
+slug of the name they had (`tom@example.com` → `tom-example-com`, the oldest
+of a collision keeping it and the others suffixed with their id's first 8
+characters), which became their display name; the startup converge then
+rewrites every file's line to the name. Until the file format is published
+(plan step 8) a file may still name its connection by display name, as files
+did before: a line is looked up by name first, then by display name, and a
+line naming the connection a pipeline already uses either way is no change.
+A display name is matched as it is now, so an old-form line written before a
+rename no longer resolves. Where the migration's slug of one connection's
+name was another's name exactly (`x.y` and `x-y`), the one named `x-y` keeps
+it, so an old-form line keeps meaning the connection it meant.
+The reference this service keeps is `pipelines.connection_id`
 (migration `000021`, a foreign key to `connections`), which the line is
 rendered from and which every read returns (`GetPipelineResponse.connection_id`,
 MCP `get_pipeline`), lists included. Every write of a pipeline's credentials
@@ -245,7 +264,10 @@ starts, for rows written before it.
   notification says so. Once a connection of that name exists, the adopt pass
   attaches it without a change to the file; a `google_sheets` pipeline's
   credential file is then rendered from the connection instead of kept as the
-  box's. Credentials entered in the Console replace the pending name. A
+  box's. An attach marks the pipeline (`pipelines.credentials_render_pending`,
+  migration `000023`) before it is written, and the adopt sweep renders the
+  workspace's files while any pipeline is marked, so a converge that fails,
+  or a restart before it, does not leave the old credential file behind. Credentials entered in the Console replace the pending name. A
   pipeline whose connection was deleted while it was archived and that comes
   back from a file naming one the workspace lacks keeps that name the same way.
   A pipeline waiting like this reads as `unresolved_connection` (the
@@ -262,6 +284,14 @@ starts, for rows written before it.
   connection of that name and takes it as soon as there is one.
 - A `connection:` on a source that uses none (anything but `google_sheets`
   and a `duckdb` source with the `gdrive` extension) is refused.
+- A pipeline save racing the delete of the connection it names fails with
+  `FailedPrecondition` ("the connection this pipeline uses was deleted while
+  it was being saved") when the delete is still in flight as the write
+  runs: the foreign key refuses it, and the save can be repeated with
+  another connection. A delete that commits between the save's check and its
+  write is not caught: the pipeline is stored without a `connection_id`, its
+  credentials still name the deleted connection, and its runs fail until
+  another connection is chosen.
 
 ### Transformation and workflow names
 
@@ -297,7 +327,14 @@ transformation a workflow runs goes through in one sweep only when the same
 commit changes the step. A copy is a second resource. The new one takes the
 file's display name once the old one no longer holds it, in the same sweep
 for a plain move (docs/workflows.md has the details). While the old one's
-deletion is held or refused, both exist and both run. The startup converge
+deletion is held or refused (refused while a workflow step still runs the
+old one, until that edit lands), both exist and both run; the new one shows
+its name, its file keeps asking for the display name (renders keep the line),
+and the wait is kept on its render row (`pending_display_name`, migration
+`000023`), so a restart does not lose it. A display name whose holder is not
+on its way out (a copy beside a file that stays, or a held file a Console
+save rendered back) is taken for good: a notification says so once, the wait
+ends, and the next render writes the resource's name as its display name. The startup converge
 now renders transformation and workflow files too, so a box restart rewrites
 a file whose edit was refused, as a save does.
 
@@ -328,6 +365,21 @@ new pipeline. Put the line back. The worker reads the line from dlt-worker
 0.28.0; an older worker uses the display name, so a pipeline created here
 before the worker is upgraded switches names and starts over once the new
 worker runs it. Upgrade the worker first.
+
+### Warehouse names
+
+A warehouse's **name** (`slug` on the wire, and `name` for older clients) is
+its name in the Lakekeeper catalog, the one a query engine attaches it
+under: a lowercase DNS label, unique in the workspace, fixed at create
+(Lakekeeper renames nothing here). `CreateWarehouse` takes it, or derives it
+from the display name (`-2` … when taken), and refuses one the catalog has
+(`ALREADY_EXISTS`). The **display name** (`display_name`) is the label;
+Lakekeeper has nowhere for one, so this service keeps it (`warehouses`,
+migration `000022`, keyed by Lakekeeper's id), and a warehouse without one,
+made before or outside this service, shows its name. `UpdateWarehouse`
+changes only the display name and refuses a request whose `slug` differs;
+`GetWarehouse` takes the slug instead of the id. Storage settings stay fixed
+at create (plan step 3).
 
 ### Deleting a pipeline archives it
 
@@ -642,7 +694,17 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. 0.60.0
+Down migrations drop what the up migrations added, data included. The
+release after 0.60.1 adds two. `000023` (durable mirror marks) drops a display
+name an imported transformation or workflow still waits for (it keeps its
+name as its display name) and the mark of a pipeline whose credential file an
+attached connection has not reached (the older release's startup converge
+renders it). `000022` (connection and warehouse names) drops the warehouse
+display names and gives each connection its display name back as its name;
+the older release's startup converge renders every file's `connection:` line
+from it again, and a needs-connection pipeline that names its connection by
+slug keeps that slug, which the older release looks up as a name. Rolling
+back to 0.60.x is `down 2`. 0.60.0
 adds one, `000021` (the pipeline's connection column): rolling back to
 0.59.0 is `down 1`, then the older binary. It drops the column and loses
 nothing: the credentials kept `oauth.connection_id` in step on every write,

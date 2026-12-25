@@ -28,7 +28,8 @@ type Connection struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Type key: "google" today.
 	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
-	// Display name; defaults to the granting account's email.
+	// The display name, the same as display_name. Kept for clients that know
+	// neither display_name nor slug; read display_name.
 	Name   string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Status string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	// Granting account email, for display (google connections).
@@ -42,7 +43,16 @@ type Connection struct {
 	// It is here so the connection picker can say "this account is connected for
 	// Sheets only, reconnect to add Drive" at the moment of choosing, instead of
 	// letting a scheduled run on the box discover it in a 403.
-	Scopes        []string `protobuf:"bytes,7,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	Scopes []string `protobuf:"bytes,7,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	// What the Console shows and renames. Mutable, unique per workspace;
+	// defaults to the granting account's email.
+	DisplayName string `protobuf:"bytes,8,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The connection's name: a lowercase DNS label
+	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+	// create. A pipeline's file names its connection by it (connection: <slug>).
+	// A different slug is a different connection: rename is delete and create,
+	// and id stays the server's identifier of this one connection.
+	Slug          string `protobuf:"bytes,9,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -126,6 +136,20 @@ func (x *Connection) GetScopes() []string {
 	return nil
 }
 
+func (x *Connection) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *Connection) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
 type ListConnectionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -206,23 +230,131 @@ func (x *ListConnectionsResponse) GetConnections() []*Connection {
 	return nil
 }
 
+type GetConnectionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly one of id and slug.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The connection's slug (Connection.slug).
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetConnectionRequest) Reset() {
+	*x = GetConnectionRequest{}
+	mi := &file_connection_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetConnectionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetConnectionRequest) ProtoMessage() {}
+
+func (x *GetConnectionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_connection_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetConnectionRequest.ProtoReflect.Descriptor instead.
+func (*GetConnectionRequest) Descriptor() ([]byte, []int) {
+	return file_connection_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetConnectionRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GetConnectionRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+type GetConnectionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    *Connection            `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetConnectionResponse) Reset() {
+	*x = GetConnectionResponse{}
+	mi := &file_connection_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetConnectionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetConnectionResponse) ProtoMessage() {}
+
+func (x *GetConnectionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_connection_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetConnectionResponse.ProtoReflect.Descriptor instead.
+func (*GetConnectionResponse) Descriptor() ([]byte, []int) {
+	return file_connection_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GetConnectionResponse) GetConnection() *Connection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
 type CreateConnectionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Optional display name; defaults to the granting account's email.
+	// The display name, when display_name is empty: what clients that know
+	// neither display_name nor slug send.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Provider-specific source of the authorization.
 	//
 	// Types that are valid to be assigned to Source:
 	//
 	//	*CreateConnectionRequest_GoogleGrantId
-	Source        isCreateConnectionRequest_Source `protobuf_oneof:"source"`
+	Source isCreateConnectionRequest_Source `protobuf_oneof:"source"`
+	// What the Console shows (see Connection.display_name). Empty: name, and
+	// when both are empty, the granting account's email.
+	DisplayName string `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The connection's permanent name (see Connection.slug). Empty: derived
+	// from the display name (letters without their accents, everything else
+	// that is not a letter or a digit as "-", cut to 63), with "-2", "-3" and
+	// so on when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT
+	// or ALREADY_EXISTS otherwise.
+	Slug          string `protobuf:"bytes,4,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateConnectionRequest) Reset() {
 	*x = CreateConnectionRequest{}
-	mi := &file_connection_proto_msgTypes[3]
+	mi := &file_connection_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -234,7 +366,7 @@ func (x *CreateConnectionRequest) String() string {
 func (*CreateConnectionRequest) ProtoMessage() {}
 
 func (x *CreateConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_connection_proto_msgTypes[3]
+	mi := &file_connection_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -247,7 +379,7 @@ func (x *CreateConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateConnectionRequest.ProtoReflect.Descriptor instead.
 func (*CreateConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_connection_proto_rawDescGZIP(), []int{3}
+	return file_connection_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateConnectionRequest) GetName() string {
@@ -273,6 +405,20 @@ func (x *CreateConnectionRequest) GetGoogleGrantId() string {
 	return ""
 }
 
+func (x *CreateConnectionRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreateConnectionRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
 type isCreateConnectionRequest_Source interface {
 	isCreateConnectionRequest_Source()
 }
@@ -293,7 +439,7 @@ type CreateConnectionResponse struct {
 
 func (x *CreateConnectionResponse) Reset() {
 	*x = CreateConnectionResponse{}
-	mi := &file_connection_proto_msgTypes[4]
+	mi := &file_connection_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -305,7 +451,7 @@ func (x *CreateConnectionResponse) String() string {
 func (*CreateConnectionResponse) ProtoMessage() {}
 
 func (x *CreateConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_connection_proto_msgTypes[4]
+	mi := &file_connection_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -318,10 +464,118 @@ func (x *CreateConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateConnectionResponse.ProtoReflect.Descriptor instead.
 func (*CreateConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_connection_proto_rawDescGZIP(), []int{4}
+	return file_connection_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateConnectionResponse) GetConnection() *Connection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
+type UpdateConnectionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The new display name; empty keeps the current one.
+	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Optional: the slug the caller expects the connection to have. The slug
+	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
+	// nothing is saved; empty is not checked.
+	Slug          string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateConnectionRequest) Reset() {
+	*x = UpdateConnectionRequest{}
+	mi := &file_connection_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateConnectionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateConnectionRequest) ProtoMessage() {}
+
+func (x *UpdateConnectionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_connection_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateConnectionRequest.ProtoReflect.Descriptor instead.
+func (*UpdateConnectionRequest) Descriptor() ([]byte, []int) {
+	return file_connection_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UpdateConnectionRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdateConnectionRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *UpdateConnectionRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+type UpdateConnectionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    *Connection            `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateConnectionResponse) Reset() {
+	*x = UpdateConnectionResponse{}
+	mi := &file_connection_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateConnectionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateConnectionResponse) ProtoMessage() {}
+
+func (x *UpdateConnectionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_connection_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateConnectionResponse.ProtoReflect.Descriptor instead.
+func (*UpdateConnectionResponse) Descriptor() ([]byte, []int) {
+	return file_connection_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UpdateConnectionResponse) GetConnection() *Connection {
 	if x != nil {
 		return x.Connection
 	}
@@ -337,7 +591,7 @@ type DeleteConnectionRequest struct {
 
 func (x *DeleteConnectionRequest) Reset() {
 	*x = DeleteConnectionRequest{}
-	mi := &file_connection_proto_msgTypes[5]
+	mi := &file_connection_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -349,7 +603,7 @@ func (x *DeleteConnectionRequest) String() string {
 func (*DeleteConnectionRequest) ProtoMessage() {}
 
 func (x *DeleteConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_connection_proto_msgTypes[5]
+	mi := &file_connection_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -362,7 +616,7 @@ func (x *DeleteConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConnectionRequest.ProtoReflect.Descriptor instead.
 func (*DeleteConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_connection_proto_rawDescGZIP(), []int{5}
+	return file_connection_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeleteConnectionRequest) GetId() string {
@@ -380,7 +634,7 @@ type DeleteConnectionResponse struct {
 
 func (x *DeleteConnectionResponse) Reset() {
 	*x = DeleteConnectionResponse{}
-	mi := &file_connection_proto_msgTypes[6]
+	mi := &file_connection_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -392,7 +646,7 @@ func (x *DeleteConnectionResponse) String() string {
 func (*DeleteConnectionResponse) ProtoMessage() {}
 
 func (x *DeleteConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_connection_proto_msgTypes[6]
+	mi := &file_connection_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -405,14 +659,14 @@ func (x *DeleteConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConnectionResponse.ProtoReflect.Descriptor instead.
 func (*DeleteConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_connection_proto_rawDescGZIP(), []int{6}
+	return file_connection_proto_rawDescGZIP(), []int{10}
 }
 
 var File_connection_proto protoreflect.FileDescriptor
 
 const file_connection_proto_rawDesc = "" +
 	"\n" +
-	"\x10connection.proto\x12\rconnection.v1\"\xa9\x01\n" +
+	"\x10connection.proto\x12\rconnection.v1\"\xe0\x01\n" +
 	"\n" +
 	"Connection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -422,24 +676,45 @@ const file_connection_proto_rawDesc = "" +
 	"\x05email\x18\x05 \x01(\tR\x05email\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\x06 \x01(\tR\tcreatedAt\x12\x16\n" +
-	"\x06scopes\x18\a \x03(\tR\x06scopes\"\x18\n" +
+	"\x06scopes\x18\a \x03(\tR\x06scopes\x12!\n" +
+	"\fdisplay_name\x18\b \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\t \x01(\tR\x04slug\"\x18\n" +
 	"\x16ListConnectionsRequest\"V\n" +
 	"\x17ListConnectionsResponse\x12;\n" +
-	"\vconnections\x18\x01 \x03(\v2\x19.connection.v1.ConnectionR\vconnections\"a\n" +
+	"\vconnections\x18\x01 \x03(\v2\x19.connection.v1.ConnectionR\vconnections\":\n" +
+	"\x14GetConnectionRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"R\n" +
+	"\x15GetConnectionResponse\x129\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
+	"connection\"\x98\x01\n" +
 	"\x17CreateConnectionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12(\n" +
-	"\x0fgoogle_grant_id\x18\x02 \x01(\tH\x00R\rgoogleGrantIdB\b\n" +
+	"\x0fgoogle_grant_id\x18\x02 \x01(\tH\x00R\rgoogleGrantId\x12!\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\x04 \x01(\tR\x04slugB\b\n" +
 	"\x06source\"U\n" +
 	"\x18CreateConnectionResponse\x129\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
+	"connection\"`\n" +
+	"\x17UpdateConnectionRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
+	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\x03 \x01(\tR\x04slug\"U\n" +
+	"\x18UpdateConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
 	"connection\")\n" +
 	"\x17DeleteConnectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1a\n" +
-	"\x18DeleteConnectionResponse2\xc5\x02\n" +
+	"\x18DeleteConnectionResponse2\x8a\x04\n" +
 	"\x11ConnectionService\x12b\n" +
-	"\x0fListConnections\x12%.connection.v1.ListConnectionsRequest\x1a&.connection.v1.ListConnectionsResponse\"\x00\x12e\n" +
+	"\x0fListConnections\x12%.connection.v1.ListConnectionsRequest\x1a&.connection.v1.ListConnectionsResponse\"\x00\x12\\\n" +
+	"\rGetConnection\x12#.connection.v1.GetConnectionRequest\x1a$.connection.v1.GetConnectionResponse\"\x00\x12e\n" +
 	"\x10CreateConnection\x12&.connection.v1.CreateConnectionRequest\x1a'.connection.v1.CreateConnectionResponse\"\x00\x12e\n" +
+	"\x10UpdateConnection\x12&.connection.v1.UpdateConnectionRequest\x1a'.connection.v1.UpdateConnectionResponse\"\x00\x12e\n" +
 	"\x10DeleteConnection\x12&.connection.v1.DeleteConnectionRequest\x1a'.connection.v1.DeleteConnectionResponse\"\x00BDZBgithub.com/fairtier/workspace-api/proto/connection/v1;connectionv1b\x06proto3"
 
 var (
@@ -454,30 +729,40 @@ func file_connection_proto_rawDescGZIP() []byte {
 	return file_connection_proto_rawDescData
 }
 
-var file_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_connection_proto_goTypes = []any{
 	(*Connection)(nil),               // 0: connection.v1.Connection
 	(*ListConnectionsRequest)(nil),   // 1: connection.v1.ListConnectionsRequest
 	(*ListConnectionsResponse)(nil),  // 2: connection.v1.ListConnectionsResponse
-	(*CreateConnectionRequest)(nil),  // 3: connection.v1.CreateConnectionRequest
-	(*CreateConnectionResponse)(nil), // 4: connection.v1.CreateConnectionResponse
-	(*DeleteConnectionRequest)(nil),  // 5: connection.v1.DeleteConnectionRequest
-	(*DeleteConnectionResponse)(nil), // 6: connection.v1.DeleteConnectionResponse
+	(*GetConnectionRequest)(nil),     // 3: connection.v1.GetConnectionRequest
+	(*GetConnectionResponse)(nil),    // 4: connection.v1.GetConnectionResponse
+	(*CreateConnectionRequest)(nil),  // 5: connection.v1.CreateConnectionRequest
+	(*CreateConnectionResponse)(nil), // 6: connection.v1.CreateConnectionResponse
+	(*UpdateConnectionRequest)(nil),  // 7: connection.v1.UpdateConnectionRequest
+	(*UpdateConnectionResponse)(nil), // 8: connection.v1.UpdateConnectionResponse
+	(*DeleteConnectionRequest)(nil),  // 9: connection.v1.DeleteConnectionRequest
+	(*DeleteConnectionResponse)(nil), // 10: connection.v1.DeleteConnectionResponse
 }
 var file_connection_proto_depIdxs = []int32{
-	0, // 0: connection.v1.ListConnectionsResponse.connections:type_name -> connection.v1.Connection
-	0, // 1: connection.v1.CreateConnectionResponse.connection:type_name -> connection.v1.Connection
-	1, // 2: connection.v1.ConnectionService.ListConnections:input_type -> connection.v1.ListConnectionsRequest
-	3, // 3: connection.v1.ConnectionService.CreateConnection:input_type -> connection.v1.CreateConnectionRequest
-	5, // 4: connection.v1.ConnectionService.DeleteConnection:input_type -> connection.v1.DeleteConnectionRequest
-	2, // 5: connection.v1.ConnectionService.ListConnections:output_type -> connection.v1.ListConnectionsResponse
-	4, // 6: connection.v1.ConnectionService.CreateConnection:output_type -> connection.v1.CreateConnectionResponse
-	6, // 7: connection.v1.ConnectionService.DeleteConnection:output_type -> connection.v1.DeleteConnectionResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	0,  // 0: connection.v1.ListConnectionsResponse.connections:type_name -> connection.v1.Connection
+	0,  // 1: connection.v1.GetConnectionResponse.connection:type_name -> connection.v1.Connection
+	0,  // 2: connection.v1.CreateConnectionResponse.connection:type_name -> connection.v1.Connection
+	0,  // 3: connection.v1.UpdateConnectionResponse.connection:type_name -> connection.v1.Connection
+	1,  // 4: connection.v1.ConnectionService.ListConnections:input_type -> connection.v1.ListConnectionsRequest
+	3,  // 5: connection.v1.ConnectionService.GetConnection:input_type -> connection.v1.GetConnectionRequest
+	5,  // 6: connection.v1.ConnectionService.CreateConnection:input_type -> connection.v1.CreateConnectionRequest
+	7,  // 7: connection.v1.ConnectionService.UpdateConnection:input_type -> connection.v1.UpdateConnectionRequest
+	9,  // 8: connection.v1.ConnectionService.DeleteConnection:input_type -> connection.v1.DeleteConnectionRequest
+	2,  // 9: connection.v1.ConnectionService.ListConnections:output_type -> connection.v1.ListConnectionsResponse
+	4,  // 10: connection.v1.ConnectionService.GetConnection:output_type -> connection.v1.GetConnectionResponse
+	6,  // 11: connection.v1.ConnectionService.CreateConnection:output_type -> connection.v1.CreateConnectionResponse
+	8,  // 12: connection.v1.ConnectionService.UpdateConnection:output_type -> connection.v1.UpdateConnectionResponse
+	10, // 13: connection.v1.ConnectionService.DeleteConnection:output_type -> connection.v1.DeleteConnectionResponse
+	9,  // [9:14] is the sub-list for method output_type
+	4,  // [4:9] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_connection_proto_init() }
@@ -485,7 +770,7 @@ func file_connection_proto_init() {
 	if File_connection_proto != nil {
 		return
 	}
-	file_connection_proto_msgTypes[3].OneofWrappers = []any{
+	file_connection_proto_msgTypes[5].OneofWrappers = []any{
 		(*CreateConnectionRequest_GoogleGrantId)(nil),
 	}
 	type x struct{}
@@ -494,7 +779,7 @@ func file_connection_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_connection_proto_rawDesc), len(file_connection_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

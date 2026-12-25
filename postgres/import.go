@@ -40,6 +40,9 @@ func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) 
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
 		}
+		if isConnectionGone(err) {
+			return workspace.ErrConnectionGone
+		}
 		return fmt.Errorf("postgres: import pipeline: %w", err)
 	}
 	return nil

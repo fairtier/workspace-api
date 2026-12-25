@@ -97,6 +97,12 @@ type PipelineMirror struct {
 	// worker-facing shape an embedded credential does. Nil = references are
 	// rendered unresolved (the run then fails on a missing refresh_token).
 	Connections ConnectionStore
+	// RenderPending, when set, keeps the mark of a pipeline whose
+	// .credentials.age file an attached connection has not reached yet
+	// (migration 000023), so that a restart or a failed converge does not
+	// lose it: the adopt sweep converges a workspace while one is marked, and
+	// the converge clears them. Nil: the mark lives in the sweeper's memory.
+	RenderPending PipelineRenderPendingStore
 	// NewClient builds a Gitea client for a box (same factory shape as
 	// BoxRepoService.NewClient).
 	NewClient func(baseURL, username, token string) RepoFileClient
@@ -206,7 +212,8 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 		attribute.Int("workspace.repo.credential_files", len(credentials)),
 	)
 
-	if err := m.converge(ctx, client, customerSlug, desired, credentials, recipient, renders, defRenders, author); errors.Is(err, ErrRepoFileChanged) {
+	err = m.converge(ctx, client, customerSlug, desired, credentials, recipient, renders, defRenders, author)
+	if errors.Is(err, ErrRepoFileChanged) {
 		// Something else committed between our tree read and write (e.g. the
 		// seed job, or a manual edit). One fresh-tree retry; a second
 		// conflict is surfaced, never overridden. Credential render rows are
@@ -219,11 +226,61 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 		// attempts land inside one span, and a retry costs a second full tree
 		// read the duration histogram alone would not explain.
 		span.AddEvent("workspace.repo.converge_retry")
-		return m.converge(ctx, client, customerSlug, desired, credentials, recipient, renders, defRenders, author)
-	} else if err != nil {
+		err = m.converge(ctx, client, customerSlug, desired, credentials, recipient, renders, defRenders, author)
+	}
+	if err != nil {
 		return err
 	}
+	// Every credential file is rendered from what the rows hold now, under
+	// the saves hold every attach takes too.
+	m.clearRenderPending(ctx, customerSlug)
 	return nil
+}
+
+// PipelineRenderPendingStore keeps the "needs render" mark of an attach
+// (PipelineMirror.RenderPending).
+type PipelineRenderPendingStore interface {
+	// MarkPipelineCredentialsRenderPending marks the pipeline.
+	MarkPipelineCredentialsRenderPending(ctx context.Context, id PipelineID) error
+	// PipelineCredentialsRenderPending reports whether a pipeline of the
+	// workspace is marked.
+	PipelineCredentialsRenderPending(ctx context.Context, customerSlug string) (bool, error)
+	// ClearPipelineCredentialsRenderPending clears the workspace's marks.
+	ClearPipelineCredentialsRenderPending(ctx context.Context, customerSlug string) error
+}
+
+// markRenderPending marks p before an attach is written, so that a restart
+// between the write and the converge still converges. A failed mark is
+// logged; the pass's own converge, or the next one, still renders it.
+func (m *PipelineMirror) markRenderPending(ctx context.Context, id PipelineID) {
+	if m.RenderPending == nil {
+		return
+	}
+	if err := m.RenderPending.MarkPipelineCredentialsRenderPending(ctx, id); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "mark credentials render pending", "pipeline", id, "err", err)
+	}
+}
+
+// renderPending reports whether a pipeline of the workspace waits for a
+// converge; false without a store, or when it cannot be read (logged).
+func (m *PipelineMirror) renderPending(ctx context.Context, customerSlug string) bool {
+	if m.RenderPending == nil {
+		return false
+	}
+	pending, err := m.RenderPending.PipelineCredentialsRenderPending(ctx, customerSlug)
+	if err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "read credentials render pending", "customer", customerSlug, "err", err)
+	}
+	return pending
+}
+
+func (m *PipelineMirror) clearRenderPending(ctx context.Context, customerSlug string) {
+	if m.RenderPending == nil {
+		return
+	}
+	if err := m.RenderPending.ClearPipelineCredentialsRenderPending(ctx, customerSlug); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "clear credentials render pending", "customer", customerSlug, "err", err)
+	}
 }
 
 // adoptFirst is the adopt pass a converge runs before it renders.

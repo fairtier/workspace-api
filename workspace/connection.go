@@ -36,11 +36,17 @@ const ConnectionTypeGoogle = "google"
 // rest (same Encryptor as pipeline credentials). For Google it is a
 // googleConnectionCredentials JSON — the client pair itself stays in
 // customer_oauth_clients, exactly as for per-pipeline grants.
+//
+// Name is the connection's immutable name (the API's "slug"): a lowercase DNS
+// label, unique per workspace, which a pipeline's file names it by
+// (`connection: <name>`, pipelineconnection.go). DisplayName is what the
+// Console shows and renames, unique per workspace as well (migration 000022).
 type Connection struct {
 	ID           string
 	CustomerSlug string
 	Type         string
 	Name         string
+	DisplayName  string
 	Status       string
 	Config       json.RawMessage
 	Credentials  json.RawMessage
@@ -72,8 +78,14 @@ type googleConnectionCredentials struct {
 // slug-scoped: a caller can never address another workspace's connection.
 type ConnectionStore interface {
 	// CreateConnection inserts a new connection (credentials encrypted at
-	// rest). ErrConnectionAlreadyExists when (customer, name) is taken: a name is unique per workspace, whatever the type (migration 000020), because a pipeline file names its connection by it.
+	// rest). ErrConnectionAlreadyExists when its name or its display name is
+	// taken in the workspace, whatever the type (migrations 000020, 000022).
 	CreateConnection(ctx context.Context, c *Connection) error
+
+	// UpdateConnectionDisplayName renames a connection's display name.
+	// ErrConnectionNotFound when id does not address a connection in this
+	// workspace, ErrConnectionAlreadyExists when another one has it.
+	UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string) error
 
 	// ReauthorizeConnection replaces an existing connection's credentials in
 	// place and marks it active, keeping its id so every consumer follows the
@@ -84,6 +96,10 @@ type ConnectionStore interface {
 	// GetConnection returns the connection, or ErrConnectionNotFound when id
 	// does not exist or belongs to another workspace.
 	GetConnection(ctx context.Context, customerSlug, id string) (*Connection, error)
+
+	// GetConnectionByName returns the connection of that name (its slug), or
+	// ErrConnectionNotFound.
+	GetConnectionByName(ctx context.Context, customerSlug, name string) (*Connection, error)
 
 	// ListConnections returns the workspace's connections, newest first.
 	ListConnections(ctx context.Context, customerSlug string) ([]Connection, error)
@@ -102,9 +118,9 @@ var (
 	// caller's workspace.
 	ErrConnectionNotFound = errors.New("connection not found")
 
-	// ErrConnectionAlreadyExists rejects a duplicate name per workspace, of any
-	// type. Reserved for a genuine clash — an explicit name already taken
-	// by a DIFFERENT account. Re-authorizing an account that is already
+	// ErrConnectionAlreadyExists rejects a duplicate name or display name per
+	// workspace, of any type. Reserved for a genuine clash — an explicit one
+	// already taken by a DIFFERENT account. Re-authorizing an account that is already
 	// connected is a reconnect, not a duplicate, and updates it in place.
 	ErrConnectionAlreadyExists = errors.New("a connection with this name already exists")
 
@@ -116,6 +132,11 @@ var (
 	// ErrUnsupportedConnectionType guards the type column: the store shape is
 	// generic, the flows behind it are not.
 	ErrUnsupportedConnectionType = errors.New("unsupported connection type")
+
+	// ErrConnectionGone refuses a pipeline save whose connection was deleted
+	// while the save was being written (the foreign key on
+	// pipelines.connection_id, migration 000021).
+	ErrConnectionGone = errors.New("the connection this pipeline uses was deleted while it was being saved; choose another connection and save again")
 
 	// ErrConnectionsNotConfigured means this deployment has no connection
 	// support wired (no store); the Console hides the surface.
@@ -131,9 +152,31 @@ type ConnectionService struct {
 	GoogleOAuth GoogleOAuthGrantStore
 }
 
+// ConnectionNames is what a create asks a new connection to be called; both
+// are optional.
+type ConnectionNames struct {
+	// DisplayName defaults to the granting account's email.
+	DisplayName string
+	// Name (the API's slug) defaults to one derived from the display name,
+	// made free with -2, -3 …; given, it must be a valid, free label.
+	Name string
+}
+
+// ErrInvalidName refuses a name that is not a lowercase DNS label, or an
+// update that would change one: a field/message violation like
+// ErrInvalidTransformation, for the kinds without an error type of their own
+// (connections, warehouses).
+type ErrInvalidName struct {
+	Field string
+	Msg   string
+}
+
+func (e *ErrInvalidName) Error() string { return e.Msg }
+
 // CreateGoogleConnection redeems a "Sign in with Google" grant into a
 // workspace connection. One-time use, tenant-checked — identical trust rules
-// to the per-pipeline grant swap. Name defaults to the granting email.
+// to the per-pipeline grant swap. The display name defaults to the granting
+// email and the name to one derived from the display name.
 //
 // Re-authorizing an account that is already connected updates that connection
 // in place and returns it, id unchanged. Reconnecting is the fix we tell
@@ -150,16 +193,10 @@ type ConnectionService struct {
 // would let an explicit name rebind an existing connection to a different
 // Google account behind the pipelines already referencing it, and would fork
 // a second connection for the same account after a rename.
-func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customerSlug, grantID, name string) (*Connection, error) {
-	if s.Connections == nil {
-		return nil, ErrConnectionsNotConfigured
-	}
-	if s.GoogleOAuth == nil {
-		return nil, ErrConnectionsNotConfigured
-	}
+func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customerSlug, grantID string, names ConnectionNames) (*Connection, error) {
 	grantID = strings.TrimSpace(grantID)
-	if grantID == "" {
-		return nil, errors.New("grant_id is required")
+	if err := s.checkGoogleCreate(grantID, names); err != nil {
+		return nil, err
 	}
 
 	// Read the workspace's connections BEFORE redeeming, so the one dependency
@@ -171,14 +208,22 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}
+	if names.Name != "" && connectionNameTaken(existing)(names.Name) {
+		// Refused before the grant is spent too. Which account the grant is
+		// for is known only once it is redeemed, so a reconnect that asks
+		// for a name (it would keep its own anyway) is refused the same way:
+		// a reconnect sends none.
+		return nil, ErrConnectionAlreadyExists
+	}
 
 	grant, creds, err := s.redeemGoogleGrant(ctx, customerSlug, grantID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Reconnect: same account, same connection. The display name is left
-	// alone — the customer re-authorized an account, they did not rename it.
+	// Reconnect: same account, same connection. The name and display name are
+	// left alone — the customer re-authorized an account, they did not rename
+	// it.
 	if prior := findGoogleConnectionByEmail(existing, grant.Email); prior != nil {
 		if err := s.Connections.ReauthorizeConnection(ctx, customerSlug, prior.ID, creds); err != nil {
 			return nil, err
@@ -188,11 +233,39 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 		return prior, nil
 	}
 
+	return s.createGoogleConnection(ctx, customerSlug, names, grant.Email, creds, existing)
+}
+
+// checkGoogleCreate refuses what can be refused before the grant is spent: a
+// malformed name is the caller's to fix without another trip through the
+// consent screen.
+func (s *ConnectionService) checkGoogleCreate(grantID string, names ConnectionNames) error {
+	if s.Connections == nil || s.GoogleOAuth == nil {
+		return ErrConnectionsNotConfigured
+	}
+	if grantID == "" {
+		return errors.New("grant_id is required")
+	}
+	if names.Name != "" && !ValidResourceName(names.Name) {
+		return &ErrInvalidName{Field: "slug", Msg: invalidNameMsg("connection", names.Name)}
+	}
+	return nil
+}
+
+// createGoogleConnection stores a new connection for a redeemed grant, named
+// as asked or after the display name, which defaults to the email.
+func (s *ConnectionService) createGoogleConnection(ctx context.Context, customerSlug string, names ConnectionNames, email string, creds json.RawMessage, existing []Connection) (*Connection, error) {
+	display := googleConnectionName(names.DisplayName, email)
+	name, msg := newResourceName(names.Name, display, ConnectionTypeGoogle, "connection", connectionNameTaken(existing))
+	if msg != "" {
+		return nil, &ErrInvalidName{Field: "slug", Msg: msg}
+	}
 	c := &Connection{
 		ID:           newConnectionID(),
 		CustomerSlug: customerSlug,
 		Type:         ConnectionTypeGoogle,
-		Name:         googleConnectionName(name, grant.Email),
+		Name:         name,
+		DisplayName:  display,
 		Status:       "active",
 		Config:       json.RawMessage(`{}`),
 		Credentials:  creds,
@@ -201,6 +274,13 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 		return nil, err
 	}
 	return c, nil
+}
+
+// connectionNameTaken reports whether one of conns has the name.
+func connectionNameTaken(conns []Connection) func(string) bool {
+	return func(name string) bool {
+		return slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == name })
+	}
 }
 
 // redeemGoogleGrant consumes the one-time grant and packs it into the stored
@@ -257,6 +337,43 @@ func findGoogleConnectionByEmail(conns []Connection, email string) *Connection {
 		}
 	}
 	return nil
+}
+
+// GetConnection returns one connection by id, or with id empty by name (its
+// slug).
+func (s *ConnectionService) GetConnection(ctx context.Context, customerSlug, id, name string) (*Connection, error) {
+	if s.Connections == nil {
+		return nil, ErrConnectionsNotConfigured
+	}
+	if id != "" {
+		return s.Connections.GetConnection(ctx, customerSlug, id)
+	}
+	return s.Connections.GetConnectionByName(ctx, customerSlug, name)
+}
+
+// UpdateConnection renames a connection's display name; an empty one keeps
+// it. expectedName, when set, must be the connection's name, which never
+// changes: a different one is refused and nothing is saved.
+func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string) (*Connection, error) {
+	if s.Connections == nil {
+		return nil, ErrConnectionsNotConfigured
+	}
+	c, err := s.Connections.GetConnection(ctx, customerSlug, id)
+	if err != nil {
+		return nil, err
+	}
+	if expectedName != "" && expectedName != c.Name {
+		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("connection", c.Name)}
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" || displayName == c.DisplayName {
+		return c, nil
+	}
+	if err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName); err != nil {
+		return nil, err
+	}
+	c.DisplayName = displayName
+	return c, nil
 }
 
 // ListConnections returns the workspace's connections.

@@ -88,7 +88,19 @@ type fakeWorkflowRenderStore struct {
 }
 
 func (f *fakeWorkflowRenderStore) UpsertWorkflowDefinitionRender(_ context.Context, r *workspace.WorkflowDefinitionRender) error {
-	f.rows[r.WorkflowID] = *r
+	row := *r
+	row.PendingDisplayName = f.rows[r.WorkflowID].PendingDisplayName // a render keeps it, as the upsert does
+	f.rows[r.WorkflowID] = row
+	return nil
+}
+
+func (f *fakeWorkflowRenderStore) SetWorkflowPendingDisplayName(_ context.Context, id workspace.WorkflowID, display string) error {
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.PendingDisplayName = display
+	f.rows[id] = row
 	return nil
 }
 
@@ -868,22 +880,24 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 	})
 
-	t.Run("a copy is a new workflow, shown by its name while the display name is taken", func(t *testing.T) {
+	t.Run("a copy whose display name is taken for good is reported once and shows its name", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
-		fx.repo.files["workflows/copy.yaml"] = fx.repo.files[nightlyPath]
-		fx.repo.shas["workflows/copy.yaml"] = "copy1"
+		const copyPath = "workflows/copy.yaml"
+		fx.repo.files[copyPath] = fx.repo.files[nightlyPath]
+		fx.repo.shas[copyPath] = "copy1"
 		fx.adopt(t)
 		fx.adopt(t)
 		fx.adopt(t)
 		if len(fx.store.workflows) != 2 {
 			t.Fatalf("store holds %d workflows, want 2", len(fx.store.workflows))
 		}
-		want := []string{"Workflow added from your repo"}
+		// The original's file is still there: the name is not on its way
+		// free, so the wait ends at once, with one notification.
+		want := []string{"Workflow added from your repo", "Workflow display name already taken"}
 		if got := titles(fx.notes.notes); !slices.Equal(got, want) {
 			t.Errorf("notifications = %v, want %v", got, want)
 		}
-		// The original deleted in the Console frees it for the copy.
 		var orig, copied *workspace.Workflow
 		for _, w := range fx.store.workflows {
 			if w.Name == "nightly" {
@@ -895,12 +909,83 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		if copied.DisplayName != "copy" {
 			t.Fatalf("copy shows %q, want its name", copied.DisplayName)
 		}
+		for _, r := range fx.renders.rows {
+			if r.PendingDisplayName != "" {
+				t.Errorf("%s still waits for %q", r.Path, r.PendingDisplayName)
+			}
+		}
+		// The next render says so in the copy's file.
+		fx.sync(t)
+		if got := fx.repo.files[copyPath]; !strings.Contains(got, "display_name: copy\n") {
+			t.Errorf("copy's file after the wait ended:\n%s", got)
+		}
+		// Freed later, the display name is the copy's once its file asks
+		// for it again.
 		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", orig.ID); err != nil {
 			t.Fatal(err)
 		}
+		fx.repo.tamper(copyPath, strings.Replace(fx.repo.files[copyPath], "display_name: copy", "display_name: Nightly", 1))
 		fx.adopt(t)
 		if copied = fx.store.workflows[copied.ID]; copied.DisplayName != "Nightly" {
-			t.Errorf("copy shows %q once Nightly is free, want Nightly", copied.DisplayName)
+			t.Errorf("copy shows %q once its file asks for the free Nightly, want Nightly", copied.DisplayName)
+		}
+	})
+
+	t.Run("a render during a held move keeps the file's display name", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.create(t, "Morning", "", pipeStep(pipe2))
+		for from, to := range map[string]string{nightlyPath: "workflows/night.yaml", "workflows/morning.yaml": "workflows/morn.yaml"} {
+			fx.repo.files[to] = fx.repo.files[from]
+			fx.repo.shas[to] = "moved-" + to
+			fx.removeFile(from)
+		}
+		fx.adopt(t)
+		fx.sync(t)
+		got := fx.repo.files["workflows/night.yaml"]
+		if !strings.Contains(got, "display_name: Nightly\n") {
+			t.Errorf("a render during the wait rewrote the display name:\n%s", got)
+		}
+		for _, w := range fx.store.workflows {
+			if w.Name == "night" && w.DisplayName != "night" {
+				t.Errorf("night shows %q while Nightly is held, want its name", w.DisplayName)
+			}
+		}
+	})
+
+	t.Run("a held move's display name survives a restart", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		a := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		b := fx.create(t, "Morning", "", pipeStep(pipe2))
+		// Both files move in one commit: the guard holds both deletions, so
+		// the moved files wait for their display names.
+		for from, to := range map[string]string{nightlyPath: "workflows/night.yaml", "workflows/morning.yaml": "workflows/morn.yaml"} {
+			fx.repo.files[to] = fx.repo.files[from]
+			fx.repo.shas[to] = "moved-" + to
+			fx.removeFile(from)
+		}
+		fx.adopt(t)
+		if !fx.heldPath(nightlyPath) {
+			t.Fatal("the guard should hold the deletions")
+		}
+		fx.restart()
+		for _, id := range []workspace.WorkflowID{a.ID, b.ID} {
+			if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fx.adopt(t)
+		got := map[string]string{}
+		for _, w := range fx.store.workflows {
+			got[w.Name] = w.DisplayName
+		}
+		if got["night"] != "Nightly" || got["morn"] != "Morning" {
+			t.Errorf("after a restart and the holders' delete: %v, want night=Nightly morn=Morning", got)
+		}
+		for _, n := range fx.notes.notes {
+			if n.Title == "Workflow display name already taken" {
+				t.Errorf("a held move is not a taken name: %s", n.Body)
+			}
 		}
 	})
 }

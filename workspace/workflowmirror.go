@@ -50,6 +50,20 @@ type WorkflowDefinitionRender struct {
 	// the workflow is deleted in the Console. Persisted, so it survives a
 	// restart.
 	DeletionHeld bool
+	// PendingDisplayName is the display name the file asks for while
+	// another workflow holds it (pendingDisplayNames), or "".
+	PendingDisplayName string
+}
+
+// withPendingWorkflowDisplayNames is withPendingDisplayNames for workflows.
+func withPendingWorkflowDisplayNames(workflows []Workflow, rows map[WorkflowID]WorkflowDefinitionRender) []Workflow {
+	out := slices.Clone(workflows)
+	for i := range out {
+		if row := rows[out[i].ID]; row.PendingDisplayName != "" && out[i].DisplayName == out[i].Name {
+			out[i].DisplayName = row.PendingDisplayName
+		}
+	}
+	return out
 }
 
 // WorkflowDefinitionRenderStore persists workflow definition-render
@@ -59,6 +73,10 @@ type WorkflowDefinitionRenderStore interface {
 	GetWorkflowDefinitionRenders(ctx context.Context, customerSlug string) (map[WorkflowID]WorkflowDefinitionRender, error)
 	MarkWorkflowDefinitionRefused(ctx context.Context, id WorkflowID, refusedSHA string) error
 	MarkWorkflowDefinitionDeletionHeld(ctx context.Context, id WorkflowID, held bool) error
+	// SetWorkflowPendingDisplayName records (or, with "", clears) the
+	// display name the file asks for while another workflow has it. A
+	// render keeps it.
+	SetWorkflowPendingDisplayName(ctx context.Context, id WorkflowID, display string) error
 }
 
 // WorkflowImporter creates a workflow row (steps included) with a
@@ -116,9 +134,6 @@ type WorkflowMirror struct {
 	// skips dedupes refusal reports for files that have no render row to
 	// carry a refused sha (new files, renames, duplicates).
 	skips importSkips
-	// pendingDisplay are imported workflows waiting for their file's display
-	// name.
-	pendingDisplay pendingDisplayNames
 }
 
 // workflowFile is the YAML shape of one workflow definition. The file names
@@ -197,11 +212,11 @@ func (m *WorkflowMirror) sync(ctx context.Context, customerSlug string, author *
 	if err != nil {
 		return fmt.Errorf("list workflows: %w", err)
 	}
-	desired, err := renderWorkflowFiles(workflows, keys)
+	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
 	if err != nil {
 		return err
 	}
-	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
+	desired, err := renderWorkflowFiles(withPendingWorkflowDisplayNames(workflows, defRenders), keys)
 	if err != nil {
 		return err
 	}

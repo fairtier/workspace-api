@@ -59,7 +59,7 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	if err := m.adoptDeletions(ctx, customerSlug); err != nil {
 		return err
 	}
-	if reRender {
+	if reRender || m.renderPending(ctx, customerSlug) {
 		return m.SyncCustomer(ctx, customerSlug, nil)
 	}
 	return nil
@@ -188,15 +188,27 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 		return nil
 	}
 
-	adopted.UpdatedAt = time.Now()
-	if err := m.Pipelines.UpdatePipeline(ctx, adopted); err != nil {
+	if err := m.storeAdopted(ctx, st, adopted, current.UnresolvedConnection, change); err != nil {
 		return fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
-	m.storeConnectionChange(ctx, st, adopted, current.UnresolvedConnection, change)
 	recordAdoption(ctx, planePipelines, outcomeAdopted,
 		attrRepoPath.String(row.Path), attrPipelineID.String(string(p.ID)))
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, p.CustomerSlug, row.Path, p.ID)
+	return nil
+}
+
+// storeAdopted writes an adopted edit and what it did to the connection; an
+// attach is marked first (markRenderPending).
+func (m *PipelineMirror) storeAdopted(ctx context.Context, st *pipelineAdoptState, adopted *Pipeline, before string, change connectionChange) error {
+	adopted.UpdatedAt = time.Now()
+	if change.attached {
+		m.markRenderPending(ctx, adopted.ID)
+	}
+	if err := m.Pipelines.UpdatePipeline(ctx, adopted); err != nil {
+		return err
+	}
+	m.storeConnectionChange(ctx, st, adopted, before, change)
 	return nil
 }
 
@@ -483,8 +495,9 @@ type AdoptSweeper struct {
 
 	// reRender is the workspaces a pass attached a connection in and that
 	// no converge has rendered since: kept across failed passes and failed
-	// converges, so the box's .credentials.age catches up. Sweeps run one
-	// at a time (Run, SweepOnce), so no lock.
+	// converges, so the box's .credentials.age catches up. With
+	// Mirror.RenderPending set the database keeps the same mark across a
+	// restart. Sweeps run one at a time (Run, SweepOnce), so no lock.
 	reRender map[string]bool
 }
 
@@ -589,9 +602,10 @@ func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) adoptedKinds 
 }
 
 // convergeAttached renders slug's files after a pass attached a connection
-// (now or in a pass whose converge has not succeeded yet): the box's
-// .credentials.age file has the new token only once rendered. Not after a
-// failed pass, which would overwrite what it did not get to take in.
+// (now, or in a pass whose converge has not succeeded yet, in this process or
+// marked in the database before a restart): the box's .credentials.age file
+// has the new token only once rendered. Not after a failed pass, which would
+// overwrite what it did not get to take in.
 func (s *AdoptSweeper) convergeAttached(ctx context.Context, slug string, pipelinesOK, attached bool) {
 	if attached {
 		if s.reRender == nil {
@@ -599,7 +613,7 @@ func (s *AdoptSweeper) convergeAttached(ctx context.Context, slug string, pipeli
 		}
 		s.reRender[slug] = true
 	}
-	if !pipelinesOK || !s.reRender[slug] {
+	if !pipelinesOK || (!s.reRender[slug] && !s.Mirror.renderPending(ctx, slug)) {
 		return
 	}
 	if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {

@@ -83,8 +83,12 @@ func TestConnectionNamesMigration(t *testing.T) {
 		}
 	}
 
+	// The store writes the current schema (000022 split the name).
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
 	r := &Repository{DB: db}
-	dup := &workspace.Connection{ID: "c-dup", CustomerSlug: slug, Type: "postgres", Name: "solo", Status: "active", Credentials: json.RawMessage(`{}`)}
+	dup := &workspace.Connection{ID: "c-dup", CustomerSlug: slug, Type: "postgres", Name: "solo-2", DisplayName: "solo", Status: "active", Credentials: json.RawMessage(`{}`)}
 	if err := r.CreateConnection(ctx, dup); !errors.Is(err, workspace.ErrConnectionAlreadyExists) {
 		t.Fatalf("a name another type has: err = %v, want ErrConnectionAlreadyExists", err)
 	}

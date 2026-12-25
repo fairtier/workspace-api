@@ -40,6 +40,17 @@ func (m *mockConnectionStore) ListConnections(context.Context, string) ([]worksp
 
 func (m *mockConnectionStore) DeleteConnection(context.Context, string, string) error { return nil }
 
+func (m *mockConnectionStore) GetConnectionByName(_ context.Context, _, name string) (*workspace.Connection, error) {
+	if m.conn == nil || m.conn.Name != name {
+		return nil, workspace.ErrConnectionNotFound
+	}
+	return m.conn, nil
+}
+
+func (m *mockConnectionStore) UpdateConnectionDisplayName(context.Context, string, string, string) error {
+	return nil
+}
+
 // googleConnection builds a stored google connection whose consent granted
 // exactly the given scopes (none = a connection minted before scopes were
 // recorded).

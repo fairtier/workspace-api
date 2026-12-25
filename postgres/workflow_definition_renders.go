@@ -32,7 +32,7 @@ func (r *Repository) UpsertWorkflowDefinitionRender(ctx context.Context, render 
 // of a customer's workflows, keyed by workflow id.
 func (r *Repository) GetWorkflowDefinitionRenders(ctx context.Context, customerSlug string) (map[workspace.WorkflowID]workspace.WorkflowDefinitionRender, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT r.workflow_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held
+		`SELECT r.workflow_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held, r.pending_display_name
 		 FROM workflow_definition_renders r
 		 JOIN workflows w ON w.id = r.workflow_id
 		 WHERE w.customer_slug = $1`,
@@ -46,7 +46,7 @@ func (r *Repository) GetWorkflowDefinitionRenders(ctx context.Context, customerS
 	out := make(map[workspace.WorkflowID]workspace.WorkflowDefinitionRender)
 	for rows.Next() {
 		var render workspace.WorkflowDefinitionRender
-		if err := rows.Scan(&render.WorkflowID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld); err != nil {
+		if err := rows.Scan(&render.WorkflowID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld, &render.PendingDisplayName); err != nil {
 			return nil, fmt.Errorf("postgres: scan workflow definition render: %w", err)
 		}
 		out[render.WorkflowID] = render
@@ -82,6 +82,18 @@ func (r *Repository) MarkWorkflowDefinitionDeletionHeld(ctx context.Context, id 
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: mark workflow definition deletion held: %w", err)
+	}
+	return nil
+}
+
+// SetWorkflowPendingDisplayName records the display name a workflow's file
+// asks for while another one has it, or clears it with "" (migration
+// 000023). A render leaves it alone.
+func (r *Repository) SetWorkflowPendingDisplayName(ctx context.Context, id workspace.WorkflowID, display string) error {
+	if _, err := r.DB.ExecContext(ctx,
+		`UPDATE workflow_definition_renders SET pending_display_name = $2 WHERE workflow_id = $1`,
+		id, display); err != nil {
+		return fmt.Errorf("postgres: set pending workflow display name: %w", err)
 	}
 	return nil
 }

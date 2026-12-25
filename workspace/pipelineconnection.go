@@ -10,8 +10,10 @@ import (
 
 // A pipeline file names the workspace connection its credentials use with a
 // top-level, non-secret `connection: <name>` (workspace as code, "Identity in
-// files"). A connection's name is unique per workspace (migration 000020), so
-// the line is one plain name.
+// files"): the connection's name, its immutable slug (migration 000022). A
+// file written before it named the connection by its display name, which
+// readers still take, the name first (resolve), until the file format is
+// published (plan step 8); the converge renders the name.
 //
 // The reference is pipelines.connection_id (Pipeline.ConnectionID, migration
 // 000021), which the file's line is rendered from; the store writes it from
@@ -31,16 +33,18 @@ import (
 //   - no line on an edit of a pipeline that uses a connection is refused: a
 //     file cannot say which other credentials to use. Detach in the Console.
 
-// connectionIndex is a workspace's connections by id and by name.
+// connectionIndex is a workspace's connections by id, by name and by display
+// name.
 type connectionIndex struct {
-	names  map[string]string     // connection id → name
-	byName map[string]Connection // name → connection
+	names     map[string]string     // connection id → name
+	byName    map[string]Connection // name → connection
+	byDisplay map[string]Connection // display name → connection
 }
 
 // loadConnectionIndex lists the workspace's connections; none without a
 // connection store.
 func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug string) (connectionIndex, error) {
-	ix := connectionIndex{names: map[string]string{}, byName: map[string]Connection{}}
+	ix := connectionIndex{names: map[string]string{}, byName: map[string]Connection{}, byDisplay: map[string]Connection{}}
 	if m.Connections == nil {
 		return ix, nil
 	}
@@ -51,8 +55,19 @@ func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug s
 	for _, c := range conns {
 		ix.names[c.ID] = c.Name
 		ix.byName[c.Name] = c
+		ix.byDisplay[c.DisplayName] = c
 	}
 	return ix, nil
+}
+
+// resolve is the connection a file's connection: line names: by its name,
+// else (a file in the form before names) by its display name.
+func (ix connectionIndex) resolve(ref string) (Connection, bool) {
+	if c, ok := ix.byName[ref]; ok {
+		return c, true
+	}
+	c, ok := ix.byDisplay[ref]
+	return c, ok
 }
 
 // fileConnection is the connection: line of p's file: the name of the
@@ -64,6 +79,17 @@ func (ix connectionIndex) fileConnection(p *Pipeline, creds json.RawMessage) str
 		return name
 	}
 	return p.UnresolvedConnection
+}
+
+// namesAttached reports whether ref names the existing connection p's
+// credentials use.
+func (ix connectionIndex) namesAttached(p *Pipeline, ref string) bool {
+	id, ok := googleConnectionRef(p.SourceType, p.SourceCredentials)
+	if !ok || ix.names[id] == "" {
+		return false
+	}
+	conn, found := ix.resolve(ref)
+	return found && conn.ID == id
 }
 
 // attachedName is the name of the existing connection creds reference, or "".
@@ -130,6 +156,11 @@ func applyFileConnection(p *Pipeline, name string, ix connectionIndex, live bool
 	if name == current {
 		return change, ""
 	}
+	if ix.namesAttached(p, name) {
+		// The connection it uses, by its display name (a file from before
+		// names): the converge writes its name.
+		return change, ""
+	}
 	attached := ix.attachedName(p, p.SourceCredentials) != ""
 	if name == "" {
 		if attached && live {
@@ -141,7 +172,7 @@ func applyFileConnection(p *Pipeline, name string, ix connectionIndex, live bool
 	if !isGoogleOAuthSourceType(p.SourceType) {
 		return change, "connection: names a Google connection, which a " + p.SourceType + " pipeline does not use; remove the line"
 	}
-	conn, ok := ix.byName[name]
+	conn, ok := ix.resolve(name)
 	if !ok {
 		if live {
 			return change, "it names the connection " + name + ", which this workspace does not have; connect it first" + keepLine(current)
@@ -269,7 +300,7 @@ func (m *PipelineMirror) attachPendingConnections(ctx context.Context, st *pipel
 		if err != nil {
 			return err
 		}
-		conn, ok := ix.byName[listed.UnresolvedConnection]
+		conn, ok := ix.resolve(listed.UnresolvedConnection)
 		if !ok {
 			continue
 		}
@@ -295,7 +326,7 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, st *pipeli
 	// named another connection or dropped the line, and a Console save may
 	// have entered credentials. Only a row still waiting for conn, and using
 	// no connection that exists, is attached.
-	if p.UnresolvedConnection != conn.Name || ix.attachedName(p, p.SourceCredentials) != "" {
+	if p.UnresolvedConnection != listed.UnresolvedConnection || ix.attachedName(p, p.SourceCredentials) != "" {
 		listed.UnresolvedConnection = p.UnresolvedConnection
 		return nil
 	}
@@ -305,10 +336,11 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, st *pipeli
 		return nil
 	}
 	p.UpdatedAt = time.Now()
+	m.markRenderPending(ctx, p.ID)
 	if err := m.Pipelines.UpdatePipeline(ctx, p); err != nil {
 		return fmt.Errorf("attach connection %s to %s: %w", conn.Name, p.Name, err)
 	}
-	m.storeConnectionChange(ctx, st, p, conn.Name, change)
+	m.storeConnectionChange(ctx, st, p, listed.UnresolvedConnection, change)
 	listed.UnresolvedConnection = ""
 	if m.Logger != nil {
 		m.Logger.InfoContext(ctx, "pipeline connection attached", "pipeline", p.ID, "connection", conn.Name)

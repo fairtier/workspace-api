@@ -46,6 +46,36 @@ func (s *ConnectionServer) ListConnections(ctx context.Context, _ *connect.Reque
 	return connect.NewResponse(out), nil
 }
 
+func (s *ConnectionServer) GetConnection(ctx context.Context, req *connect.Request[connectionv1.GetConnectionRequest]) (*connect.Response[connectionv1.GetConnectionResponse], error) {
+	slug, err := s.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if (req.Msg.Id == "") == (req.Msg.Slug == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and slug is required"))
+	}
+	c, err := s.Service.GetConnection(ctx, slug, req.Msg.Id, req.Msg.Slug)
+	if err != nil {
+		return nil, connectionErr(err)
+	}
+	return connect.NewResponse(&connectionv1.GetConnectionResponse{Connection: connectionProto(c)}), nil
+}
+
+func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Request[connectionv1.UpdateConnectionRequest]) (*connect.Response[connectionv1.UpdateConnectionResponse], error) {
+	slug, err := s.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug)
+	if err != nil {
+		return nil, connectionErr(err)
+	}
+	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: connectionProto(c)}), nil
+}
+
 func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Request[connectionv1.CreateConnectionRequest]) (*connect.Response[connectionv1.CreateConnectionResponse], error) {
 	slug, err := s.resolve(ctx)
 	if err != nil {
@@ -56,7 +86,11 @@ func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Re
 	if grantID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a connection source is required (google_grant_id)"))
 	}
-	c, err := s.Service.CreateGoogleConnection(ctx, slug, grantID, req.Msg.Name)
+	display := req.Msg.DisplayName
+	if display == "" {
+		display = req.Msg.Name
+	}
+	c, err := s.Service.CreateGoogleConnection(ctx, slug, grantID, workspace.ConnectionNames{DisplayName: display, Name: req.Msg.Slug})
 	if err != nil {
 		return nil, connectionErr(err)
 	}
@@ -108,6 +142,9 @@ func (s *ConnectionServer) resolve(ctx context.Context) (string, error) {
 
 // connectionErr maps domain sentinels onto Connect codes.
 func connectionErr(err error) error {
+	if cerr, ok := validationDomainError(err); ok {
+		return cerr
+	}
 	switch {
 	case errors.Is(err, workspace.ErrConnectionNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
@@ -126,12 +163,14 @@ func connectionErr(err error) error {
 
 func connectionProto(c *workspace.Connection) *connectionv1.Connection {
 	out := &connectionv1.Connection{
-		Id:     c.ID,
-		Type:   c.Type,
-		Name:   c.Name,
-		Status: c.Status,
-		Email:  c.GoogleEmail(),
-		Scopes: c.GoogleScopes(),
+		Id:          c.ID,
+		Type:        c.Type,
+		Name:        c.DisplayName,
+		DisplayName: c.DisplayName,
+		Slug:        c.Name,
+		Status:      c.Status,
+		Email:       c.GoogleEmail(),
+		Scopes:      c.GoogleScopes(),
 	}
 	if !c.CreatedAt.IsZero() {
 		out.CreatedAt = c.CreatedAt.UTC().Format(time.RFC3339)

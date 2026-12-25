@@ -31,7 +31,7 @@ func (r *Repository) UpsertTransformationDefinitionRender(ctx context.Context, r
 // for all of a customer's transformations, keyed by transformation id.
 func (r *Repository) GetTransformationDefinitionRenders(ctx context.Context, customerSlug string) (map[workspace.TransformationID]workspace.TransformationDefinitionRender, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT r.transformation_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held, r.deletion_refused
+		`SELECT r.transformation_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held, r.deletion_refused, r.pending_display_name
 		 FROM transformation_definition_renders r
 		 JOIN transformations t ON t.id = r.transformation_id
 		 WHERE t.customer_slug = $1`,
@@ -45,7 +45,7 @@ func (r *Repository) GetTransformationDefinitionRenders(ctx context.Context, cus
 	out := make(map[workspace.TransformationID]workspace.TransformationDefinitionRender)
 	for rows.Next() {
 		var render workspace.TransformationDefinitionRender
-		if err := rows.Scan(&render.TransformationID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld, &render.DeletionRefused); err != nil {
+		if err := rows.Scan(&render.TransformationID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld, &render.DeletionRefused, &render.PendingDisplayName); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation definition render: %w", err)
 		}
 		out[render.TransformationID] = render
@@ -80,6 +80,18 @@ func (r *Repository) MarkTransformationDefinitionDeletion(ctx context.Context, i
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: mark transformation definition deletion: %w", err)
+	}
+	return nil
+}
+
+// SetTransformationPendingDisplayName records the display name a
+// transformation's file asks for while another one has it, or clears it with
+// "" (migration 000023). A render leaves it alone.
+func (r *Repository) SetTransformationPendingDisplayName(ctx context.Context, id workspace.TransformationID, display string) error {
+	if _, err := r.DB.ExecContext(ctx,
+		`UPDATE transformation_definition_renders SET pending_display_name = $2 WHERE transformation_id = $1`,
+		id, display); err != nil {
+		return fmt.Errorf("postgres: set pending transformation display name: %w", err)
 	}
 	return nil
 }

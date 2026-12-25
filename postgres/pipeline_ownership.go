@@ -70,3 +70,38 @@ func (r *Repository) MarkPipelineDefinitionRefused(ctx context.Context, id works
 	}
 	return nil
 }
+
+var _ workspace.PipelineRenderPendingStore = (*Repository)(nil)
+
+// MarkPipelineCredentialsRenderPending marks a pipeline whose credential file
+// an attached connection has not reached yet (migration 000023).
+func (r *Repository) MarkPipelineCredentialsRenderPending(ctx context.Context, id workspace.PipelineID) error {
+	if _, err := r.DB.ExecContext(ctx,
+		`UPDATE pipelines SET credentials_render_pending = true WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("postgres: mark credentials render pending: %w", err)
+	}
+	return nil
+}
+
+// PipelineCredentialsRenderPending reports whether a pipeline of the
+// workspace is marked, archived ones included (an attach may precede an
+// archive; the converge clears both alike).
+func (r *Repository) PipelineCredentialsRenderPending(ctx context.Context, customerSlug string) (bool, error) {
+	var pending bool
+	if err := r.DB.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pipelines WHERE customer_slug = $1 AND credentials_render_pending)`,
+		customerSlug).Scan(&pending); err != nil {
+		return false, fmt.Errorf("postgres: read credentials render pending: %w", err)
+	}
+	return pending, nil
+}
+
+// ClearPipelineCredentialsRenderPending clears the workspace's marks.
+func (r *Repository) ClearPipelineCredentialsRenderPending(ctx context.Context, customerSlug string) error {
+	if _, err := r.DB.ExecContext(ctx,
+		`UPDATE pipelines SET credentials_render_pending = false
+		  WHERE customer_slug = $1 AND credentials_render_pending`, customerSlug); err != nil {
+		return fmt.Errorf("postgres: clear credentials render pending: %w", err)
+	}
+	return nil
+}

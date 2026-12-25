@@ -14,6 +14,15 @@ service WarehouseService {
   // CreateWarehouse creates a new Iceberg warehouse in the tenant's Lakekeeper
   // catalog. Storage can be inherited from the workspace or provided explicitly.
   rpc CreateWarehouse(CreateWarehouseRequest) returns (CreateWarehouseResponse) {}
+
+  // GetWarehouse returns one warehouse, by id or by slug (import by name).
+  // NOT_FOUND when the catalog has none.
+  rpc GetWarehouse(GetWarehouseRequest) returns (GetWarehouseResponse) {}
+
+  // UpdateWarehouse changes a warehouse's display name. The slug cannot
+  // change: a request whose slug is set and differs is refused
+  // (INVALID_ARGUMENT) and nothing is saved.
+  rpc UpdateWarehouse(UpdateWarehouseRequest) returns (UpdateWarehouseResponse) {}
 }
 
 message ListWarehousesRequest {}
@@ -23,14 +32,47 @@ message ListWarehousesResponse {
 }
 
 message CreateWarehouseRequest {
-  // Warehouse name. Must be unique within the tenant's catalog.
+  // The slug, when slug is empty: what clients that know no slug send.
   string name = 1;
   // Key prefix to isolate this warehouse's data within the bucket.
-  // Defaults to the warehouse name if omitted.
+  // Defaults to the warehouse's slug if omitted.
   string key_prefix = 2;
   // Optional custom S3 storage config. If omitted, inherits the workspace's
   // effective S3 configuration (managed R2 or BYOS).
   S3Config s3 = 3;
+  // The warehouse's permanent name (see Warehouse.slug). Empty: name, and
+  // when both are empty, derived from the display name (letters without
+  // their accents, everything else that is not a letter or a digit as "-",
+  // cut to 63), with "-2", "-3" and so on when taken. Given, it must be a
+  // valid, free slug: INVALID_ARGUMENT or ALREADY_EXISTS otherwise.
+  string slug = 4;
+  // What the Console shows (see Warehouse.display_name). Empty: the slug.
+  string display_name = 5;
+}
+
+message GetWarehouseRequest {
+  // Exactly one of id and slug.
+  string id = 1;
+  // The warehouse's slug (Warehouse.slug).
+  string slug = 2;
+}
+
+message GetWarehouseResponse {
+  Warehouse warehouse = 1;
+}
+
+message UpdateWarehouseRequest {
+  string id = 1;
+  // The new display name; empty keeps the current one.
+  string display_name = 2;
+  // Optional: the slug the caller expects the warehouse to have. The slug
+  // cannot change, so any other value is refused (INVALID_ARGUMENT) and
+  // nothing is saved; empty is not checked.
+  string slug = 3;
+}
+
+message UpdateWarehouseResponse {
+  Warehouse warehouse = 1;
 }
 
 // S3Config mirrors provisioning.v1.S3Config field-for-field (same numbers and
@@ -102,6 +144,13 @@ message CreateWarehouseResponse {
 message Warehouse {
   // Lakekeeper-assigned warehouse UUID.
   string id = 1;
-  // Warehouse name.
+  // The slug, the same as slug. Kept for clients that know no slug.
   string name = 2;
+  // The warehouse's name in the catalog: a lowercase DNS label
+  // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+  // create. It is the catalog name a query engine attaches the warehouse
+  // under. A different slug is a different warehouse.
+  string slug = 3;
+  // What the Console shows and renames. Mutable; the slug until one is set.
+  string display_name = 4;
 }

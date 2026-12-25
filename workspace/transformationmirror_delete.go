@@ -31,36 +31,99 @@ func (m *TransformationMirror) adoptDeletions(ctx context.Context, customerSlug 
 	if err != nil {
 		return deleted, err
 	}
-	return deleted, m.applyPendingDisplayNames(ctx)
+	return deleted, m.applyPendingDisplayNames(ctx, customerSlug)
 }
 
 // applyPendingDisplayNames gives each imported transformation waiting for
 // its file's display name that name, once no other transformation holds it.
-func (m *TransformationMirror) applyPendingDisplayNames(ctx context.Context) error {
-	for id, display := range m.pendingDisplay {
-		t, err := m.Transformations.GetTransformation(ctx, TransformationID(id))
-		if errors.Is(err, ErrTransformationNotFound) {
-			delete(m.pendingDisplay, id)
+// One whose holder is not on its way out (its file is in the repo, or the
+// deletions just kept it) is reported once and stops waiting.
+func (m *TransformationMirror) applyPendingDisplayNames(ctx context.Context, customerSlug string) error {
+	if m.DefinitionRenders == nil {
+		return nil
+	}
+	rows, err := m.DefinitionRenders.GetTransformationDefinitionRenders(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("get transformation definition renders: %w", err)
+	}
+	for id, row := range rows {
+		if row.PendingDisplayName == "" {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("get transformation %s: %w", id, err)
+		if err := m.applyPendingDisplayName(ctx, customerSlug, id, row.PendingDisplayName, rows); err != nil {
+			return err
 		}
-		if t.DisplayName != t.Name {
-			delete(m.pendingDisplay, id) // renamed since, in the Console or the file
-			continue
-		}
-		t.DisplayName, t.UpdatedAt = display, time.Now()
-		err = m.Transformations.UpdateTransformation(ctx, t)
-		if errors.Is(err, ErrTransformationAlreadyExists) {
-			continue // still held: the next pass tries again
-		}
-		if err != nil {
-			return fmt.Errorf("give %s its display name: %w", id, err)
-		}
-		delete(m.pendingDisplay, id)
 	}
 	return nil
+}
+
+func (m *TransformationMirror) applyPendingDisplayName(ctx context.Context, customerSlug string, id TransformationID, display string, rows map[TransformationID]TransformationDefinitionRender) error {
+	t, err := m.Transformations.GetTransformation(ctx, id)
+	if errors.Is(err, ErrTransformationNotFound) {
+		return nil // the row goes with it
+	}
+	if err != nil {
+		return fmt.Errorf("get transformation %s: %w", id, err)
+	}
+	if t.DisplayName != t.Name {
+		m.setPendingDisplayName(ctx, id, "") // renamed since, in the Console or the file
+		return nil
+	}
+	t.DisplayName, t.UpdatedAt = display, time.Now()
+	err = m.Transformations.UpdateTransformation(ctx, t)
+	if errors.Is(err, ErrTransformationAlreadyExists) {
+		return m.displayNameStillHeld(ctx, customerSlug, t, display, rows)
+	}
+	if err != nil {
+		return fmt.Errorf("give %s its display name: %w", id, err)
+	}
+	m.setPendingDisplayName(ctx, id, "")
+	return nil
+}
+
+// displayNameStillHeld waits for a holder whose deletion is pending, and
+// otherwise tells the user the display name is taken and stops waiting: the
+// next render writes the transformation's name into its file.
+func (m *TransformationMirror) displayNameStillHeld(ctx context.Context, customerSlug string, t *Transformation, display string, rows map[TransformationID]TransformationDefinitionRender) error {
+	all, err := m.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("list transformations: %w", err)
+	}
+	holder := ""
+	for _, o := range all {
+		if o.ID != t.ID && o.DisplayName == display {
+			if rows[o.ID].DeletionPending() {
+				return nil // on its way out: the next pass tries again
+			}
+			holder = o.Name
+		}
+	}
+	if holder == "" {
+		return nil // freed since the update: the next pass takes it
+	}
+	m.setPendingDisplayName(ctx, t.ID, "")
+	filePath := transformationsDir + t.Name + ".yaml"
+	m.notify(ctx, Notification{
+		CustomerSlug: customerSlug,
+		Type:         "info",
+		Title:        "Transformation display name already taken",
+		Body: fmt.Sprintf("%s asks for the display name %q, which the transformation %s already has, so it shows its name %s instead. Give one of them another display name, in the Console or in its file.",
+			filePath, display, holder, t.Name),
+		Link: transformationLink(t.ID),
+	})
+	return nil
+}
+
+// setPendingDisplayName records the display name t waits for, or clears it
+// with "". Best-effort: a lost record leaves the transformation its name as
+// its display name, which the next render writes into its file.
+func (m *TransformationMirror) setPendingDisplayName(ctx context.Context, id TransformationID, display string) {
+	if m.DefinitionRenders == nil {
+		return
+	}
+	if err := m.DefinitionRenders.SetTransformationPendingDisplayName(ctx, id, display); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "record pending transformation display name", "transformation", id, "err", err)
+	}
 }
 
 // deleteGone is adoptDeletions' deletions.

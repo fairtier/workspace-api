@@ -175,6 +175,9 @@ func (r *Repository) unarchive(ctx context.Context, tx *sql.Tx, p *workspace.Pip
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
 		}
+		if isConnectionGone(err) {
+			return workspace.ErrConnectionGone
+		}
 		return fmt.Errorf("postgres: unarchive pipeline: %w", err)
 	}
 	p.ArchivedAt = nil

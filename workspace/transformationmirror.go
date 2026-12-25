@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ type TransformationDefinitionRender struct {
 	// mass-deletion guard or refused because a workflow step uses it.
 	DeletionHeld    bool
 	DeletionRefused bool
+	// PendingDisplayName is the display name the file asks for while
+	// another transformation holds it (pendingDisplayNames), or "".
+	PendingDisplayName string
 }
 
 // DeletionPending is whether the file is gone from the repo while its
@@ -66,6 +70,10 @@ type TransformationDefinitionRenderStore interface {
 	// MarkTransformationDefinitionDeletion sets the held and refused flags
 	// of a deletion from git (adopt pass).
 	MarkTransformationDefinitionDeletion(ctx context.Context, id TransformationID, held, refused bool) error
+	// SetTransformationPendingDisplayName records (or, with "", clears) the
+	// display name the file asks for while another transformation has it.
+	// A render keeps it.
+	SetTransformationPendingDisplayName(ctx context.Context, id TransformationID, display string) error
 }
 
 // TransformationMirror renders a customer's transformation execution configs
@@ -118,9 +126,6 @@ type TransformationMirror struct {
 	// deletionSkips dedupes the held and refused deletion notifications:
 	// transformationsDir → the held set, a file path → its dependants.
 	deletionSkips importSkips
-	// pendingDisplay are imported transformations waiting for their file's
-	// display name.
-	pendingDisplay pendingDisplayNames
 }
 
 // transformationFile is the rendered YAML shape of one transformation
@@ -184,11 +189,11 @@ func (m *TransformationMirror) SyncCustomer(ctx context.Context, customerSlug st
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)
 	}
-	desired, err := renderTransformationFiles(transformations)
+	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
 	if err != nil {
 		return err
 	}
-	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
+	desired, err := renderTransformationFiles(withPendingDisplayNames(transformations, defRenders))
 	if err != nil {
 		return err
 	}
@@ -359,6 +364,19 @@ func (m *TransformationMirror) notifyDefinitionDrift(ctx context.Context, custom
 type transformationDefinitionFile struct {
 	transformationID TransformationID
 	content          string
+}
+
+// withPendingDisplayNames is transformations as their files render them: one
+// still waiting for its file's display name (pendingDisplayNames) keeps the
+// file saying it, rather than its name for as long as the wait lasts.
+func withPendingDisplayNames(transformations []Transformation, rows map[TransformationID]TransformationDefinitionRender) []Transformation {
+	out := slices.Clone(transformations)
+	for i := range out {
+		if row := rows[out[i].ID]; row.PendingDisplayName != "" && out[i].DisplayName == out[i].Name {
+			out[i].DisplayName = row.PendingDisplayName
+		}
+	}
+	return out
 }
 
 // renderTransformationFiles maps transformations to path → desired file.

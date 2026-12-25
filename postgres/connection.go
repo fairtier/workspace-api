@@ -21,10 +21,13 @@ func (r *Repository) CreateConnection(ctx context.Context, c *workspace.Connecti
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
 	}
+	if c.DisplayName == "" {
+		c.DisplayName = c.Name
+	}
 	_, err = r.DB.ExecContext(ctx,
-		`INSERT INTO connections (id, customer_slug, type, name, status, config, credentials)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		c.ID, c.CustomerSlug, c.Type, c.Name, c.Status, []byte(config), encCreds,
+		`INSERT INTO connections (id, customer_slug, type, name, display_name, status, config, credentials)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		c.ID, c.CustomerSlug, c.Type, c.Name, c.DisplayName, c.Status, []byte(config), encCreds,
 	)
 	if isUniqueViolation(err) {
 		return workspace.ErrConnectionAlreadyExists
@@ -62,13 +65,42 @@ func (r *Repository) ReauthorizeConnection(ctx context.Context, customerSlug, id
 	return nil
 }
 
+// UpdateConnectionDisplayName renames a connection's display name; its name
+// stays (a trigger refuses a change, migration 000022).
+func (r *Repository) UpdateConnectionDisplayName(ctx context.Context, customerSlug, id, displayName string) error {
+	res, err := r.DB.ExecContext(ctx,
+		`UPDATE connections SET display_name = $3, updated_at = now()
+		 WHERE customer_slug = $1 AND id = $2`,
+		customerSlug, id, displayName,
+	)
+	if isUniqueViolation(err) {
+		return workspace.ErrConnectionAlreadyExists
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: update connection display name: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return workspace.ErrConnectionNotFound
+	}
+	return nil
+}
+
+// connectionColumns is what scanConnection reads.
+const connectionColumns = `id, customer_slug, type, name, display_name, status, config, credentials, created_at, updated_at`
+
+// GetConnectionByName returns the workspace's connection of that name (its
+// slug).
+func (r *Repository) GetConnectionByName(ctx context.Context, customerSlug, name string) (*workspace.Connection, error) {
+	return r.getConnection(ctx, `WHERE customer_slug = $1 AND name = $2`, customerSlug, name)
+}
+
 // GetConnection returns one connection, slug-scoped.
 func (r *Repository) GetConnection(ctx context.Context, customerSlug, id string) (*workspace.Connection, error) {
-	row := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, type, name, status, config, credentials, created_at, updated_at
-		 FROM connections WHERE customer_slug = $1 AND id = $2`,
-		customerSlug, id,
-	)
+	return r.getConnection(ctx, `WHERE customer_slug = $1 AND id = $2`, customerSlug, id)
+}
+
+func (r *Repository) getConnection(ctx context.Context, where string, args ...any) (*workspace.Connection, error) {
+	row := r.DB.QueryRowContext(ctx, `SELECT `+connectionColumns+` FROM connections `+where, args...)
 	c, err := scanConnection(row, r)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrConnectionNotFound
@@ -82,7 +114,7 @@ func (r *Repository) GetConnection(ctx context.Context, customerSlug, id string)
 // ListConnections returns the workspace's connections, newest first.
 func (r *Repository) ListConnections(ctx context.Context, customerSlug string) ([]workspace.Connection, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, customer_slug, type, name, status, config, credentials, created_at, updated_at
+		`SELECT `+connectionColumns+`
 		 FROM connections WHERE customer_slug = $1 ORDER BY created_at DESC`,
 		customerSlug,
 	)
@@ -132,9 +164,10 @@ func (r *Repository) DeleteConnection(ctx context.Context, customerSlug, id stri
 		if inUse {
 			return workspace.ErrConnectionInUse
 		}
-		// An archived pipeline keeps the name, as a file naming a connection
-		// the workspace does not have does: it attaches again once one of
-		// that name exists (migration 000021). The FK clears the id.
+		// An archived pipeline keeps the name (the slug its file names), as a
+		// file naming a connection the workspace does not have does: it
+		// attaches again once one of that name exists (migration 000021). The
+		// FK clears the id.
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE pipelines SET unresolved_connection = COALESCE(NULLIF(unresolved_connection, ''), $2) WHERE connection_id = $1`, id, name,
 		); err != nil {
@@ -177,7 +210,7 @@ func scanConnection(row rowScanner, r *Repository) (*workspace.Connection, error
 	var c workspace.Connection
 	var config []byte
 	var storedCreds string
-	if err := row.Scan(&c.ID, &c.CustomerSlug, &c.Type, &c.Name, &c.Status,
+	if err := row.Scan(&c.ID, &c.CustomerSlug, &c.Type, &c.Name, &c.DisplayName, &c.Status,
 		&config, &storedCreds, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}

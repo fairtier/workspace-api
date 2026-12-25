@@ -164,11 +164,11 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 	err = centralTransformations.CreateTransformation(ctx, &workspace.Transformation{
 		ID:           soakHydrateTransformationID,
 		CustomerSlug: "acme",
-		Name:         "Nightly Marts",
-		RepoRef:      "main",
-		Schedule:     "0 2 * * *",
-		DBTSelector:  "marts",
-		Enabled:      true,
+		Name:         "nightly-marts", DisplayName: "Nightly Marts",
+		RepoRef:     "main",
+		Schedule:    "0 2 * * *",
+		DBTSelector: "marts",
+		Enabled:     true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -221,11 +221,13 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 	t.Run("an empty box database imports what the repos already hold", func(t *testing.T) {
 		sweep(t)
 
-		got, err := boxPipelines.GetPipeline(ctx, soakHydratePipelineID)
+		// Release B files carry no id:, so the box names what it imports by
+		// the file's path; the id is its own.
+		got, err := boxPipelines.GetPipelineByName(ctx, "acme", "orders-sync")
 		if err != nil {
 			t.Fatalf("pipeline not hydrated: %v", err)
 		}
-		if got.Name != "Orders Sync" || got.SourceType != "rest_api" || got.Schedule != "0 * * * *" || !got.Enabled {
+		if got.DisplayName != "Orders Sync" || got.SourceType != "rest_api" || got.Schedule != "0 * * * *" || !got.Enabled {
 			t.Errorf("imported pipeline does not match the rendered file: %+v", got)
 		}
 		if !strings.Contains(string(got.SourceConfig), "api.example.com") {
@@ -234,15 +236,15 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 		if !got.CredentialsExternal {
 			t.Error("the .age file exists and this process cannot re-render it — the pipeline must import as externally-managed")
 		}
-		if row := boxDefRenders.rows[soakHydratePipelineID]; row.Path != yamlPath || row.BlobSHA != before[yamlPath] {
+		if row := boxDefRenders.rows[got.ID]; row.Path != yamlPath || row.BlobSHA != before[yamlPath] {
 			t.Errorf("render bookkeeping not stamped from the real tree: %+v", row)
 		}
 
-		tr, err := boxTransformations.GetTransformation(ctx, soakHydrateTransformationID)
+		tr, err := boxTransformations.GetTransformationByName(ctx, "acme", "nightly-marts")
 		if err != nil {
 			t.Fatalf("transformation not hydrated: %v", err)
 		}
-		if tr.Name != "Nightly Marts" || tr.DBTSelector != "marts" || tr.Schedule != "0 2 * * *" || !tr.Enabled {
+		if tr.DisplayName != "Nightly Marts" || tr.DBTSelector != "marts" || tr.Schedule != "0 2 * * *" || !tr.Enabled {
 			t.Errorf("imported transformation does not match the rendered file: %+v", tr)
 		}
 
@@ -283,7 +285,7 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 
 		sweep(t)
 
-		got, err := boxPipelines.GetPipeline(ctx, soakHydratePipelineID)
+		got, err := boxPipelines.GetPipelineByName(ctx, "acme", "orders-sync")
 		if err != nil {
 			t.Fatal(err)
 		}

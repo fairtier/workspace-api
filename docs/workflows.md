@@ -159,11 +159,15 @@ just imported):
   creates a second one. An `id:` line the file still carries is not followed.
   The import runs before the deletion, so while the old workflow still holds
   the file's display name the new one shows its name; the same sweep gives
-  it the display name once the old one is deleted (a copy: once the original
-  is deleted or renamed). That wait is in memory: a restart, or a save that
-  renders the file meanwhile, leaves the name as the display name. While the
-  old workflow's deletion is held, both exist and both run on their
-  schedule.
+  it the display name once the old one is deleted. The wait is kept on the
+  new workflow's render row (`pending_display_name`, migration 000023), so a
+  restart does not lose it, and a render meanwhile keeps the file asking for
+  the display name. While the old workflow's deletion is held, both exist and
+  both run on their schedule. A copy beside a file that stays (or a held
+  file a Console save rendered back) has its display name taken for good: a
+  notification says so once, the wait ends, and the next render writes the
+  new workflow's name as its display name; give it another one in the file
+  or the Console.
 - **A removed file** deletes the workflow and its run history, as
   `DeleteWorkflow` does, with a notification — never when the repository
   lists no files at all (a reset or unreadable repo, not anyone's intent).

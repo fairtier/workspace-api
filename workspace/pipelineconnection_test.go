@@ -33,9 +33,22 @@ func (l connectionList) ListConnections(context.Context, string) ([]workspace.Co
 }
 func (l connectionList) DeleteConnection(context.Context, string, string) error { return nil }
 
+func (l connectionList) GetConnectionByName(_ context.Context, _, name string) (*workspace.Connection, error) {
+	for i := range l {
+		if l[i].Name == name {
+			return &l[i], nil
+		}
+	}
+	return nil, workspace.ErrConnectionNotFound
+}
+
+func (l connectionList) UpdateConnectionDisplayName(context.Context, string, string, string) error {
+	return nil
+}
+
 func googleConn(id, name string) workspace.Connection {
 	return workspace.Connection{
-		ID: id, CustomerSlug: "acme", Type: workspace.ConnectionTypeGoogle, Name: name, Status: "active",
+		ID: id, CustomerSlug: "acme", Type: workspace.ConnectionTypeGoogle, Name: name, DisplayName: name, Status: "active",
 		Credentials: json.RawMessage(`{"refresh_token":"1//r-` + id + `","email":"` + name + `","client_id":"cid"}`),
 	}
 }

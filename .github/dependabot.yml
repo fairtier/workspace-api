@@ -36,7 +36,9 @@ updates:
       actions-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
-  # Also covers the pinned golang builder image (ARG GO_VERSION).
+  # Also covers the golang builder image, written literally in the Dockerfile's
+  # FROM so this ecosystem can see it. Finish its PR by raising `toolchain` in
+  # go.mod to the same patch; gomod updates never move that line.
   - package-ecosystem: docker
     directory: /
     schedule:

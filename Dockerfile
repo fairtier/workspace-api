@@ -1,22 +1,23 @@
 ############################
-# STEP 0 build arguments
+# STEP 0 Go toolchain
 ############################
-# Go 1.27.5 — the current stable patch release (1.27.5 carries security fixes
-# to encoding/json, mime/multipart and net/http, which this server uses).
-# Matches the
-# `toolchain go1.27.5` in go.mod — move the two together (CI resolves its
-# toolchain from go.mod, this pin is the only hand-maintained copy;
-# Dependabot's docker ecosystem watches it). The `go 1.27.0` directive stays
-# the minimum, so library consumers are not forced onto a patch release.
-ARG GO_VERSION=1.27.5
-ARG BASE_VARIANT=trixie
+# The Go toolchain is written literally in the builder FROM below, not held in
+# an ARG: Dependabot's docker ecosystem cannot bump a version interpolated from
+# a build argument, and with the literal tag it proposes each new Go patch.
+# Go 1.27.5 carries security fixes to encoding/json, mime/multipart and
+# net/http, which this server uses. Keep it equal to `toolchain go1.27.5` in
+# go.mod: Dependabot's gomod ecosystem does not move `go`/`toolchain`, so finish
+# a Dependabot bump of this FROM by raising the toolchain line in the same PR
+# (CI resolves its toolchain from go.mod, so until then it tests on the older
+# patch). The `go 1.27.0` directive stays the minimum, so library consumers are
+# not forced onto a patch release.
 
 ############################
 # STEP 1 build the binary
 ############################
 # Runs on the build platform: CGO is off, so Go cross-compiles for the target
 # and no emulation is needed.
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-${BASE_VARIANT} AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder
 
 WORKDIR /app
 

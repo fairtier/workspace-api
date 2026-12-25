@@ -234,3 +234,47 @@ func TestAccessTokenService_WorkspaceAdministration(t *testing.T) {
 		t.Errorf("alice sees revoked_at %q reason %v, want an admin revocation", got.RevokedAt, got.RevokedReason)
 	}
 }
+
+func TestAccessTokenService_CreateWorkspaceAccessToken(t *testing.T) {
+	client, signIn := accessTokenTestServer(t)
+	ctx := context.Background()
+	admin := signIn("customer-acme/admin")
+
+	_, err := client.CreateWorkspaceAccessToken(ctx, withBearer(&accesstokenv1.CreateWorkspaceAccessTokenRequest{
+		Name: "ci", Scopes: []string{"workspace:manage"},
+	}, signIn("customer-acme/alice")))
+	if connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("a member minted a workspace token: %v", err)
+	}
+	created, err := client.CreateWorkspaceAccessToken(ctx, withBearer(&accesstokenv1.CreateWorkspaceAccessTokenRequest{
+		Name: "ci", Scopes: []string{"workspace:manage"}, ExpiresInDays: 30,
+	}, admin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Msg.Token.OwnerKind != accesstokenv1.AccessTokenOwner_ACCESS_TOKEN_OWNER_WORKSPACE || !strings.HasPrefix(created.Msg.Secret, "ftw_") {
+		t.Fatalf("created %+v", created.Msg.Token)
+	}
+	// Not even an access token of the workspace's own may mint another.
+	_, err = client.CreateWorkspaceAccessToken(ctx, withBearer(&accesstokenv1.CreateWorkspaceAccessTokenRequest{
+		Name: "next", Scopes: []string{"workspace:manage"},
+	}, created.Msg.Secret))
+	if code := connect.CodeOf(err); err == nil || (code != connect.CodePermissionDenied && code != connect.CodeUnauthenticated) {
+		t.Errorf("a token minted a workspace token: %v", err)
+	}
+
+	mine, err := client.ListAccessTokens(ctx, withBearer(&accesstokenv1.ListAccessTokensRequest{}, admin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mine.Msg.Tokens) != 0 {
+		t.Errorf("the creator's own list holds %d tokens, want none", len(mine.Msg.Tokens))
+	}
+	all, err := client.ListWorkspaceAccessTokens(ctx, withBearer(&accesstokenv1.ListWorkspaceAccessTokensRequest{}, admin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Msg.Tokens) != 1 || all.Msg.Tokens[0].OwnerKind != accesstokenv1.AccessTokenOwner_ACCESS_TOKEN_OWNER_WORKSPACE || all.Msg.Tokens[0].Owner != "customer-acme/admin" {
+		t.Errorf("workspace list = %+v", all.Msg.Tokens)
+	}
+}

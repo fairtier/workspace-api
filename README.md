@@ -437,7 +437,10 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000015`
+Down migrations drop what the up migrations added, data included. `000016`
+(access token owners) first revokes every token the workspace owns, reason
+`admin`: the older release would otherwise run each as its creator's
+personal token. Mint them again after rolling forward. `000015`
 (pipeline names) rolls back cleanly: the display name becomes the name again
 and the files, which it never moved, are rendered at the paths the older
 release derives from it. A pipeline renamed after `000015`, or one whose file

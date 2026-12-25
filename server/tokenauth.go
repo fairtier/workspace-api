@@ -161,8 +161,8 @@ func AccessTokenFromContext(ctx context.Context) *workspace.AccessToken {
 // after an access token authenticated the request. For handler tests.
 func ContextWithAccessToken(ctx context.Context, t *workspace.AccessToken) context.Context {
 	ctx = context.WithValue(ctx, accessTokenKey{}, t)
-	ctx = core.ContextWithUserID(ctx, t.UserSub)
-	return core.ContextWithTokenProfile(ctx, core.TokenProfile{Subject: string(t.UserSub)})
+	ctx = core.ContextWithUserID(ctx, t.Principal())
+	return core.ContextWithTokenProfile(ctx, core.TokenProfile{Subject: string(t.Principal())})
 }
 
 // errAccessTokenRefused is what a handler that never serves access tokens
@@ -195,8 +195,24 @@ type workspaceAuthInterceptor struct {
 	tokens AccessTokenAuthenticator
 }
 
+// refuseTokenPrincipal runs after the sign-in verifier: a sign-in whose
+// subject has a workspace-owned token's principal shape
+// (workspace.IsTokenPrincipal) is refused, so that principal only ever comes
+// from a token row.
+func refuseTokenPrincipal(ctx context.Context) error {
+	if workspace.IsTokenPrincipal(core.UserIDFromContext(ctx)) {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid token"))
+	}
+	return nil
+}
+
 func (i workspaceAuthInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
-	viaUser := i.user.WrapUnary(next)
+	viaUser := i.user.WrapUnary(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if err := refuseTokenPrincipal(ctx); err != nil {
+			return nil, err
+		}
+		return next(ctx, req)
+	})
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		secret, ok := accessTokenBearer(req.Header())
 		if !ok {
@@ -216,7 +232,12 @@ func (i workspaceAuthInterceptor) WrapStreamingClient(next connect.StreamingClie
 }
 
 func (i workspaceAuthInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
-	viaUser := i.user.WrapStreamingHandler(next)
+	viaUser := i.user.WrapStreamingHandler(func(ctx context.Context, conn connect.StreamingHandlerConn) error {
+		if err := refuseTokenPrincipal(ctx); err != nil {
+			return err
+		}
+		return next(ctx, conn)
+	})
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
 		secret, ok := accessTokenBearer(conn.RequestHeader())
 		if !ok {

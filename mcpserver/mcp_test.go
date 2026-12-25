@@ -728,3 +728,26 @@ func TestMCP_TokenOfRemovedOwnerIsRefused(t *testing.T) {
 		t.Errorf("revoked_at = %v, reason = %q; want the token marked owner_removed", got.RevokedAt, got.RevokedReason)
 	}
 }
+
+// A workspace-owned token works at /mcp as its own principal and survives its
+// creator's removal.
+func TestMCP_WorkspaceOwnedTokenOutlivesItsCreator(t *testing.T) {
+	env := newTestEnv(t)
+	env.members.Add(workspace.Member{Subject: "customer-acme/admin", Name: "admin", Admin: true})
+	tok, secret, err := env.pats.CreateWorkspaceAccessToken(context.Background(), "customer-acme/admin",
+		workspace.CreateAccessTokenInput{Name: "nightly", Scopes: []string{workspace.ScopeWorkspaceRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.members.Remove("customer-acme/admin")
+	if resp := post(t, env.srv.URL+Path, secret, nil); resp.StatusCode == http.StatusUnauthorized {
+		t.Fatalf("workspace token after its creator left: %d", resp.StatusCode)
+	}
+	ti, err := NewTokenVerifier(env.pats, nil)(context.Background(), secret, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := callerFromTokenInfo(ti); !ok || c.UserID != tok.Principal() {
+		t.Errorf("caller = %+v, want the token's principal %q", c, tok.Principal())
+	}
+}

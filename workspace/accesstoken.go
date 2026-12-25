@@ -93,22 +93,67 @@ const (
 	RevokedOwnerRemoved RevokeReason = "owner_removed"
 )
 
+// TokenOwnerKind says who a token belongs to.
+type TokenOwnerKind string
+
+const (
+	// TokenOwnedByPerson: the person who minted it (UserSub). It acts as
+	// them and works only while they are an active member. The zero value
+	// reads as this, which is what every token minted before owner kinds
+	// existed (migration 000016) is.
+	TokenOwnedByPerson TokenOwnerKind = "person"
+	// TokenOwnedByWorkspace: the workspace itself, for a CI job or an IaC
+	// run that must outlive whoever set it up. A workspace administrator
+	// mints it (UserSub records who), only administrators list and revoke
+	// it, and it acts as its own principal (AccessToken.Principal), never
+	// as a person, so removing its creator neither ends it nor leaves it
+	// acting as someone who is gone.
+	TokenOwnedByWorkspace TokenOwnerKind = "workspace"
+)
+
+// tokenPrincipalPrefix starts the subject a workspace-owned token acts as.
+// No Casdoor user ID has this shape (a bare UUID, or "<org>/<name>"), and the
+// API refuses a sign-in that claims it (IsTokenPrincipal), so the principal
+// can only ever come from a token row.
+const tokenPrincipalPrefix = "ftw-token:"
+
+// IsTokenPrincipal reports whether id is the principal of a workspace-owned
+// access token rather than a person.
+func IsTokenPrincipal(id core.UserID) bool {
+	return strings.HasPrefix(string(id), tokenPrincipalPrefix)
+}
+
 // AccessToken is a stored token's metadata. The secret itself is never held
 // here: only its SHA-256, which the store indexes.
 type AccessToken struct {
 	ID           string
 	CustomerSlug string
-	UserSub      core.UserID
-	Name         string
-	Prefix       string
-	Hash         []byte
-	Scopes       []string
-	CreatedAt    time.Time
-	ExpiresAt    time.Time
-	LastUsedAt   *time.Time
-	RevokedAt    *time.Time
+	// UserSub is the person who minted the token: its owner when OwnerKind
+	// is TokenOwnedByPerson, only its creator when the workspace owns it.
+	UserSub    core.UserID
+	OwnerKind  TokenOwnerKind
+	Name       string
+	Prefix     string
+	Hash       []byte
+	Scopes     []string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
 	// RevokedReason is set together with RevokedAt.
 	RevokedReason RevokeReason
+}
+
+// WorkspaceOwned reports whether the workspace, not a person, owns the token.
+func (t *AccessToken) WorkspaceOwned() bool { return t.OwnerKind == TokenOwnedByWorkspace }
+
+// Principal is who a call made with the token acts as: its owner for a
+// person's token, the token's own principal for a workspace's.
+func (t *AccessToken) Principal() core.UserID {
+	if t.WorkspaceOwned() {
+		return core.UserID(tokenPrincipalPrefix + t.ID)
+	}
+	return t.UserSub
 }
 
 // HasScope reports whether the token grants scope, write implying read.
@@ -128,7 +173,8 @@ func HasAccessScope(scopes []string, scope string) bool {
 type AccessTokenStore interface {
 	// CreateAccessToken inserts t, setting ID and CreatedAt.
 	CreateAccessToken(ctx context.Context, t *AccessToken) error
-	// ListAccessTokens returns one person's tokens, newest first.
+	// ListAccessTokens returns the tokens one person owns, newest first:
+	// never the workspace-owned tokens they created.
 	ListAccessTokens(ctx context.Context, customerSlug string, userSub core.UserID) ([]AccessToken, error)
 	// GetAccessTokenByHash returns the token with that secret hash, or
 	// ErrAccessTokenNotFound. It does not filter on revocation or expiry;
@@ -137,15 +183,17 @@ type AccessTokenStore interface {
 	// ListWorkspaceAccessTokens returns every token of the workspace,
 	// whoever owns it, newest first.
 	ListWorkspaceAccessTokens(ctx context.Context, customerSlug string) ([]AccessToken, error)
-	// RevokeAccessToken sets revoked_at and the reason on one of the
-	// person's tokens (a no-op when already revoked: the first revocation's
-	// time and reason stay), or returns ErrAccessTokenNotFound.
+	// RevokeAccessToken sets revoked_at and the reason on one of the tokens
+	// the person owns (a no-op when already revoked: the first revocation's
+	// time and reason stay), or returns ErrAccessTokenNotFound — also for a
+	// workspace-owned token they created.
 	RevokeAccessToken(ctx context.Context, customerSlug string, userSub core.UserID, id string, at time.Time) error
 	// RevokeWorkspaceAccessToken revokes any token of the workspace, with
 	// the same first-revocation-wins rule, or returns ErrAccessTokenNotFound.
 	RevokeWorkspaceAccessToken(ctx context.Context, customerSlug, id string, at time.Time, reason RevokeReason) error
 	// RevokeOwnerAccessTokens revokes every not-yet-revoked token one person
-	// owns in the workspace and reports how many it revoked.
+	// owns in the workspace and reports how many it revoked. Workspace-owned
+	// tokens they created are not theirs and stay.
 	RevokeOwnerAccessTokens(ctx context.Context, customerSlug string, userSub core.UserID, at time.Time, reason RevokeReason) (int, error)
 	// TouchAccessToken records a use.
 	TouchAccessToken(ctx context.Context, id string, at time.Time) error
@@ -194,13 +242,39 @@ func (s *AccessTokenService) CreateAccessToken(ctx context.Context, callerID cor
 	if _, err := s.member(ctx, callerID); err != nil {
 		return nil, "", err
 	}
+	return s.mint(ctx, ws.Slug, callerID, TokenOwnedByPerson, name, scopes, lifetime)
+}
+
+// CreateWorkspaceAccessToken mints a token the workspace owns, for a
+// workspace administrator: one that keeps working after its creator leaves,
+// for a CI job or an IaC run. Anyone else gets ErrNotWorkspaceAdmin.
+func (s *AccessTokenService) CreateWorkspaceAccessToken(ctx context.Context, callerID core.UserID, in CreateAccessTokenInput) (*AccessToken, string, error) {
+	name, scopes, lifetime, err := validateAccessTokenInput(in)
+	if err != nil {
+		return nil, "", err
+	}
+	// requireAdmin asks the directory, so a sign-in that outlives its
+	// person's removal or demotion cannot mint one either.
+	ws, err := s.requireAdmin(ctx, callerID)
+	if err != nil {
+		return nil, "", err
+	}
+	t, secret, err := s.mint(ctx, ws.Slug, callerID, TokenOwnedByWorkspace, name, scopes, lifetime)
+	if err == nil && s.Logger != nil {
+		s.Logger.Info("workspace access token created", "token_id", t.ID, "admin", string(callerID), "scopes", t.Scopes)
+	}
+	return t, secret, err
+}
+
+func (s *AccessTokenService) mint(ctx context.Context, slug string, creator core.UserID, kind TokenOwnerKind, name string, scopes []string, lifetime time.Duration) (*AccessToken, string, error) {
 	secret, err := s.newSecret()
 	if err != nil {
 		return nil, "", fmt.Errorf("generate access token: %w", err)
 	}
 	t := &AccessToken{
-		CustomerSlug: ws.Slug,
-		UserSub:      callerID,
+		CustomerSlug: slug,
+		UserSub:      creator,
+		OwnerKind:    kind,
 		Name:         name,
 		Prefix:       secret[:displayPrefixLen],
 		Hash:         HashAccessToken(secret),
@@ -251,17 +325,19 @@ func (s *AccessTokenService) IsWorkspaceAdmin(ctx context.Context, callerID core
 	return m.Admin, nil
 }
 
-// WorkspaceAccessToken is a token as an administrator sees it: with its
-// owner. Owner is nil when the owner is no longer a member.
+// WorkspaceAccessToken is a token as an administrator sees it: with the person
+// who minted it (its owner, or for a workspace-owned token its creator).
+// Owner is nil when that person is no longer a member.
 type WorkspaceAccessToken struct {
 	AccessToken
 	Owner *Member
 }
 
-// ListWorkspaceAccessTokens returns every token of the workspace with its
-// owner, for an administrator. Tokens whose owner is no longer a member are
-// revoked on the way (RevokedOwnerRemoved), so the list shows why they no
-// longer work.
+// ListWorkspaceAccessTokens returns every token of the workspace with the
+// person who minted it, for an administrator. A person's tokens whose owner is
+// no longer a member are revoked on the way (RevokedOwnerRemoved), so the list
+// shows why they no longer work; a workspace-owned token whose creator left
+// is not.
 func (s *AccessTokenService) ListWorkspaceAccessTokens(ctx context.Context, callerID core.UserID) ([]WorkspaceAccessToken, error) {
 	ws, err := s.requireAdmin(ctx, callerID)
 	if err != nil {
@@ -279,7 +355,7 @@ func (s *AccessTokenService) ListWorkspaceAccessTokens(ctx context.Context, call
 	out := make([]WorkspaceAccessToken, 0, len(tokens))
 	marked := map[core.UserID]bool{}
 	for _, t := range tokens {
-		if removed[t.UserSub] && t.RevokedAt == nil {
+		if removed[t.UserSub] && t.RevokedAt == nil && !t.WorkspaceOwned() {
 			if !marked[t.UserSub] {
 				s.revokeRemovedOwner(ctx, ws.Slug, t.UserSub)
 				marked[t.UserSub] = true
@@ -417,6 +493,13 @@ func (s *AccessTokenService) checkUsable(ctx context.Context, t *AccessToken) er
 	if t.RevokedAt != nil || !s.now().Before(t.ExpiresAt) {
 		return ErrInvalidAccessToken
 	}
+	switch t.OwnerKind {
+	case TokenOwnedByWorkspace:
+		return s.checkWorkspaceOwned(ctx, t)
+	case TokenOwnedByPerson, "":
+	default:
+		return ErrInvalidAccessToken // a kind this binary does not know
+	}
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, t.UserSub)
 	if err != nil || ws.Slug != t.CustomerSlug {
 		return ErrInvalidAccessToken
@@ -430,6 +513,17 @@ func (s *AccessTokenService) checkUsable(ctx context.Context, t *AccessToken) er
 	}
 	if err != nil {
 		return fmt.Errorf("check access token owner: %w", err)
+	}
+	return nil
+}
+
+// checkWorkspaceOwned: nobody to ask about, since the workspace owns the
+// token and only expiry or an administrator's revocation ends it. Its row must
+// still be this deployment's workspace.
+func (s *AccessTokenService) checkWorkspaceOwned(ctx context.Context, t *AccessToken) error {
+	ws, err := s.Workspaces.GetWorkspace(ctx, t.CustomerSlug)
+	if err != nil || ws.Slug != t.CustomerSlug {
+		return ErrInvalidAccessToken
 	}
 	return nil
 }

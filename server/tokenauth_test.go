@@ -378,3 +378,39 @@ func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
 		}
 	}
 }
+
+// A workspace-owned manage token acts as its own principal and outlives its
+// creator; a sign-in cannot claim that principal.
+func TestWorkspaceAuth_WorkspaceOwnedToken(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	ctx := context.Background()
+	env.dir.Add(workspace.Member{Subject: "customer-acme/admin", Name: "admin", Admin: true})
+	tok, secret, err := env.svc.CreateWorkspaceAccessToken(ctx, "customer-acme/admin", workspace.CreateAccessTokenInput{Name: "terraform", Scopes: []string{workspace.ScopeWorkspaceManage}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.dir.Remove("customer-acme/admin")
+
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+	_, err = pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, secret))
+	wantCode(t, "workspace token after its creator left", err, 0)
+	if env.seen.user != tok.Principal() || env.seen.user == "customer-acme/admin" {
+		t.Errorf("handler ran as %q, want the token's principal %q", env.seen.user, tok.Principal())
+	}
+
+	calls := env.seen.calls
+	forged := env.signIn(string(tok.Principal()))
+	_, err = pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, forged))
+	wantCode(t, "sign-in claiming a token principal", err, connect.CodeUnauthenticated)
+	stream, err := notificationv1connect.NewNotificationServiceClient(env.client, env.url).
+		StreamNotifications(ctx, withBearer(&notificationv1.StreamNotificationsRequest{}, forged))
+	if err == nil {
+		for stream.Receive() {
+		}
+		err = stream.Err()
+	}
+	wantCode(t, "stream sign-in claiming a token principal", err, connect.CodeUnauthenticated)
+	if env.seen.calls != calls {
+		t.Error("a sign-in claiming a token principal reached a handler")
+	}
+}

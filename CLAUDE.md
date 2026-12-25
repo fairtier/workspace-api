@@ -39,7 +39,10 @@ new RPC until it is put on one side. A token row is never
 enough on its own: every use also asks the workspace's own Casdoor that the
 owner is still an active member (`workspace.MemberDirectory`,
 `casdoor.MemberDirectory`, cached 30s), and a failure to ask refuses the call
-without revoking anything. Conversely `/mcp`
+without revoking anything — except a token the workspace owns
+(`TokenOwnedByWorkspace`), which has no owner, acts as its own principal
+(`ftw-token:<id>`, which no sign-in may claim) and ends only by expiry or an
+administrator. Conversely `/mcp`
 accepts no Console sign-in token: besides `ftw_` tokens it takes only OAuth
 access tokens whose `aud` is the `/mcp` URL and whose `azp` is an allow-listed
 client (`MCP_OAUTH_ALLOWED_CLIENTS`), whose `scope` claim splits cleanly on

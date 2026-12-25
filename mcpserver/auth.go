@@ -118,18 +118,20 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 	if t.HasScope(workspace.ScopeWorkspaceManage) {
 		return nil, fmt.Errorf("%w: a workspace:manage token is for the API, not /mcp; create a workspace:read or workspace:write token", auth.ErrInvalidToken)
 	}
+	// Principal: the owner for a person's token, the token's own
+	// principal for a workspace-owned one.
 	caller := Caller{
-		UserID: t.UserSub,
+		UserID: t.Principal(),
 		// No profile claims: the token row is not an identity document.
 		// Commit attribution falls back to the platform identity, and
 		// the commit message names the token instead (see Caller.Via).
-		Profile: core.TokenProfile{Subject: string(t.UserSub)},
+		Profile: core.TokenProfile{Subject: string(t.Principal())},
 		Via:     fmt.Sprintf("access token %s… (%s)", t.Prefix, t.Name),
 	}
 	return &auth.TokenInfo{
 		Scopes:     slices.Clone(t.Scopes),
 		Expiration: t.ExpiresAt,
-		UserID:     string(t.UserSub),
+		UserID:     string(t.Principal()),
 		Extra:      map[string]any{callerKey: caller},
 	}, nil
 }
@@ -141,6 +143,10 @@ func verifyOAuth(ctx context.Context, oauth *OAuth, token string) (*auth.TokenIn
 	id, err := oauth.Tokens.Authenticate(ctx, token)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
+	}
+	// A workspace-owned access token's principal comes from its row only.
+	if workspace.IsTokenPrincipal(id.UserID) {
+		return nil, fmt.Errorf("%w: invalid subject", auth.ErrInvalidToken)
 	}
 	active, err := oauth.Introspector.Active(ctx, token)
 	if err != nil {

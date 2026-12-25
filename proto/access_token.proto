@@ -29,12 +29,19 @@ option go_package = "github.com/fairtier/workspace-api/proto/access_token/v1;acc
 // ListWorkspaceAccessTokens and RevokeWorkspaceAccessToken pair sees every
 // token of the workspace and is for its administrators only.
 //
-// A token works only while its owner is an active member of the workspace:
-// every use asks the workspace's own identity provider (its Casdoor), which
-// may answer from a cache of up to about 30 seconds. A person removed,
-// disabled or deleted there loses every token at once; their tokens are then
-// marked revoked with REVOKE_REASON_OWNER_REMOVED when the workspace next
-// sees them (at their next use or the next administrator listing).
+// A person's token works only while its owner is an active member of the
+// workspace: every use asks the workspace's own identity provider (its
+// Casdoor), which may answer from a cache of up to about 30 seconds. A person
+// removed, disabled or deleted there loses every token at once; their tokens
+// are then marked revoked with REVOKE_REASON_OWNER_REMOVED when the workspace
+// next sees them (at their next use or the next administrator listing).
+//
+// A workspace-owned token (CreateWorkspaceAccessToken, ACCESS_TOKEN_OWNER_
+// WORKSPACE) belongs to no person: it is for a CI job or an IaC run that must
+// keep working after whoever set it up leaves. Only a workspace administrator
+// creates one, only administrators see and revoke it, and it acts as its own
+// principal ("ftw-token:" + its id), never as its creator. Removing its
+// creator does not end it; expiry or an administrator's revocation does.
 service AccessTokenService {
   // CreateAccessToken mints a token. The plaintext secret is returned exactly
   // once, in this response; only its hash is stored, so it cannot be shown
@@ -61,6 +68,14 @@ service AccessTokenService {
   // on the token's next use. Revoking an already-revoked token succeeds and
   // keeps the first revocation's time and reason.
   rpc RevokeWorkspaceAccessToken(RevokeWorkspaceAccessTokenRequest) returns (RevokeWorkspaceAccessTokenResponse) {}
+
+  // CreateWorkspaceAccessToken mints a token the workspace owns rather than
+  // the caller, for a workspace administrator; anyone else gets
+  // PERMISSION_DENIED. Same scopes, lifetime and once-only secret as
+  // CreateAccessToken. The token is listed by ListWorkspaceAccessTokens only,
+  // never by its creator's ListAccessTokens, and RevokeAccessToken cannot
+  // revoke it.
+  rpc CreateWorkspaceAccessToken(CreateWorkspaceAccessTokenRequest) returns (CreateWorkspaceAccessTokenResponse) {}
 }
 
 message CreateAccessTokenRequest {
@@ -115,6 +130,33 @@ message RevokeWorkspaceAccessTokenRequest {
 
 message RevokeWorkspaceAccessTokenResponse {}
 
+message CreateWorkspaceAccessTokenRequest {
+  // What it is for ("github actions deploy"). Required, at most 100
+  // characters.
+  string name = 1;
+  // As CreateAccessTokenRequest.scopes.
+  repeated string scopes = 2;
+  // Lifetime in days. 0 means the default (90); the maximum is 365.
+  int32 expires_in_days = 3;
+}
+
+message CreateWorkspaceAccessTokenResponse {
+  // The stored token's metadata, owner_kind ACCESS_TOKEN_OWNER_WORKSPACE.
+  AccessToken token = 1;
+  // The plaintext bearer secret, shown once, as in CreateAccessTokenResponse.
+  string secret = 2;
+}
+
+// AccessTokenOwner says who a token belongs to.
+enum AccessTokenOwner {
+  // Not reported (a server older than owner kinds): a person's token.
+  ACCESS_TOKEN_OWNER_UNSPECIFIED = 0;
+  // The person who created it; it acts as them and ends when they leave.
+  ACCESS_TOKEN_OWNER_PERSON = 1;
+  // The workspace; it acts as itself and outlives its creator.
+  ACCESS_TOKEN_OWNER_WORKSPACE = 2;
+}
+
 // RevokeReason says why a token was revoked.
 enum RevokeReason {
   // Not revoked.
@@ -144,11 +186,14 @@ message AccessToken {
   string revoked_at = 8;
   // Set together with revoked_at.
   RevokeReason revoked_reason = 9;
-  // Who minted the token, as their sign-in subject. Filled in by
+  // Who minted the token, as their sign-in subject: its owner for a person's
+  // token, only its creator for a workspace-owned one. Filled in by
   // ListWorkspaceAccessTokens only.
   string owner = 10;
-  // The owner's display name, else email, else user name, from the
+  // That person's display name, else email, else user name, from the
   // workspace's identity provider. Filled in by ListWorkspaceAccessTokens
-  // only, and empty when the owner is no longer a member.
+  // only, and empty when they are no longer a member.
   string owner_name = 11;
+  // Who the token belongs to. Always set.
+  AccessTokenOwner owner_kind = 12;
 }

@@ -333,8 +333,9 @@ stays refused until someone adds it. Never on it:
 A read or write token on the API gets `PERMISSION_DENIED` too, and any token
 is `UNAUTHENTICATED` while `MCP_ENABLED` is off. The plain-HTTP endpoints
 (file upload, the Google consent start) accept a sign-in only. A manage token
-is checked like any other on each use ([below](#who-may-use-a-token)): it
-stops working when its owner leaves the workspace.
+is checked like any other on each use ([below](#who-may-use-a-token)): a
+person's stops working when they leave the workspace; one the
+[workspace owns](#tokens-the-workspace-owns) does not.
 
 Refusing `SetPushMirror` is not a wall against moving data out: a manage token
 can still write a dbt model, schedule it, or add a warehouse on storage of its
@@ -347,7 +348,8 @@ the only trace of which token it was.
 
 ### Who may use a token
 
-The token row says who created the token, not whether they are still here, so
+This is about a person's token; a token [the workspace owns](#tokens-the-workspace-owns)
+has no owner to check. The token row says who created the token, not whether they are still here, so
 every use also asks the workspace's own Casdoor: the token's owner must be a
 user of the workspace's organization (`WORKSPACE_CASDOOR_ORG`) who is neither
 disabled ("forbidden") nor deleted. The API reads the organization's user list
@@ -368,6 +370,39 @@ asked; the workspace's Casdoor is the member list, whoever administers it.
   listed by an administrator, while they were disabled is revoked for good.
 - Creating a token also requires being a member, so a sign-in that outlives a
   removal cannot become a token that does.
+
+### Tokens the workspace owns
+
+A person's token ends when they leave, which is right for a laptop and wrong
+for a CI job or an IaC run. For those a workspace administrator creates a
+token **the workspace owns**: `CreateWorkspaceAccessToken`, the same request
+as `CreateAccessToken` (any scopes, `workspace:manage` included; the same
+lifetime limits; the secret shown once). The Console offers it to
+administrators on the AI agents page.
+
+- **It acts as itself, not as its creator.** Calls made with it run as
+  `ftw-token:<token id>`, so nothing it does reads as the work of the person
+  who created it, before or after they leave. No sign-in can claim that
+  subject: the API and `/mcp` refuse one that does.
+- **It outlives its creator.** No owner is asked on use: expiry or an
+  administrator's revocation ends it, and a Casdoor outage does not stop it.
+  Removing the creator revokes their own tokens, never the workspace's.
+- **Administrators only.** Only an administrator creates one, and only
+  administrators see it (`ListWorkspaceAccessTokens`, `owner_kind`
+  `ACCESS_TOKEN_OWNER_WORKSPACE`, `owner` naming who created it) and revoke it
+  (`RevokeWorkspaceAccessToken`). It is not in its creator's own list, and
+  their `RevokeAccessToken` cannot reach it.
+- No token, the workspace's included, can create one: like every
+  `AccessTokenService` call it needs an administrator's sign-in.
+
+```bash
+curl -sS https://<your-workspace-api-host>/access_token.v1.AccessTokenService/CreateWorkspaceAccessToken \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $SIGN_IN_TOKEN" \
+  -d '{"name": "github actions deploy", "scopes": ["workspace:manage"], "expiresInDays": 365}'
+```
+
+Because it survives the person, it is the credential to rotate on a
+schedule and to keep out of anything a departing person can still read.
 
 ### Administering access tokens
 

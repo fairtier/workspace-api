@@ -18,7 +18,7 @@ Three repositories read this format and must agree on it:
 ## The shape: a dlt `RESTAPIConfig`
 
 `source_config` **is** a [dlt `RESTAPIConfig`](https://dlthub.com/docs/dlt-ecosystem/verified-sources/rest_api/basic)
-(dlt 1.33, `dlt/sources/rest_api/typing.py`), with credentials replaced by
+(dlt 1.34, `dlt/sources/rest_api/typing.py`), with credentials replaced by
 references. The top level holds exactly `client` (required), `resources`
 (required, at least one) and `resource_defaults` (optional); anything else is
 refused. A `resources[]` entry is an endpoint resource object, or a bare

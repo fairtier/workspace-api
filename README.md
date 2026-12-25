@@ -218,8 +218,14 @@ Anything else, an empty string included, is refused on save. An absent or
 its first backend gave it, so what "absent" means can never move under an
 existing pipeline. A pipeline **created** through this API (the Console, the
 MCP `create_pipeline` tool, a drafted pipeline) without a backend is stored
-with `pyarrow`; an update never adds one, and a pipeline adopted from a file
-in the `pipelines` repository keeps what the file says. The worker reads the
+with `pyarrow`. An update whose `source_config` names no backend (absent or
+`null`) keeps the stored one: the server chose it, so re-sending a config
+without it does not switch the reader. This is the one exception to an update
+replacing the whole configuration. An explicit value, `sqlalchemy` included,
+switches it; a pipeline stored without a backend stays without one, and a
+version restored from history without one keeps the current one. A pipeline
+adopted from a file in the `pipelines` repository keeps what the file says:
+removing `backend` there means `sqlalchemy`. The worker reads the
 field from dlt-worker 0.27.0, which also loads a table across a switch in
 either direction; an older worker ignores it and reads with `sqlalchemy`.
 

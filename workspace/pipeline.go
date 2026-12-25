@@ -449,6 +449,15 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	return validatePipelineSourceConfig(p)
 }
 
+// validateUpdate is validateSave for an update, which then carries over the
+// stored sql_database backend when the new config names none.
+func (s *PipelineService) validateUpdate(ctx context.Context, customerSlug string, p, existing *Pipeline) error {
+	if err := s.validateSave(ctx, customerSlug, p, existing.DatasetName); err != nil {
+		return err
+	}
+	return keepStoredSQLDatabaseBackend(p, existing)
+}
+
 // UpdatePipeline updates a pipeline, verifying ownership.
 func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.UserID, p *Pipeline, opts ...UpdateOption) (*Pipeline, error) {
 	opt := newUpdateOptions(opts)
@@ -475,7 +484,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	if err := s.validateSave(ctx, ws.Slug, p, existing.DatasetName); err != nil {
+	if err := s.validateUpdate(ctx, ws.Slug, p, existing); err != nil {
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)

@@ -387,6 +387,27 @@ func TestPipelineMirror_AgeCredentials(t *testing.T) {
 		}
 	})
 
+	t.Run("a box-managed credential file not at its path keeps every stale one", func(t *testing.T) {
+		// An earlier converge moved the definition and stopped before the
+		// credential file: the render row already names the new path.
+		_, recipient := newIdentity(t)
+		const armored = "-----BEGIN AGE ENCRYPTED FILE-----\nYm94\n-----END AGE ENCRYPTED FILE-----\n"
+		repo := newFakeMirrorRepo(map[string]string{"pipelines/Orders_EU.credentials.age": armored})
+		p := pipe("11111111-aaaa", "Orders EU")
+		p.CredentialsExternal = true
+		m := withAge(mirrorFor(boxCustomer(), repo, []workspace.Pipeline{p}), recipient, fakeCredReader{}, &fakeRenderStore{})
+		defs := newFakeDefRenderStore()
+		defs.rows[p.ID] = workspace.PipelineDefinitionRender{PipelineID: p.ID, Path: "pipelines/orders-eu.yaml"}
+		m.DefinitionRenders = defs
+
+		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+			t.Fatal(err)
+		}
+		if repo.files["pipelines/Orders_EU.credentials.age"] != armored {
+			t.Fatalf("the only copy was deleted, files: %v", sortedKeys(repo.files))
+		}
+	})
+
 	t.Run("renders armored credential file beside the yaml", func(t *testing.T) {
 		identity, recipient := newIdentity(t)
 		repo := newFakeMirrorRepo(map[string]string{"README.md": "readme"})

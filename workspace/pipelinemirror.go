@@ -586,6 +586,15 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 	}
 	existing, existingAge := partitionPipelineTree(tree)
 
+	// Box-managed credential files move first: once a definition is at its
+	// new path its render row says so, and a later pass would no longer know
+	// where the old .age file is.
+	for _, filePath := range sortedPaths(credentials) {
+		if err := m.moveExternalCredentialFile(ctx, client, filePath, credentials[filePath], defRenders, existingAge, author); err != nil {
+			return err
+		}
+	}
+
 	// Deterministic order keeps commit history stable across syncs.
 	for _, filePath := range sortedPaths(desired) {
 		if err := m.upsertFile(ctx, client, customerSlug, filePath, desired[filePath], existing, defRenders, author); err != nil {
@@ -599,15 +608,36 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 	if credentials == nil {
 		return nil
 	}
+	return m.convergeCredentials(ctx, client, credentials, recipient, renders, existingAge, author)
+}
+
+// convergeCredentials writes the credential files and deletes stale ones.
+func (m *PipelineMirror) convergeCredentials(ctx context.Context, client RepoFileClient, credentials map[string]credentialFile, recipient string, renders map[PipelineID]PipelineCredentialRender, existingAge map[string]string, author *CommitAuthor) error {
 	for _, filePath := range sortedPaths(credentials) {
-		if err := m.moveExternalCredentialFile(ctx, client, filePath, credentials[filePath], defRenders, existingAge, author); err != nil {
-			return err
-		}
 		if err := m.upsertCredentialFile(ctx, client, filePath, credentials[filePath], recipient, renders, existingAge, author); err != nil {
 			return err
 		}
 	}
+	if missing := missingExternalCredentialFile(credentials, existingAge); missing != "" {
+		// A box-managed file the mirror cannot write is not where it should
+		// be: whatever .age file is stale may be its only copy. Keep them all.
+		if m.Logger != nil {
+			m.Logger.WarnContext(ctx, "box-managed credential file missing; keeping stale credential files", "path", missing)
+		}
+		return nil
+	}
 	return deleteStale(ctx, client, pipelinesRepo, existingAge, credentials, author)
+}
+
+// missingExternalCredentialFile is a desired box-managed credential path the
+// tree does not have, or "".
+func missingExternalCredentialFile(credentials map[string]credentialFile, existing map[string]string) string {
+	for _, filePath := range sortedPaths(credentials) {
+		if _, ok := existing[filePath]; credentials[filePath].external && !ok {
+			return filePath
+		}
+	}
+	return ""
 }
 
 // moveExternalCredentialFile carries a box-managed .credentials.age file

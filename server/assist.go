@@ -23,6 +23,9 @@ type AssistServer struct {
 // draft of a CreateTransformation request plus starter dbt model files. The
 // draft never includes credentials or repo URLs (hosted-repo mode).
 func (s *AssistServer) DraftTransformation(ctx context.Context, req *connect.Request[assistv1.DraftTransformationRequest]) (*connect.Response[assistv1.DraftTransformationResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
@@ -51,6 +54,9 @@ func (s *AssistServer) DraftTransformation(ctx context.Context, req *connect.Req
 // files, YAML-validated server-side and opened as unsaved buffers in the
 // Console editor.
 func (s *AssistServer) DraftRillDashboard(ctx context.Context, req *connect.Request[assistv1.DraftRillDashboardRequest]) (*connect.Response[assistv1.DraftRillDashboardResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
@@ -72,6 +78,9 @@ func (s *AssistServer) DraftRillDashboard(ctx context.Context, req *connect.Requ
 // drafted against the caller's own schema and inserted into the editor —
 // never executed here.
 func (s *AssistServer) DraftSql(ctx context.Context, req *connect.Request[assistv1.DraftSqlRequest]) (*connect.Response[assistv1.DraftSqlResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
@@ -92,6 +101,9 @@ func (s *AssistServer) DraftSql(ctx context.Context, req *connect.Request[assist
 // ExplainError explains one failure. Run targets are resolved by id
 // server-side (trusted context); the SQL target is client-supplied.
 func (s *AssistServer) ExplainError(ctx context.Context, req *connect.Request[assistv1.ExplainErrorRequest]) (*connect.Response[assistv1.ExplainErrorResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))

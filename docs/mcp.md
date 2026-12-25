@@ -317,15 +317,16 @@ Create it like any other token, with `"scopes": ["workspace:manage"]`. The
 scope cannot be combined with `workspace:read` or `workspace:write`: a token
 is for the API or for `/mcp`, never both, and `/mcp` refuses a manage token
 with `401`. On the API a manage token acts as its owner and can do what they
-can, deleting included, on the RPCs a token may call. Those are an allowlist;
-everything else answers `PERMISSION_DENIED`, and new RPCs stay refused until
-someone adds them. Never on it:
+can, deleting included, on the RPCs a token may call. Those are an allowlist
+of single RPCs; everything else answers `PERMISSION_DENIED`, and a new RPC
+stays refused until someone adds it. Never on it:
 
 | Refused | Why |
 |---|---|
 | `AccessTokenService` (all of it) | A token must not mint its successor, revoke anything or see other tokens. |
 | `LakekeeperUserService` (all of it) | It creates catalog users and hands out their client secrets: granting access is a person's act. |
-| `BoxRepoService.SetPushMirror` | A mirror sends a whole repository to an address of the caller's choosing. Reading, deleting and syncing an existing mirror are allowed. |
+| `BoxRepoService.SetPushMirror` | A mirror forwards a whole repository, and everything committed to it later, to an address of the caller's choosing with no further write. Reading, deleting and syncing an existing mirror are allowed. |
+| The worker's RPCs (`GetPipelineConfigs`, `Report*Run`, source tests, …) | They carry source and git credentials; the public port refuses every caller of them anyway. |
 | `OAuthClientService.SetOAuthClient` | Every Google pipeline signs in through that client pair. Reading and deleting it are allowed. |
 | `AssistService`, `PipelineAssistService` | They spend inference that the workspace's host may pay for, and a machine has no use for a draft. |
 
@@ -334,6 +335,11 @@ is `UNAUTHENTICATED` while `MCP_ENABLED` is off. The plain-HTTP endpoints
 (file upload, the Google consent start) accept a sign-in only. A manage token
 is checked like any other on each use ([below](#who-may-use-a-token)): it
 stops working when its owner leaves the workspace.
+
+Refusing `SetPushMirror` is not a wall against moving data out: a manage token
+can still write a dbt model, schedule it, or add a warehouse on storage of its
+choosing, as its owner can in the Console. Treat a manage token like the
+owner's own sign-in that lasts for months.
 
 What a manage token changes is recorded as its owner's work, as the Console's
 writes are; nothing yet names the token in a commit, and its `last_used_at` is

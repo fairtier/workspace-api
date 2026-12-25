@@ -20,6 +20,9 @@ type PipelineAssistServer struct {
 // DraftPipeline turns a natural-language prompt into a pre-validated draft of a
 // CreatePipeline request. The draft never includes credentials.
 func (s *PipelineAssistServer) DraftPipeline(ctx context.Context, req *connect.Request[pipelineassistv1.DraftPipelineRequest]) (*connect.Response[pipelineassistv1.DraftPipelineResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))

@@ -31,6 +31,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
+	pipelineassistv1 "github.com/fairtier/workspace-api/proto/pipeline_assist/v1"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -307,6 +308,10 @@ func TestRefusingHandlersRefuseTokensThemselves(t *testing.T) {
 	wantCode(t, "BoxRepoServer.SetPushMirror", err, connect.CodePermissionDenied)
 	_, err = (&OAuthClientServer{}).SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{}))
 	wantCode(t, "OAuthClientServer.SetOAuthClient", err, connect.CodePermissionDenied)
+	_, err = (&AssistServer{}).DraftSql(ctx, connect.NewRequest(&assistv1.DraftSqlRequest{}))
+	wantCode(t, "AssistServer.DraftSql", err, connect.CodePermissionDenied)
+	_, err = (&PipelineAssistServer{}).DraftPipeline(ctx, connect.NewRequest(&pipelineassistv1.DraftPipelineRequest{}))
+	wantCode(t, "PipelineAssistServer.DraftPipeline", err, connect.CodePermissionDenied)
 
 	// A token-shaped bearer is refused even with no token in the context.
 	req := connect.NewRequest(&boxrepov1.SetPushMirrorRequest{})
@@ -316,9 +321,9 @@ func TestRefusingHandlersRefuseTokensThemselves(t *testing.T) {
 }
 
 // Every RPC of the public workspace services is classified: allowed for a
-// manage token, or refused on purpose. A new RPC fails this test until
-// someone decides which, so the allowlist cannot silently fall behind and a
-// refusal cannot silently become an allowance.
+// manage token, or refused on purpose. A new RPC — also one added to a
+// service whose other RPCs are allowed — fails this test until someone
+// decides which, so the allowlist cannot silently grow.
 func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
 	// Not on the public mux behind the interceptor: the health check takes
 	// no credential, and BoxCredentialService is served on the internal mux.
@@ -353,7 +358,16 @@ func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
 			t.Errorf("%s is neither allowed nor refused for a workspace:manage token: add it to accessTokenRPCs or accessTokenRefused", p)
 		}
 	}
+	// A typo on the allowlist would refuse the RPC it meant (fail-safe),
+	// but it would also leave the real one looking deliberately classified.
+	for p := range accessTokenRPCs {
+		if !slices.Contains(procedures, p) {
+			t.Errorf("accessTokenRPCs names %s, which no workspace service has", p)
+		}
+	}
 	for _, p := range []string{
+		pipelinev1connect.PipelineServiceGetPipelineConfigsProcedure,
+		pipelinev1connect.PipelineServiceReportPipelineRunProcedure,
 		accesstokenv1connect.AccessTokenServiceCreateAccessTokenProcedure,
 		lakekeeperuserv1connect.LakekeeperUserServiceAddUserProcedure,
 		boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,

@@ -12,19 +12,9 @@ import (
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
-	"github.com/fairtier/workspace-api/proto/connection/v1/connectionv1connect"
-	"github.com/fairtier/workspace-api/proto/dashboard/v1/dashboardv1connect"
-	"github.com/fairtier/workspace-api/proto/demo/v1/demov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
-	"github.com/fairtier/workspace-api/proto/notification/v1/notificationv1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
-	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
-	"github.com/fairtier/workspace-api/proto/query/v1/queryv1connect"
-	"github.com/fairtier/workspace-api/proto/snapshot/v1/snapshotv1connect"
-	"github.com/fairtier/workspace-api/proto/transformation/v1/transformationv1connect"
-	"github.com/fairtier/workspace-api/proto/warehouse/v1/warehousev1connect"
-	"github.com/fairtier/workspace-api/proto/workflow/v1/workflowv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -36,12 +26,14 @@ import (
 //
 //   - Only workspace:manage is accepted here. An agent's token (read, write)
 //     is refused; it belongs to /mcp, which in turn refuses manage.
-//   - What a manage token may call is an allowlist (accessTokenRPCs), so a
-//     service added later is refused until someone decides otherwise.
+//   - What a manage token may call is an allowlist of single procedures
+//     (accessTokenRPCs), so an RPC added later is refused until someone
+//     decides otherwise.
 //   - Never on the list: AccessTokenService (mint, list, revoke tokens),
 //     LakekeeperUserService (creates catalog users and hands out their client
-//     secrets), SetPushMirror (sends a whole repository to an address of the
-//     caller's choosing) and SetOAuthClient (replaces the OAuth application
+//     secrets), SetPushMirror (forwards a whole repository, and everything
+//     later committed to it, to an address of the caller's choosing, with no
+//     further write) and SetOAuthClient (replaces the OAuth application
 //     every Google pipeline signs in through). The assist services are off it
 //     too: they spend inference the workspace's host may be paying for, and
 //     a machine has no use for a draft.
@@ -55,29 +47,66 @@ type AccessTokenAuthenticator interface {
 	AuthenticateAccessToken(ctx context.Context, secret string) (*workspace.AccessToken, error)
 }
 
-// accessTokenRPCs is what a workspace:manage token may call: whole services
-// (a key ending in "/") or single procedures. Anything not matched is refused.
-var accessTokenRPCs = []string{
-	"/" + pipelinev1connect.PipelineServiceName + "/",
-	"/" + transformationv1connect.TransformationServiceName + "/",
-	"/" + workflowv1connect.WorkflowServiceName + "/",
-	"/" + warehousev1connect.WarehouseServiceName + "/",
-	"/" + connectionv1connect.ConnectionServiceName + "/",
-	"/" + snapshotv1connect.SnapshotServiceName + "/",
-	"/" + notificationv1connect.NotificationServiceName + "/",
-	"/" + queryv1connect.QueryServiceName + "/",
-	"/" + dashboardv1connect.DashboardServiceName + "/",
-	"/" + demov1connect.DemoServiceName + "/",
-	boxrepov1connect.BoxRepoServiceListFilesProcedure,
-	boxrepov1connect.BoxRepoServiceGetFileProcedure,
-	boxrepov1connect.BoxRepoServicePutFileProcedure,
-	boxrepov1connect.BoxRepoServiceListFileHistoryProcedure,
-	boxrepov1connect.BoxRepoServiceGetFileAtRefProcedure,
-	boxrepov1connect.BoxRepoServiceGetPushMirrorProcedure,
-	boxrepov1connect.BoxRepoServiceDeletePushMirrorProcedure,
-	boxrepov1connect.BoxRepoServiceSyncPushMirrorProcedure,
-	oauthclientv1connect.OAuthClientServiceGetOAuthClientProcedure,
-	oauthclientv1connect.OAuthClientServiceDeleteOAuthClientProcedure,
+// accessTokenRPCs is what a workspace:manage token may call, one procedure
+// at a time, so that a new RPC — even on a service listed here — is refused
+// until someone adds it. TestAccessTokenRPCs_EveryRPCClassified fails on an
+// RPC that is on neither this list nor accessTokenRefused.
+var accessTokenRPCs = map[string]bool{
+	"/connection.v1.ConnectionService/CreateConnection":              true,
+	"/connection.v1.ConnectionService/DeleteConnection":              true,
+	"/connection.v1.ConnectionService/ListConnections":               true,
+	"/dashboard.v1.DashboardService/GetChangeStatus":                 true,
+	"/demo.v1.DemoService/GetDemoStatus":                             true,
+	"/demo.v1.DemoService/LoadDemoProject":                           true,
+	"/demo.v1.DemoService/RemoveDemoProject":                         true,
+	"/notification.v1.NotificationService/GetUnreadCount":            true,
+	"/notification.v1.NotificationService/ListNotifications":         true,
+	"/notification.v1.NotificationService/MarkAllRead":               true,
+	"/notification.v1.NotificationService/MarkRead":                  true,
+	"/notification.v1.NotificationService/StreamNotifications":       true,
+	"/pipeline.v1.PipelineService/CreatePipeline":                    true,
+	"/pipeline.v1.PipelineService/DeletePipeline":                    true,
+	"/pipeline.v1.PipelineService/DeleteUploadedFile":                true,
+	"/pipeline.v1.PipelineService/GetPipeline":                       true,
+	"/pipeline.v1.PipelineService/GetSourceTest":                     true,
+	"/pipeline.v1.PipelineService/ListPipelines":                     true,
+	"/pipeline.v1.PipelineService/ListPipelineVersions":              true,
+	"/pipeline.v1.PipelineService/ListUploadedFiles":                 true,
+	"/pipeline.v1.PipelineService/RestorePipelineVersion":            true,
+	"/pipeline.v1.PipelineService/TestSourceConnection":              true,
+	"/pipeline.v1.PipelineService/TriggerPipeline":                   true,
+	"/pipeline.v1.PipelineService/UpdatePipeline":                    true,
+	"/query.v1.QueryService/DescribeTable":                           true,
+	"/query.v1.QueryService/ExecuteQuery":                            true,
+	"/query.v1.QueryService/ListTables":                              true,
+	"/snapshot.v1.SnapshotService/ListSnapshots":                     true,
+	"/snapshot.v1.SnapshotService/TriggerSnapshot":                   true,
+	"/transformation.v1.TransformationService/CreateTransformation":  true,
+	"/transformation.v1.TransformationService/DeleteTransformation":  true,
+	"/transformation.v1.TransformationService/GetTransformation":     true,
+	"/transformation.v1.TransformationService/ListTransformations":   true,
+	"/transformation.v1.TransformationService/TriggerTransformation": true,
+	"/transformation.v1.TransformationService/UpdateTransformation":  true,
+	"/warehouse.v1.WarehouseService/CreateWarehouse":                 true,
+	"/warehouse.v1.WarehouseService/ListWarehouses":                  true,
+	"/workflow.v1.WorkflowService/CreateWorkflow":                    true,
+	"/workflow.v1.WorkflowService/DeleteWorkflow":                    true,
+	"/workflow.v1.WorkflowService/GetWorkflow":                       true,
+	"/workflow.v1.WorkflowService/ListWorkflowRuns":                  true,
+	"/workflow.v1.WorkflowService/ListWorkflows":                     true,
+	"/workflow.v1.WorkflowService/SetWorkflowEnabled":                true,
+	"/workflow.v1.WorkflowService/TriggerWorkflow":                   true,
+	"/workflow.v1.WorkflowService/UpdateWorkflow":                    true,
+	"/boxrepo.v1.BoxRepoService/ListFiles":                           true,
+	"/boxrepo.v1.BoxRepoService/GetFile":                             true,
+	"/boxrepo.v1.BoxRepoService/PutFile":                             true,
+	"/boxrepo.v1.BoxRepoService/ListFileHistory":                     true,
+	"/boxrepo.v1.BoxRepoService/GetFileAtRef":                        true,
+	"/boxrepo.v1.BoxRepoService/GetPushMirror":                       true,
+	"/boxrepo.v1.BoxRepoService/DeletePushMirror":                    true,
+	"/boxrepo.v1.BoxRepoService/SyncPushMirror":                      true,
+	"/oauthclient.v1.OAuthClientService/GetOAuthClient":              true,
+	"/oauthclient.v1.OAuthClientService/DeleteOAuthClient":           true,
 }
 
 // accessTokenRefused names what a manage token is refused on purpose, for the
@@ -90,8 +119,20 @@ var accessTokenRefused = []string{
 	"/" + pipelineassistv1connect.PipelineAssistServiceName + "/",
 	boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
 	oauthclientv1connect.OAuthClientServiceSetOAuthClientProcedure,
+	// The worker's RPCs: they hand out source and git credentials, and the
+	// public mux refuses every caller of them anyway (workerAuth).
+	"/pipeline.v1.PipelineService/GetPendingSourceTests",
+	"/pipeline.v1.PipelineService/GetPipelineConfigs",
+	"/pipeline.v1.PipelineService/ReportPipelineRun",
+	"/pipeline.v1.PipelineService/ReportSourceTest",
+	"/transformation.v1.TransformationService/GetTransformationConfigs",
+	"/transformation.v1.TransformationService/ReportTransformationRun",
+	"/workflow.v1.WorkflowService/GetWorkflowConfigs",
+	"/workflow.v1.WorkflowService/ReportWorkflowRun",
 }
 
+// procedureMatches reports whether a refusal entry covers the procedure: a
+// whole service (an entry ending in "/") or that one procedure.
 func procedureMatches(list []string, procedure string) bool {
 	for _, p := range list {
 		if (strings.HasSuffix(p, "/") && strings.HasPrefix(procedure, p)) || p == procedure {
@@ -104,7 +145,7 @@ func procedureMatches(list []string, procedure string) bool {
 // AccessTokenMayCall reports whether a workspace:manage token may call the
 // procedure ("/<service>/<method>").
 func AccessTokenMayCall(procedure string) bool {
-	return procedureMatches(accessTokenRPCs, procedure)
+	return accessTokenRPCs[procedure]
 }
 
 type accessTokenKey struct{}

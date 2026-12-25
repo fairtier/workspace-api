@@ -813,17 +813,31 @@ func (s *PipelineService) PurgePipeline(ctx context.Context, callerID core.UserI
 	return s.purgeArchived(ctx, ws.Slug, id)
 }
 
-// DiscardPipeline deletes a pipeline the workspace made for itself (the demo
-// project) for good: archive, then purge, with no administrator check, since
-// nothing of the user's is lost. Not for a user's pipeline: a user's delete
-// is DeletePipeline, and only an administrator purges.
+// DiscardPipeline removes a pipeline the workspace made for itself (the demo
+// project): it archives it, as DeletePipeline does, and purges it straight
+// away when nobody ever edited it, since then nothing of the user's is lost.
+// No administrator check, and an access token may reach it (RemoveDemoProject):
+// that is why an edited pipeline, which may point at the user's own source
+// by now, is only archived. A retry after the archive and before the purge
+// leaves it archived. Not for a user's pipeline: that is DeletePipeline.
 func (s *PipelineService) DiscardPipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
-	if err := s.DeletePipeline(ctx, callerID, id); err != nil {
-		return err
-	}
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return fmt.Errorf("get customer: %w", err)
+	}
+	existing, err := s.Pipelines.GetPipeline(ctx, id)
+	if err != nil {
+		return fmt.Errorf("get pipeline: %w", err)
+	}
+	if existing.CustomerSlug != ws.Slug {
+		return ErrPipelineNotFound
+	}
+	pristine := existing.UpdatedAt.Equal(existing.CreatedAt)
+	if err := s.DeletePipeline(ctx, callerID, id); err != nil {
+		return err
+	}
+	if !pristine {
+		return nil
 	}
 	return s.purgeArchived(ctx, ws.Slug, id)
 }

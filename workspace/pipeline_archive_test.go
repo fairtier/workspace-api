@@ -539,7 +539,9 @@ func TestPipelineService_Archive(t *testing.T) {
 	})
 
 	t.Run("the workspace's own pipeline is discarded for good, by anyone", func(t *testing.T) {
-		store := newArchiveStore(nil, live())
+		p := live()
+		p.UpdatedAt = p.CreatedAt
+		store := newArchiveStore(nil, p)
 		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Logger: slog.Default()}
 		if err := svc.DiscardPipeline(ctx, "user-1", importPipelineID); err != nil {
 			t.Fatal(err)
@@ -549,6 +551,19 @@ func TestPipelineService_Archive(t *testing.T) {
 		}
 		if err := svc.DiscardPipeline(ctx, "user-1", importPipelineID); !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("again: err = %v", err)
+		}
+	})
+
+	t.Run("an edited one is only archived: it may be the user's by now", func(t *testing.T) {
+		p := live()
+		p.UpdatedAt = p.CreatedAt.Add(time.Minute)
+		store := newArchiveStore(nil, p)
+		svc := &workspace.PipelineService{Workspaces: acme, Pipelines: store, Logger: slog.Default()}
+		if err := svc.DiscardPipeline(ctx, "user-1", importPipelineID); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.purged) != 0 || store.rows[importPipelineID] == nil || store.rows[importPipelineID].ArchivedAt == nil {
+			t.Fatalf("purged %v, row %+v", store.purged, store.rows[importPipelineID])
 		}
 	})
 

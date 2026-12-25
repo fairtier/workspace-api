@@ -368,6 +368,15 @@ func TestMCP_UpdatePipelineWithoutStoredCredentialsIsRefused(t *testing.T) {
 	})
 	got := toolErr(t, s, "update_pipeline", map[string]any{"id": id, "enabled": true, "schedule": "0 * * * *"})
 	mustContain(t, got, "failed_precondition", `Pipeline "crm" (id `+id+`) was not changed`, "source_credentials", "Console")
+
+	// A rest_api pipeline with nothing stored: the refusal names the
+	// secrets and the origin they go to.
+	rid := repo.seed(workspace.Pipeline{
+		Name: "feed", SourceType: "rest_api", DatasetName: "feed", CustomerSlug: "acme", WriteDisposition: "append",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com","auth":{"type":"bearer","token":{"$secret":"token"}}},"resources":["items"]}`),
+	})
+	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": rid, "schedule": "0 1 * * *"}),
+		`the secret value for "token"`, "https://api.example.com")
 	if repo.updates != 0 {
 		t.Fatal("the row was written")
 	}
@@ -392,6 +401,9 @@ func TestMCP_UpdatePipelineThatNowNeedsCredentialsIsRefused(t *testing.T) {
 	cfg := map[string]any{"extension": "mysql", "attach": "host={host} user={user} password={password} database=shop", "tables": []any{map[string]any{"name": "orders"}}}
 	got := toolErr(t, s, "update_pipeline", map[string]any{"id": id, "source_config": cfg})
 	mustContain(t, got, "failed_precondition", "attach_params", "Console")
+	if strings.Contains(got, "passed the server's checks") {
+		t.Errorf("a refusal made before the API's validation claims it passed: %s", got)
+	}
 	if repo.updates != 0 {
 		t.Error("the row was written")
 	}

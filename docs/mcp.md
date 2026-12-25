@@ -135,10 +135,10 @@ pipeline off. A pipeline whose credentials file is managed in the repository
 (edited there, so the API cannot read it) counts as having none here: the
 update is refused and a person makes it in the Console.
 
-Known limit: when credentials *are* stored, a non-rest_api config change
-that keeps their destination but needs more of them (a duckdb template that
-gains a `{password}` placeholder its stored `attach_params` lack) is saved,
-as it is from the Console, and fails at the first run.
+When credentials *are* stored, the API's own check applies: kept credentials
+must keep their destination (a rest_api origin, a filesystem `bucket_url`, a
+duckdb `attach` template as written), or the save is refused and the
+credentials must be entered again.
 
 On success both tools return the pipeline as `get_pipeline` shows it, plus
 `credentials`: the `$secret` names its config references and `missing`,

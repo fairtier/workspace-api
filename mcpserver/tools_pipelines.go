@@ -136,7 +136,7 @@ func createPipeline(ctx context.Context, b Backends, in createPipelineIn) (pipel
 	}))
 	if err != nil {
 		return pipelineSaveOut{}, credentialsNeeded(err, fmt.Sprintf("Pipeline %q was not created", in.Name),
-			"create the pipeline in the Console with the definition you drafted and enter")
+			"create the pipeline in the Console with the definition you drafted and enter", true)
 	}
 	return savedPipeline(ctx, b, resp.Msg.Pipeline.GetId())
 }
@@ -167,7 +167,8 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 		return pipelineSaveOut{}, credentialsNeeded(&workspace.ErrInvalidSourceCredentials{
 			Field: "source_credentials", Msg: "no credentials are stored for what this definition needs: " + strings.Join(missing, ", "),
 			EnterSecrets: restAPIOnly(p.SourceType, missing),
-		}, what, ask)
+			SendsTo:      restAPIOnly(p.SourceType, workspace.RestAPIConfigOrigins(json.RawMessage(cfg))),
+		}, what, ask, false)
 	}
 	// No source_credentials and no clear_credentials: the API keeps what is
 	// stored and checks that it still fits the changed definition.
@@ -183,7 +184,7 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 		Enabled:          valueOr(in.Enabled, p.Enabled),
 	}))
 	if err != nil {
-		return pipelineSaveOut{}, credentialsNeeded(err, what, ask)
+		return pipelineSaveOut{}, credentialsNeeded(err, what, ask, true)
 	}
 	return savedPipeline(ctx, b, in.ID)
 }
@@ -296,8 +297,9 @@ func findRedacted(v any, at string) (string, bool) {
 // credentialsNeeded turns a save the API refused for want of credentials into
 // what the agent must tell the person. Any other error passes through as the
 // API answered it. what says what did not happen; ask what the person does in
-// the Console, completed with the values to enter.
-func credentialsNeeded(err error, what, ask string) error {
+// the Console, completed with the values to enter. checked says the API
+// refused it, so the rest of the definition has passed its validation.
+func credentialsNeeded(err error, what, ask string, checked bool) error {
 	var ce *workspace.ErrInvalidSourceCredentials
 	if !errors.As(err, &ce) || ce.Field == "source_type" {
 		return err
@@ -312,10 +314,14 @@ func credentialsNeeded(err error, what, ask string) error {
 	default:
 		enter = "the source's credentials (" + ce.Field + ")"
 	}
+	passed := ""
+	if checked {
+		passed = " The rest of the definition passed the server's checks."
+	}
 	return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
-		"%s: it needs credentials, which only a person can enter, in the Console. The rest of the definition passed the server's checks. "+
+		"%s: it needs credentials, which only a person can enter, in the Console.%s "+
 			"Ask the person to %s %s. Do not ask for the values in this conversation, and do not put them in source_config. (The server said: %s)",
-		what, ask, enter, ce.Msg))
+		what, passed, ask, enter, ce.Msg))
 }
 
 func plural(n int, word string) string {

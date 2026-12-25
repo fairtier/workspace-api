@@ -124,6 +124,9 @@ type transformationAdoptState struct {
 	repoEmpty bool
 	// saved is the transformation whose save runs this pass, if any.
 	saved savedResource
+	// savedMissing is 1 when the saved transformation's own file is gone: it
+	// is not deleted, but it still counts toward the mass-deletion guard.
+	savedMissing int
 }
 
 func (st *transformationAdoptState) isSaved(id TransformationID) bool {

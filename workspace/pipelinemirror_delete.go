@@ -65,13 +65,21 @@ func (m *PipelineMirror) sortMissing(ctx context.Context, st *pipelineAdoptState
 	var missing []missingFile
 	for _, p := range st.pipelines {
 		row, tracked := st.renders[p.ID]
-		if !tracked || st.isSaved(p.ID) {
+		if !tracked {
 			continue
 		}
-		if _, inTree := st.yamlTree[row.Path]; inTree {
+		_, inTree := st.yamlTree[row.Path]
+		switch {
+		case st.isSaved(p.ID):
+			if !inTree {
+				st.savedMissing++ // not deleted, but it counts toward the guard
+			}
+			continue
+		case inTree:
 			if row.DeletionPending() {
 				m.clearDeletion(ctx, p.ID)
 			}
+			m.deletionSkips.forget(row.Path)
 			continue
 		}
 		missing = append(missing, missingFile{id: string(p.ID), path: row.Path, held: row.DeletionHeld})
@@ -99,7 +107,7 @@ func (m *PipelineMirror) guardMassDeletion(ctx context.Context, customerSlug str
 			held[f.id] = true
 		}
 	}
-	hold := filesToHold(missing, 0)
+	hold := filesToHold(missing, st.savedMissing)
 	for _, f := range hold {
 		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, PipelineID(f.id), true, false); err != nil {
 			// Not persisted, not archived: the pass stops here and the next

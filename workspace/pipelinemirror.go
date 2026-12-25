@@ -930,7 +930,7 @@ func (m *PipelineMirror) upsertFile(ctx context.Context, client RepoFileClient, 
 	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
-		if waitsOnReference(ctx, planePipelines, string(df.pipelineID), defRenders[df.pipelineID].DeletionRefused) {
+		if waitsOnReference(ctx, m.Importer != nil, planePipelines, string(df.pipelineID), defRenders[df.pipelineID].DeletionRefused) {
 			return nil // deleted in git: writing it back would undo that
 		}
 		newSHA, err := client.PutContents(ctx, pipelinesRepo, filePath, df.content, "", msg, author)

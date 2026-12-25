@@ -38,6 +38,7 @@ func (m *TransformationMirror) adoptDeletions(ctx context.Context, customerSlug 
 	if err != nil {
 		return false, err
 	}
+	others += st.savedMissing
 	held, err := m.guardMassDeletion(ctx, customerSlug, missing, others)
 	if err != nil {
 		return false, err
@@ -86,20 +87,35 @@ func (m *TransformationMirror) sortMissing(ctx context.Context, st *transformati
 	var missing []missingFile
 	for _, t := range st.transformations {
 		row, tracked := st.renders[t.ID]
-		if !tracked || st.isSaved(t.ID) {
+		if !tracked {
 			continue
 		}
-		if _, inTree := st.yamlTree[row.Path]; inTree {
-			if row.DeletionPending() {
-				if err := m.DefinitionRenders.MarkTransformationDefinitionDeletion(ctx, t.ID, false, false); err != nil && m.Logger != nil {
-					m.Logger.WarnContext(ctx, "clear transformation deletion flags", "transformation", t.ID, "err", err)
-				}
+		_, inTree := st.yamlTree[row.Path]
+		if st.isSaved(t.ID) {
+			if !inTree {
+				st.savedMissing++ // not deleted, but it counts toward the guard
 			}
+			continue
+		}
+		if inTree {
+			m.fileBack(ctx, t.ID, row)
 			continue
 		}
 		missing = append(missing, missingFile{id: string(t.ID), path: row.Path, held: row.DeletionHeld})
 	}
 	return missing
+}
+
+// fileBack clears the hold or refusal of a transformation whose file is in
+// the tree again, and forgets its refusal notification.
+func (m *TransformationMirror) fileBack(ctx context.Context, id TransformationID, row TransformationDefinitionRender) {
+	m.deletionSkips.forget(row.Path)
+	if !row.DeletionPending() {
+		return
+	}
+	if err := m.DefinitionRenders.MarkTransformationDefinitionDeletion(ctx, id, false, false); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "clear transformation deletion flags", "transformation", id, "err", err)
+	}
 }
 
 // missingWorkflowFiles counts the rendered workflow files gone from the same

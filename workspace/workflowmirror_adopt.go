@@ -169,6 +169,9 @@ type workflowAdoptState struct {
 	keys *workflowTargetKeys
 	// saved is the workflow whose save runs this pass, if any.
 	saved savedResource
+	// savedMissing is 1 when the saved workflow's own file is gone: it is
+	// not deleted, but it still counts toward the mass-deletion guard.
+	savedMissing int
 }
 
 func (st *workflowAdoptState) isSaved(id WorkflowID) bool {
@@ -470,7 +473,7 @@ func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug str
 			return err
 		}
 	}
-	hold := filesToHold(missing, others)
+	hold := filesToHold(missing, others+st.savedMissing)
 	for _, f := range hold {
 		id := WorkflowID(f.id)
 		if err := m.DefinitionRenders.MarkWorkflowDefinitionDeletionHeld(ctx, id, true); err != nil {
@@ -517,10 +520,16 @@ func (m *WorkflowMirror) sortMissing(ctx context.Context, st *workflowAdoptState
 	var missing []missingFile
 	for _, w := range st.workflows {
 		row, tracked := st.renders[w.ID]
-		if !tracked || moved[w.ID] || st.isSaved(w.ID) {
+		if !tracked || moved[w.ID] {
 			continue
 		}
 		_, inTree := st.yamlTree[row.Path]
+		if st.isSaved(w.ID) {
+			if !inTree {
+				st.savedMissing++ // not deleted, but it counts toward the guard
+			}
+			continue
+		}
 		switch {
 		case inTree && row.DeletionHeld:
 			m.releaseDeletionHold(ctx, w.ID)

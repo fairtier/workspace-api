@@ -255,6 +255,37 @@ func TestGitDeletion_MassDeletionHeld(t *testing.T) {
 	}
 }
 
+// A save during a mass deletion keeps its own resource, but its missing
+// file still counts: the other file stays held instead of going through as
+// a single deletion.
+func TestGitDeletion_SaveDuringMassDeletionHolds(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitmasssave")
+	a, b := f.pipeline(t, "alpha"), f.pipeline(t, "beta")
+	f.render(t)
+	f.remove(t, "pipelines", "pipelines/alpha.yaml")
+	f.remove(t, "pipelines", "pipelines/beta.yaml")
+
+	svc := &workspace.PipelineService{
+		Workspaces: f.pipes.Workspaces, Pipelines: f.r, Mirror: f.pipes,
+		Schemas: f.schemas, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	a.DisplayName = "Alpha, saved"
+	if _, err := svc.UpdatePipeline(ctx, "user-1", a); err != nil {
+		t.Fatal(err)
+	}
+	if !f.live(t, b.ID) {
+		t.Fatal("a save during a two-file deletion let the other file through")
+	}
+	// The save's converge writes both files back: a held file is repaired
+	// like the accident a mass deletion usually is.
+	for _, path := range []string{"pipelines/alpha.yaml", "pipelines/beta.yaml"} {
+		if _, ok := f.git.repo("pipelines")[path]; !ok {
+			t.Errorf("%s was not written back", path)
+		}
+	}
+}
+
 func TestGitDeletion_GuardCountsPerRepository(t *testing.T) {
 	ctx := context.Background()
 	f := newBoxFixture(t, "gitrepo")

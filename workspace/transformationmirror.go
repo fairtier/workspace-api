@@ -255,7 +255,7 @@ func (m *TransformationMirror) upsertFile(ctx context.Context, client RepoFileCl
 	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
-		if waitsOnReference(ctx, planeTransformations, string(df.transformationID), defRenders[df.transformationID].DeletionRefused) {
+		if waitsOnReference(ctx, m.Importer != nil, planeTransformations, string(df.transformationID), defRenders[df.transformationID].DeletionRefused) {
 			return nil // deleted in git: writing it back would undo that
 		}
 		newSHA, err := client.PutContents(ctx, transformationsRepo, filePath, df.content, "", msg, author)

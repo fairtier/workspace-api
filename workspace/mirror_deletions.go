@@ -39,8 +39,11 @@ import (
 //
 // A file present but invalid is never a deletion: the resource keeps its
 // last good state and the refused blob is recorded instead. While a deletion
-// is held or refused, no converge writes the file back (that would undo the
-// commit that removed it) unless the resource itself is being saved.
+// is refused for a reference, no converge writes the file back (that would
+// undo the commit that removed it) unless the resource itself is being saved
+// or the importer is off. A held file is written back by the next converge
+// of its kind, which releases the hold: a mass deletion is treated as an
+// accident to repair, like the reset it usually is.
 
 // massDeletionFiles is how many definition files of one repository may not
 // vanish in one pass: at this many or more missing files (held ones
@@ -83,9 +86,11 @@ func isSavedResource(ctx context.Context, plane, id string) bool {
 
 // waitsOnReference reports whether a converge must leave a missing file
 // missing: its deletion from git is refused for a reference (refused), and
-// the resource is not the one being saved, which is newer intent.
-func waitsOnReference(ctx context.Context, plane, id string, refused bool) bool {
-	return refused && !isSavedResource(ctx, plane, id)
+// the resource is not the one being saved, which is newer intent. Only with
+// the importer wired (importing): with WORKSPACE_IMPORT_FROM_REPO off
+// no pass re-reads the flag, so the database wins and the file comes back.
+func waitsOnReference(ctx context.Context, importing bool, plane, id string, refused bool) bool {
+	return importing && refused && !isSavedResource(ctx, plane, id)
 }
 
 // missingFile is a rendered definition file the tree no longer has.

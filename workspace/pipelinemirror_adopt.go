@@ -106,6 +106,9 @@ type pipelineAdoptState struct {
 	repoEmpty bool
 	// saved is the pipeline whose save runs this pass, if any.
 	saved savedResource
+	// savedMissing is 1 when the saved pipeline's own file is gone: it is
+	// not deleted, but it still counts toward the mass-deletion guard.
+	savedMissing int
 }
 
 // isSaved reports whether id is the pipeline being saved.

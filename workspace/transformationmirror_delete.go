@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -23,8 +24,47 @@ type TransformationDefinitionRenderReader interface {
 
 // adoptDeletions deletes the transformations whose rendered file is gone
 // from the repo (box only; see mirror_deletions.go for what stops one),
-// reporting whether it deleted any. The caller holds HoldSaves.
+// reporting whether it deleted any, then gives out the display names that
+// freed. The caller holds HoldSaves.
 func (m *TransformationMirror) adoptDeletions(ctx context.Context, customerSlug string) (bool, error) {
+	deleted, err := m.deleteGone(ctx, customerSlug)
+	if err != nil {
+		return deleted, err
+	}
+	return deleted, m.applyPendingDisplayNames(ctx)
+}
+
+// applyPendingDisplayNames gives each imported transformation waiting for
+// its file's display name that name, once no other transformation holds it.
+func (m *TransformationMirror) applyPendingDisplayNames(ctx context.Context) error {
+	for id, display := range m.pendingDisplay {
+		t, err := m.Transformations.GetTransformation(ctx, TransformationID(id))
+		if errors.Is(err, ErrTransformationNotFound) {
+			delete(m.pendingDisplay, id)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("get transformation %s: %w", id, err)
+		}
+		if t.DisplayName != t.Name {
+			delete(m.pendingDisplay, id) // renamed since, in the Console or the file
+			continue
+		}
+		t.DisplayName, t.UpdatedAt = display, time.Now()
+		err = m.Transformations.UpdateTransformation(ctx, t)
+		if errors.Is(err, ErrTransformationAlreadyExists) {
+			continue // still held: the next pass tries again
+		}
+		if err != nil {
+			return fmt.Errorf("give %s its display name: %w", id, err)
+		}
+		delete(m.pendingDisplay, id)
+	}
+	return nil
+}
+
+// deleteGone is adoptDeletions' deletions.
+func (m *TransformationMirror) deleteGone(ctx context.Context, customerSlug string) (bool, error) {
 	st, err := m.deletionState(ctx, customerSlug)
 	if err != nil || st == nil {
 		return false, err

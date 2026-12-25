@@ -65,6 +65,10 @@ type Transformation struct {
 	// replacing them (the caller didn't send any).
 	KeepSchemas bool
 
+	// wantedDisplayName: the import pass took the name as the display name
+	// because the file's, this, was held by another transformation.
+	wantedDisplayName string
+
 	// Transient fields set by GetEnabledTransformations.
 	TriggerNow   bool
 	PendingRunID string

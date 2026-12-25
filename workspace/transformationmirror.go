@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -117,18 +118,22 @@ type TransformationMirror struct {
 	// deletionSkips dedupes the held and refused deletion notifications:
 	// transformationsDir → the held set, a file path → its dependants.
 	deletionSkips importSkips
+	// pendingDisplay are imported transformations waiting for their file's
+	// display name.
+	pendingDisplay pendingDisplayNames
 }
 
 // transformationFile is the rendered YAML shape of one transformation
 // execution config; git credentials are deliberately absent. The file names
-// its transformation by its path (transformations/<name>.yaml). Until release
-// B of workspace as code it still carries id: and, as name:, the display name,
-// and trigger_after_pipeline as the pipeline's id; readers also take a file
-// without id:, with display_name:, and with the pipeline's name as the
-// trigger.
+// its transformation by its path (transformations/<name>.yaml). Since release
+// B of workspace as code the mirror writes no id: and no name:, the display
+// name as display_name:, and trigger_after_pipeline as the pipeline's name.
+// Readers still take id: (ignored: the path is the identity) and name: as the
+// display name of an older file, and a pipeline's id as the trigger, until
+// strict schemas.
 type transformationFile struct {
-	ID          string `yaml:"id"`
-	Name        string `yaml:"name"`
+	ID          string `yaml:"id,omitempty"`
+	Name        string `yaml:"name,omitempty"`
 	DisplayName string `yaml:"display_name,omitempty"`
 	RepoURL     string `yaml:"repo_url,omitempty"`
 	RepoRef     string `yaml:"repo_ref"`
@@ -371,15 +376,15 @@ func renderTransformationFiles(transformations []Transformation) (map[string]tra
 }
 
 func renderTransformationFile(t *Transformation) (string, error) {
-	// Release A of workspace as code: still id:, the display name as name:
-	// and the trigger pipeline's id, the shape every reader before it knows.
+	// Release B of workspace as code: no id: (the path is the name), the
+	// display name as display_name:, and the trigger by the pipeline's name.
+	// Readers since release A (workspace-api 0.55.0) take this shape.
 	f := transformationFile{
-		ID:                   string(t.ID),
-		Name:                 t.DisplayName,
+		DisplayName:          t.DisplayName,
 		RepoURL:              t.RepoURL,
 		RepoRef:              t.RepoRef,
 		Schedule:             t.Schedule,
-		TriggerAfterPipeline: string(t.TriggerAfterPipelineID),
+		TriggerAfterPipeline: triggerKey(t),
 		DBTSelector:          t.DBTSelector,
 		Enabled:              t.Enabled,
 		Schemas:              t.Schemas,
@@ -389,6 +394,16 @@ func renderTransformationFile(t *Transformation) (string, error) {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
 	return pipelineFileHeader + string(out), nil
+}
+
+// triggerKey is how a file names the pipeline a transformation runs after:
+// its name, which every read fills in. The id is only a fallback for a row
+// read without it, and the readers take either.
+func triggerKey(t *Transformation) string {
+	if t.TriggerAfterPipelineID == "" {
+		return ""
+	}
+	return cmp.Or(t.TriggerAfterPipelineName, string(t.TriggerAfterPipelineID))
 }
 
 // transformationFileSlugs assigns each transformation its file slug: its

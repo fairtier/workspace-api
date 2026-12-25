@@ -225,3 +225,20 @@ func withWorkflowRepoFiles(ctx context.Context, r WorkflowDefinitionRenderReader
 	}
 	return nil
 }
+
+// pendingDisplayNames are the display names imports could not take yet:
+// resource id → the display name its file carries, held by another resource
+// when the file was imported (typically the one whose file a move removed in
+// the same commit, deleted only after the import). The deletion pass gives
+// them out once they are free (applyPendingDisplayNames), quietly: the file
+// already says so. In memory, so a restart forgets one still held (the
+// resource keeps its name as its display name, and the next render says so).
+// Used under HoldSaves only.
+type pendingDisplayNames map[string]string
+
+func (p *pendingDisplayNames) set(id, display string) {
+	if *p == nil {
+		*p = pendingDisplayNames{}
+	}
+	(*p)[id] = display
+}

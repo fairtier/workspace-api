@@ -20,8 +20,8 @@ import (
 //
 // Semantics per foreign commit (blob sha differs from the last recorded
 // render):
-//   - parses cleanly, same id, trigger pipeline (if any) belongs to the
-//     same customer → the row adopts the repo state; the user is notified
+//   - parses cleanly, trigger pipeline (if any) belongs to the same
+//     customer → the row adopts the repo state; the user is notified
 //     "updated from your repo".
 //   - anything else → the file is left alone, the user is notified once
 //     (the refused sha is recorded), and the row keeps its state. The next
@@ -174,24 +174,36 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 	if err != nil || current == nil {
 		return false, err
 	}
-	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, current)
-	if err != nil {
+	if reason, err := m.takeEdit(ctx, content, current, row.Path); err != nil || reason != "" {
+		if reason != "" {
+			m.refuseAdoption(ctx, t, row.Path, treeSHA, reason)
+		}
 		return false, err
-	}
-	if adopted == nil {
-		m.refuseAdoption(ctx, t, row.Path, treeSHA, refuseReason)
-		return false, nil
-	}
-
-	adopted.UpdatedAt = time.Now()
-	if err := m.Transformations.UpdateTransformation(ctx, adopted); err != nil {
-		return false, fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
 	recordAdoption(ctx, planeTransformations, outcomeAdopted,
 		attrRepoPath.String(row.Path), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, t.CustomerSlug, row.Path)
 	return true, nil
+}
+
+// takeEdit parses a foreign edit and writes it over its row, or returns the
+// user-facing reason it can't: a display name another transformation holds
+// is a refusal, not an error.
+func (m *TransformationMirror) takeEdit(ctx context.Context, content string, current *Transformation, filePath string) (string, error) {
+	adopted, reason, err := m.parseAdoptableTransformation(ctx, content, current)
+	if err != nil || adopted == nil {
+		return reason, err
+	}
+	adopted.UpdatedAt = time.Now()
+	err = m.Transformations.UpdateTransformation(ctx, adopted)
+	if errors.Is(err, ErrTransformationAlreadyExists) {
+		return fmt.Sprintf("another transformation already uses the display name %q", adopted.DisplayName), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("adopt %s: %w", filePath, err)
+	}
+	return "", nil
 }
 
 // readForeignEdit reads the edited file and the whole row it edits: the
@@ -239,9 +251,9 @@ func (m *TransformationMirror) fileSchemas(ctx context.Context, raw, current []s
 // adoptableRepoAndTrigger is fileRepoAndTrigger for an edit of an existing
 // transformation, which also keeps its stored git credentials: a file that
 // moves repo_url to another host is refused rather than handed them.
-func (m *TransformationMirror) adoptableRepoAndTrigger(ctx context.Context, f transformationFile, current *Transformation) (PipelineID, string, error) {
+func (m *TransformationMirror) adoptableRepoAndTrigger(ctx context.Context, f transformationFile, current *Transformation) (triggerPipeline, string, error) {
 	if checkKeptGitCredentials(current, f.RepoURL) != nil {
-		return "", "the file moves repo_url to another host, and the stored git credentials stay with the old one; change it in the Console and enter them again", nil
+		return triggerPipeline{}, "the file moves repo_url to another host, and the stored git credentials stay with the old one; change it in the Console and enter them again", nil
 	}
 	return m.fileRepoAndTrigger(ctx, f, current.CustomerSlug)
 }
@@ -255,11 +267,10 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML", nil
 	}
-	// The path names the transformation; an id: the file still carries must
-	// be its.
-	if f.ID != "" && f.ID != string(current.ID) {
-		return nil, "the file's id field does not match this transformation", nil
-	}
+	// The path names the transformation. An id: line, which files before
+	// release B of workspace as code carry, is read and ignored: a file
+	// copied over another one is an edit of the transformation its path
+	// names.
 	trigger, reason, err := m.adoptableRepoAndTrigger(ctx, f, current)
 	if err != nil || reason != "" {
 		return nil, reason, err
@@ -271,19 +282,20 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	// The name is the path, which this edit did not move; a file with no
 	// display name keeps the current one.
 	adopted := &Transformation{
-		ID:                     current.ID,
-		CustomerSlug:           current.CustomerSlug,
-		Name:                   current.Name,
-		DisplayName:            cmp.Or(f.displayName(), current.DisplayName),
-		RepoURL:                f.RepoURL,
-		RepoRef:                f.RepoRef,
-		GitCredentials:         current.GitCredentials,
-		Schedule:               f.Schedule,
-		TriggerAfterPipelineID: trigger,
-		DBTSelector:            f.DBTSelector,
-		Enabled:                f.Enabled,
-		Schemas:                schemas,
-		CreatedAt:              current.CreatedAt,
+		ID:                       current.ID,
+		CustomerSlug:             current.CustomerSlug,
+		Name:                     current.Name,
+		DisplayName:              cmp.Or(f.displayName(), current.DisplayName),
+		RepoURL:                  f.RepoURL,
+		RepoRef:                  f.RepoRef,
+		GitCredentials:           current.GitCredentials,
+		Schedule:                 f.Schedule,
+		TriggerAfterPipelineID:   trigger.id,
+		TriggerAfterPipelineName: trigger.name,
+		DBTSelector:              f.DBTSelector,
+		Enabled:                  f.Enabled,
+		Schemas:                  schemas,
+		CreatedAt:                current.CreatedAt,
 	}
 	if adopted.RepoRef == "" {
 		adopted.RepoRef = "main"

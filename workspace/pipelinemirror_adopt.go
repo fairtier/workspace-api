@@ -470,13 +470,15 @@ type AdoptSweeper struct {
 	Workflows  *WorkflowMirror
 	Workspaces WorkspaceLister
 	Logger     *slog.Logger
-	// ConvergeOnStart renders each workspace's pipelines repo once, right
-	// after the first adopt pass, so whatever this process renders differently
-	// from the process before it reaches the repo without waiting for a
-	// save: a credential file rendered without a binding to its destination
-	// (before 0.50.0) is rendered again with one, and the worker no longer
-	// depends on reaching this service to check it. After the adopt pass, so
-	// an out-of-band edit is taken in before the converge would overwrite it.
+	// ConvergeOnStart renders each workspace's repos once, right after the
+	// first adopt pass, so whatever this process renders differently from
+	// the process before it reaches the repo without waiting for a save: a
+	// credential file rendered without a binding to its destination (before
+	// 0.50.0) is rendered again with one, and the worker no longer depends on
+	// reaching this service to check it; a definition file in an older
+	// release's shape (id:, name:) is rendered in this one's. After the adopt
+	// pass, so an out-of-band edit is taken in before the converge would
+	// overwrite it; each kind only where its own pass succeeded.
 	ConvergeOnStart bool
 
 	// reRender is the workspaces a pass attached a connection in and that
@@ -511,23 +513,40 @@ func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 // converge: what Run does on each tick.
 func (s *AdoptSweeper) SweepOnce(ctx context.Context) { s.sweep(ctx) }
 
-// converge renders the pipelines repo of each workspace whose pipeline adopt
-// pass just succeeded (ConvergeOnStart). A workspace whose pass failed is
-// left alone: rendering it from the database would overwrite the repo edits
-// the pass did not get to take in. Errors are logged; the next save converges.
-func (s *AdoptSweeper) converge(ctx context.Context, slugs []string) {
-	if s.Mirror == nil {
-		return
-	}
-	for _, slug := range slugs {
-		if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
-			s.Logger.WarnContext(ctx, "startup converge", "customer", slug, "err", err)
+// adoptedKinds is which of a workspace's adopt passes succeeded in a sweep.
+type adoptedKinds struct {
+	slug                                  string
+	pipelines, transformations, workflows bool
+}
+
+// converge renders, for each workspace, the kinds whose adopt pass just
+// succeeded (ConvergeOnStart): pipelines, then transformations, then
+// workflows, whose steps name both. A kind whose pass failed is left alone:
+// rendering it from the database would overwrite the repo edits the pass did
+// not get to take in. Errors are logged; the next save converges.
+func (s *AdoptSweeper) converge(ctx context.Context, adopted []adoptedKinds) {
+	for _, a := range adopted {
+		for _, k := range []struct {
+			ok   bool
+			sync RepoSyncer
+			name string
+		}{
+			{a.pipelines && s.Mirror != nil, s.Mirror, planePipelines},
+			{a.transformations && s.Transformations != nil, s.Transformations, planeTransformations},
+			{a.workflows && s.Workflows != nil, s.Workflows, planeWorkflows},
+		} {
+			if !k.ok {
+				continue
+			}
+			if err := k.sync.SyncCustomer(ctx, a.slug, nil); err != nil {
+				s.Logger.WarnContext(ctx, "startup converge", "customer", a.slug, "repo_plane", k.name, "err", err)
+			}
 		}
 	}
 }
 
-// sweep returns the workspaces whose pipeline adopt pass succeeded.
-func (s *AdoptSweeper) sweep(ctx context.Context) []string {
+// sweep returns, per workspace, which adopt passes succeeded.
+func (s *AdoptSweeper) sweep(ctx context.Context) []adoptedKinds {
 	// Ticker-driven like the stuck-run sweep, so it needs its own root span to
 	// be a trace at all. One span per pass, not per workspace: a box sweeps a
 	// single slug, and the per-mirror children already separate the work.
@@ -542,11 +561,9 @@ func (s *AdoptSweeper) sweep(ctx context.Context) []string {
 		return nil
 	}
 	span.SetAttributes(attribute.Int("workspace.count", len(slugs)))
-	var adopted []string
+	adopted := make([]adoptedKinds, 0, len(slugs))
 	for _, slug := range slugs {
-		if s.adoptSlug(ctx, slug) {
-			adopted = append(adopted, slug)
-		}
+		adopted = append(adopted, s.adoptSlug(ctx, slug))
 	}
 	return adopted
 }
@@ -559,17 +576,16 @@ func (s *AdoptSweeper) sweep(ctx context.Context) []string {
 // adopts the workflow edit before it tries the pipeline's deletion, which a
 // remaining reference would refuse, and goes through in one sweep. A
 // mirror's deletions run only when its changes did: a file it could not read
-// is not a file that is gone. It reports whether the pipeline pass ran and
-// succeeded.
-func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) bool {
+// is not a file that is gone. It reports which passes ran and succeeded.
+func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) adoptedKinds {
 	hctx, unlock := s.schemas().HoldSaves(ctx)
-	pipelinesOK, schemasChanged, reRender := s.adoptSlugLocked(hctx, slug)
+	ok, schemasChanged, reRender := s.adoptSlugLocked(hctx, slug)
 	unlock()
 	if schemasChanged {
 		s.Transformations.schemasChanged(ctx, slug)
 	}
-	s.convergeAttached(ctx, slug, pipelinesOK, reRender)
-	return pipelinesOK
+	s.convergeAttached(ctx, slug, ok.pipelines, reRender)
+	return ok
 }
 
 // convergeAttached renders slug's files after a pass attached a connection
@@ -593,15 +609,14 @@ func (s *AdoptSweeper) convergeAttached(ctx context.Context, slug string, pipeli
 	delete(s.reRender, slug)
 }
 
-func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipelinesOK, schemasChanged, reRender bool) {
+func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (ok adoptedKinds, schemasChanged, reRender bool) {
 	warn := func(pass string, err error) bool {
 		if err != nil {
 			s.Logger.WarnContext(ctx, pass, "customer", slug, "err", err)
 		}
 		return err == nil
 	}
-	var transformationsOK, workflowsOK bool
-	var moved map[WorkflowID]bool
+	var pipelinesOK, transformationsOK, workflowsOK bool
 	if s.Mirror != nil {
 		var err error
 		reRender, err = s.Mirror.adoptChanges(ctx, slug)
@@ -613,23 +628,21 @@ func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipeli
 		schemasChanged = changed
 	}
 	if s.Workflows != nil {
-		var err error
-		moved, err = s.Workflows.adoptChanges(ctx, slug)
-		workflowsOK = warn("workflow adopt sweep", err)
+		workflowsOK = warn("workflow adopt sweep", s.Workflows.adoptChanges(ctx, slug))
 	}
 
 	if workflowsOK {
-		warn("workflow adopt sweep: deletions", s.Workflows.adoptDeletions(ctx, slug, moved))
+		workflowsOK = warn("workflow adopt sweep: deletions", s.Workflows.adoptDeletions(ctx, slug))
 	}
 	if transformationsOK {
 		deleted, err := s.Transformations.adoptDeletions(ctx, slug)
-		warn("transformation adopt sweep: deletions", err)
+		transformationsOK = warn("transformation adopt sweep: deletions", err)
 		schemasChanged = schemasChanged || deleted
 	}
 	if pipelinesOK {
 		pipelinesOK = warn("adopt sweep: deletions", s.Mirror.adoptDeletions(ctx, slug))
 	}
-	return pipelinesOK, schemasChanged, reRender
+	return adoptedKinds{slug, pipelinesOK, transformationsOK, workflowsOK}, schemasChanged, reRender
 }
 
 // schemas is the saves lock the wired mirrors share.

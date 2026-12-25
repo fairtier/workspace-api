@@ -245,8 +245,8 @@ func TestWorkflowMirror_RoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("no %s; files: %v", nightlyPath, workflowFiles(fx.repo))
 	}
-	want := renderedHeader + "id: " + string(w.ID) + `
-name: Nightly
+	// Release B: no id:, the display name as display_name:, steps by name.
+	want := renderedHeader + `display_name: Nightly
 schedule: 0 2 * * *
 enabled: true
 steps:
@@ -328,7 +328,7 @@ steps:
 	if len(fx.notes.notes) != 0 {
 		t.Errorf("no notification expected, got %v", titles(fx.notes.notes))
 	}
-	if c := fx.repo.files[nightlyPath]; !strings.HasPrefix(c, renderedHeader) || !strings.Contains(c, "id: "+string(w.ID)) {
+	if c := fx.repo.files[nightlyPath]; !strings.HasPrefix(c, renderedHeader) || strings.Contains(c, "id:") || !strings.Contains(c, "display_name: Nightly\n") {
 		t.Errorf("converge should re-render the adopted file:\n%s", c)
 	}
 }
@@ -344,7 +344,6 @@ func TestWorkflowMirror_RefusesInvalidEdits(t *testing.T) {
 		{"cron macro", "name: Nightly\nschedule: '@daily'\nsteps:\n  - pipeline: orders\n", `use "0 0 * * *" instead`},
 		{"no steps", "name: Nightly\nsteps: []\n", "at least one step"},
 		{"both kinds in a step", "name: Nightly\nsteps:\n  - pipeline: orders\n    transformation: nightly-marts\n", "names both"},
-		{"foreign id", "id: " + missing + "\nname: Nightly\nsteps:\n  - pipeline: orders\n", "id field does not match"},
 		{"not yaml", ": [", "not a valid workflow definition"},
 		{"too many steps", "name: Nightly\nsteps:\n" + strings.Repeat("  - pipeline: orders\n", 21), "at most 20 steps"},
 	}
@@ -372,6 +371,18 @@ func TestWorkflowMirror_RefusesInvalidEdits(t *testing.T) {
 				t.Error("a refused file stays in the repo")
 			}
 		})
+	}
+}
+
+// Release B: the path names the workflow, so an id: line an older file
+// carries, even another workflow's, is read and ignored.
+func TestWorkflowMirror_EditIgnoresIDLine(t *testing.T) {
+	fx := newWorkflowMirrorFixture(t)
+	w := fx.create(t, "Nightly", "0 2 * * *", pipeStep(pipeAcme))
+	fx.repo.tamper(nightlyPath, "id: "+missing+"\nname: Nightly\nschedule: 0 4 * * *\nsteps:\n  - pipeline: orders\n")
+	fx.adopt(t)
+	if got := fx.stored(t); got.ID != w.ID || got.Schedule != "0 4 * * *" {
+		t.Errorf("edit not adopted onto the workflow its path names: %+v", got)
 	}
 }
 
@@ -404,8 +415,8 @@ func TestWorkflowMirror_AddedFileIsImported(t *testing.T) {
 		t.Errorf("notifications = %v", got)
 	}
 
-	// Loop safety: nothing to adopt twice; the next converge writes the
-	// minted id into the file, and adopting that is a no-op.
+	// Loop safety: nothing to adopt twice; the next converge renders the
+	// file (no id:), and adopting that is a no-op.
 	fx.notes.notes = nil
 	fx.adopt(t)
 	fx.sync(t)
@@ -413,8 +424,8 @@ func TestWorkflowMirror_AddedFileIsImported(t *testing.T) {
 	if len(fx.store.workflows) != 1 || len(fx.notes.notes) != 0 {
 		t.Errorf("workflows %d, notes %v", len(fx.store.workflows), titles(fx.notes.notes))
 	}
-	if !strings.Contains(fx.repo.files[path], "id: "+string(w.ID)) {
-		t.Errorf("converge should record the minted id:\n%s", fx.repo.files[path])
+	if c := fx.repo.files[path]; strings.Contains(c, "id:") || !strings.Contains(c, "display_name: Morning\n") {
+		t.Errorf("converge should render the file without the minted id:\n%s", c)
 	}
 }
 
@@ -749,21 +760,24 @@ func TestWorkflowMirror_MassDeletionGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("a moved file is not counted as gone", func(t *testing.T) {
+	t.Run("a moved file's old path counts as gone", func(t *testing.T) {
+		// Release B: a move is a create and a delete, so two files moved in
+		// one commit are two files missing.
 		fx := newWorkflowMirrorFixture(t)
 		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 		fx.create(t, "Morning", "", pipeStep(pipe2))
-		const moved = "workflows/team/nightly.yaml"
-		fx.repo.files[moved] = fx.repo.files[nightlyPath]
-		fx.repo.shas[moved] = "moved1"
+		fx.repo.files["workflows/night.yaml"] = fx.repo.files[nightlyPath]
+		fx.repo.shas["workflows/night.yaml"] = "moved1"
+		fx.repo.files["workflows/dawn.yaml"] = fx.repo.files[morningPath]
+		fx.repo.shas["workflows/dawn.yaml"] = "moved2"
 		fx.removeFile(nightlyPath)
 		fx.removeFile(morningPath)
 
 		fx.adopt(t)
-		if w := fx.stored(t); w.DisplayName != "Nightly" {
-			t.Fatalf("kept %q, want Nightly (moved, not deleted)", w.DisplayName)
+		if len(fx.store.workflows) != 4 {
+			t.Fatalf("store holds %d workflows, want the 2 new ones and the 2 held", len(fx.store.workflows))
 		}
-		if got := titles(fx.notes.notes); !slices.Equal(got, []string{"Workflow updated from your repo", "Workflow deleted from your repo"}) {
+		if got := titles(fx.notes.notes); !slices.Contains(got, "Workflow files removed: nothing deleted") {
 			t.Errorf("notifications = %v", got)
 		}
 	})
@@ -803,41 +817,90 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 	})
 
-	t.Run("git move keeps the workflow", func(t *testing.T) {
+	t.Run("git move is a create and a delete", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		w := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 		content := fx.repo.files[nightlyPath]
-		delete(fx.repo.files, nightlyPath)
-		delete(fx.repo.shas, nightlyPath)
-		const moved = "workflows/team/nightly.yaml"
-		fx.repo.files[moved] = strings.Replace(content, "name: Nightly", "name: Nightly v2", 1)
+		fx.removeFile(nightlyPath)
+		const moved = "workflows/night.yaml"
+		fx.repo.files[moved] = content
 		fx.repo.shas[moved] = "moved1"
 
 		fx.adopt(t)
 		got := fx.stored(t)
-		if got.ID != w.ID || got.Name != "nightly" || got.DisplayName != "Nightly v2" {
-			t.Fatalf("moved file not adopted as the same workflow: %+v", got)
+		if got.ID == w.ID || got.Name != "night" {
+			t.Fatalf("the moved file must be a new workflow named by its path: %+v", got)
 		}
-		if row := fx.renders.rows[w.ID]; row.Path != moved {
-			t.Errorf("render row should follow the file: %+v", row)
+		// The display name was still the deleted workflow's when the file was
+		// imported; the same pass gives it out after the deletion.
+		if got.DisplayName != "Nightly" {
+			t.Errorf("display name = %q, want Nightly", got.DisplayName)
 		}
-		// The name is fixed: the next converge renders it back at its name
-		// and collects the moved copy (its id is ours).
+		fx.adopt(t)
 		fx.sync(t)
-		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{nightlyPath}) {
+		want := []string{"Workflow added from your repo", "Workflow deleted from your repo"}
+		if titles := titles(fx.notes.notes); !slices.Equal(titles, want) {
+			t.Errorf("notifications = %v, want %v", titles, want)
+		}
+		if got := workflowFiles(fx.repo); !slices.Equal(got, []string{moved}) {
 			t.Errorf("files = %v", got)
 		}
 	})
 
-	t.Run("a copy with the same id is refused, not adopted", func(t *testing.T) {
+	t.Run("a release A file moved with its id is a new workflow", func(t *testing.T) {
+		fx := newWorkflowMirrorFixture(t)
+		w := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
+		fx.removeFile(nightlyPath)
+		const moved = "workflows/night.yaml"
+		fx.repo.files[moved] = "id: " + string(w.ID) + "\nname: Nightly\nsteps:\n  - pipeline: orders\n"
+		fx.repo.shas[moved] = "moved1"
+
+		fx.adopt(t)
+		got := fx.stored(t)
+		if got.ID == w.ID || got.Name != "night" {
+			t.Fatalf("want a new workflow with a fresh id: %+v", got)
+		}
+		// The id: line the file still carries does not block its edits.
+		fx.repo.tamper(moved, "id: "+string(w.ID)+"\nname: Nightly\nschedule: 0 4 * * *\nsteps:\n  - pipeline: orders\n")
+		fx.adopt(t)
+		if got := fx.stored(t); got.Schedule != "0 4 * * *" {
+			t.Errorf("edit not adopted: %+v", got)
+		}
+	})
+
+	t.Run("a copy is a new workflow, shown by its name while the display name is taken", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 		fx.repo.files["workflows/copy.yaml"] = fx.repo.files[nightlyPath]
 		fx.repo.shas["workflows/copy.yaml"] = "copy1"
 		fx.adopt(t)
 		fx.adopt(t)
-		if len(fx.notes.notes) != 1 || !strings.Contains(fx.notes.notes[0].Body, "remove the id line") {
-			t.Errorf("notifications = %+v", fx.notes.notes)
+		fx.adopt(t)
+		if len(fx.store.workflows) != 2 {
+			t.Fatalf("store holds %d workflows, want 2", len(fx.store.workflows))
+		}
+		want := []string{"Workflow added from your repo"}
+		if got := titles(fx.notes.notes); !slices.Equal(got, want) {
+			t.Errorf("notifications = %v, want %v", got, want)
+		}
+		// The original deleted in the Console frees it for the copy.
+		var orig, copied *workspace.Workflow
+		for _, w := range fx.store.workflows {
+			if w.Name == "nightly" {
+				orig = w
+			} else {
+				copied = w
+			}
+		}
+		if copied.DisplayName != "copy" {
+			t.Fatalf("copy shows %q, want its name", copied.DisplayName)
+		}
+		if err := fx.svc.DeleteWorkflow(context.Background(), "user-acme", orig.ID); err != nil {
+			t.Fatal(err)
+		}
+		fx.adopt(t)
+		if copied = fx.store.workflows[copied.ID]; copied.DisplayName != "Nightly" {
+			t.Errorf("copy shows %q once Nightly is free, want Nightly", copied.DisplayName)
 		}
 	})
 }

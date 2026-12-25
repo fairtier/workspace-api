@@ -281,7 +281,7 @@ func TestGiteaSoak_TransformationsGitPrimary(t *testing.T) {
 			t.Fatalf("create: %v", err)
 		}
 		content, _ := repoFile(t, yamlPath)
-		for _, want := range []string{"id: " + string(nightly.ID), "name: Nightly Marts", "0 2 * * *", "dbt_selector: marts"} {
+		for _, want := range []string{"display_name: Nightly Marts", "0 2 * * *", "dbt_selector: marts"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("rendered file missing %q:\n%s", want, content)
 			}

@@ -23,19 +23,15 @@ import (
 //     repo"), anything else → the row is left alone and the user is notified
 //     once per commit. The next Console save still overwrites, as for
 //     transformations.
-//   - a rendered file that moved (a file elsewhere carries its id, the old
-//     path is gone) → adopted like an edit, at the new path. The workflow
-//     keeps its name (the name is fixed at create), so the next converge
-//     writes the file back to workflows/<name>.yaml. Until release B of
-//     workspace as code, which makes a move a delete and a create; this keeps
-//     the run history meanwhile.
-//   - a file with no render row and an id this database does not know, or no
-//     id → a new workflow (Importer only, i.e. on the box), named by the
-//     file's stem: created with the file's id, or a fresh one for a
-//     hand-written file without one. Refused files are reported once per
-//     commit.
-//   - a rendered file that is gone and was not moved → the workflow is
-//     deleted (Importer only). Never on an empty repo listing, which is a
+//   - a file with no render row → a new workflow (Importer only, i.e. on the
+//     box), named by the file's stem: created with the file's id: when it
+//     carries one no workflow has (a file from before release B of workspace
+//     as code), else with a fresh one. The path is the identity, so a file
+//     moved or copied from another workflow's path is a new workflow, and a
+//     move is a create and a delete (since release B; the run history goes with
+//     the deleted one). Refused files are reported once per commit.
+//   - a rendered file that is gone → the workflow is deleted (Importer
+//     only). Never on an empty repo listing, which is a
 //     reset or unreadable repo rather than anyone's intent, and never when
 //     massDeletionFiles or more definition files of the repo (workflows and
 //     transformations alike) are gone at once: that is far more often a bad
@@ -72,50 +68,46 @@ func (m *WorkflowMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	// workflow save's converge can't fall between the reads and the writes.
 	ctx, unlock := m.Schemas.HoldSaves(ctx)
 	defer unlock()
-	moved, err := m.adoptChanges(ctx, customerSlug)
-	if err != nil {
+	if err := m.adoptChanges(ctx, customerSlug); err != nil {
 		return err
 	}
-	return m.adoptDeletions(ctx, customerSlug, moved)
+	return m.adoptDeletions(ctx, customerSlug)
 }
 
-// adoptChanges is the pass without deletions: renames, imports and edits.
-// It returns the workflows adopted (or refused) at a new path, which
-// adoptDeletions must not take for deleted. The caller holds HoldSaves.
-func (m *WorkflowMirror) adoptChanges(ctx context.Context, customerSlug string) (map[WorkflowID]bool, error) {
+// adoptChanges is the pass without deletions: imports and edits. The caller
+// holds HoldSaves.
+func (m *WorkflowMirror) adoptChanges(ctx context.Context, customerSlug string) error {
 	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
 	if err != nil || !ok || m.DefinitionRenders == nil {
-		return nil, err // no bookkeeping — cannot tell foreign commits apart
+		return err // no bookkeeping — cannot tell foreign commits apart
 	}
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.Int("workspace.repo.definition_files", len(st.yamlTree)),
 		attribute.Int("workspace.workflows", len(st.workflows)),
 	)
 
-	moved, err := m.adoptUntracked(ctx, client, customerSlug, st)
-	if err != nil {
-		return nil, err
+	if err := m.adoptUntracked(ctx, client, customerSlug, st); err != nil {
+		return err
 	}
 	for i := range st.workflows {
 		w := &st.workflows[i]
-		if moved[w.ID] || st.isSaved(w.ID) {
+		if st.isSaved(w.ID) {
 			continue
 		}
 		if err := m.adoptTracked(ctx, client, w, st); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return moved, nil
+	return nil
 }
 
 // adoptDeletions deletes the workflows whose rendered file is gone, behind
-// the mass-deletion guard (Importer only). moved is adoptChanges' result.
-// The caller holds HoldSaves.
-func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string, moved map[WorkflowID]bool) error {
+// the mass-deletion guard (Importer only). The caller holds HoldSaves.
+func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string) error {
 	if m.Importer == nil || m.DefinitionRenders == nil {
 		return nil
 	}
@@ -127,18 +119,50 @@ func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string
 	if err != nil {
 		return err
 	}
-	if err := m.guardMassDeletion(ctx, customerSlug, st, moved); err != nil {
+	if err := m.guardMassDeletion(ctx, customerSlug, st); err != nil {
 		return err
 	}
-	return m.deleteMissing(ctx, st, moved)
+	if err := m.deleteMissing(ctx, st); err != nil {
+		return err
+	}
+	return m.applyPendingDisplayNames(ctx)
+}
+
+// applyPendingDisplayNames gives each imported workflow waiting for its
+// file's display name that name, once no other workflow holds it.
+func (m *WorkflowMirror) applyPendingDisplayNames(ctx context.Context) error {
+	for id, display := range m.pendingDisplay {
+		w, err := m.Workflows.GetWorkflow(ctx, WorkflowID(id))
+		if errors.Is(err, ErrWorkflowNotFound) {
+			delete(m.pendingDisplay, id)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("get workflow %s: %w", id, err)
+		}
+		if w.DisplayName != w.Name {
+			delete(m.pendingDisplay, id) // renamed since, in the Console or the file
+			continue
+		}
+		w.DisplayName, w.UpdatedAt = display, time.Now()
+		err = m.Workflows.UpdateWorkflow(ctx, w)
+		if errors.Is(err, ErrWorkflowAlreadyExists) {
+			continue // still held: the next pass tries again
+		}
+		if err != nil {
+			return fmt.Errorf("give %s its display name: %w", id, err)
+		}
+		delete(m.pendingDisplay, id)
+	}
+	return nil
 }
 
 // deleteMissing deletes the workflows whose file is gone and not held.
-func (m *WorkflowMirror) deleteMissing(ctx context.Context, st *workflowAdoptState, moved map[WorkflowID]bool) error {
+func (m *WorkflowMirror) deleteMissing(ctx context.Context, st *workflowAdoptState) error {
 	for i := range st.workflows {
 		w := &st.workflows[i]
 		row, tracked := st.renders[w.ID]
-		if !tracked || moved[w.ID] || st.isSaved(w.ID) {
+		if !tracked || st.isSaved(w.ID) {
 			continue
 		}
 		if _, inTree := st.yamlTree[row.Path]; !inTree {
@@ -205,11 +229,12 @@ func (m *WorkflowMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	return st, nil
 }
 
-// adoptUntracked handles every file no render row points at: renames of
-// rendered files, and (box only) new workflows. It returns the workflows it
-// adopted at a new path, which the tracked pass must not treat as deleted.
-func (m *WorkflowMirror) adoptUntracked(ctx context.Context, client RepoFileClient, customerSlug string, st *workflowAdoptState) (map[WorkflowID]bool, error) {
-	moved := map[WorkflowID]bool{}
+// adoptUntracked handles every file no render row points at: (box only) new
+// workflows.
+func (m *WorkflowMirror) adoptUntracked(ctx context.Context, client RepoFileClient, customerSlug string, st *workflowAdoptState) error {
+	if m.Importer == nil {
+		return nil
+	}
 	for _, filePath := range sortedPaths(st.yamlTree) {
 		if _, ok := st.tracked[filePath]; ok {
 			continue
@@ -217,16 +242,15 @@ func (m *WorkflowMirror) adoptUntracked(ctx context.Context, client RepoFileClie
 		if st.saved.name != "" && filePath == workflowsDir+st.saved.name+".yaml" {
 			continue // the saved workflow's own file: its converge writes or removes it
 		}
-		if err := m.adoptUntrackedFile(ctx, client, customerSlug, filePath, st, moved); err != nil {
-			return nil, err
+		if err := m.adoptUntrackedFile(ctx, client, customerSlug, filePath, st); err != nil {
+			return err
 		}
 	}
-	return moved, nil
+	return nil
 }
 
-// adoptUntrackedFile handles one file no render row points at, adding the
-// workflow to moved when it adopts a rename.
-func (m *WorkflowMirror) adoptUntrackedFile(ctx context.Context, client RepoFileClient, customerSlug, filePath string, st *workflowAdoptState, moved map[WorkflowID]bool) error {
+// adoptUntrackedFile handles one file no render row points at.
+func (m *WorkflowMirror) adoptUntrackedFile(ctx context.Context, client RepoFileClient, customerSlug, filePath string, st *workflowAdoptState) error {
 	blobSHA := st.yamlTree[filePath]
 	content, _, err := client.GetContents(ctx, transformationsRepo, filePath)
 	if err != nil {
@@ -234,80 +258,27 @@ func (m *WorkflowMirror) adoptUntrackedFile(ctx context.Context, client RepoFile
 	}
 	f, reason := parseWorkflowFile(content)
 	if f == nil {
-		if m.Importer != nil {
-			m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
-		}
+		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	}
 	if f.ID != "" && st.isSaved(WorkflowID(f.ID)) {
 		return nil // a copy of the saved workflow's file: the save is newer intent
 	}
-	if w, known := st.byID[WorkflowID(f.ID)]; known {
-		ok, err := m.adoptKnownID(ctx, customerSlug, filePath, blobSHA, f, w, st)
-		if ok {
-			moved[w.ID] = true
-		}
-		return err
-	}
-	if m.Importer == nil {
-		return nil
-	}
 	return m.importFile(ctx, customerSlug, filePath, blobSHA, f, st)
-}
-
-// adoptKnownID handles an untracked file carrying the id of an existing
-// workflow: a rename when that workflow's rendered file is gone, a duplicate
-// when it is still there. It reports whether it adopted a rename.
-func (m *WorkflowMirror) adoptKnownID(ctx context.Context, customerSlug, filePath, blobSHA string, f *workflowFile, w *Workflow, st *workflowAdoptState) (bool, error) {
-	row, tracked := st.renders[w.ID]
-	if !tracked {
-		// A workflow never rendered here: the next converge writes its file
-		// and collects this copy (its id is ours).
-		return false, nil
-	}
-	if _, stillThere := st.yamlTree[row.Path]; stillThere {
-		m.refuseFile(ctx, customerSlug, filePath, blobSHA,
-			fmt.Sprintf("its id is the id of the workflow %q, which already has its file at %s; remove the id line to create a new workflow from this file", w.DisplayName, row.Path))
-		return false, nil
-	}
-	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, w.Name, w.DisplayName, customerSlug, st.keys)
-	if err != nil {
-		return false, err
-	}
-	if adopted == nil {
-		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
-		return true, nil // moved, if not valid: it must not read as deleted
-	}
-	if reason, err := m.storeAdopted(ctx, adopted, w); err != nil || reason != "" {
-		if reason != "" {
-			m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
-		}
-		return true, err
-	}
-	recordAdoption(ctx, planeWorkflows, outcomeAdopted, attrRepoPath.String(filePath), attrWorkflowID.String(string(w.ID)))
-	m.recordDefinitionRender(ctx, w.ID, filePath, blobSHA)
-	// A second copy later in this pass is then a duplicate, not a rename.
-	st.renders[w.ID] = WorkflowDefinitionRender{WorkflowID: w.ID, Path: filePath, BlobSHA: blobSHA}
-	m.notify(ctx, customerSlug, "Workflow updated from your repo",
-		fmt.Sprintf("%s was moved to %s outside the Console, and its content has been applied to the workflow. A workflow's name is fixed, so the next save in the Console writes it back to %s%s.yaml; to give it another name, create a new workflow.", row.Path, filePath, workflowsDir, w.Name),
-		workflowLink(w.ID))
-	return true, nil
 }
 
 // importFile creates a workflow from a new file (box only), named by the
 // file's stem.
 func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath, blobSHA string, f *workflowFile, st *workflowAdoptState) error {
 	name := fileStem(workflowsDir, filePath)
-	if reason := importableWorkflowName(name, f, st); reason != "" {
+	if reason := importableWorkflowName(name, st); reason != "" {
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	} else if st.nameTaken(name) {
 		return nil // that workflow's own file, without render bookkeeping
 	}
-	id := WorkflowID(f.ID)
-	if id == "" {
-		id = WorkflowID(uuid.NewString())
-	} else if uuid.Validate(f.ID) != nil {
+	id, ok := st.importID(f)
+	if !ok {
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, "its id is not a UUID (leave the id line out of a new workflow; one is assigned)")
 		return nil
 	}
@@ -319,11 +290,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	}
-	// Display names are unique (as names were before migration 000018): one
-	// already taken shows the name instead.
-	if st.displayNameTaken(w.DisplayName) {
-		w.DisplayName = name
-	}
+	wanted := st.takeDisplayName(w, name)
 	w.CreatedAt = time.Now()
 	w.UpdatedAt = w.CreatedAt
 	if err := m.Importer.ImportWorkflow(ctx, w); err != nil {
@@ -335,6 +302,9 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	}
 	recordAdoption(ctx, planeWorkflows, outcomeImported, attrRepoPath.String(filePath), attrWorkflowID.String(string(id)))
 	m.recordDefinitionRender(ctx, id, filePath, blobSHA)
+	if wanted != "" {
+		m.pendingDisplay.set(string(id), wanted)
+	}
 	st.byID[id] = w
 	m.notify(ctx, customerSlug, "Workflow added from your repo",
 		fmt.Sprintf("%s was added outside the Console; the workflow %q has been created from it.", filePath, w.DisplayName),
@@ -344,9 +314,9 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 
 // importableWorkflowName is why a new file's stem cannot name a new
 // workflow, or "". A stem an existing workflow has is refused unless the file
-// is that workflow's own (no id, and the workflow has no render row yet),
-// which the caller then skips.
-func importableWorkflowName(name string, f *workflowFile, st *workflowAdoptState) string {
+// is that workflow's own (the workflow has no render row yet), which the
+// caller then skips.
+func importableWorkflowName(name string, st *workflowAdoptState) string {
 	if name == "" {
 		return nestedFileMsg("workflow", workflowsDir)
 	}
@@ -357,12 +327,40 @@ func importableWorkflowName(name string, f *workflowFile, st *workflowAdoptState
 		if other.Name != name {
 			continue
 		}
-		if _, tracked := st.renders[other.ID]; f.ID == "" && !tracked {
+		if _, tracked := st.renders[other.ID]; !tracked {
 			return ""
 		}
 		return fmt.Sprintf("another workflow already has the name %q", name)
 	}
 	return ""
+}
+
+// importID is the id a new workflow takes from its file: the file's id:
+// (files before release B of workspace as code carry one) unless a workflow
+// has it, else a fresh one; a file moved or copied from another workflow's
+// path is a new workflow. ok is false for an id: that is no UUID.
+func (st *workflowAdoptState) importID(f *workflowFile) (WorkflowID, bool) {
+	if f.ID != "" && uuid.Validate(f.ID) != nil {
+		return "", false
+	}
+	id := WorkflowID(f.ID)
+	if _, taken := st.byID[id]; id == "" || taken {
+		id = WorkflowID(uuid.NewString())
+	}
+	return id, true
+}
+
+// takeDisplayName gives a new workflow the name as its display name when
+// another workflow holds the file's (display names are unique, as names were
+// before migration 000018), and returns the file's, to give out once it is
+// free (pendingDisplayNames), or "".
+func (st *workflowAdoptState) takeDisplayName(w *Workflow, name string) string {
+	if !st.displayNameTaken(w.DisplayName) || w.DisplayName == name {
+		return ""
+	}
+	wanted := w.DisplayName
+	w.DisplayName = name
+	return wanted
 }
 
 func (st *workflowAdoptState) nameTaken(name string) bool {
@@ -424,9 +422,8 @@ func (m *WorkflowMirror) applyEdit(ctx context.Context, content string, w *Workf
 	if f == nil {
 		return reason, nil
 	}
-	if f.ID != "" && f.ID != string(w.ID) {
-		return "the file's id field does not match this workflow", nil
-	}
+	// An id: line (files before release B of workspace as code carry one)
+	// is read and ignored: the path names the workflow.
 	adopted, reason, err := m.workflowFromFile(ctx, f, w.ID, w.Name, w.DisplayName, w.CustomerSlug, st.keys)
 	if err != nil || adopted == nil {
 		return reason, err
@@ -456,16 +453,17 @@ func (m *WorkflowMirror) storeAdopted(ctx context.Context, adopted, current *Wor
 // the files of a held set do not turn into deletions one by one while the
 // customer repairs it, nor after a restart.
 //
-// Files missing for the first time (gone, not moved, not already held) are
+// Files missing for the first time (gone, not already held; a moved file's
+// old path is gone like any other) are
 // held when, counted with the files still held and with the transformation
 // files missing from the same repo, massDeletionFiles or more are missing
 // (filesToHold). One notification per distinct set of held files.
-func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug string, st *workflowAdoptState, moved map[WorkflowID]bool) error {
+func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug string, st *workflowAdoptState) error {
 	st.held = map[WorkflowID]bool{}
 	if m.Importer == nil || st.repoEmpty {
 		return nil // nothing would be deleted anyway
 	}
-	missing := m.sortMissing(ctx, st, moved)
+	missing := m.sortMissing(ctx, st)
 	others := 0
 	if len(missing) > 0 {
 		var err error
@@ -516,11 +514,11 @@ func (m *WorkflowMirror) missingTransformationFiles(ctx context.Context, custome
 // and that are still gone into st.held, releases the holds of files that are
 // back, and returns every missing file, held or not. The saved workflow is
 // left out: its converge writes the file.
-func (m *WorkflowMirror) sortMissing(ctx context.Context, st *workflowAdoptState, moved map[WorkflowID]bool) []missingFile {
+func (m *WorkflowMirror) sortMissing(ctx context.Context, st *workflowAdoptState) []missingFile {
 	var missing []missingFile
 	for _, w := range st.workflows {
 		row, tracked := st.renders[w.ID]
-		if !tracked || moved[w.ID] {
+		if !tracked {
 			continue
 		}
 		_, inTree := st.yamlTree[row.Path]

@@ -102,7 +102,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `AUTH_JWKS_URL` | | Where to fetch the issuer's JWKS, when it differs from `<issuer>/.well-known/jwks` (e.g. an internal alias). |
 | `WORKSPACE_CONSOLE_CLIENT_ID` | | Client ID of the Casdoor application the Console signs in with. Advertised in `/.well-known/fairtier-workspace`, and always accepted in the `aud` claim of Console tokens. |
 | `AUTH_EXPECTED_AUDIENCES` | | Further comma-separated OIDC client IDs accepted in the `aud` claim of Console tokens, besides `WORKSPACE_CONSOLE_CLIENT_ID`. With neither set, every Console token is refused. |
-| `WORKSPACE_OIDC_CLIENT_ID`, `WORKSPACE_OIDC_CLIENT_SECRET` | | Client credentials used to manage catalog service accounts. |
+| `WORKSPACE_OIDC_CLIENT_ID`, `WORKSPACE_OIDC_CLIENT_SECRET` | | Client credentials of an untagged application of the workspace's Casdoor, used to manage catalog service accounts and to read the workspace's members (every access token's owner is checked against them; see [docs/mcp.md](./docs/mcp.md#who-may-use-a-token)). |
 | `WORKSPACE_LAKEKEEPER_URL`, `WORKSPACE_LAKEKEEPER_WAREHOUSE` | | Iceberg REST catalog endpoint and warehouse name. |
 | `WORKSPACE_DUCKFLIGHT_URL`, `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` | | Flight SQL endpoint backing the query service. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | | Optional DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`. SQL written by an agent through MCP runs with it, in DuckFlight's locked-down read-only session; without it that SQL uses the token above plus the read-only request header. The Console's SQL editor never uses it. See [docs/mcp.md](./docs/mcp.md#read-only-sql). |

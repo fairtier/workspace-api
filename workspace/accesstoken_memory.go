@@ -56,16 +56,55 @@ func (m *MemoryAccessTokenStore) GetAccessTokenByHash(_ context.Context, hash []
 	return nil, ErrAccessTokenNotFound
 }
 
+func (m *MemoryAccessTokenStore) ListWorkspaceAccessTokens(_ context.Context, customerSlug string) ([]AccessToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []AccessToken
+	for _, t := range slices.Backward(m.tokens) {
+		if t.CustomerSlug == customerSlug {
+			out = append(out, cloneAccessToken(t))
+		}
+	}
+	return out, nil
+}
+
 func (m *MemoryAccessTokenStore) RevokeAccessToken(_ context.Context, customerSlug string, userSub core.UserID, id string, at time.Time) error {
+	return m.revoke(func(t *AccessToken) bool {
+		return t.ID == id && t.CustomerSlug == customerSlug && t.UserSub == userSub
+	}, at, RevokedByOwner)
+}
+
+func (m *MemoryAccessTokenStore) RevokeWorkspaceAccessToken(_ context.Context, customerSlug, id string, at time.Time, reason RevokeReason) error {
+	return m.revoke(func(t *AccessToken) bool {
+		return t.ID == id && t.CustomerSlug == customerSlug
+	}, at, reason)
+}
+
+func (m *MemoryAccessTokenStore) RevokeOwnerAccessTokens(_ context.Context, customerSlug string, userSub core.UserID, at time.Time, reason RevokeReason) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for i := range m.tokens {
+		t := &m.tokens[i]
+		if t.CustomerSlug == customerSlug && t.UserSub == userSub && t.RevokedAt == nil {
+			t.RevokedAt, t.RevokedReason = &at, reason
+			n++
+		}
+	}
+	return n, nil
+}
+
+// revoke applies the first-revocation-wins rule to the one token match picks.
+func (m *MemoryAccessTokenStore) revoke(match func(*AccessToken) bool, at time.Time, reason RevokeReason) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.tokens {
 		t := &m.tokens[i]
-		if t.ID != id || t.CustomerSlug != customerSlug || t.UserSub != userSub {
+		if !match(t) {
 			continue
 		}
 		if t.RevokedAt == nil {
-			t.RevokedAt = &at
+			t.RevokedAt, t.RevokedReason = &at, reason
 		}
 		return nil
 	}

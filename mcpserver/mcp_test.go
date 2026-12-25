@@ -33,6 +33,7 @@ type testEnv struct {
 	srv        *httptest.Server
 	fake       *fakeWorkspace
 	pats       *workspace.AccessTokenService
+	members    *workspace.StaticMemberDirectory
 	introspect *fakeIntrospector
 	// sign signs arbitrary claims with the key the server trusts.
 	sign func(jwt.MapClaims) string
@@ -47,9 +48,11 @@ func newTestEnv(t *testing.T) *testEnv {
 func newTestEnvWith(t *testing.T, override func(*Backends)) *testEnv {
 	t.Helper()
 	jwks, sign := testJWKS(t)
+	members := &workspace.StaticMemberDirectory{Members: []workspace.Member{{Subject: "customer-acme/alice", Name: "alice"}}}
 	pats := &workspace.AccessTokenService{
 		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: testOrg}},
 		Tokens:     &workspace.MemoryAccessTokenStore{},
+		Members:    members,
 	}
 	fake := &fakeWorkspace{}
 	introspect := &fakeIntrospector{}
@@ -70,7 +73,7 @@ func newTestEnvWith(t *testing.T, override func(*Backends)) *testEnv {
 		}),
 		Version: "test",
 	})
-	return &testEnv{srv: srv, fake: fake, pats: pats, introspect: introspect, sign: sign}
+	return &testEnv{srv: srv, fake: fake, pats: pats, members: members, introspect: introspect, sign: sign}
 }
 
 // oauthClaims are what the workspace's Casdoor puts in an access token
@@ -689,5 +692,35 @@ func TestMetadataURL(t *testing.T) {
 		if got := metadataURL(in); got != want {
 			t.Errorf("metadataURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A token works only while its owner is in the workspace: removed from the
+// directory, the very next call is refused, and the token reads as revoked
+// because of it. A directory that cannot be asked refuses too, but as a
+// server error, so the client keeps a token that may be perfectly good.
+func TestMCP_TokenOfRemovedOwnerIsRefused(t *testing.T) {
+	env := newTestEnv(t)
+	secret, tok := env.mintPAT(t, workspace.ScopeWorkspaceRead)
+	if resp := post(t, env.srv.URL+Path, secret, nil); resp.StatusCode == http.StatusUnauthorized {
+		t.Fatalf("a member's token was refused: %d", resp.StatusCode)
+	}
+
+	env.members.Fail(errors.New("casdoor is down"))
+	if resp := post(t, env.srv.URL+Path, secret, nil); resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("directory outage: status %d, want 500", resp.StatusCode)
+	}
+	env.members.Fail(nil)
+
+	env.members.Remove("customer-acme/alice")
+	if resp := post(t, env.srv.URL+Path, secret, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("removed owner's token: status %d, want 401", resp.StatusCode)
+	}
+	got, err := env.pats.Tokens.GetAccessTokenByHash(context.Background(), tok.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RevokedAt == nil || got.RevokedReason != workspace.RevokedOwnerRemoved {
+		t.Errorf("revoked_at = %v, reason = %q; want the token marked owner_removed", got.RevokedAt, got.RevokedReason)
 	}
 }

@@ -139,6 +139,7 @@ func TestMCP_OAuthDisabled(t *testing.T) {
 	pats := &workspace.AccessTokenService{
 		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: testOrg}},
 		Tokens:     &workspace.MemoryAccessTokenStore{},
+		Members:    &workspace.StaticMemberDirectory{Members: []workspace.Member{{Subject: "customer-acme/alice", Name: "alice"}}},
 	}
 	fake := &fakeWorkspace{}
 	mux := http.NewServeMux()

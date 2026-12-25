@@ -27,6 +27,13 @@ func TestLoadMCPConfig(t *testing.T) {
 	if cfg.APIURL != "https://api.customer-acme.example.com" {
 		t.Errorf("default API URL = %q", cfg.APIURL)
 	}
+	wsIssuer := &workspace.Workspace{CustomerDomain: "customer-acme.example.com", CasdoorIssuer: "https://auth.example.com/"}
+	if got := loadMCPConfig(env(nil), wsIssuer).CasdoorDialURL; got != "https://auth.example.com" {
+		t.Errorf("default Casdoor dial URL = %q, want the issuer", got)
+	}
+	if got := loadMCPConfig(env(map[string]string{"WORKSPACE_CASDOOR_DIAL_URL": " http://casdoor:8000/ "}), wsIssuer).CasdoorDialURL; got != "http://casdoor:8000" {
+		t.Errorf("Casdoor dial URL = %q", got)
+	}
 	cfg = loadMCPConfig(env(map[string]string{"MCP_ENABLED": "true", "WORKSPACE_API_URL": "https://data.example.com/"}), ws)
 	if !cfg.Enabled || cfg.APIURL != "https://data.example.com" {
 		t.Errorf("cfg = %+v", cfg)

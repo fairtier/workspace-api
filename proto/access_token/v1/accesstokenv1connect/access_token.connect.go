@@ -42,6 +42,12 @@ const (
 	// AccessTokenServiceRevokeAccessTokenProcedure is the fully-qualified name of the
 	// AccessTokenService's RevokeAccessToken RPC.
 	AccessTokenServiceRevokeAccessTokenProcedure = "/access_token.v1.AccessTokenService/RevokeAccessToken"
+	// AccessTokenServiceListWorkspaceAccessTokensProcedure is the fully-qualified name of the
+	// AccessTokenService's ListWorkspaceAccessTokens RPC.
+	AccessTokenServiceListWorkspaceAccessTokensProcedure = "/access_token.v1.AccessTokenService/ListWorkspaceAccessTokens"
+	// AccessTokenServiceRevokeWorkspaceAccessTokenProcedure is the fully-qualified name of the
+	// AccessTokenService's RevokeWorkspaceAccessToken RPC.
+	AccessTokenServiceRevokeWorkspaceAccessTokenProcedure = "/access_token.v1.AccessTokenService/RevokeWorkspaceAccessToken"
 )
 
 // AccessTokenServiceClient is a client for the access_token.v1.AccessTokenService service.
@@ -57,6 +63,16 @@ type AccessTokenServiceClient interface {
 	// RevokeAccessToken revokes one of the caller's tokens. Takes effect on the
 	// token's next use. Revoking an already-revoked token succeeds.
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
+	// ListWorkspaceAccessTokens returns every token of the workspace, whoever
+	// owns it, newest first, with its owner — for a workspace administrator
+	// (ListAccessTokensResponse.can_administer). Anyone else gets
+	// PERMISSION_DENIED. Never returns a secret or a hash.
+	ListWorkspaceAccessTokens(context.Context, *connect.Request[v1.ListWorkspaceAccessTokensRequest]) (*connect.Response[v1.ListWorkspaceAccessTokensResponse], error)
+	// RevokeWorkspaceAccessToken revokes any token of the workspace, for a
+	// workspace administrator; anyone else gets PERMISSION_DENIED. Takes effect
+	// on the token's next use. Revoking an already-revoked token succeeds and
+	// keeps the first revocation's time and reason.
+	RevokeWorkspaceAccessToken(context.Context, *connect.Request[v1.RevokeWorkspaceAccessTokenRequest]) (*connect.Response[v1.RevokeWorkspaceAccessTokenResponse], error)
 }
 
 // NewAccessTokenServiceClient constructs a client for the access_token.v1.AccessTokenService
@@ -88,14 +104,28 @@ func NewAccessTokenServiceClient(httpClient connect.HTTPClient, baseURL string, 
 			connect.WithSchema(accessTokenServiceMethods.ByName("RevokeAccessToken")),
 			connect.WithClientOptions(opts...),
 		),
+		listWorkspaceAccessTokens: connect.NewClient[v1.ListWorkspaceAccessTokensRequest, v1.ListWorkspaceAccessTokensResponse](
+			httpClient,
+			baseURL+AccessTokenServiceListWorkspaceAccessTokensProcedure,
+			connect.WithSchema(accessTokenServiceMethods.ByName("ListWorkspaceAccessTokens")),
+			connect.WithClientOptions(opts...),
+		),
+		revokeWorkspaceAccessToken: connect.NewClient[v1.RevokeWorkspaceAccessTokenRequest, v1.RevokeWorkspaceAccessTokenResponse](
+			httpClient,
+			baseURL+AccessTokenServiceRevokeWorkspaceAccessTokenProcedure,
+			connect.WithSchema(accessTokenServiceMethods.ByName("RevokeWorkspaceAccessToken")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // accessTokenServiceClient implements AccessTokenServiceClient.
 type accessTokenServiceClient struct {
-	createAccessToken *connect.Client[v1.CreateAccessTokenRequest, v1.CreateAccessTokenResponse]
-	listAccessTokens  *connect.Client[v1.ListAccessTokensRequest, v1.ListAccessTokensResponse]
-	revokeAccessToken *connect.Client[v1.RevokeAccessTokenRequest, v1.RevokeAccessTokenResponse]
+	createAccessToken          *connect.Client[v1.CreateAccessTokenRequest, v1.CreateAccessTokenResponse]
+	listAccessTokens           *connect.Client[v1.ListAccessTokensRequest, v1.ListAccessTokensResponse]
+	revokeAccessToken          *connect.Client[v1.RevokeAccessTokenRequest, v1.RevokeAccessTokenResponse]
+	listWorkspaceAccessTokens  *connect.Client[v1.ListWorkspaceAccessTokensRequest, v1.ListWorkspaceAccessTokensResponse]
+	revokeWorkspaceAccessToken *connect.Client[v1.RevokeWorkspaceAccessTokenRequest, v1.RevokeWorkspaceAccessTokenResponse]
 }
 
 // CreateAccessToken calls access_token.v1.AccessTokenService.CreateAccessToken.
@@ -113,6 +143,16 @@ func (c *accessTokenServiceClient) RevokeAccessToken(ctx context.Context, req *c
 	return c.revokeAccessToken.CallUnary(ctx, req)
 }
 
+// ListWorkspaceAccessTokens calls access_token.v1.AccessTokenService.ListWorkspaceAccessTokens.
+func (c *accessTokenServiceClient) ListWorkspaceAccessTokens(ctx context.Context, req *connect.Request[v1.ListWorkspaceAccessTokensRequest]) (*connect.Response[v1.ListWorkspaceAccessTokensResponse], error) {
+	return c.listWorkspaceAccessTokens.CallUnary(ctx, req)
+}
+
+// RevokeWorkspaceAccessToken calls access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken.
+func (c *accessTokenServiceClient) RevokeWorkspaceAccessToken(ctx context.Context, req *connect.Request[v1.RevokeWorkspaceAccessTokenRequest]) (*connect.Response[v1.RevokeWorkspaceAccessTokenResponse], error) {
+	return c.revokeWorkspaceAccessToken.CallUnary(ctx, req)
+}
+
 // AccessTokenServiceHandler is an implementation of the access_token.v1.AccessTokenService service.
 type AccessTokenServiceHandler interface {
 	// CreateAccessToken mints a token. The plaintext secret is returned exactly
@@ -126,6 +166,16 @@ type AccessTokenServiceHandler interface {
 	// RevokeAccessToken revokes one of the caller's tokens. Takes effect on the
 	// token's next use. Revoking an already-revoked token succeeds.
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
+	// ListWorkspaceAccessTokens returns every token of the workspace, whoever
+	// owns it, newest first, with its owner — for a workspace administrator
+	// (ListAccessTokensResponse.can_administer). Anyone else gets
+	// PERMISSION_DENIED. Never returns a secret or a hash.
+	ListWorkspaceAccessTokens(context.Context, *connect.Request[v1.ListWorkspaceAccessTokensRequest]) (*connect.Response[v1.ListWorkspaceAccessTokensResponse], error)
+	// RevokeWorkspaceAccessToken revokes any token of the workspace, for a
+	// workspace administrator; anyone else gets PERMISSION_DENIED. Takes effect
+	// on the token's next use. Revoking an already-revoked token succeeds and
+	// keeps the first revocation's time and reason.
+	RevokeWorkspaceAccessToken(context.Context, *connect.Request[v1.RevokeWorkspaceAccessTokenRequest]) (*connect.Response[v1.RevokeWorkspaceAccessTokenResponse], error)
 }
 
 // NewAccessTokenServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -153,6 +203,18 @@ func NewAccessTokenServiceHandler(svc AccessTokenServiceHandler, opts ...connect
 		connect.WithSchema(accessTokenServiceMethods.ByName("RevokeAccessToken")),
 		connect.WithHandlerOptions(opts...),
 	)
+	accessTokenServiceListWorkspaceAccessTokensHandler := connect.NewUnaryHandler(
+		AccessTokenServiceListWorkspaceAccessTokensProcedure,
+		svc.ListWorkspaceAccessTokens,
+		connect.WithSchema(accessTokenServiceMethods.ByName("ListWorkspaceAccessTokens")),
+		connect.WithHandlerOptions(opts...),
+	)
+	accessTokenServiceRevokeWorkspaceAccessTokenHandler := connect.NewUnaryHandler(
+		AccessTokenServiceRevokeWorkspaceAccessTokenProcedure,
+		svc.RevokeWorkspaceAccessToken,
+		connect.WithSchema(accessTokenServiceMethods.ByName("RevokeWorkspaceAccessToken")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/access_token.v1.AccessTokenService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AccessTokenServiceCreateAccessTokenProcedure:
@@ -161,6 +223,10 @@ func NewAccessTokenServiceHandler(svc AccessTokenServiceHandler, opts ...connect
 			accessTokenServiceListAccessTokensHandler.ServeHTTP(w, r)
 		case AccessTokenServiceRevokeAccessTokenProcedure:
 			accessTokenServiceRevokeAccessTokenHandler.ServeHTTP(w, r)
+		case AccessTokenServiceListWorkspaceAccessTokensProcedure:
+			accessTokenServiceListWorkspaceAccessTokensHandler.ServeHTTP(w, r)
+		case AccessTokenServiceRevokeWorkspaceAccessTokenProcedure:
+			accessTokenServiceRevokeWorkspaceAccessTokenHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -180,4 +246,12 @@ func (UnimplementedAccessTokenServiceHandler) ListAccessTokens(context.Context, 
 
 func (UnimplementedAccessTokenServiceHandler) RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access_token.v1.AccessTokenService.RevokeAccessToken is not implemented"))
+}
+
+func (UnimplementedAccessTokenServiceHandler) ListWorkspaceAccessTokens(context.Context, *connect.Request[v1.ListWorkspaceAccessTokensRequest]) (*connect.Response[v1.ListWorkspaceAccessTokensResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access_token.v1.AccessTokenService.ListWorkspaceAccessTokens is not implemented"))
+}
+
+func (UnimplementedAccessTokenServiceHandler) RevokeWorkspaceAccessToken(context.Context, *connect.Request[v1.RevokeWorkspaceAccessTokenRequest]) (*connect.Response[v1.RevokeWorkspaceAccessTokenResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access_token.v1.AccessTokenService.RevokeWorkspaceAccessToken is not implemented"))
 }

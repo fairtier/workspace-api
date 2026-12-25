@@ -36,16 +36,32 @@ func (c *patClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+const patAdmin core.UserID = "customer-acme/admin"
+
 func newPATService(t *testing.T) (*AccessTokenService, *MemoryAccessTokenStore, *patClock) {
+	t.Helper()
+	svc, store, clock, _ := newPATServiceWithMembers(t)
+	return svc, store, clock
+}
+
+// newPATServiceWithMembers is newPATService with its member directory:
+// alice and bob are members, admin is the workspace's administrator.
+func newPATServiceWithMembers(t *testing.T) (*AccessTokenService, *MemoryAccessTokenStore, *patClock, *StaticMemberDirectory) {
 	t.Helper()
 	store := &MemoryAccessTokenStore{}
 	clock := &patClock{now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	members := &StaticMemberDirectory{Members: []Member{
+		{Subject: patAlice, Name: "alice", DisplayName: "Alice"},
+		{Subject: patBob, Name: "bob", Email: "bob@example.com"},
+		{Subject: patAdmin, Name: "admin", Admin: true},
+	}}
 	svc := &AccessTokenService{
 		Workspaces: &StaticResolver{Workspace: Workspace{Slug: "acme", CasdoorOrg: "customer-acme"}},
 		Tokens:     store,
+		Members:    members,
 		Now:        clock.Now,
 	}
-	return svc, store, clock
+	return svc, store, clock, members
 }
 
 func mustCreatePAT(t *testing.T, svc *AccessTokenService, user core.UserID, scopes ...string) (*AccessToken, string) {
@@ -282,4 +298,146 @@ func TestAuthenticateAccessToken_RecordsUseThrottled(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(clock.Now())
+}
+
+func TestAuthenticateAccessToken_OwnerMustStillBeAMember(t *testing.T) {
+	svc, store, _, members := newPATServiceWithMembers(t)
+	ctx := context.Background()
+	aliceTok, aliceSecret := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
+	_, aliceSecond := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceWrite)
+	_, bobSecret := mustCreatePAT(t, svc, patBob, ScopeWorkspaceRead)
+
+	// An outage is not a removal: refused as a server error, nothing revoked.
+	members.Fail(errors.New("casdoor is down"))
+	_, err := svc.AuthenticateAccessToken(ctx, aliceSecret)
+	if !errors.Is(err, ErrMembersUnavailable) || errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("outage: err = %v, want ErrMembersUnavailable and not ErrInvalidAccessToken", err)
+	}
+	if got, _ := store.GetAccessTokenByHash(ctx, aliceTok.Hash); got.RevokedAt != nil {
+		t.Fatal("an outage revoked a token")
+	}
+	members.Fail(nil)
+
+	members.Remove(patAlice)
+	if _, err := svc.AuthenticateAccessToken(ctx, aliceSecret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("removed owner: err = %v, want ErrInvalidAccessToken", err)
+	}
+	// Every one of the owner's tokens is marked, the unused one included;
+	// nobody else's is.
+	mine, _ := store.ListAccessTokens(ctx, "acme", patAlice)
+	for _, tok := range mine {
+		if tok.RevokedAt == nil || tok.RevokedReason != RevokedOwnerRemoved {
+			t.Errorf("token %s: revoked_at %v reason %q, want owner_removed", tok.ID, tok.RevokedAt, tok.RevokedReason)
+		}
+	}
+	if _, err := svc.AuthenticateAccessToken(ctx, aliceSecond); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("removed owner's second token: err = %v", err)
+	}
+	if _, err := svc.AuthenticateAccessToken(ctx, bobSecret); err != nil {
+		t.Errorf("another member's token: %v", err)
+	}
+
+	// Coming back does not revive a revoked token: a returning person mints
+	// a new one.
+	members.Add(Member{Subject: patAlice, Name: "alice"})
+	if _, err := svc.AuthenticateAccessToken(ctx, aliceSecret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Errorf("re-added owner's old token: err = %v, want still revoked", err)
+	}
+}
+
+func TestAuthenticateAccessToken_NoDirectoryRefusesEveryone(t *testing.T) {
+	svc, store, _ := newPATService(t)
+	tok, secret := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
+	svc.Members = nil
+	_, err := svc.AuthenticateAccessToken(context.Background(), secret)
+	if !errors.Is(err, ErrMembersUnavailable) {
+		t.Fatalf("err = %v, want ErrMembersUnavailable", err)
+	}
+	// Missing wiring is not everybody leaving: nothing is revoked.
+	if got, _ := store.GetAccessTokenByHash(context.Background(), tok.Hash); got.RevokedAt != nil {
+		t.Fatal("a missing directory revoked a token")
+	}
+}
+
+func TestCreateAccessToken_RefusesFormerMembers(t *testing.T) {
+	svc, _, _, members := newPATServiceWithMembers(t)
+	members.Remove(patBob)
+	_, _, err := svc.CreateAccessToken(context.Background(), patBob, CreateAccessTokenInput{Name: "x", Scopes: []string{ScopeWorkspaceRead}})
+	if !errors.Is(err, ErrNotMember) {
+		t.Fatalf("err = %v, want ErrNotMember", err)
+	}
+}
+
+func TestWorkspaceAccessTokens_AdminOnly(t *testing.T) {
+	svc, _, _ := newPATService(t)
+	ctx := context.Background()
+	tok, _ := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
+
+	for _, who := range []core.UserID{patAlice, patBob, "customer-acme/stranger", "admin/dlt-worker"} {
+		if _, err := svc.ListWorkspaceAccessTokens(ctx, who); err == nil {
+			t.Errorf("%s listed the workspace's tokens", who)
+		}
+		if err := svc.RevokeWorkspaceAccessToken(ctx, who, tok.ID); err == nil {
+			t.Errorf("%s revoked someone's token", who)
+		}
+		if ok, _ := svc.IsWorkspaceAdmin(ctx, who); ok {
+			t.Errorf("%s is reported as an administrator", who)
+		}
+	}
+	if err := svc.RevokeWorkspaceAccessToken(ctx, patBob, tok.ID); !errors.Is(err, ErrNotWorkspaceAdmin) {
+		t.Errorf("member: err = %v, want ErrNotWorkspaceAdmin", err)
+	}
+	if ok, err := svc.IsWorkspaceAdmin(ctx, patAdmin); !ok || err != nil {
+		t.Errorf("IsWorkspaceAdmin(admin) = %v, %v", ok, err)
+	}
+}
+
+func TestWorkspaceAccessTokens_ListAndRevoke(t *testing.T) {
+	svc, store, clock, members := newPATServiceWithMembers(t)
+	ctx := context.Background()
+	aliceTok, aliceSecret := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
+	bobTok, _ := mustCreatePAT(t, svc, patBob, ScopeWorkspaceWrite)
+	clock.advance(time.Hour)
+
+	// The administrator revokes alice's token: her next call is refused.
+	if err := svc.RevokeWorkspaceAccessToken(ctx, patAdmin, aliceTok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateAccessToken(ctx, aliceSecret); !errors.Is(err, ErrInvalidAccessToken) {
+		t.Fatalf("after admin revoke: err = %v", err)
+	}
+	// Revoking again keeps the first revocation.
+	clock.advance(time.Hour)
+	if err := svc.RevokeAccessToken(ctx, patAlice, aliceTok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RevokeWorkspaceAccessToken(ctx, patAdmin, "00000000-0000-4000-8000-999999999999"); !errors.Is(err, ErrAccessTokenNotFound) {
+		t.Errorf("unknown id: err = %v, want ErrAccessTokenNotFound", err)
+	}
+
+	// Bob leaves; the listing shows why his token no longer works, and
+	// records it.
+	members.Remove(patBob)
+	list, err := svc.ListWorkspaceAccessTokens(ctx, patAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ID != bobTok.ID || list[1].ID != aliceTok.ID {
+		t.Fatalf("list = %+v, want bob's then alice's token", list)
+	}
+	if b := list[0]; b.Owner != nil || b.UserSub != patBob || b.RevokedReason != RevokedOwnerRemoved || b.RevokedAt == nil {
+		t.Errorf("bob's token = owner %v sub %s reason %q revoked %v", b.Owner, b.UserSub, b.RevokedReason, b.RevokedAt)
+	}
+	if a := list[1]; a.Owner == nil || a.Owner.Label() != "Alice" || a.RevokedReason != RevokedByAdmin || !a.RevokedAt.Equal(clock.Now().Add(-time.Hour).UTC()) {
+		t.Errorf("alice's token = owner %v reason %q revoked %v", a.Owner, a.RevokedReason, a.RevokedAt)
+	}
+	if stored, _ := store.GetAccessTokenByHash(ctx, bobTok.Hash); stored.RevokedReason != RevokedOwnerRemoved {
+		t.Errorf("bob's stored reason = %q, want owner_removed", stored.RevokedReason)
+	}
+
+	// An outage fails the listing instead of revoking anybody.
+	members.Fail(errors.New("down"))
+	if _, err := svc.ListWorkspaceAccessTokens(ctx, patAdmin); !errors.Is(err, ErrMembersUnavailable) {
+		t.Errorf("outage: err = %v, want ErrMembersUnavailable", err)
+	}
 }

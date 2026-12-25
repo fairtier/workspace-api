@@ -46,6 +46,15 @@ import (
 //	                   Casdoor's introspection endpoint. Defaults to
 //	                   <WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect;
 //	                   on a box, the in-cluster address (as AUTH_JWKS_URL).
+//	WORKSPACE_CASDOOR_DIAL_URL
+//	                   the Casdoor base URL this process dials to read the
+//	                   workspace's members, with which every access token's
+//	                   owner is checked on use. Defaults to
+//	                   WORKSPACE_CASDOOR_ISSUER; on a box, the in-cluster
+//	                   address (as AUTH_JWKS_URL). The credential is the
+//	                   workspace's Casdoor admin pair
+//	                   (WORKSPACE_OIDC_CLIENT_ID/_SECRET); without it every
+//	                   access token is refused.
 //
 // The read-only DuckFlight credential itself
 // (WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN) is a workspace fact, read with
@@ -54,6 +63,8 @@ type mcpConfig struct {
 	Enabled               bool
 	APIURL                string
 	RequireReadOnlyEngine bool
+
+	CasdoorDialURL string
 
 	IntrospectionURL          string
 	IntrospectionClientID     string
@@ -66,6 +77,8 @@ func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfi
 		Enabled:               getenv("MCP_ENABLED") == "true",
 		APIURL:                strings.TrimSuffix(cmp.Or(getenv("WORKSPACE_API_URL"), "https://api."+ws.CustomerDomain), "/"),
 		RequireReadOnlyEngine: getenv("MCP_REQUIRE_READONLY_ENGINE") != "false",
+		CasdoorDialURL: strings.TrimSuffix(cmp.Or(strings.TrimSpace(getenv("WORKSPACE_CASDOOR_DIAL_URL")),
+			ws.CasdoorIssuer), "/"),
 		IntrospectionURL: cmp.Or(strings.TrimSpace(getenv("MCP_OAUTH_INTROSPECTION_URL")),
 			strings.TrimSuffix(ws.CasdoorIssuer, "/")+"/api/login/oauth/introspect"),
 		// Trimmed: these come from Kubernetes Secrets (see loadStaticWorkspace).
@@ -189,7 +202,20 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 		logger.Info("MCP endpoint disabled (MCP_ENABLED is not true)")
 		return nil, func(*http.ServeMux) {}
 	}
-	pats := &workspace.AccessTokenService{Workspaces: resolver, Tokens: tokens, Logger: logger}
+	if ws.OIDCClientID == "" || ws.OIDCClientSecret == "" || ws.CasdoorOrg == "" {
+		logger.Error("access tokens will all be refused: the workspace's Casdoor admin pair (WORKSPACE_OIDC_CLIENT_ID/_SECRET) is not set, so a token's owner cannot be checked")
+	}
+	pats := &workspace.AccessTokenService{
+		Workspaces: resolver,
+		Tokens:     tokens,
+		Members: &casdoor.MemberDirectory{
+			Endpoint:     cfg.CasdoorDialURL,
+			ClientID:     ws.OIDCClientID,
+			ClientSecret: ws.OIDCClientSecret,
+			Org:          ws.CasdoorOrg,
+		},
+		Logger: logger,
+	}
 	opts := mcpserver.Options{
 		ResourceURL:    cfg.endpointURL(),
 		AllowedOrigins: origins,

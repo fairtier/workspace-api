@@ -138,3 +138,39 @@ func TestParseUsers(t *testing.T) {
 		t.Error("garbage parsed")
 	}
 }
+
+func TestMemberDirectory_AnswerWithoutTheOrganizationIsAnError(t *testing.T) {
+	d := &MemberDirectory{Org: "customer-acme", list: func(context.Context) ([]*casdoorsdk.User, error) {
+		return []*casdoorsdk.User{{Owner: "built-in", Name: "admin", Id: "b1"}}, nil
+	}}
+	if _, err := d.GetMember(context.Background(), "b1"); err == nil || errors.Is(err, workspace.ErrNotMember) {
+		t.Fatalf("err = %v, want an error that is not ErrNotMember", err)
+	}
+	// All of the organization's people disabled is a real answer.
+	d = &MemberDirectory{Org: "o", list: func(context.Context) ([]*casdoorsdk.User, error) {
+		return []*casdoorsdk.User{{Owner: "o", Name: "a", Id: "a1", IsForbidden: true}}, nil
+	}}
+	if _, err := d.GetMember(context.Background(), "a1"); !errors.Is(err, workspace.ErrNotMember) {
+		t.Fatalf("all disabled: err = %v, want ErrNotMember", err)
+	}
+}
+
+func TestMemberDirectory_FailureIsRememberedBriefly(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	d := &MemberDirectory{Org: "o", now: func() time.Time { return now }, list: func(context.Context) ([]*casdoorsdk.User, error) {
+		calls.Add(1)
+		return nil, errors.New("down")
+	}}
+	for range 3 {
+		_, _ = d.GetMember(context.Background(), "a1")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("%d reads during one failure window, want 1", calls.Load())
+	}
+	now = now.Add(memberFailureTTL)
+	_, _ = d.GetMember(context.Background(), "a1")
+	if calls.Load() != 2 {
+		t.Fatalf("no new read after the failure window: %d", calls.Load())
+	}
+}

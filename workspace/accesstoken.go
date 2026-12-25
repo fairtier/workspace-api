@@ -144,8 +144,9 @@ type AccessTokenService struct {
 	Workspaces Resolver
 	Tokens     AccessTokenStore
 	// Members is the workspace's own member list. Required: a token is
-	// refused unless its owner is an active member at the moment of use,
-	// and with no directory nobody is.
+	// refused unless its owner is an active member at the moment of use;
+	// with no directory every token is refused (as unavailable, revoking
+	// nothing).
 	Members MemberDirectory
 	Logger  *slog.Logger
 	// Now and Random are seams for tests; nil uses time.Now and crypto/rand.
@@ -340,12 +341,19 @@ func (s *AccessTokenService) requireAdmin(ctx context.Context, callerID core.Use
 
 // member asks the directory, refusing everyone when there is none.
 func (s *AccessTokenService) member(ctx context.Context, subject core.UserID) (*Member, error) {
+	// No directory means nobody can be checked, not that everybody left:
+	// refusing as unavailable revokes nothing.
 	if s.Members == nil {
-		return nil, ErrNotMember
+		return nil, fmt.Errorf("%w: no member directory is configured", ErrMembersUnavailable)
 	}
 	m, err := s.Members.GetMember(ctx, subject)
 	if err != nil && !errors.Is(err, ErrNotMember) {
-		return nil, fmt.Errorf("%w: %w", ErrMembersUnavailable, err)
+		// The cause (Casdoor's answer, its address) is for the log, not the
+		// caller.
+		if s.Logger != nil {
+			s.Logger.Error("ask the workspace's member list", "err", err)
+		}
+		return nil, ErrMembersUnavailable
 	}
 	return m, err
 }

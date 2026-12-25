@@ -58,6 +58,11 @@ type MemberDirectory struct {
 	mu      sync.Mutex
 	members map[core.UserID]workspace.Member
 	until   time.Time
+	// failed and failedUntil remember a failed read briefly, so an outage
+	// costs one Casdoor timeout per memberFailureTTL rather than one per
+	// waiting request, one after another.
+	failed      error
+	failedUntil time.Time
 }
 
 var _ workspace.MemberDirectory = (*MemberDirectory)(nil)
@@ -95,17 +100,19 @@ func (d *MemberDirectory) snapshot(ctx context.Context) (map[core.UserID]workspa
 	// wait on the same read, and one caller hanging up must not fail theirs.
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), memberFetchTimeout)
 	defer cancel()
+	if d.failed != nil && now.Before(d.failedUntil) {
+		return nil, d.failed
+	}
 	users, err := d.fetch(fetchCtx)
+	if err == nil {
+		err = checkOrganization(d.Org, users)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("casdoor: list members of %q: %w", d.Org, err)
+		d.failed = fmt.Errorf("casdoor: list members of %q: %w", d.Org, err)
+		d.failedUntil = d.clock().Add(memberFailureTTL)
+		return nil, d.failed
 	}
-	// An organization always has someone in it (at least the user it was
-	// seeded with). An empty answer is far likelier a wrong organization or
-	// credential than a workspace with nobody in it, and believing it would
-	// revoke every token of the workspace.
-	if len(users) == 0 {
-		return nil, fmt.Errorf("casdoor: organization %q lists no users", d.Org)
-	}
+	d.failed = nil
 	d.members = membersOf(d.Org, users)
 	if d.ttl() >= 0 {
 		d.until = now.Add(d.ttl())
@@ -113,6 +120,26 @@ func (d *MemberDirectory) snapshot(ctx context.Context) (map[core.UserID]workspa
 		d.until = now
 	}
 	return d.members, nil
+}
+
+// memberFailureTTL is how long a failed read is answered from memory.
+const memberFailureTTL = 2 * time.Second
+
+// checkOrganization refuses an answer that does not look like the
+// organization's user list. An organization always has someone in it (at
+// least the user it was seeded with), so an answer with no user of Org — empty,
+// or only other organizations' users — is far likelier a wrong organization,
+// credential or Casdoor behaviour than a workspace with nobody in it, and
+// believing it would revoke every token of the workspace. Users are counted
+// before the forbidden and deleted ones are dropped, so an organization whose
+// people are all disabled still reads as such.
+func checkOrganization(org string, users []*casdoorsdk.User) error {
+	for _, u := range users {
+		if u != nil && u.Owner == org {
+			return nil
+		}
+	}
+	return fmt.Errorf("the answer lists no user of organization %q (%d users of others)", org, len(users))
 }
 
 // memberFetchTimeout bounds one read of the member list. Requests that need

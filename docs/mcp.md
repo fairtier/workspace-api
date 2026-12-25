@@ -319,6 +319,8 @@ asked; the workspace's Casdoor is the member list, whoever administers it.
   next time an administrator lists the workspace's tokens — but the tokens stop
   working at once, written or not.
 - A revoked token stays revoked. A person who comes back creates new tokens.
+  That includes a person disabled only briefly: any of their tokens used, or
+  listed by an administrator, while they were disabled is revoked for good.
 - Creating a token also requires being a member, so a sign-in that outlives a
   removal cannot become a token that does.
 

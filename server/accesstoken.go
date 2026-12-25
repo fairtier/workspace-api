@@ -73,8 +73,12 @@ func (s *AccessTokenServer) ListAccessTokens(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, domainError(err)
 	}
+	// A member-list outage must not hide a person's own tokens: it only
+	// means the administrator view is not offered until it is back.
 	admin, err := s.Service.IsWorkspaceAdmin(ctx, callerID)
-	if err != nil {
+	if errors.Is(err, workspace.ErrMembersUnavailable) {
+		admin = false
+	} else if err != nil {
 		return nil, domainError(err)
 	}
 	out := make([]*accesstokenv1.AccessToken, 0, len(tokens))

@@ -346,11 +346,16 @@ func TestAuthenticateAccessToken_OwnerMustStillBeAMember(t *testing.T) {
 }
 
 func TestAuthenticateAccessToken_NoDirectoryRefusesEveryone(t *testing.T) {
-	svc, _, _ := newPATService(t)
-	_, secret := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
+	svc, store, _ := newPATService(t)
+	tok, secret := mustCreatePAT(t, svc, patAlice, ScopeWorkspaceRead)
 	svc.Members = nil
-	if _, err := svc.AuthenticateAccessToken(context.Background(), secret); !errors.Is(err, ErrInvalidAccessToken) {
-		t.Fatalf("err = %v, want ErrInvalidAccessToken", err)
+	_, err := svc.AuthenticateAccessToken(context.Background(), secret)
+	if !errors.Is(err, ErrMembersUnavailable) {
+		t.Fatalf("err = %v, want ErrMembersUnavailable", err)
+	}
+	// Missing wiring is not everybody leaving: nothing is revoked.
+	if got, _ := store.GetAccessTokenByHash(context.Background(), tok.Hash); got.RevokedAt != nil {
+		t.Fatal("a missing directory revoked a token")
 	}
 }
 

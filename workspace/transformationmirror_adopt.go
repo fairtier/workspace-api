@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -200,7 +201,9 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML", nil
 	}
-	if f.ID != string(current.ID) {
+	// The path names the transformation; an id: the file still carries must
+	// be its.
+	if f.ID != "" && f.ID != string(current.ID) {
 		return nil, "the file's id field does not match this transformation", nil
 	}
 	trigger, reason, err := m.adoptableRepoAndTrigger(ctx, f, current)
@@ -211,10 +214,13 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
+	// The name is the path, which this edit did not move; a file with no
+	// display name keeps the current one.
 	adopted := &Transformation{
 		ID:                     current.ID,
 		CustomerSlug:           current.CustomerSlug,
-		Name:                   f.Name,
+		Name:                   current.Name,
+		DisplayName:            cmp.Or(f.displayName(), current.DisplayName),
 		RepoURL:                f.RepoURL,
 		RepoRef:                f.RepoRef,
 		GitCredentials:         current.GitCredentials,

@@ -154,6 +154,11 @@ func (c *createStore) CreateWorkflow(_ context.Context, w *workspace.Workflow) e
 	return nil
 }
 
+// ListWorkflowsByCustomer: no workflow yet, so the derived name is free.
+func (c *createStore) ListWorkflowsByCustomer(context.Context, string) ([]workspace.Workflow, error) {
+	return nil, nil
+}
+
 func (c *createStore) GetWorkflow(context.Context, workspace.WorkflowID) (*workspace.Workflow, error) {
 	cp := *c.stored
 	return &cp, nil

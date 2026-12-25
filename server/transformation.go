@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,8 +43,11 @@ func (s *TransformationServer) CreateTransformation(ctx context.Context, req *co
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	if req.Msg.Name == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	// The display name: display_name, else name (clients older than
+	// display_name and slug), else the slug.
+	displayName := cmp.Or(req.Msg.DisplayName, req.Msg.Name)
+	if displayName == "" && req.Msg.Slug == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("display_name or slug is required"))
 	}
 	if req.Msg.TriggerAfterPipelineId != "" {
 		if _, err := uuid.Parse(req.Msg.TriggerAfterPipelineId); err != nil {
@@ -52,14 +56,16 @@ func (s *TransformationServer) CreateTransformation(ctx context.Context, req *co
 	}
 
 	t := &workspace.Transformation{
-		Name:                   req.Msg.Name,
-		RepoURL:                req.Msg.RepoUrl,
-		RepoRef:                req.Msg.RepoRef,
-		GitCredentials:         jsonOrEmpty(req.Msg.GitCredentials),
-		Schedule:               req.Msg.Schedule,
-		TriggerAfterPipelineID: workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
-		DBTSelector:            req.Msg.DbtSelector,
-		Schemas:                req.Msg.Schemas,
+		Name:                     req.Msg.Slug,
+		DisplayName:              displayName,
+		TriggerAfterPipelineName: req.Msg.TriggerAfterPipelineSlug,
+		RepoURL:                  req.Msg.RepoUrl,
+		RepoRef:                  req.Msg.RepoRef,
+		GitCredentials:           jsonOrEmpty(req.Msg.GitCredentials),
+		Schedule:                 req.Msg.Schedule,
+		TriggerAfterPipelineID:   workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
+		DBTSelector:              req.Msg.DbtSelector,
+		Schemas:                  req.Msg.Schemas,
 	}
 
 	result, err := s.Service.CreateTransformation(ctx, callerID, t)
@@ -99,11 +105,18 @@ func (s *TransformationServer) GetTransformation(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	if req.Msg.Id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	if (req.Msg.Id == "") == (req.Msg.Slug == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and slug is required"))
 	}
 
-	t, runs, err := s.Service.GetTransformation(ctx, callerID, workspace.TransformationID(req.Msg.Id))
+	var t *workspace.Transformation
+	var runs []workspace.TransformationRun
+	var err error
+	if req.Msg.Slug != "" {
+		t, runs, err = s.Service.GetTransformationByName(ctx, callerID, req.Msg.Slug)
+	} else {
+		t, runs, err = s.Service.GetTransformation(ctx, callerID, workspace.TransformationID(req.Msg.Id))
+	}
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -147,15 +160,18 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 	}
 
 	t := &workspace.Transformation{
-		ID:                     workspace.TransformationID(req.Msg.Id),
-		Name:                   req.Msg.Name,
-		RepoURL:                req.Msg.RepoUrl,
-		RepoRef:                req.Msg.RepoRef,
-		GitCredentials:         jsonOrEmpty(req.Msg.GitCredentials),
-		Schedule:               req.Msg.Schedule,
-		TriggerAfterPipelineID: workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
-		DBTSelector:            req.Msg.DbtSelector,
-		Enabled:                req.Msg.Enabled,
+		ID: workspace.TransformationID(req.Msg.Id),
+		// display_name renames; name is what a client older than it sends.
+		Name:                     req.Msg.Slug,
+		DisplayName:              cmp.Or(req.Msg.DisplayName, req.Msg.Name),
+		TriggerAfterPipelineName: req.Msg.TriggerAfterPipelineSlug,
+		RepoURL:                  req.Msg.RepoUrl,
+		RepoRef:                  req.Msg.RepoRef,
+		GitCredentials:           jsonOrEmpty(req.Msg.GitCredentials),
+		Schedule:                 req.Msg.Schedule,
+		TriggerAfterPipelineID:   workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
+		DBTSelector:              req.Msg.DbtSelector,
+		Enabled:                  req.Msg.Enabled,
 		// Not sent: keep. A client from before the field can't clear it.
 		KeepSchemas: req.Msg.Schemas == nil,
 		Schemas:     req.Msg.Schemas.GetNames(),
@@ -235,7 +251,8 @@ func (s *TransformationServer) GetTransformationConfigs(ctx context.Context, req
 		}
 		out = append(out, &transformationv1.TransformationConfigItem{
 			Id:                       string(t.ID),
-			Name:                     t.Name,
+			Name:                     t.DisplayName,
+			Slug:                     t.Name,
 			RepoUrl:                  t.RepoURL,
 			RepoRef:                  t.RepoRef,
 			GitCredentials:           string(t.GitCredentials),
@@ -314,19 +331,22 @@ func (s *TransformationServer) ReportTransformationRun(ctx context.Context, req 
 
 func transformationToPB(t *workspace.Transformation) *transformationv1.Transformation {
 	pb := &transformationv1.Transformation{
-		Id:                     string(t.ID),
-		CustomerSlug:           t.CustomerSlug,
-		Name:                   t.Name,
-		RepoUrl:                t.RepoURL,
-		RepoRef:                t.RepoRef,
-		Schedule:               t.Schedule,
-		TriggerAfterPipelineId: string(t.TriggerAfterPipelineID),
-		DbtSelector:            t.DBTSelector,
-		Enabled:                t.Enabled,
-		CreatedAt:              t.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:              t.UpdatedAt.UTC().Format(time.RFC3339),
-		LastRunStatus:          t.LastRunStatus,
-		Schemas:                t.Schemas,
+		Id:                       string(t.ID),
+		CustomerSlug:             t.CustomerSlug,
+		Name:                     t.DisplayName,
+		DisplayName:              t.DisplayName,
+		Slug:                     t.Name,
+		TriggerAfterPipelineSlug: t.TriggerAfterPipelineName,
+		RepoUrl:                  t.RepoURL,
+		RepoRef:                  t.RepoRef,
+		Schedule:                 t.Schedule,
+		TriggerAfterPipelineId:   string(t.TriggerAfterPipelineID),
+		DbtSelector:              t.DBTSelector,
+		Enabled:                  t.Enabled,
+		CreatedAt:                t.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:                t.UpdatedAt.UTC().Format(time.RFC3339),
+		LastRunStatus:            t.LastRunStatus,
+		Schemas:                  t.Schemas,
 	}
 	if t.LastRunTime != nil {
 		pb.LastRunAt = t.LastRunTime.UTC().Format(time.RFC3339)

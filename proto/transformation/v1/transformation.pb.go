@@ -28,7 +28,8 @@ type Transformation struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Tenant slug this transformation belongs to.
 	CustomerSlug string `protobuf:"bytes,2,opt,name=customer_slug,json=customerSlug,proto3" json:"customer_slug,omitempty"`
-	// Human-readable name.
+	// The display name, the same as display_name. Kept for clients that know
+	// neither display_name nor slug; read display_name.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// HTTPS clone URL of the dbt project repo. Empty = the box-hosted Gitea
 	// repo (fairtier-admin/transformations), whose URL and read token live on
@@ -62,9 +63,22 @@ type Transformation struct {
 	// name a pipeline's dataset or a namespace something else made. Lower-case
 	// letters, digits and underscores; "main" can't be used (DuckDB reads it as
 	// the catalog's default schema).
-	Schemas       []string `protobuf:"bytes,14,rep,name=schemas,proto3" json:"schemas,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Schemas []string `protobuf:"bytes,14,rep,name=schemas,proto3" json:"schemas,omitempty"`
+	// What the Console shows and renames. Mutable, unique per workspace.
+	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The transformation's name: a lowercase DNS label
+	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+	// create. It is the file's path in the workspace's transformations
+	// repository (transformations/<slug>.yaml) and what workflow files name the
+	// transformation by. A different slug is a different transformation:
+	// rename is delete and create. id stays the server's identifier of this one
+	// transformation.
+	Slug string `protobuf:"bytes,16,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
+	// or empty.
+	TriggerAfterPipelineSlug string `protobuf:"bytes,17,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *Transformation) Reset() {
@@ -193,6 +207,27 @@ func (x *Transformation) GetSchemas() []string {
 		return x.Schemas
 	}
 	return nil
+}
+
+func (x *Transformation) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *Transformation) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *Transformation) GetTriggerAfterPipelineSlug() string {
+	if x != nil {
+		return x.TriggerAfterPipelineSlug
+	}
+	return ""
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -353,7 +388,9 @@ func (x *TransformationRun) GetCreatedAt() string {
 
 type CreateTransformationRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The display name, when display_name is empty: what clients that know
+	// neither display_name nor slug send.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Empty = hosted box repo.
 	RepoUrl string `protobuf:"bytes,2,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
 	RepoRef string `protobuf:"bytes,3,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
@@ -365,9 +402,22 @@ type CreateTransformationRequest struct {
 	TriggerAfterPipelineId string `protobuf:"bytes,6,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,7,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`
 	// See Transformation.schemas.
-	Schemas       []string `protobuf:"bytes,8,rep,name=schemas,proto3" json:"schemas,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Schemas []string `protobuf:"bytes,8,rep,name=schemas,proto3" json:"schemas,omitempty"`
+	// What the Console shows (see Transformation.display_name). Empty: name,
+	// and when both are empty, the slug.
+	DisplayName string `protobuf:"bytes,9,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The transformation's permanent name (see Transformation.slug). Empty:
+	// derived from the display name (letters without their accents, everything
+	// else that is not a letter or a digit as "-", cut to 63), with "-2", "-3"
+	// and so on when taken. Given, it must be a valid, free slug:
+	// INVALID_ARGUMENT or ALREADY_EXISTS otherwise.
+	Slug string `protobuf:"bytes,10,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The pipeline to run after, by its slug (Pipeline.slug), in place of
+	// trigger_after_pipeline_id. Given with it, both must name the same
+	// pipeline (INVALID_ARGUMENT otherwise).
+	TriggerAfterPipelineSlug string `protobuf:"bytes,11,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *CreateTransformationRequest) Reset() {
@@ -454,6 +504,27 @@ func (x *CreateTransformationRequest) GetSchemas() []string {
 		return x.Schemas
 	}
 	return nil
+}
+
+func (x *CreateTransformationRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreateTransformationRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *CreateTransformationRequest) GetTriggerAfterPipelineSlug() string {
+	if x != nil {
+		return x.TriggerAfterPipelineSlug
+	}
+	return ""
 }
 
 type CreateTransformationResponse struct {
@@ -581,8 +652,11 @@ func (x *ListTransformationsResponse) GetTransformations() []*Transformation {
 }
 
 type GetTransformationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly one of id and slug.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The transformation's slug (Transformation.slug): import by name.
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -620,6 +694,13 @@ func (*GetTransformationRequest) Descriptor() ([]byte, []int) {
 func (x *GetTransformationRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *GetTransformationRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -677,11 +758,13 @@ func (x *GetTransformationResponse) GetRecentRuns() []*TransformationRun {
 }
 
 type UpdateTransformationRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	RepoUrl string                 `protobuf:"bytes,3,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
-	RepoRef string                 `protobuf:"bytes,4,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The display name, for clients that know no display_name: ignored when
+	// display_name is set, and empty keeps the current one.
+	Name    string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	RepoUrl string `protobuf:"bytes,3,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
+	RepoRef string `protobuf:"bytes,4,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
 	// JSON string: git deploy credentials. Empty string = keep existing.
 	GitCredentials         string `protobuf:"bytes,5,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
 	Schedule               string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
@@ -690,9 +773,19 @@ type UpdateTransformationRequest struct {
 	Enabled                bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// See Transformation.schemas. Unset keeps the current list (a client that
 	// doesn't know the field can't clear it); set with no names clears it.
-	Schemas       *SchemaList `protobuf:"bytes,10,opt,name=schemas,proto3" json:"schemas,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Schemas *SchemaList `protobuf:"bytes,10,opt,name=schemas,proto3" json:"schemas,omitempty"`
+	// The new display name; empty keeps the current one (or takes name).
+	DisplayName string `protobuf:"bytes,11,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Optional: the slug the caller expects the transformation to have. The
+	// slug cannot change, so any other value is refused (INVALID_ARGUMENT) and
+	// nothing is saved; empty is not checked.
+	Slug string `protobuf:"bytes,12,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The pipeline to run after, by its slug, in place of
+	// trigger_after_pipeline_id (see CreateTransformationRequest). Both empty:
+	// no trigger.
+	TriggerAfterPipelineSlug string `protobuf:"bytes,13,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *UpdateTransformationRequest) Reset() {
@@ -793,6 +886,27 @@ func (x *UpdateTransformationRequest) GetSchemas() *SchemaList {
 		return x.Schemas
 	}
 	return nil
+}
+
+func (x *UpdateTransformationRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *UpdateTransformationRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *UpdateTransformationRequest) GetTriggerAfterPipelineSlug() string {
+	if x != nil {
+		return x.TriggerAfterPipelineSlug
+	}
+	return ""
 }
 
 // SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
@@ -1145,7 +1259,8 @@ func (x *GetTransformationConfigsResponse) GetTransformations() []*Transformatio
 type TransformationConfigItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The display name (Transformation.display_name).
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Empty = hosted box repo: the worker falls back to its TRANSFORM_REPO_URL
 	// env (the box-local Gitea URL + token minted by the dlt seed Job).
 	RepoUrl string `protobuf:"bytes,3,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
@@ -1165,8 +1280,10 @@ type TransformationConfigItem struct {
 	// The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
 	// the stem of its file in the worker's checkout; empty when there is none.
 	TriggerAfterPipelineSlug string `protobuf:"bytes,13,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The transformation's slug (Transformation.slug).
+	Slug          string `protobuf:"bytes,14,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TransformationConfigItem) Reset() {
@@ -1286,6 +1403,13 @@ func (x *TransformationConfigItem) GetLastRunAt() string {
 func (x *TransformationConfigItem) GetTriggerAfterPipelineSlug() string {
 	if x != nil {
 		return x.TriggerAfterPipelineSlug
+	}
+	return ""
+}
+
+func (x *TransformationConfigItem) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -1465,7 +1589,7 @@ var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\"\xc3\x03\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\"\xb9\x04\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1483,7 +1607,10 @@ const file_transformation_proto_rawDesc = "" +
 	"updated_at\x18\v \x01(\tR\tupdatedAt\x12\x1e\n" +
 	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x12&\n" +
 	"\x0flast_run_status\x18\r \x01(\tR\rlastRunStatus\x12\x18\n" +
-	"\aschemas\x18\x0e \x03(\tR\aschemas\"\xbe\x03\n" +
+	"\aschemas\x18\x0e \x03(\tR\aschemas\x12!\n" +
+	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\x10 \x01(\tR\x04slug\x12=\n" +
+	"\x1btrigger_after_pipeline_slug\x18\x11 \x01(\tR\x18triggerAfterPipelineSlug\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +
@@ -1502,7 +1629,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\rmodel_results\x18\v \x01(\tR\fmodelResults\x12#\n" +
 	"\rerror_message\x18\f \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\r \x01(\tR\tcreatedAt\"\xa4\x02\n" +
+	"created_at\x18\r \x01(\tR\tcreatedAt\"\x9a\x03\n" +
 	"\x1bCreateTransformationRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x02 \x01(\tR\arepoUrl\x12\x19\n" +
@@ -1511,18 +1638,23 @@ const file_transformation_proto_rawDesc = "" +
 	"\bschedule\x18\x05 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\x06 \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
 	"\fdbt_selector\x18\a \x01(\tR\vdbtSelector\x12\x18\n" +
-	"\aschemas\x18\b \x03(\tR\aschemas\"i\n" +
+	"\aschemas\x18\b \x03(\tR\aschemas\x12!\n" +
+	"\fdisplay_name\x18\t \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\n" +
+	" \x01(\tR\x04slug\x12=\n" +
+	"\x1btrigger_after_pipeline_slug\x18\v \x01(\tR\x18triggerAfterPipelineSlug\"i\n" +
 	"\x1cCreateTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"\x1c\n" +
 	"\x1aListTransformationsRequest\"j\n" +
 	"\x1bListTransformationsResponse\x12K\n" +
-	"\x0ftransformations\x18\x01 \x03(\v2!.transformation.v1.TransformationR\x0ftransformations\"*\n" +
+	"\x0ftransformations\x18\x01 \x03(\v2!.transformation.v1.TransformationR\x0ftransformations\">\n" +
 	"\x18GetTransformationRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xad\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"\xad\x01\n" +
 	"\x19GetTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\x12E\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2$.transformation.v1.TransformationRunR\n" +
-	"recentRuns\"\xed\x02\n" +
+	"recentRuns\"\xe3\x03\n" +
 	"\x1bUpdateTransformationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1534,7 +1666,10 @@ const file_transformation_proto_rawDesc = "" +
 	"\fdbt_selector\x18\b \x01(\tR\vdbtSelector\x12\x18\n" +
 	"\aenabled\x18\t \x01(\bR\aenabled\x127\n" +
 	"\aschemas\x18\n" +
-	" \x01(\v2\x1d.transformation.v1.SchemaListR\aschemas\"\"\n" +
+	" \x01(\v2\x1d.transformation.v1.SchemaListR\aschemas\x12!\n" +
+	"\fdisplay_name\x18\v \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\f \x01(\tR\x04slug\x12=\n" +
+	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\"\"\n" +
 	"\n" +
 	"SchemaList\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"i\n" +
@@ -1550,7 +1685,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\x1fGetTransformationConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"y\n" +
 	" GetTransformationConfigsResponse\x12U\n" +
-	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\xd7\x03\n" +
+	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\xeb\x03\n" +
 	"\x18TransformationConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1566,7 +1701,8 @@ const file_transformation_proto_rawDesc = "" +
 	"triggerNow\x12$\n" +
 	"\x0epending_run_id\x18\v \x01(\tR\fpendingRunId\x12\x1e\n" +
 	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x12=\n" +
-	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\"\xb3\x03\n" +
+	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\x12\x12\n" +
+	"\x04slug\x18\x0e \x01(\tR\x04slug\"\xb3\x03\n" +
 	"\x1eReportTransformationRunRequest\x12+\n" +
 	"\x11transformation_id\x18\x01 \x01(\tR\x10transformationId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +

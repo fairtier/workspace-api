@@ -29,12 +29,15 @@ type WorkflowStep struct {
 	// UUID of the pipeline or transformation (per kind) this step runs. It must
 	// belong to the same workspace as the workflow.
 	RefId string `protobuf:"bytes,2,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
-	// Output only: the referenced pipeline's or transformation's current name.
-	// Ignored on input.
+	// Output only: the referenced pipeline's or transformation's current
+	// display name. Ignored on input.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Output only: zero-based position in the workflow. On input, order is the
 	// order of the repeated field.
-	Position      int32 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
+	Position int32 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
+	// Output only: the referenced pipeline's or transformation's slug, the key
+	// a workflow file names it by. Ignored on input.
+	RefSlug       string `protobuf:"bytes,5,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -97,6 +100,13 @@ func (x *WorkflowStep) GetPosition() int32 {
 	return 0
 }
 
+func (x *WorkflowStep) GetRefSlug() string {
+	if x != nil {
+		return x.RefSlug
+	}
+	return ""
+}
+
 // Workflow is a named, linear sequence of pipeline/transformation steps.
 type Workflow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -104,7 +114,8 @@ type Workflow struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Tenant slug this workflow belongs to.
 	CustomerSlug string `protobuf:"bytes,2,opt,name=customer_slug,json=customerSlug,proto3" json:"customer_slug,omitempty"`
-	// Human-readable name, unique within the workspace.
+	// The display name, the same as display_name. Kept for clients that know
+	// neither display_name nor slug; read display_name.
 	Name        string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	// Five-field cron expression (UTC), or empty for manual runs only. @macros
@@ -132,8 +143,17 @@ type Workflow struct {
 	// is a real step, hence the presence.
 	LastFailedStepPosition *int32 `protobuf:"varint,13,opt,name=last_failed_step_position,json=lastFailedStepPosition,proto3,oneof" json:"last_failed_step_position,omitempty"`
 	LastFailedStepName     string `protobuf:"bytes,14,opt,name=last_failed_step_name,json=lastFailedStepName,proto3" json:"last_failed_step_name,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// What the Console shows and renames. Mutable, unique per workspace.
+	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The workflow's name: a lowercase DNS label
+	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+	// create. It is the file's path in the workspace's transformations
+	// repository (workflows/<slug>.yaml). A different slug is a different
+	// workflow: rename is delete and create. id stays the server's identifier
+	// of this one workflow.
+	Slug          string `protobuf:"bytes,16,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -260,6 +280,20 @@ func (x *Workflow) GetLastFailedStepPosition() int32 {
 func (x *Workflow) GetLastFailedStepName() string {
 	if x != nil {
 		return x.LastFailedStepName
+	}
+	return ""
+}
+
+func (x *Workflow) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *Workflow) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -509,16 +543,27 @@ func (x *WorkflowRun) GetStepRuns() []*WorkflowStepRun {
 }
 
 type CreateWorkflowRequest struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Schedule    string                 `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The display name, when display_name is empty: what clients that know
+	// neither display_name nor slug send.
+	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Schedule    string `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Steps in run order: 1 to 20, each pipeline/transformation at most once.
 	// Only kind and ref_id are read.
 	Steps []*WorkflowStep `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
 	// Whether the schedule is on. Absent means true (the behaviour before this
 	// field existed); set false to create a workflow paused.
-	Enabled       *bool `protobuf:"varint,5,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	Enabled *bool `protobuf:"varint,5,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	// What the Console shows (see Workflow.display_name). Empty: name, and when
+	// both are empty, the slug.
+	DisplayName string `protobuf:"bytes,6,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The workflow's permanent name (see Workflow.slug). Empty: derived from
+	// the display name (letters without their accents, everything else that is
+	// not a letter or a digit as "-", cut to 63), with "-2", "-3" and so on
+	// when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
+	// ALREADY_EXISTS otherwise.
+	Slug          string `protobuf:"bytes,7,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -586,6 +631,20 @@ func (x *CreateWorkflowRequest) GetEnabled() bool {
 		return *x.Enabled
 	}
 	return false
+}
+
+func (x *CreateWorkflowRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreateWorkflowRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
 }
 
 type CreateWorkflowResponse struct {
@@ -713,8 +772,11 @@ func (x *ListWorkflowsResponse) GetWorkflows() []*Workflow {
 }
 
 type GetWorkflowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly one of id and slug.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The workflow's slug (Workflow.slug): import by name.
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -752,6 +814,13 @@ func (*GetWorkflowRequest) Descriptor() ([]byte, []int) {
 func (x *GetWorkflowRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *GetWorkflowRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -810,14 +879,22 @@ func (x *GetWorkflowResponse) GetRecentRuns() []*WorkflowRun {
 }
 
 type UpdateWorkflowRequest struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Schedule    string                 `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	Enabled     bool                   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The display name, for clients that know no display_name: ignored when
+	// display_name is set, and empty keeps the current one.
+	Name        string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Schedule    string `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	Enabled     bool   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Replaces the whole step list. Same rules as on create.
-	Steps         []*WorkflowStep `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	Steps []*WorkflowStep `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	// The new display name; empty keeps the current one (or takes name).
+	DisplayName string `protobuf:"bytes,7,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Optional: the slug the caller expects the workflow to have. The slug
+	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
+	// nothing is saved; empty is not checked.
+	Slug          string `protobuf:"bytes,8,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -892,6 +969,20 @@ func (x *UpdateWorkflowRequest) GetSteps() []*WorkflowStep {
 		return x.Steps
 	}
 	return nil
+}
+
+func (x *UpdateWorkflowRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *UpdateWorkflowRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
 }
 
 type UpdateWorkflowResponse struct {
@@ -1419,13 +1510,14 @@ type WorkflowConfigStep struct {
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// UUID of the pipeline or transformation to run.
 	RefId string `protobuf:"bytes,3,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
-	// Current name of the referenced pipeline or transformation.
+	// Current display name of the referenced pipeline or transformation.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	// Whether the referenced pipeline or transformation is enabled. A step
 	// whose target is disabled fails without running it.
 	RefEnabled bool `protobuf:"varint,5,opt,name=ref_enabled,json=refEnabled,proto3" json:"ref_enabled,omitempty"`
-	// The referenced pipeline's slug (Pipeline.slug), the stem of its file in
-	// the worker's checkout; empty for a transformation step.
+	// The referenced pipeline's or transformation's slug: for a pipeline the
+	// stem of its file in the worker's checkout (Pipeline.slug), for a
+	// transformation Transformation.slug (empty from releases before it).
 	RefSlug       string `protobuf:"bytes,6,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1506,7 +1598,8 @@ func (x *WorkflowConfigStep) GetRefSlug() string {
 type WorkflowConfigItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The display name (Workflow.display_name).
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Cron expression, or empty for manual runs only.
 	Schedule string `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Enabled  bool   `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -1524,6 +1617,8 @@ type WorkflowConfigItem struct {
 	LastRunAt string `protobuf:"bytes,8,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
 	// Status of that run, empty if never run.
 	LastRunStatus string `protobuf:"bytes,9,opt,name=last_run_status,json=lastRunStatus,proto3" json:"last_run_status,omitempty"`
+	// The workflow's slug (Workflow.slug).
+	Slug          string `protobuf:"bytes,10,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1617,6 +1712,13 @@ func (x *WorkflowConfigItem) GetLastRunAt() string {
 func (x *WorkflowConfigItem) GetLastRunStatus() string {
 	if x != nil {
 		return x.LastRunStatus
+	}
+	return ""
+}
+
+func (x *WorkflowConfigItem) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -1895,12 +1997,13 @@ var File_workflow_proto protoreflect.FileDescriptor
 
 const file_workflow_proto_rawDesc = "" +
 	"\n" +
-	"\x0eworkflow.proto\x12\vworkflow.v1\"i\n" +
+	"\x0eworkflow.proto\x12\vworkflow.v1\"\x84\x01\n" +
 	"\fWorkflowStep\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x15\n" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
-	"\bposition\x18\x04 \x01(\x05R\bposition\"\x99\x04\n" +
+	"\bposition\x18\x04 \x01(\x05R\bposition\x12\x19\n" +
+	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xd0\x04\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1918,7 +2021,9 @@ const file_workflow_proto_rawDesc = "" +
 	"\x0flast_run_status\x18\v \x01(\tR\rlastRunStatus\x12$\n" +
 	"\x0elast_run_error\x18\f \x01(\tR\flastRunError\x12>\n" +
 	"\x19last_failed_step_position\x18\r \x01(\x05H\x00R\x16lastFailedStepPosition\x88\x01\x01\x121\n" +
-	"\x15last_failed_step_name\x18\x0e \x01(\tR\x12lastFailedStepNameB\x1c\n" +
+	"\x15last_failed_step_name\x18\x0e \x01(\tR\x12lastFailedStepName\x12!\n" +
+	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\x10 \x01(\tR\x04slugB\x1c\n" +
 	"\x1a_last_failed_step_position\"\xc7\x02\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
@@ -1945,33 +2050,38 @@ const file_workflow_proto_rawDesc = "" +
 	"\rerror_message\x18\a \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\b \x01(\tR\tcreatedAt\x129\n" +
-	"\tstep_runs\x18\t \x03(\v2\x1c.workflow.v1.WorkflowStepRunR\bstepRuns\"\xc5\x01\n" +
+	"\tstep_runs\x18\t \x03(\v2\x1c.workflow.v1.WorkflowStepRunR\bstepRuns\"\xfc\x01\n" +
 	"\x15CreateWorkflowRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1a\n" +
 	"\bschedule\x18\x03 \x01(\tR\bschedule\x12/\n" +
 	"\x05steps\x18\x04 \x03(\v2\x19.workflow.v1.WorkflowStepR\x05steps\x12\x1d\n" +
-	"\aenabled\x18\x05 \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
+	"\aenabled\x18\x05 \x01(\bH\x00R\aenabled\x88\x01\x01\x12!\n" +
+	"\fdisplay_name\x18\x06 \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\a \x01(\tR\x04slugB\n" +
 	"\n" +
 	"\b_enabled\"K\n" +
 	"\x16CreateWorkflowResponse\x121\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"\x16\n" +
 	"\x14ListWorkflowsRequest\"L\n" +
 	"\x15ListWorkflowsResponse\x123\n" +
-	"\tworkflows\x18\x01 \x03(\v2\x15.workflow.v1.WorkflowR\tworkflows\"$\n" +
+	"\tworkflows\x18\x01 \x03(\v2\x15.workflow.v1.WorkflowR\tworkflows\"8\n" +
 	"\x12GetWorkflowRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x83\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"\x83\x01\n" +
 	"\x13GetWorkflowResponse\x121\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\x129\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2\x18.workflow.v1.WorkflowRunR\n" +
-	"recentRuns\"\xc4\x01\n" +
+	"recentRuns\"\xfb\x01\n" +
 	"\x15UpdateWorkflowRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1a\n" +
 	"\bschedule\x18\x04 \x01(\tR\bschedule\x12\x18\n" +
 	"\aenabled\x18\x05 \x01(\bR\aenabled\x12/\n" +
-	"\x05steps\x18\x06 \x03(\v2\x19.workflow.v1.WorkflowStepR\x05steps\"K\n" +
+	"\x05steps\x18\x06 \x03(\v2\x19.workflow.v1.WorkflowStepR\x05steps\x12!\n" +
+	"\fdisplay_name\x18\a \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\b \x01(\tR\x04slug\"K\n" +
 	"\x16UpdateWorkflowResponse\x121\n" +
 	"\bworkflow\x18\x01 \x01(\v2\x15.workflow.v1.WorkflowR\bworkflow\"E\n" +
 	"\x19SetWorkflowEnabledRequest\x12\x0e\n" +
@@ -2006,7 +2116,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x1f\n" +
 	"\vref_enabled\x18\x05 \x01(\bR\n" +
 	"refEnabled\x12\x19\n" +
-	"\bref_slug\x18\x06 \x01(\tR\arefSlug\"\xb4\x02\n" +
+	"\bref_slug\x18\x06 \x01(\tR\arefSlug\"\xc8\x02\n" +
 	"\x12WorkflowConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -2017,7 +2127,9 @@ const file_workflow_proto_rawDesc = "" +
 	"triggerNow\x12$\n" +
 	"\x0epending_run_id\x18\a \x01(\tR\fpendingRunId\x12\x1e\n" +
 	"\vlast_run_at\x18\b \x01(\tR\tlastRunAt\x12&\n" +
-	"\x0flast_run_status\x18\t \x01(\tR\rlastRunStatus\"\xcd\x02\n" +
+	"\x0flast_run_status\x18\t \x01(\tR\rlastRunStatus\x12\x12\n" +
+	"\x04slug\x18\n" +
+	" \x01(\tR\x04slug\"\xcd\x02\n" +
 	"\x15WorkflowStepRunReport\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +

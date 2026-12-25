@@ -17,12 +17,15 @@ type queryer interface {
 }
 
 func (r *Repository) CreateWorkflow(ctx context.Context, w *workspace.Workflow) error {
+	if w.DisplayName == "" {
+		w.DisplayName = w.Name
+	}
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO workflows (customer_slug, name, description, schedule, enabled, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`INSERT INTO workflows (customer_slug, name, display_name, description, schedule, enabled, created_at, updated_at)
+			 VALUES ($1, $2, $8, $3, $4, $5, $6, $7)
 			 RETURNING id`,
-			w.CustomerSlug, w.Name, w.Description, w.Schedule, w.Enabled, w.CreatedAt, w.UpdatedAt,
+			w.CustomerSlug, w.Name, w.Description, w.Schedule, w.Enabled, w.CreatedAt, w.UpdatedAt, w.DisplayName,
 		).Scan(&w.ID)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -37,9 +40,9 @@ func (r *Repository) CreateWorkflow(ctx context.Context, w *workspace.Workflow) 
 func (r *Repository) UpdateWorkflow(ctx context.Context, w *workspace.Workflow) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`UPDATE workflows SET name = $1, description = $2, schedule = $3, enabled = $4, updated_at = $5
+			`UPDATE workflows SET display_name = $1, description = $2, schedule = $3, enabled = $4, updated_at = $5
 			 WHERE id = $6`,
-			w.Name, w.Description, w.Schedule, w.Enabled, w.UpdatedAt, w.ID,
+			w.DisplayName, w.Description, w.Schedule, w.Enabled, w.UpdatedAt, w.ID,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -96,11 +99,20 @@ func (r *Repository) DeleteWorkflow(ctx context.Context, id workspace.WorkflowID
 }
 
 func (r *Repository) GetWorkflow(ctx context.Context, id workspace.WorkflowID) (*workspace.Workflow, error) {
+	return r.getWorkflow(ctx, `WHERE id = $1`, id)
+}
+
+// GetWorkflowByName returns a workspace's workflow by its name (slug).
+func (r *Repository) GetWorkflowByName(ctx context.Context, customerSlug, name string) (*workspace.Workflow, error) {
+	return r.getWorkflow(ctx, `WHERE customer_slug = $1 AND name = $2`, customerSlug, name)
+}
+
+func (r *Repository) getWorkflow(ctx context.Context, where string, args ...any) (*workspace.Workflow, error) {
 	var w workspace.Workflow
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, description, schedule, enabled, created_at, updated_at
-		 FROM workflows WHERE id = $1`, id,
-	).Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.Description, &w.Schedule, &w.Enabled, &w.CreatedAt, &w.UpdatedAt)
+		`SELECT id, customer_slug, name, display_name, description, schedule, enabled, created_at, updated_at
+		 FROM workflows `+where, args...,
+	).Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled, &w.CreatedAt, &w.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrWorkflowNotFound
 	}
@@ -120,7 +132,7 @@ func (r *Repository) ListWorkflowsByCustomer(ctx context.Context, customerSlug s
 	// and — when it failed — its first failed step (the service trims the
 	// error to one summary line, workspace.ErrorSummary).
 	return r.queryWorkflows(ctx,
-		`SELECT w.id, w.customer_slug, w.name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
+		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
 		        '' AS pending_run_id, lr.last_run_at, lr.last_run_status,
 		        CASE WHEN lr.last_run_status = 'failed' THEN COALESCE(NULLIF(fs.error_message, ''), lr.error_message) ELSE '' END,
 		        CASE WHEN lr.last_run_status = 'failed' THEN fs.position END,
@@ -150,7 +162,7 @@ func (r *Repository) GetEnabledWorkflows(ctx context.Context, customerSlug strin
 	// Run-now outranks enabled, as for pipelines). The last-run baseline
 	// skips pending rows: a queued run has not started anything yet.
 	return r.queryWorkflows(ctx,
-		`SELECT w.id, w.customer_slug, w.name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
+		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at,
 		        COALESCE(pr.id::text, '') AS pending_run_id, lr.last_run_at, lr.last_run_status,
 		        '', NULL::int, ''
 		 FROM workflows w
@@ -214,7 +226,7 @@ func scanWorkflowListRow(rows *sql.Rows) (workspace.Workflow, error) {
 	var lastRunAt sql.NullTime
 	var lastRunStatus, lastRunError, failedStepName sql.NullString
 	var failedStepPos sql.NullInt32
-	if err := rows.Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.Description, &w.Schedule, &w.Enabled,
+	if err := rows.Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled,
 		&w.CreatedAt, &w.UpdatedAt, &w.PendingRunID, &lastRunAt, &lastRunStatus,
 		&lastRunError, &failedStepPos, &failedStepName); err != nil {
 		return w, fmt.Errorf("postgres: scan workflow: %w", err)
@@ -239,8 +251,8 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 	rows, err := q.QueryContext(ctx,
 		`SELECT s.workflow_id, s.position, s.kind,
 		        COALESCE(s.pipeline_id::text, ''), COALESCE(s.transformation_id::text, ''),
-		        COALESCE(p.display_name, t.name, ''), COALESCE(p.enabled, t.enabled, false),
-		        COALESCE(p.name, '')
+		        COALESCE(p.display_name, t.display_name, ''), COALESCE(p.enabled, t.enabled, false),
+		        COALESCE(p.name, t.name, '')
 		 FROM workflow_steps s
 		 LEFT JOIN pipelines p ON p.id = s.pipeline_id
 		 LEFT JOIN transformations t ON t.id = s.transformation_id

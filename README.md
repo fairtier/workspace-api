@@ -204,6 +204,33 @@ file format drops `id:` (the next step), the mirror still writes `id:` and
 `display_name:` or `name:` as the display name, so a file a person writes
 needs neither: the path is the name.
 
+### Transformation and workflow names
+
+Transformations and workflows are named the same way, without the dlt name.
+The **name** (`slug` on the wire) is the stem of the file in the
+`transformations` repository (`transformations/<name>.yaml`,
+`workflows/<name>.yaml`), the same lowercase DNS label, unique per kind in the
+workspace and fixed at create (`Update…` refuses another, and so does the
+database). The **display name** (`display_name`, and `name` for older
+clients) is the label a rename changes; the file stays where it is.
+`GetTransformation` and `GetWorkflow` take the slug instead of the id. A
+workflow file names its steps by these names, and a transformation's
+`trigger_after_pipeline` may name the pipeline by its name as well as by its
+id; `Create`/`UpdateTransformation` take `trigger_after_pipeline_slug` too.
+Delete `marts` and create `marts` again, and it is a new transformation with a
+new id and no runs.
+
+Migration `000018` named them as `000015` named pipelines: by the stem of the
+path each file has (`transformations/nyc-taxi-pulse.yaml` → `nyc-taxi-pulse`),
+so no file moves; their old name became the display name. Until release B the
+mirror still writes `id:`, `name: <display name>` and the trigger pipeline's
+id; it reads files with or without `id:`, with `display_name:` or `name:`, and
+with the trigger by id or name, so a file a person writes needs neither an id
+nor a name: the path is the name. A workflow file moved to another path is
+still adopted by its `id:` as an edit (its run history stays), but the
+workflow keeps its name, so the next save writes it back to
+`workflows/<name>.yaml`; to give it another name, create a new one.
+
 A pipeline's display name can be anything the Console accepts. dlt does not
 see it: dlt keeps a pipeline's working directory, the load state it restores
 from the lake (incremental cursors included) and, for a source without a
@@ -477,8 +504,12 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000017`
-(pipeline archive) deletes every archived pipeline with its run history, as
+Down migrations drop what the up migrations added, data included. `000018`
+(transformation and workflow names) rolls back like `000015`: the display
+names become the names again, and a transformation or workflow renamed after
+it, or one whose file a migration-time slug moved, moves its file once on the
+older release (workflow steps follow, as they follow any rename there).
+`000017` (pipeline archive) deletes every archived pipeline with its run history, as
 the older release's delete would have. `000016`
 (access token owners) first revokes every token the workspace owns, reason
 `admin`: the older release would otherwise run each as its creator's

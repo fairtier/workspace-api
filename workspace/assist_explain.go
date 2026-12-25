@@ -164,7 +164,7 @@ func buildPipelineErrorContext(p *Pipeline, run PipelineRun) string {
 func buildTransformationErrorContext(t *Transformation, run TransformationRun) string {
 	var b strings.Builder
 	b.WriteString("A FairTier dbt transformation run failed.\n\nTransformation configuration:\n")
-	fmt.Fprintf(&b, "- name: %s\n", t.Name)
+	fmt.Fprintf(&b, "- name: %s\n- slug: %s\n", t.DisplayName, t.Name)
 	if t.DBTSelector != "" {
 		fmt.Fprintf(&b, "- dbt_selector: %s\n", t.DBTSelector)
 	}

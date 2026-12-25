@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,7 +56,10 @@ func (s *WorkflowServer) CreateWorkflow(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	w := &workspace.Workflow{
-		Name:        req.Msg.Name,
+		// display_name, else name (clients older than display_name and
+		// slug); the service derives the slug when there is none.
+		Name:        req.Msg.Slug,
+		DisplayName: cmp.Or(req.Msg.DisplayName, req.Msg.Name),
 		Description: req.Msg.Description,
 		Schedule:    req.Msg.Schedule,
 		// Absent means enabled: clients written before the field existed
@@ -91,10 +95,19 @@ func (s *WorkflowServer) GetWorkflow(ctx context.Context, req *connect.Request[w
 	if err != nil {
 		return nil, err
 	}
-	if err := requireID(req.Msg.Id); err != nil {
-		return nil, err
+	if (req.Msg.Id == "") == (req.Msg.Slug == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and slug is required"))
 	}
-	w, runs, err := s.Service.GetWorkflow(ctx, callerID, workspace.WorkflowID(req.Msg.Id))
+	var w *workspace.Workflow
+	var runs []workspace.WorkflowRun
+	if req.Msg.Slug != "" {
+		w, runs, err = s.Service.GetWorkflowByName(ctx, callerID, req.Msg.Slug)
+	} else {
+		if err := requireID(req.Msg.Id); err != nil {
+			return nil, err
+		}
+		w, runs, err = s.Service.GetWorkflow(ctx, callerID, workspace.WorkflowID(req.Msg.Id))
+	}
 	if err != nil {
 		return nil, domainError(err)
 	}
@@ -113,8 +126,10 @@ func (s *WorkflowServer) UpdateWorkflow(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	w := &workspace.Workflow{
-		ID:          workspace.WorkflowID(req.Msg.Id),
-		Name:        req.Msg.Name,
+		ID: workspace.WorkflowID(req.Msg.Id),
+		// display_name renames; name is what a client older than it sends.
+		Name:        req.Msg.Slug,
+		DisplayName: cmp.Or(req.Msg.DisplayName, req.Msg.Name),
 		Description: req.Msg.Description,
 		Schedule:    req.Msg.Schedule,
 		Enabled:     req.Msg.Enabled,
@@ -305,12 +320,15 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 			RefId:    s.RefID(),
 			Name:     s.Name,
 			Position: int32(s.Position),
+			RefSlug:  s.RefName,
 		})
 	}
 	return &workflowv1.Workflow{
 		Id:                     string(w.ID),
 		CustomerSlug:           w.CustomerSlug,
-		Name:                   w.Name,
+		Name:                   w.DisplayName,
+		DisplayName:            w.DisplayName,
+		Slug:                   w.Name,
 		Description:            w.Description,
 		Schedule:               w.Schedule,
 		Enabled:                w.Enabled,
@@ -348,7 +366,8 @@ func workflowConfigToPB(w *workspace.Workflow) *workflowv1.WorkflowConfigItem {
 	}
 	return &workflowv1.WorkflowConfigItem{
 		Id:            string(w.ID),
-		Name:          w.Name,
+		Name:          w.DisplayName,
+		Slug:          w.Name,
 		Schedule:      w.Schedule,
 		Enabled:       w.Enabled,
 		Steps:         steps,

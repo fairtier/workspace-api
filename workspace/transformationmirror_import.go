@@ -13,8 +13,9 @@ import (
 )
 
 // Hydration for transformations — the twin of the pipeline import pass (see
-// pipelinemirror_import.go): every transformations/<slug>.yaml this database
-// does not track yet becomes a row, keeping the file's id. Read-only toward
+// pipelinemirror_import.go): every transformations/<name>.yaml this database
+// does not track yet becomes a row named by the file's stem, keeping the
+// file's id when it has one. Read-only toward
 // the repo, never deletes, and enabled only by wiring Importer (the box binary
 // does; central does not).
 //
@@ -40,8 +41,15 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 	}
 	tracked := trackedPaths(st.renders, func(r TransformationDefinitionRender) string { return r.Path })
 	taken := newImportedSet[TransformationID]()
+	// Names whose transformation has its file: an id-less file under such a
+	// name is someone else's, not that transformation's own untracked file.
+	trackedNames := make(map[string]bool)
 	for _, t := range st.transformations {
 		taken.add(t.ID, t.Name)
+		taken.displayNames[t.DisplayName] = true
+		if _, ok := st.renders[t.ID]; ok {
+			trackedNames[t.Name] = true
+		}
 	}
 
 	imported := 0
@@ -49,7 +57,7 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 		if tracked[filePath] {
 			continue // this database rendered it; drift is the adopt pass's job
 		}
-		ok, err := m.importFile(ctx, client, customerSlug, filePath, st.yamlTree[filePath], taken)
+		ok, err := m.importFile(ctx, client, customerSlug, filePath, st.yamlTree[filePath], taken, trackedNames)
 		if err != nil {
 			return imported, err
 		}
@@ -66,12 +74,12 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 
 // importFile reads one untracked execution config and creates its row,
 // reporting whether it did.
-func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA string, taken importedSet[TransformationID]) (bool, error) {
+func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA string, taken importedSet[TransformationID], trackedNames map[string]bool) (bool, error) {
 	content, _, err := client.GetContents(ctx, transformationsRepo, filePath)
 	if err != nil {
 		return false, fmt.Errorf("get %s: %w", filePath, err)
 	}
-	t, reason, err := m.parseImportableTransformation(ctx, content, customerSlug, taken)
+	t, reason, err := m.parseImportableTransformation(ctx, content, customerSlug, filePath, taken, trackedNames)
 	if err != nil {
 		return false, err
 	}
@@ -81,7 +89,7 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 	}
 	if err := m.Importer.ImportTransformation(ctx, t); err != nil {
 		if errors.Is(err, ErrTransformationAlreadyExists) {
-			m.reportImportSkip(ctx, filePath, blobSHA, "another transformation already uses that name")
+			m.reportImportSkip(ctx, filePath, blobSHA, "a transformation with that id, name or display name already exists")
 			return false, nil
 		}
 		return false, fmt.Errorf("import %s: %w", filePath, err)
@@ -90,6 +98,8 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 		attrRepoPath.String(filePath), attrTransformID.String(string(t.ID)))
 	m.recordDefinitionRender(ctx, t.ID, filePath, blobSHA)
 	taken.add(t.ID, t.Name)
+	trackedNames[t.Name] = true
+	taken.displayNames[t.DisplayName] = true
 	return true, nil
 }
 
@@ -99,22 +109,18 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 // untracked render, not a new transformation). A trigger-pipeline lookup
 // failure other than not-found is a real error and aborts the pass, exactly as
 // in the adopt path.
-func (m *TransformationMirror) parseImportableTransformation(ctx context.Context, content, customerSlug string, taken importedSet[TransformationID]) (*Transformation, string, error) {
+//
+// The path names the transformation: transformations/<name>.yaml, a lowercase
+// DNS label. id: is optional (a file without one gets an id minted on
+// insert); the display name is display_name:, else name:, else the name.
+func (m *TransformationMirror) parseImportableTransformation(ctx context.Context, content, customerSlug, filePath string, taken importedSet[TransformationID], trackedNames map[string]bool) (*Transformation, string, error) {
 	var f transformationFile
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, "the file is not valid YAML", nil
 	}
-	if uuid.Validate(f.ID) != nil {
-		return nil, "the file has no valid id", nil
-	}
-	if taken.ids[TransformationID(f.ID)] {
-		return nil, "", nil
-	}
-	if f.Name == "" {
-		return nil, "the file has no name", nil
-	}
-	if taken.names[f.Name] {
-		return nil, "another transformation already uses that name", nil
+	name := fileStem(transformationsDir, filePath)
+	if skip, reason := importTransformationIdentity(f, name, taken, trackedNames); skip {
+		return nil, reason, nil
 	}
 	trigger, reason, err := m.fileRepoAndTrigger(ctx, f, customerSlug)
 	if err != nil || reason != "" {
@@ -125,10 +131,17 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		return nil, reason, err
 	}
 
+	// Display names are unique (as names were before migration 000018): one
+	// already taken, or none, shows the name instead.
+	displayName := f.displayName()
+	if displayName == "" || taken.displayNames[displayName] {
+		displayName = name
+	}
 	t := &Transformation{
 		ID:                     TransformationID(f.ID),
 		CustomerSlug:           customerSlug,
-		Name:                   f.Name,
+		Name:                   name,
+		DisplayName:            displayName,
 		RepoURL:                f.RepoURL,
 		RepoRef:                cmp.Or(f.RepoRef, "main"),
 		Schedule:               f.Schedule,
@@ -142,6 +155,31 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 	t.CreatedAt = time.Now()
 	t.UpdatedAt = t.CreatedAt
 	return t, "", nil
+}
+
+// importTransformationIdentity checks the file's name and id against the rows
+// there are. skip says not to import it: with a reason, a refusal; without
+// one, a file of a transformation that already has its row.
+func importTransformationIdentity(f transformationFile, name string, taken importedSet[TransformationID], trackedNames map[string]bool) (skip bool, reason string) {
+	if name == "" {
+		return true, nestedFileMsg("transformation", transformationsDir)
+	}
+	if !ValidResourceName(name) {
+		return true, "the file name is not a valid transformation name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
+	}
+	if f.ID != "" && uuid.Validate(f.ID) != nil {
+		return true, "the file's id is not a valid id; remove the line or put back the one it had"
+	}
+	if f.ID != "" && taken.ids[TransformationID(f.ID)] {
+		return true, "" // already a row — an untracked render, not a new transformation
+	}
+	if taken.names[name] {
+		if f.ID == "" && !trackedNames[name] {
+			return true, "" // that transformation's own file, without render bookkeeping
+		}
+		return true, fmt.Sprintf("another transformation already has the name %q", name)
+	}
+	return false, ""
 }
 
 // importSchemas checks a file's schemas for import. A clash with a pipeline
@@ -170,25 +208,37 @@ func (m *TransformationMirror) fileRepoAndTrigger(ctx context.Context, f transfo
 	return m.importableTrigger(ctx, f.TriggerAfterPipeline, customerSlug)
 }
 
-// importableTrigger resolves the file's trigger_after_pipeline. The pipeline
+// importableTrigger resolves the file's trigger_after_pipeline: the pipeline's
+// id, as the mirror writes it until release B, or its name. The pipeline
 // import runs first in the same sweep, so a chained pipeline is normally
 // already there; a missing one would violate the FK, and a cross-tenant one is
 // refused for the same reason the adopt path refuses it.
-func (m *TransformationMirror) importableTrigger(ctx context.Context, id, customerSlug string) (PipelineID, string, error) {
-	if id == "" {
+func (m *TransformationMirror) importableTrigger(ctx context.Context, ref, customerSlug string) (PipelineID, string, error) {
+	if ref == "" {
 		return "", "", nil
 	}
-	p, err := m.Pipelines.GetPipeline(ctx, PipelineID(id))
+	const missing = "the file's trigger_after_pipeline names no pipeline of this workspace (use the file name of pipelines/<name>.yaml without .yaml)"
+	if uuid.Validate(ref) == nil {
+		p, err := m.Pipelines.GetPipeline(ctx, PipelineID(ref))
+		if err == nil && p.CustomerSlug == customerSlug {
+			return p.ID, "", nil
+		}
+		if err != nil && !errors.Is(err, ErrPipelineNotFound) {
+			return "", "", fmt.Errorf("get trigger pipeline: %w", err)
+		}
+		// Not an id here: a pipeline may still be named like one.
+	}
+	if !ValidPipelineName(ref) {
+		return "", missing, nil
+	}
+	p, err := m.Pipelines.GetPipelineByName(ctx, customerSlug, ref)
 	if errors.Is(err, ErrPipelineNotFound) {
-		return "", "the file's trigger_after_pipeline does not exist", nil
+		return "", missing, nil
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("get trigger pipeline: %w", err)
 	}
-	if p.CustomerSlug != customerSlug {
-		return "", "the file's trigger_after_pipeline does not exist", nil
-	}
-	return PipelineID(id), "", nil
+	return p.ID, "", nil
 }
 
 func (m *TransformationMirror) reportImportSkip(ctx context.Context, filePath, blobSHA, reason string) {

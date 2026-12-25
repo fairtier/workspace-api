@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -110,13 +111,15 @@ type WorkflowMirror struct {
 	skips importSkips
 }
 
-// workflowFile is the YAML shape of one workflow definition. The id is the
-// stable identity (file names follow the display name and move on rename);
-// it may be left out of a hand-written new file, and the adopt pass mints
-// one.
+// workflowFile is the YAML shape of one workflow definition. The file names
+// its workflow by its path (workflows/<name>.yaml). Until release B of
+// workspace as code the mirror still writes id: and, as name:, the display
+// name; id: may be left out of a hand-written file (the adopt pass mints one),
+// and display_name: is read as the display name before name:.
 type workflowFile struct {
 	ID          string `yaml:"id,omitempty"`
-	Name        string `yaml:"name"`
+	Name        string `yaml:"name,omitempty"`
+	DisplayName string `yaml:"display_name,omitempty"`
 	Description string `yaml:"description,omitempty"`
 	// Schedule is a five-field cron expression (UTC); empty = manual only.
 	Schedule string `yaml:"schedule,omitempty"`
@@ -212,9 +215,9 @@ func (m *WorkflowMirror) converge(ctx context.Context, client RepoFileClient, cu
 }
 
 // ownedWorkflows identifies the files a converge may collect: those of the
-// workflows this database has (a stale copy after a rename) or has just
-// deleted — by id, or by name for a hand-written file that never carried an
-// id (the adopt pass imported it under a minted one).
+// workflows this database has (a stale copy after a move) or has just
+// deleted — by id, or by the name its path gives it for a hand-written file
+// that never carried an id (the adopt pass imported it under a minted one).
 type ownedWorkflows struct {
 	ids, names map[string]bool
 }
@@ -228,18 +231,18 @@ func newOwnedWorkflows(workflows []Workflow) ownedWorkflows {
 	return o
 }
 
-func (o ownedWorkflows) owns(id, name string) bool {
+func (o ownedWorkflows) owns(id, filePath string) bool {
 	if id != "" {
 		return o.ids[id]
 	}
-	return o.names[name]
+	return o.names[fileStem(workflowsDir, filePath)]
 }
 
 // deleteStale removes the workflow files no longer desired — but only those
 // ownedWorkflows claims. Unlike the header test of deleteStaleRendered, this
 // also collects a hand-written file once its workflow is renamed or deleted
 // in the Console, and it never touches a file the adopt pass has not taken
-// (an id this database does not know, or no id and a name no workflow has):
+// (an id this database does not know, or no id and a path no workflow's name):
 // that may be someone's new workflow, and the only copy of it.
 func (m *WorkflowMirror) deleteStale(ctx context.Context, client RepoFileClient, existing map[string]string, desired map[string]workflowDefinitionFile, ours ownedWorkflows, author *CommitAuthor) error {
 	for _, filePath := range sortedPaths(existing) {
@@ -251,10 +254,9 @@ func (m *WorkflowMirror) deleteStale(ctx context.Context, client RepoFileClient,
 			return fmt.Errorf("get %s: %w", filePath, err)
 		}
 		var f struct {
-			ID   string `yaml:"id"`
-			Name string `yaml:"name"`
+			ID string `yaml:"id"`
 		}
-		if yaml.Unmarshal([]byte(content), &f) != nil || !ours.owns(f.ID, strings.TrimSpace(f.Name)) {
+		if yaml.Unmarshal([]byte(content), &f) != nil || !ours.owns(f.ID, filePath) {
 			continue // not provably ours to delete
 		}
 		msg := fmt.Sprintf("Delete %s via FairTier Console", filePath)
@@ -467,9 +469,11 @@ func renderWorkflowFiles(workflows []Workflow, keys *workflowTargetKeys) (map[st
 
 func renderWorkflowFile(w *Workflow, keys *workflowTargetKeys) (string, error) {
 	enabled := w.Enabled
+	// Release A of workspace as code: still id: and the display name as
+	// name:, the shape every reader before it knows.
 	f := workflowFile{
 		ID:          string(w.ID),
-		Name:        w.Name,
+		Name:        w.DisplayName,
 		Description: w.Description,
 		Schedule:    w.Schedule,
 		Enabled:     &enabled,
@@ -489,28 +493,12 @@ func renderWorkflowFile(w *Workflow, keys *workflowTargetKeys) (string, error) {
 	return pipelineFileHeader + string(out), nil
 }
 
-// workflowFileSlugs assigns each workflow its file slug, suffixing every
-// member of a name-collision group with -<id[:8]> (the other mirrors' rule).
-// Names are unique per workspace, so a collision needs two names that slug
-// alike ("Nightly" and "nightly").
+// workflowFileSlugs assigns each workflow its file slug: its name, which is
+// unique and never changes.
 func workflowFileSlugs(workflows []Workflow) map[WorkflowID]string {
-	base := func(w Workflow) string {
-		if slug := nameFileSlug(w.Name); slug != "" {
-			return slug
-		}
-		return shortID(string(w.ID))
-	}
-	count := make(map[string]int, len(workflows))
-	for _, w := range workflows {
-		count[base(w)]++
-	}
 	slugs := make(map[WorkflowID]string, len(workflows))
 	for _, w := range workflows {
-		slug := base(w)
-		if count[slug] > 1 {
-			slug += "-" + shortID(string(w.ID))
-		}
-		slugs[w.ID] = slug
+		slugs[w.ID] = w.Name
 	}
 	return slugs
 }
@@ -539,14 +527,17 @@ func parseWorkflowFile(content string) (*workflowFile, string) {
 }
 
 // workflowFromFile resolves and validates a parsed file into the workflow to
-// store, with the same validator the API uses. It returns nil and a
-// user-facing reason when the file cannot be taken; err is reserved for
-// failures that should abort the pass.
-func (m *WorkflowMirror) workflowFromFile(ctx context.Context, f *workflowFile, id WorkflowID, customerSlug string, keys *workflowTargetKeys) (*Workflow, string, error) {
+// store, with the same validator the API uses. name is the workflow's name (a
+// new file's stem, or the name a known workflow keeps); the display name is
+// the file's display_name:, else its name:, else displayFallback. It returns
+// nil and a user-facing reason when the file cannot be taken; err is reserved
+// for failures that should abort the pass.
+func (m *WorkflowMirror) workflowFromFile(ctx context.Context, f *workflowFile, id WorkflowID, name, displayFallback, customerSlug string, keys *workflowTargetKeys) (*Workflow, string, error) {
 	w := &Workflow{
 		ID:           id,
 		CustomerSlug: customerSlug,
-		Name:         f.Name,
+		Name:         name,
+		DisplayName:  cmp.Or(strings.TrimSpace(f.DisplayName), strings.TrimSpace(f.Name), displayFallback),
 		Description:  f.Description,
 		Schedule:     f.Schedule,
 		Enabled:      f.Enabled == nil || *f.Enabled,
@@ -590,9 +581,9 @@ type RepoSyncer interface {
 
 // ThenSyncWorkflows wraps a pipeline or transformation mirror so that every
 // successful converge of it re-renders the workflow files too. A workflow
-// file names its steps by the targets' file slugs, so a renamed target moves
-// its key, and a deleted one takes its step with it (FK cascade) — both
-// change workflow files without any workflow being saved.
+// file names its steps by the targets' names, which are fixed, but a deleted
+// target takes its step with it (FK cascade), which changes workflow files
+// without any workflow being saved.
 //
 // The workflow converge is best-effort: its failure is logged and the
 // primary save still succeeds, because nothing the user saved is lost — the

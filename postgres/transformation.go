@@ -12,6 +12,9 @@ import (
 )
 
 func (r *Repository) CreateTransformation(ctx context.Context, t *workspace.Transformation) error {
+	if t.DisplayName == "" {
+		t.DisplayName = t.Name
+	}
 	encCreds, err := r.encryptCredentials(t.GitCredentials)
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
@@ -23,11 +26,12 @@ func (r *Repository) CreateTransformation(ctx context.Context, t *workspace.Tran
 	}
 
 	err = r.DB.QueryRowContext(ctx,
-		`INSERT INTO transformations (customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		`INSERT INTO transformations (customer_slug, name, display_name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
+		 VALUES ($1, $2, $13, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		 RETURNING id`,
 		t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.CreatedAt, t.UpdatedAt, schemas,
+		t.DisplayName,
 	).Scan(&t.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -39,16 +43,28 @@ func (r *Repository) CreateTransformation(ctx context.Context, t *workspace.Tran
 }
 
 func (r *Repository) GetTransformation(ctx context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
+	return r.getTransformation(ctx, `WHERE t.id = $1`, id)
+}
+
+// GetTransformationByName returns a workspace's transformation by its name
+// (slug).
+func (r *Repository) GetTransformationByName(ctx context.Context, customerSlug, name string) (*workspace.Transformation, error) {
+	return r.getTransformation(ctx, `WHERE t.customer_slug = $1 AND t.name = $2`, customerSlug, name)
+}
+
+func (r *Repository) getTransformation(ctx context.Context, where string, args ...any) (*workspace.Transformation, error) {
 	var t workspace.Transformation
 	var storedCreds string
 	var triggerPipeline sql.NullString
 	var schemas []byte
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas
-		 FROM transformations WHERE id = $1`,
-		id,
-	).Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &storedCreds,
-		&t.Schedule, &triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt, &schemas)
+		`SELECT t.id, t.customer_slug, t.name, t.display_name, t.repo_url, t.repo_ref, t.git_credentials, t.schedule,
+		        t.trigger_after_pipeline_id, COALESCE(tp.name, ''), t.dbt_selector, t.enabled, t.created_at, t.updated_at, t.schemas
+		 FROM transformations t
+		 LEFT JOIN pipelines tp ON tp.id = t.trigger_after_pipeline_id `+where,
+		args...,
+	).Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.DisplayName, &t.RepoURL, &t.RepoRef, &storedCreds,
+		&t.Schedule, &triggerPipeline, &t.TriggerAfterPipelineName, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt, &schemas)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrTransformationNotFound
 	}
@@ -71,10 +87,11 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 	// LEFT JOIN LATERAL the most recent run (any status) per transformation so
 	// the list view can show real last-run status/time without N+1 lookups.
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT t.id, t.customer_slug, t.name, t.repo_url, t.repo_ref, t.schedule,
-		        t.trigger_after_pipeline_id, t.dbt_selector, t.enabled, t.created_at, t.updated_at,
+		`SELECT t.id, t.customer_slug, t.name, t.display_name, t.repo_url, t.repo_ref, t.schedule,
+		        t.trigger_after_pipeline_id, COALESCE(tp.name, ''), t.dbt_selector, t.enabled, t.created_at, t.updated_at,
 		        lr.last_run_time, lr.last_run_status, t.schemas
 		 FROM transformations t
+		 LEFT JOIN pipelines tp ON tp.id = t.trigger_after_pipeline_id
 		 LEFT JOIN LATERAL (
 		     SELECT COALESCE(started_at, created_at) AS last_run_time, status AS last_run_status
 		     FROM transformation_runs
@@ -97,8 +114,8 @@ func (r *Repository) ListTransformationsByCustomer(ctx context.Context, customer
 		var lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
 		var schemas []byte
-		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &t.Schedule,
-			&triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
+		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.DisplayName, &t.RepoURL, &t.RepoRef, &t.Schedule,
+			&triggerPipeline, &t.TriggerAfterPipelineName, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
 			&lastRunTime, &lastRunStatus, &schemas); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation: %w", err)
 		}
@@ -129,9 +146,9 @@ func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Tran
 	}
 
 	res, err := r.DB.ExecContext(ctx,
-		`UPDATE transformations SET name = $1, repo_url = $2, repo_ref = $3, git_credentials = $4, schedule = $5, trigger_after_pipeline_id = $6, dbt_selector = $7, enabled = $8, updated_at = $9, schemas = $10
+		`UPDATE transformations SET display_name = $1, repo_url = $2, repo_ref = $3, git_credentials = $4, schedule = $5, trigger_after_pipeline_id = $6, dbt_selector = $7, enabled = $8, updated_at = $9, schemas = $10
 		 WHERE id = $11`,
-		t.Name, t.RepoURL, t.RepoRef, encCreds,
+		t.DisplayName, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled, t.UpdatedAt, schemas, t.ID,
 	)
 	if err != nil {
@@ -163,7 +180,7 @@ func (r *Repository) DeleteTransformation(ctx context.Context, id workspace.Tran
 
 func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug string) ([]workspace.Transformation, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT t.id, t.customer_slug, t.name, t.repo_url, t.repo_ref, t.git_credentials,
+		`SELECT t.id, t.customer_slug, t.name, t.display_name, t.repo_url, t.repo_ref, t.git_credentials,
 		        t.schedule, t.trigger_after_pipeline_id, t.dbt_selector, t.enabled, t.created_at, t.updated_at,
 		        COALESCE(pr.id::text, '') AS pending_run_id,
 		        lr.last_run_at, COALESCE(tp.name, '')
@@ -201,7 +218,7 @@ func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug
 		var triggerPipeline sql.NullString
 		var pendingRunID string
 		var lastRunAt sql.NullTime
-		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.RepoURL, &t.RepoRef, &storedCreds,
+		if err := rows.Scan(&t.ID, &t.CustomerSlug, &t.Name, &t.DisplayName, &t.RepoURL, &t.RepoRef, &storedCreds,
 			&t.Schedule, &triggerPipeline, &t.DBTSelector, &t.Enabled, &t.CreatedAt, &t.UpdatedAt,
 			&pendingRunID, &lastRunAt, &t.TriggerAfterPipelineName); err != nil {
 			return nil, fmt.Errorf("postgres: scan enabled transformation: %w", err)

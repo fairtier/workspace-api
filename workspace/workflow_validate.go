@@ -22,15 +22,21 @@ func (s *WorkflowService) validateWorkflow(ctx context.Context, customerSlug str
 }
 
 // ValidateWorkflowDefinition normalizes and checks a workflow definition
-// before it is stored: name, description, schedule, and a 1..MaxWorkflowSteps
+// before it is stored: name (when set: a file's stem, or the caller's;
+// CreateWorkflow derives a missing one afterwards), display name,
+// description, schedule, and a 1..MaxWorkflowSteps
 // step list of distinct pipelines/transformations that all belong to
 // customerSlug. Step positions are reassigned from the list order. It is the
 // one validator behind both write paths — the API and a workflow file adopted
 // from the repo — so a definition one accepts the other accepts too.
 func ValidateWorkflowDefinition(ctx context.Context, pipelines PipelineReader, transformations TransformationReader, customerSlug string, w *Workflow) error {
-	w.Name = strings.TrimSpace(w.Name)
+	w.DisplayName = strings.TrimSpace(w.DisplayName)
 	w.Schedule = strings.TrimSpace(w.Schedule)
-	if w.Name == "" {
+	if w.Name != "" && !ValidResourceName(w.Name) {
+		return &ErrInvalidWorkflow{Field: "slug", Msg: invalidNameMsg("workflow", w.Name)}
+	}
+	// Field "name": the Console maps the violation to its name input.
+	if w.DisplayName == "" && w.Name == "" {
 		return &ErrInvalidWorkflow{Field: "name", Msg: "name is required"}
 	}
 	if len(w.Description) > maxWorkflowDescription {

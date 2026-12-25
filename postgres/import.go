@@ -44,9 +44,13 @@ func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) 
 	return nil
 }
 
-// ImportTransformation inserts a transformation with its id preserved. Git
+// ImportTransformation inserts a transformation with its id preserved, or a
+// minted one for a file without an id (t.ID is set either way). Git
 // credentials are never rendered into the repo, so an imported row has none.
 func (r *Repository) ImportTransformation(ctx context.Context, t *workspace.Transformation) error {
+	if t.DisplayName == "" {
+		t.DisplayName = t.Name
+	}
 	encCreds, err := r.encryptCredentials(emptyJSONObject(t.GitCredentials))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
@@ -57,13 +61,14 @@ func (r *Repository) ImportTransformation(ctx context.Context, t *workspace.Tran
 		return err
 	}
 
-	_, err = r.DB.ExecContext(ctx,
-		`INSERT INTO transformations (id, customer_slug, name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		t.ID, t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
+	err = r.DB.QueryRowContext(ctx,
+		`INSERT INTO transformations (id, customer_slug, name, display_name, repo_url, repo_ref, git_credentials, schedule, trigger_after_pipeline_id, dbt_selector, enabled, created_at, updated_at, schemas)
+		 VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $14, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		 RETURNING id`,
+		string(t.ID), t.CustomerSlug, t.Name, t.RepoURL, t.RepoRef, encCreds,
 		t.Schedule, nullUUID(string(t.TriggerAfterPipelineID)), t.DBTSelector, t.Enabled,
-		t.CreatedAt, t.UpdatedAt, schemas,
-	)
+		t.CreatedAt, t.UpdatedAt, schemas, t.DisplayName,
+	).Scan(&t.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrTransformationAlreadyExists
@@ -77,11 +82,14 @@ func (r *Repository) ImportTransformation(ctx context.Context, t *workspace.Tran
 // preserved — a definition file adopted from the repo keeps the id it
 // carries, or the one the adopt pass minted for a file written without one.
 func (r *Repository) ImportWorkflow(ctx context.Context, w *workspace.Workflow) error {
+	if w.DisplayName == "" {
+		w.DisplayName = w.Name
+	}
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO workflows (id, customer_slug, name, description, schedule, enabled, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			w.ID, w.CustomerSlug, w.Name, w.Description, w.Schedule, w.Enabled, w.CreatedAt, w.UpdatedAt,
+			`INSERT INTO workflows (id, customer_slug, name, display_name, description, schedule, enabled, created_at, updated_at)
+			 VALUES ($1, $2, $3, $9, $4, $5, $6, $7, $8)`,
+			w.ID, w.CustomerSlug, w.Name, w.Description, w.Schedule, w.Enabled, w.CreatedAt, w.UpdatedAt, w.DisplayName,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {

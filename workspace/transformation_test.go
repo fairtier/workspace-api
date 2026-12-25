@@ -50,7 +50,23 @@ func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id works
 	return m.getTransformationFn(ctx, id)
 }
 
+func (m *mockTransformationRepo) GetTransformationByName(ctx context.Context, customerSlug, name string) (*workspace.Transformation, error) {
+	all, err := m.ListTransformationsByCustomer(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].Name == name {
+			return &all[i], nil
+		}
+	}
+	return nil, workspace.ErrTransformationNotFound
+}
+
 func (m *mockTransformationRepo) ListTransformationsByCustomer(ctx context.Context, customerSlug string) ([]workspace.Transformation, error) {
+	if m.listTransformationsByCustomerFn == nil {
+		return nil, nil // a test that never lists: no transformation holds a name
+	}
 	return m.listTransformationsByCustomerFn(ctx, customerSlug)
 }
 
@@ -85,6 +101,16 @@ type mockPipelineReader struct {
 
 func (m *mockPipelineReader) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
 	return m.getPipelineFn(ctx, id)
+}
+
+// GetPipelineByName looks the name up in pipelines.
+func (m *mockPipelineReader) GetPipelineByName(_ context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
+	for i := range m.pipelines {
+		if p := m.pipelines[i]; p.Name == name && p.CustomerSlug == customerSlug {
+			return &p, nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
 }
 
 func (m *mockPipelineReader) ListPipelinesByCustomer(_ context.Context, _ string) ([]workspace.Pipeline, error) {
@@ -205,7 +231,7 @@ func TestTransformationService_UpdateTransformation(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		tr := &workspace.Transformation{ID: "tf-1", Name: "nightly", GitCredentials: json.RawMessage("{}")}
+		tr := &workspace.Transformation{ID: "tf-1", DisplayName: "nightly", GitCredentials: json.RawMessage("{}")}
 		_, err := svc.UpdateTransformation(context.Background(), "user-1", tr)
 		if err != nil {
 			t.Fatalf("UpdateTransformation() error = %v", err)

@@ -343,8 +343,8 @@ func (m *PipelineMirror) notifyStaleOAuthCredential(ctx context.Context, oauth *
 	n := Notification{
 		CustomerSlug: customerSlug,
 		Type:         "info",
-		Title:        "Reconnect " + p.Name + " to Google",
-		Body:         fmt.Sprintf("%s was connected with a different Google OAuth app than the one this workspace uses now, so its access can no longer be refreshed. Open the pipeline and sign in with Google again.", p.Name),
+		Title:        "Reconnect " + p.DisplayName + " to Google",
+		Body:         fmt.Sprintf("%s was connected with a different Google OAuth app than the one this workspace uses now, so its access can no longer be refreshed. Open the pipeline and sign in with Google again.", p.DisplayName),
 		Link:         "/pipelines?pipeline=" + string(p.ID),
 	}
 	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
@@ -442,9 +442,10 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, fmt.Errorf("parse version %s: %w", sha, err)
 	}
-	// The path can have belonged to another pipeline at that sha (slugs
-	// follow display names); the rendered id is the stable guard.
-	if f.ID != string(id) {
+	// The path can have belonged to another pipeline at that sha (one
+	// deleted and created again under the name, or before names were fixed);
+	// an id the file carries is the guard.
+	if f.ID != "" && f.ID != string(id) {
 		return nil, ErrPipelineVersionMismatch
 	}
 	return pipelineFromFile(id, f)
@@ -456,7 +457,7 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 func pipelineFromFile(id PipelineID, f pipelineFile) (*Pipeline, error) {
 	p := &Pipeline{
 		ID:               id,
-		Name:             f.Name,
+		DisplayName:      fileDisplayName(f),
 		DltName:          f.DltName,
 		SourceType:       f.SourceType,
 		DatasetName:      f.DatasetName,
@@ -585,6 +586,15 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 	}
 	existing, existingAge := partitionPipelineTree(tree)
 
+	// Box-managed credential files move first: once a definition is at its
+	// new path its render row says so, and a later pass would no longer know
+	// where the old .age file is.
+	for _, filePath := range sortedPaths(credentials) {
+		if err := m.moveExternalCredentialFile(ctx, client, filePath, credentials[filePath], defRenders, existingAge, author); err != nil {
+			return err
+		}
+	}
+
 	// Deterministic order keeps commit history stable across syncs.
 	for _, filePath := range sortedPaths(desired) {
 		if err := m.upsertFile(ctx, client, customerSlug, filePath, desired[filePath], existing, defRenders, author); err != nil {
@@ -598,12 +608,74 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 	if credentials == nil {
 		return nil
 	}
+	return m.convergeCredentials(ctx, client, credentials, recipient, renders, existingAge, author)
+}
+
+// convergeCredentials writes the credential files and deletes stale ones.
+func (m *PipelineMirror) convergeCredentials(ctx context.Context, client RepoFileClient, credentials map[string]credentialFile, recipient string, renders map[PipelineID]PipelineCredentialRender, existingAge map[string]string, author *CommitAuthor) error {
 	for _, filePath := range sortedPaths(credentials) {
 		if err := m.upsertCredentialFile(ctx, client, filePath, credentials[filePath], recipient, renders, existingAge, author); err != nil {
 			return err
 		}
 	}
+	if missing := missingExternalCredentialFile(credentials, existingAge); missing != "" {
+		// A box-managed file the mirror cannot write is not where it should
+		// be: whatever .age file is stale may be its only copy. Keep them all.
+		if m.Logger != nil {
+			m.Logger.WarnContext(ctx, "box-managed credential file missing; keeping stale credential files", "path", missing)
+		}
+		return nil
+	}
 	return deleteStale(ctx, client, pipelinesRepo, existingAge, credentials, author)
+}
+
+// missingExternalCredentialFile is a desired box-managed credential path the
+// tree does not have, or "".
+func missingExternalCredentialFile(credentials map[string]credentialFile, existing map[string]string) string {
+	for _, filePath := range sortedPaths(credentials) {
+		if _, ok := existing[filePath]; credentials[filePath].external && !ok {
+			return filePath
+		}
+	}
+	return ""
+}
+
+// moveExternalCredentialFile carries a box-managed .credentials.age file
+// along when its pipeline's definition moves (the one-off move after
+// migration 000015, or a rename on a release before it). The mirror never
+// writes such a file, so without this the new path would stay empty and the
+// old one would be deleted as stale: the customer's only copy of those
+// credentials. The ciphertext is armored text, copied as it is.
+func (m *PipelineMirror) moveExternalCredentialFile(ctx context.Context, client RepoFileClient, filePath string, cf credentialFile, defRenders map[PipelineID]PipelineDefinitionRender, existing map[string]string, author *CommitAuthor) error {
+	if !cf.external {
+		return nil
+	}
+	if _, ok := existing[filePath]; ok {
+		return nil
+	}
+	render, ok := defRenders[cf.pipelineID]
+	if !ok {
+		return nil
+	}
+	oldPath := strings.TrimSuffix(render.Path, ".yaml") + ".credentials.age"
+	if oldPath == filePath {
+		return nil
+	}
+	if _, ok := existing[oldPath]; !ok {
+		return nil
+	}
+	content, _, err := client.GetContents(ctx, pipelinesRepo, oldPath)
+	if err != nil {
+		return fmt.Errorf("get %s: %w", oldPath, err)
+	}
+	msg := fmt.Sprintf("Move %s to %s via FairTier Console", oldPath, filePath)
+	sha, err := client.PutContents(ctx, pipelinesRepo, filePath, content, "", msg, author)
+	if err != nil {
+		return fmt.Errorf("put %s: %w", filePath, err)
+	}
+	recordCommit(ctx, planePipelines, "upsert", filePath)
+	existing[filePath] = sha
+	return nil
 }
 
 // partitionPipelineTree splits the repo tree into definition and credential
@@ -934,9 +1006,14 @@ func (m *PipelineMirror) notifyDefinitionDrift(ctx context.Context, customerSlug
 // pipelineFile is the rendered YAML shape of one pipeline definition. The id
 // is the stable key (file names follow the display name and can move on
 // rename); credentials are deliberately absent.
+// The file names its pipeline by its path (pipelines/<name>.yaml). Until
+// release B of workspace as code it still carries id: and, as name:, the
+// display name; readers also take a file without id: and with display_name:
+// (fileDisplayName).
 type pipelineFile struct {
 	ID               string         `yaml:"id"`
 	Name             string         `yaml:"name"`
+	DisplayName      string         `yaml:"display_name,omitempty"`
 	DltName          string         `yaml:"dlt_name,omitempty"`
 	SourceType       string         `yaml:"source_type"`
 	SourceConfig     map[string]any `yaml:"source_config,omitempty"`
@@ -947,24 +1024,22 @@ type pipelineFile struct {
 	Enabled          bool           `yaml:"enabled"`
 }
 
-// pipelineFileSlugs assigns each pipeline its file slug, shared by the
-// definition (<slug>.yaml) and credential (<slug>.credentials.age) paths so
-// a rename always moves the pair together. Every member of a collision
-// group gets an -<id[:8]> suffix (not just the later one), so which
-// pipeline was created first never changes an existing path.
-func pipelineFileSlugs(pipelines []Pipeline) map[PipelineID]string {
-	baseCount := make(map[string]int, len(pipelines))
-	for _, p := range pipelines {
-		baseCount[pipelineFileSlug(p)]++
+// fileDisplayName is the display name a file carries: display_name:, or
+// name: as files written before names were the identity have it.
+func fileDisplayName(f pipelineFile) string {
+	if f.DisplayName != "" {
+		return f.DisplayName
 	}
+	return f.Name
+}
 
+// pipelineFileSlugs assigns each pipeline its file slug, shared by the
+// definition (<slug>.yaml) and credential (<slug>.credentials.age) paths: the
+// pipeline's name, which is unique and never changes, so no file moves.
+func pipelineFileSlugs(pipelines []Pipeline) map[PipelineID]string {
 	slugs := make(map[PipelineID]string, len(pipelines))
 	for _, p := range pipelines {
-		slug := pipelineFileSlug(p)
-		if baseCount[slug] > 1 {
-			slug += "-" + shortID(string(p.ID))
-		}
-		slugs[p.ID] = slug
+		slugs[p.ID] = p.Name
 	}
 	return slugs
 }
@@ -990,9 +1065,11 @@ func renderPipelineFiles(pipelines []Pipeline, slugs map[PipelineID]string) (map
 }
 
 func renderPipelineFile(p *Pipeline) (string, error) {
+	// Release A of workspace as code: still id: and the display name as
+	// name:, the shape every reader before it knows.
 	f := pipelineFile{
 		ID:               string(p.ID),
-		Name:             p.Name,
+		Name:             p.DisplayName,
 		DltName:          p.DltName,
 		SourceType:       p.SourceType,
 		DatasetName:      p.DatasetName,
@@ -1097,15 +1174,6 @@ type doubleQuoted string
 
 func (s doubleQuoted) MarshalYAML() (any, error) {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(s), Style: yaml.DoubleQuotedStyle}, nil
-}
-
-// pipelineFileSlug derives a file-name-safe slug from the pipeline name,
-// falling back to the id for names with no usable characters.
-func pipelineFileSlug(p Pipeline) string {
-	if slug := nameFileSlug(p.Name); slug != "" {
-		return slug
-	}
-	return shortID(string(p.ID))
 }
 
 // nameFileSlug lowercases a display name into a file-name-safe slug; ""

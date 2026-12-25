@@ -137,9 +137,9 @@ func TestGiteaSoak_HydrateFromRepo(t *testing.T) {
 		&soakNotifier{},
 	)
 	err = centralPipelines.CreatePipeline(ctx, &workspace.Pipeline{
-		ID:                soakHydratePipelineID,
-		CustomerSlug:      "acme",
-		Name:              "Orders Sync",
+		ID:           soakHydratePipelineID,
+		CustomerSlug: "acme",
+		Name:         "orders-sync", DisplayName: "Orders Sync",
 		SourceType:        "rest_api",
 		SourceConfig:      json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"posts","endpoint":{"path":"posts"}}]}`),
 		SourceCredentials: json.RawMessage(`{"api_key":"s3cr3t"}`),

@@ -91,7 +91,7 @@ func TestCreatePipeline_SwapsGoogleSheetsGrant(t *testing.T) {
 	}
 
 	p := &workspace.Pipeline{
-		Name:              "sheet",
+		Name: "sheet", DisplayName: "sheet",
 		SourceType:        "google_sheets",
 		SourceConfig:      json.RawMessage(`{"spreadsheet_url_or_id":"abc123"}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"grant_id":"g-1"}}`),
@@ -139,7 +139,7 @@ func TestCreatePipeline_GrantExpiredOrUsed(t *testing.T) {
 	}
 
 	p := &workspace.Pipeline{
-		Name:              "sheet",
+		Name: "sheet", DisplayName: "sheet",
 		SourceType:        "google_sheets",
 		SourceConfig:      json.RawMessage(`{"spreadsheet_url_or_id":"abc123"}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"grant_id":"g-1"}}`),
@@ -165,7 +165,7 @@ func TestCreatePipeline_OAuthDisabled(t *testing.T) {
 	}
 
 	p := &workspace.Pipeline{
-		Name:              "sheet",
+		Name: "sheet", DisplayName: "sheet",
 		SourceType:        "google_sheets",
 		SourceConfig:      json.RawMessage(`{"spreadsheet_url_or_id":"abc123"}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"grant_id":"g-1"}}`),
@@ -320,7 +320,7 @@ func TestCreatePipeline_SwapsGrantForDuckDBGDrive(t *testing.T) {
 	}
 
 	p := &workspace.Pipeline{
-		Name:              "drive invoices",
+		Name: "drive-invoices", DisplayName: "drive invoices",
 		SourceType:        "duckdb",
 		SourceConfig:      json.RawMessage(`{"extension":"gdrive","tables":[{"name":"invoices","query":"SELECT page, text FROM read_pdf('gdrive://Reports/monthly.pdf')"}]}`),
 		SourceCredentials: json.RawMessage(`{"oauth":{"grant_id":"g-1"}}`),

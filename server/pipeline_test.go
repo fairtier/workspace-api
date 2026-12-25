@@ -170,6 +170,7 @@ func TestPipelineToPB(t *testing.T) {
 		ID:               "pipe-1",
 		CustomerSlug:     "acme",
 		Name:             "my-pipeline",
+		DisplayName:      "My pipeline",
 		SourceType:       "sql_database",
 		SourceConfig:     json.RawMessage(`{"tables":["orders"]}`),
 		DatasetName:      "raw",
@@ -189,8 +190,12 @@ func TestPipelineToPB(t *testing.T) {
 	if pb.CustomerSlug != "acme" {
 		t.Errorf("CustomerSlug = %q, want %q", pb.CustomerSlug, "acme")
 	}
-	if pb.Name != "my-pipeline" {
-		t.Errorf("Name = %q, want %q", pb.Name, "my-pipeline")
+	if pb.Slug != "my-pipeline" {
+		t.Errorf("Slug = %q, want %q", pb.Slug, "my-pipeline")
+	}
+	// name keeps meaning the display name, for clients older than slug.
+	if pb.Name != "My pipeline" || pb.DisplayName != "My pipeline" {
+		t.Errorf("Name, DisplayName = %q, %q, want the display name", pb.Name, pb.DisplayName)
 	}
 	if pb.SourceType != "sql_database" {
 		t.Errorf("SourceType = %q, want %q", pb.SourceType, "sql_database")

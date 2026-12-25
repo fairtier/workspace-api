@@ -301,6 +301,9 @@ message WorkflowConfigStep {
   // Whether the referenced pipeline or transformation is enabled. A step
   // whose target is disabled fails without running it.
   bool ref_enabled = 5;
+  // The referenced pipeline's slug (Pipeline.slug), the stem of its file in
+  // the worker's checkout; empty for a transformation step.
+  string ref_slug = 6;
 }
 
 message WorkflowConfigItem {

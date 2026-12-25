@@ -50,7 +50,7 @@ func buildBindingFixture(t *testing.T) []byte {
 	cases := make([]bindingCase, 0, len(bindingFixtureInputs))
 	for _, in := range bindingFixtureInputs {
 		p := Pipeline{
-			ID: "00000000-0000-4000-8000-000000000001", Name: "fixture", DltName: "fixture",
+			ID: "00000000-0000-4000-8000-000000000001", Name: "fixture", DisplayName: "fixture", DltName: "fixture",
 			SourceType: in.sourceType, SourceConfig: json.RawMessage(in.config),
 			DatasetName: "raw", WriteDisposition: "replace", Enabled: true,
 		}

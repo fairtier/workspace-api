@@ -1423,7 +1423,10 @@ type WorkflowConfigStep struct {
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	// Whether the referenced pipeline or transformation is enabled. A step
 	// whose target is disabled fails without running it.
-	RefEnabled    bool `protobuf:"varint,5,opt,name=ref_enabled,json=refEnabled,proto3" json:"ref_enabled,omitempty"`
+	RefEnabled bool `protobuf:"varint,5,opt,name=ref_enabled,json=refEnabled,proto3" json:"ref_enabled,omitempty"`
+	// The referenced pipeline's slug (Pipeline.slug), the stem of its file in
+	// the worker's checkout; empty for a transformation step.
+	RefSlug       string `protobuf:"bytes,6,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1491,6 +1494,13 @@ func (x *WorkflowConfigStep) GetRefEnabled() bool {
 		return x.RefEnabled
 	}
 	return false
+}
+
+func (x *WorkflowConfigStep) GetRefSlug() string {
+	if x != nil {
+		return x.RefSlug
+	}
+	return ""
 }
 
 type WorkflowConfigItem struct {
@@ -1988,14 +1998,15 @@ const file_workflow_proto_rawDesc = "" +
 	"\x19GetWorkflowConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"[\n" +
 	"\x1aGetWorkflowConfigsResponse\x12=\n" +
-	"\tworkflows\x18\x01 \x03(\v2\x1f.workflow.v1.WorkflowConfigItemR\tworkflows\"\x90\x01\n" +
+	"\tworkflows\x18\x01 \x03(\v2\x1f.workflow.v1.WorkflowConfigItemR\tworkflows\"\xab\x01\n" +
 	"\x12WorkflowConfigStep\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
 	"\x06ref_id\x18\x03 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x1f\n" +
 	"\vref_enabled\x18\x05 \x01(\bR\n" +
-	"refEnabled\"\xb4\x02\n" +
+	"refEnabled\x12\x19\n" +
+	"\bref_slug\x18\x06 \x01(\tR\arefSlug\"\xb4\x02\n" +
 	"\x12WorkflowConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +

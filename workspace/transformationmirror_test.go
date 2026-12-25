@@ -336,7 +336,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("a pipeline's dataset as a schema is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
-		m.Pipelines.(*mockPipelineReader).pipelines = []workspace.Pipeline{{Name: "Stripe", DatasetName: "raw_stripe"}}
+		m.Pipelines.(*mockPipelineReader).pipelines = []workspace.Pipeline{{Name: "stripe", DisplayName: "Stripe", DatasetName: "raw_stripe"}}
 		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [raw_stripe]\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {

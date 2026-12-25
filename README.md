@@ -174,6 +174,35 @@ keep in step.
 
 ### Pipeline names and the name dlt gets
 
+A pipeline has three names, and only one is shown.
+
+- **The name** (`slug` on the wire) is the pipeline's identity in files: its
+  definition is `pipelines/<name>.yaml`, a workflow step names it, and the
+  worker keys its schedule by it. It is a lowercase DNS label (1 to 63 of
+  `a-z 0-9 -`, a letter or digit at both ends), unique in the workspace and
+  **fixed at create**: `UpdatePipeline` refuses another one, and the database
+  refuses the change too. A create without one derives it from the display
+  name (diacritics transliterated, `Účty` → `ucty`; `-2`, `-3` … when taken).
+  A pipeline that should be called something else is a new pipeline: delete
+  `orders` and create `orders` again, and it is a new pipeline with a new id,
+  a new dlt name and no runs, so its first run loads from the start.
+  `GetPipeline` takes the name instead of the id.
+- **The display name** (`display_name`, and `name` for clients that predate
+  it) is the label, free text, unique in the workspace. Renaming a pipeline
+  changes only this, and its file stays where it is.
+- **The dlt name**, below.
+
+Migration `000015` named the pipelines there were by the path each one's
+file has (`pipelines/nyc-taxi-trips.yaml` → `nyc-taxi-trips`), so no file
+moves; their old name became the display name. A stem that is not a label is
+slugged, one longer than 63 characters cut; a pipeline with no file yet gets
+the name the mirror would have given its file. In those rare cases the file
+moves once, and the worker runs that pipeline once out of schedule. Until the
+file format drops `id:` (the next step), the mirror still writes `id:` and
+`name: <display name>`; it reads files with or without `id:`, and with
+`display_name:` or `name:` as the display name, so a file a person writes
+needs neither: the path is the name.
+
 A pipeline's display name can be anything the Console accepts. dlt does not
 see it: dlt keeps a pipeline's working directory, the load state it restores
 from the lake (incremental cursors included) and, for a source without a
@@ -407,7 +436,12 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000013`
+Down migrations drop what the up migrations added, data included. `000015`
+(pipeline names) rolls back cleanly: the display name becomes the name again
+and the files, which it never moved, are rendered at the paths the older
+release derives from it. A pipeline renamed after `000015`, or one whose file
+a migration-time slug moved, moves its file once more on the older release
+(see the dlt-worker's notes on file moves). `000013`
 (the pipelines' dlt names) is safe to roll back only before any pipeline was
 created or renamed after it: the older release renders files without
 `dlt_name`, so the worker runs such a pipeline under its display name, with no

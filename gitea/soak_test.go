@@ -86,6 +86,18 @@ func (s *soakStore) GetPipeline(_ context.Context, id workspace.PipelineID) (*wo
 	return &cp, nil
 }
 
+func (s *soakStore) GetPipelineByName(_ context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, row := range s.rows {
+		if row.CustomerSlug == customerSlug && row.Name == name {
+			cp := *row
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
+}
+
 func (s *soakStore) ListPipelinesByCustomer(_ context.Context, customerSlug string) ([]workspace.Pipeline, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,7 +393,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 
 	t.Run("git-first save commits the repo synchronously", func(t *testing.T) {
 		p := &workspace.Pipeline{
-			Name:         "Orders Sync",
+			Name: "orders-sync", DisplayName: "Orders Sync",
 			SourceType:   "rest_api",
 			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"posts","endpoint":{"path":"posts"}}]}`),
 			DatasetName:  "raw",
@@ -410,7 +422,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 
 	t.Run("gitea-down save hard-fails and compensates the row", func(t *testing.T) {
 		doomed := &workspace.Pipeline{
-			Name:         "Doomed",
+			Name: "doomed", DisplayName: "Doomed",
 			SourceType:   "rest_api",
 			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":[{"name":"x","endpoint":{"path":"x"}}]}`),
 			DatasetName:  "raw",
@@ -511,7 +523,7 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 
 	t.Run("credentials render as an age file the box key decrypts", func(t *testing.T) {
 		p := &workspace.Pipeline{
-			Name:              "DB Load",
+			Name: "db-load", DisplayName: "DB Load",
 			SourceType:        "sql_database",
 			SourceConfig:      json.RawMessage(`{"tables":["users"]}`),
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:old@db/x"}`),

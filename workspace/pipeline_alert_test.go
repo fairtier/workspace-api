@@ -22,7 +22,7 @@ func (m *mockAlerter) AlertPipelineFailure(_ context.Context, _, pipelineName, _
 // The email alerter implementation itself is control-plane
 // (domain.EmailAlertService) and covered by its own tests.
 func TestPipelineService_ReportPipelineRun_EmailAlerts(t *testing.T) {
-	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly"}
+	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly", DisplayName: "nightly"}
 
 	newPipelines := func() *mockPipelineRepo {
 		return &mockPipelineRepo{

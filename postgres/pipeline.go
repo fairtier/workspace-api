@@ -35,22 +35,25 @@ func (r *Repository) decryptCredentials(stored string) (json.RawMessage, error) 
 }
 
 func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) error {
+	if p.DisplayName == "" {
+		p.DisplayName = p.Name
+	}
 	encCreds, err := r.encryptCredentials(p.SourceCredentials)
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
 
 	err = r.DB.QueryRowContext(ctx,
-		`INSERT INTO pipelines (customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name,
+		`INSERT INTO pipelines (customer_slug, name, display_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name,
 		                        credentials_external, destination_unverified)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15)
+		 VALUES ($1, $2, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15)
 		 RETURNING id, dlt_name`,
 		// The two flags are false for a new pipeline; a delete's compensation
 		// re-creates the row it read, and must not reset them (an imported
 		// definition would come back vouched for).
 		p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.CreatedAt, p.UpdatedAt,
-		p.DltName, p.CredentialsExternal, p.DestinationUnverified,
+		p.DltName, p.CredentialsExternal, p.DestinationUnverified, p.DisplayName,
 	).Scan(&p.ID, &p.DltName)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -62,13 +65,22 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 }
 
 func (r *Repository) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	return r.getPipeline(ctx, `WHERE id = $1`, id)
+}
+
+// GetPipelineByName returns a workspace's pipeline by its name (slug).
+func (r *Repository) GetPipelineByName(ctx context.Context, customerSlug, name string) (*workspace.Pipeline, error) {
+	return r.getPipeline(ctx, `WHERE customer_slug = $1 AND name = $2`, customerSlug, name)
+}
+
+func (r *Repository) getPipeline(ctx context.Context, where string, args ...any) (*workspace.Pipeline, error) {
 	var p workspace.Pipeline
 	var storedCreds string
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, created_at, updated_at
-		 FROM pipelines WHERE id = $1`,
-		id,
-	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
+		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, created_at, updated_at
+		 FROM pipelines `+where,
+		args...,
+	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
 		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrPipelineNotFound
@@ -88,7 +100,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 	// LEFT JOIN LATERAL the most recent run (any status) per pipeline so the
 	// list view can show real last-run status/time without N+1 GetPipeline calls.
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT p.id, p.customer_slug, p.name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
+		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
 		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.created_at, p.updated_at,
 		        lr.last_run_time, lr.last_run_status
 		 FROM pipelines p
@@ -112,7 +124,7 @@ func (r *Repository) ListPipelinesByCustomer(ctx context.Context, customerSlug s
 		var p workspace.Pipeline
 		var lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
-		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DltName, &p.SourceType, &p.SourceConfig,
+		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CreatedAt, &p.UpdatedAt,
 			&lastRunTime, &lastRunStatus); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)
@@ -165,10 +177,10 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	}
 
 	res, err := r.DB.ExecContext(ctx,
-		`UPDATE pipelines SET name = $1, source_type = $2, source_config = $3, source_credentials = $4, dataset_name = $5, schedule = $6, write_disposition = $7, merge_strategy = $8, enabled = $9, updated_at = $10,
+		`UPDATE pipelines SET display_name = $1, source_type = $2, source_config = $3, source_credentials = $4, dataset_name = $5, schedule = $6, write_disposition = $7, merge_strategy = $8, enabled = $9, updated_at = $10,
 		     destination_unverified = destination_unverified AND NOT $12
 		 WHERE id = $11`,
-		p.Name, p.SourceType, p.SourceConfig, encCreds,
+		p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt, p.ID, p.CredentialsEntered,
 	)
 	if err != nil {
@@ -209,7 +221,7 @@ func (r *Repository) DeletePipeline(ctx context.Context, id workspace.PipelineID
 // here.
 func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT p.id, p.customer_slug, p.name, p.source_type, p.source_config,
+		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.source_type, p.source_config,
 		        p.source_credentials, p.dataset_name, p.schedule, p.write_disposition,
 		        p.merge_strategy, p.enabled, p.destination_unverified, p.created_at, p.updated_at,
 		        COALESCE(pr.id::text, '') AS pending_run_id,
@@ -242,7 +254,7 @@ func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug strin
 		var storedCreds string
 		var pendingRunID string
 		var lastRunAt sql.NullTime
-		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.SourceType, &p.SourceConfig, &storedCreds,
+		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.SourceType, &p.SourceConfig, &storedCreds,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt,
 			&pendingRunID, &lastRunAt); err != nil {
 			return nil, fmt.Errorf("postgres: scan enabled pipeline: %w", err)

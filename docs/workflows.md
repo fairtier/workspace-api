@@ -125,10 +125,12 @@ steps:
 
 A step names its target by the target's **file slug**: the file name of
 `pipelines/<slug>.yaml` or `transformations/<slug>.yaml` without `.yaml`
-(a pipeline named "Orders EU" is `orders-eu`). That is the key a person can
-read off the repositories; ids stay in the API and the database. A target's
-id is accepted too, so a file keeps working if a target is renamed under it,
-but the mirror always writes slugs.
+(a transformation named "Orders EU" is `orders-eu`). A pipeline's slug is
+its name, which never changes, so a pipeline step never goes stale; a
+transformation's follows its name. That is the key a person can read off the
+repositories; ids stay in the API and the database. A target's id is accepted
+too, so a file keeps working if a transformation is renamed under it, but the
+mirror always writes slugs.
 
 **What the adopt sweep does** (every `PIPELINE_ADOPT_SWEEP_INTERVAL`, after
 the pipeline and transformation passes so a step resolves against what they
@@ -308,9 +310,10 @@ real outcome.
 
 - **Files: the edges.** Workflows that existed before the mirror are written
   out at the next save of any workflow, pipeline or transformation (the
-  transformation mirror's bootstrap rule). A pipeline renamed *by a git edit*
-  leaves workflow files naming its old slug until the next save re-renders
-  them; editing such a file before then is refused with the old key named.
+  transformation mirror's bootstrap rule). A transformation renamed *by a
+  git edit* leaves workflow files naming its old slug until the next save
+  re-renders them; editing such a file before then is refused with the old key
+  named. (A pipeline's slug cannot change.)
   The once-per-commit guard for refused *new* files is in memory, so a restart
   reports them again. Agents should prefer the API tools — see
   [mcp.md](./mcp.md#authoring-a-workflow-tool-or-file).

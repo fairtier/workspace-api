@@ -17,7 +17,10 @@ generated in dlt-worker and vendored, never edited here). Pipelines,
 transformations and workflows are all mirrored to the box's git repos and
 adopted back (`workspace/*mirror*.go`); workflow files name steps by the
 targets' file slugs, never ids — keep the mirror and the API on the one
-validator (`ValidateWorkflowDefinition`). It is designed to be
+validator (`ValidateWorkflowDefinition`). A pipeline's file slug is its
+immutable `Name` (`slug` on the wire; the proto's `name` field stays the
+display name for old clients); `DisplayName` is the label a rename changes —
+see README § "Pipeline names and the name dlt gets". It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same

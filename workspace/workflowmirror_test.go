@@ -144,9 +144,9 @@ func newWorkflowMirrorFixture(t *testing.T) *workflowMirrorFixture {
 	store := newFakeWorkflowStore()
 	targets := &fakeWorkflowTargets{
 		pipelines: []workspace.Pipeline{
-			{ID: pipeAcme, CustomerSlug: "acme", Name: "Orders"},
-			{ID: pipe2, CustomerSlug: "acme", Name: "Customers"},
-			{ID: pipeEvil, CustomerSlug: "evil", Name: "Evil"},
+			{ID: pipeAcme, CustomerSlug: "acme", Name: "orders", DisplayName: "Orders"},
+			{ID: pipe2, CustomerSlug: "acme", Name: "customers", DisplayName: "Customers"},
+			{ID: pipeEvil, CustomerSlug: "evil", Name: "evil", DisplayName: "Evil"},
 		},
 		transformations: []workspace.Transformation{{ID: trAcme, CustomerSlug: "acme", Name: "Nightly Marts"}},
 	}
@@ -845,13 +845,13 @@ func TestWorkflowMirror_TargetChangesRerenderWorkflowFiles(t *testing.T) {
 	primary := &hardFailMirror{}
 	then := &workspace.ThenSyncWorkflows{Primary: primary, Workflows: fx.mirror}
 
-	// Rename a target: its key in the workflow file moves with it.
-	fx.targets.pipelines[0].Name = "Orders EU"
+	// A pipeline's display rename leaves its key alone: the key is its name.
+	fx.targets.pipelines[0].DisplayName = "Orders EU"
 	if err := then.SyncCustomer(context.Background(), "acme", nil); err != nil {
 		t.Fatal(err)
 	}
-	if c := fx.repo.files[nightlyPath]; !strings.Contains(c, "pipeline: orders-eu") {
-		t.Errorf("renamed target's key not re-rendered:\n%s", c)
+	if c := fx.repo.files[nightlyPath]; !strings.Contains(c, "pipeline: orders\n") {
+		t.Errorf("the target's key must stay its name:\n%s", c)
 	}
 
 	// Delete a target: the FK cascade drops the step, the file follows.

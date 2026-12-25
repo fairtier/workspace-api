@@ -126,9 +126,11 @@ type WorkflowStep struct {
 	PipelineID       PipelineID
 	TransformationID TransformationID
 
-	// Read-only, filled by the store from the referenced row.
+	// Read-only, filled by the store from the referenced row: its display
+	// name, whether it is enabled and, for a pipeline, its name (slug).
 	Name       string
 	RefEnabled bool
+	RefName    string
 }
 
 // RefID returns the id of whatever the step references.

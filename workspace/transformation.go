@@ -39,8 +39,11 @@ type Transformation struct {
 	// reports a successful run. The chaining happens inside the dlt-worker,
 	// which executes both.
 	TriggerAfterPipelineID PipelineID
-	DBTSelector            string
-	Enabled                bool
+	// TriggerAfterPipelineName is that pipeline's name (slug), read-only:
+	// filled for the worker, which knows pipelines by their file names.
+	TriggerAfterPipelineName string
+	DBTSelector              string
+	Enabled                  bool
 	// Schemas are the catalog namespaces the transformation's models are
 	// written to, the only ones dbt may write (transformation_schemas.go).
 	Schemas   []string

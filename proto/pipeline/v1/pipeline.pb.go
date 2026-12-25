@@ -28,7 +28,8 @@ type Pipeline struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Tenant slug this pipeline belongs to.
 	CustomerSlug string `protobuf:"bytes,2,opt,name=customer_slug,json=customerSlug,proto3" json:"customer_slug,omitempty"`
-	// Human-readable pipeline name.
+	// The display name, the same as display_name. Kept for clients that know
+	// neither display_name nor slug; read display_name.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// dlt source type (e.g. "sql_database", "rest_api", "filesystem", "google_sheets").
 	SourceType string `protobuf:"bytes,4,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
@@ -51,6 +52,15 @@ type Pipeline struct {
 	// Status of the most recent run ("pending", "running", "success", "failed"),
 	// empty if never run.
 	LastRunStatus string `protobuf:"bytes,14,opt,name=last_run_status,json=lastRunStatus,proto3" json:"last_run_status,omitempty"`
+	// What the Console shows and renames. Mutable, unique per workspace.
+	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The pipeline's name: a lowercase DNS label
+	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+	// create. It is the file's path in the workspace's pipelines repository
+	// (pipelines/<slug>.yaml) and what other resources and files refer to the
+	// pipeline by. A different slug is a different pipeline: rename is delete
+	// and create. id stays the server's identifier of this one pipeline.
+	Slug          string `protobuf:"bytes,16,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,6 +189,20 @@ func (x *Pipeline) GetLastRunAt() string {
 func (x *Pipeline) GetLastRunStatus() string {
 	if x != nil {
 		return x.LastRunStatus
+	}
+	return ""
+}
+
+func (x *Pipeline) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *Pipeline) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -474,9 +498,11 @@ func (x *ValidationErrors) GetViolations() []*FieldViolation {
 }
 
 type CreatePipelineRequest struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Name       string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	SourceType string                 `protobuf:"bytes,2,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The display name, when display_name is empty: what clients that know
+	// neither display_name nor slug send.
+	Name       string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	SourceType string `protobuf:"bytes,2,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
 	// JSON string: non-sensitive source configuration.
 	SourceConfig string `protobuf:"bytes,3,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
 	// JSON string: sensitive credentials (API keys, passwords).
@@ -486,6 +512,15 @@ type CreatePipelineRequest struct {
 	WriteDisposition  string `protobuf:"bytes,7,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
 	// "upsert" or "" (empty = delete-insert default).
 	MergeStrategy string `protobuf:"bytes,8,opt,name=merge_strategy,json=mergeStrategy,proto3" json:"merge_strategy,omitempty"`
+	// What the Console shows (see Pipeline.display_name). Empty: name, and
+	// when both are empty, the slug.
+	DisplayName string `protobuf:"bytes,9,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// The pipeline's permanent name (see Pipeline.slug). Empty: derived from
+	// the display name (letters without their accents, everything else that
+	// is not a letter or a digit as "-", cut to 63), with "-2", "-3" and so on
+	// when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
+	// ALREADY_EXISTS otherwise.
+	Slug          string `protobuf:"bytes,10,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -572,6 +607,20 @@ func (x *CreatePipelineRequest) GetWriteDisposition() string {
 func (x *CreatePipelineRequest) GetMergeStrategy() string {
 	if x != nil {
 		return x.MergeStrategy
+	}
+	return ""
+}
+
+func (x *CreatePipelineRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreatePipelineRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -701,8 +750,11 @@ func (x *ListPipelinesResponse) GetPipelines() []*Pipeline {
 }
 
 type GetPipelineRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly one of id and slug.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The pipeline's slug (Pipeline.slug): import by name.
+	Slug          string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -740,6 +792,13 @@ func (*GetPipelineRequest) Descriptor() ([]byte, []int) {
 func (x *GetPipelineRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *GetPipelineRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
 	}
 	return ""
 }
@@ -821,10 +880,12 @@ func (x *GetPipelineResponse) GetHasCredentials() bool {
 }
 
 type UpdatePipelineRequest struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	SourceType string                 `protobuf:"bytes,3,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The display name, for clients that know no display_name: ignored when
+	// display_name is set, and empty keeps the current one.
+	Name       string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	SourceType string `protobuf:"bytes,3,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
 	// JSON string: non-sensitive source configuration.
 	SourceConfig string `protobuf:"bytes,4,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
 	// JSON string: sensitive credentials. Empty string = keep existing.
@@ -841,8 +902,14 @@ type UpdatePipelineRequest struct {
 	// never let go of it, and the connection could never be deleted. Mutually
 	// exclusive with a non-empty source_credentials (INVALID_ARGUMENT).
 	ClearCredentials bool `protobuf:"varint,11,opt,name=clear_credentials,json=clearCredentials,proto3" json:"clear_credentials,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The new display name; empty keeps the current one (or takes name).
+	DisplayName string `protobuf:"bytes,12,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Optional: the slug the caller expects the pipeline to have. The slug
+	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
+	// nothing is saved; empty is not checked.
+	Slug          string `protobuf:"bytes,13,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdatePipelineRequest) Reset() {
@@ -950,6 +1017,20 @@ func (x *UpdatePipelineRequest) GetClearCredentials() bool {
 		return x.ClearCredentials
 	}
 	return false
+}
+
+func (x *UpdatePipelineRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *UpdatePipelineRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
 }
 
 type UpdatePipelineResponse struct {
@@ -1788,6 +1869,9 @@ func (x *GetPipelineConfigsResponse) GetPipelines() []*PipelineConfigItem {
 type PipelineConfigItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The pipeline's slug (Pipeline.slug): the stem of its definition file,
+	// which the worker keys the pipeline by.
+	PipelineSlug string `protobuf:"bytes,15,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	// JSON string: sensitive credentials (API keys, passwords). Still served
 	// because a synthesized file_upload pipeline's injected storage credentials
 	// are not a source_credentials row and are never rendered as a .age file;
@@ -1850,6 +1934,13 @@ func (x *PipelineConfigItem) GetId() string {
 	return ""
 }
 
+func (x *PipelineConfigItem) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
+}
+
 func (x *PipelineConfigItem) GetSourceCredentials() string {
 	if x != nil {
 		return x.SourceCredentials
@@ -1898,7 +1989,10 @@ type ReportPipelineRunRequest struct {
 	RunId        string `protobuf:"bytes,7,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"` // Update existing run if set.
 	// Warnings of the run (see PipelineRun.warnings). Replaces any stored
 	// for the run; a worker that sends none leaves an empty list.
-	Warnings      []*RunWarning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	Warnings []*RunWarning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// The pipeline's slug. Names the pipeline when pipeline_id is empty
+	// (NOT_FOUND when no pipeline has it); with a pipeline_id, the id decides.
+	PipelineSlug  string `protobuf:"bytes,9,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1987,6 +2081,13 @@ func (x *ReportPipelineRunRequest) GetWarnings() []*RunWarning {
 		return x.Warnings
 	}
 	return nil
+}
+
+func (x *ReportPipelineRunRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
 }
 
 type ReportPipelineRunResponse struct {
@@ -2593,7 +2694,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xcc\x03\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\x83\x04\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2612,7 +2713,9 @@ const file_pipeline_proto_rawDesc = "" +
 	"updated_at\x18\v \x01(\tR\tupdatedAt\x12%\n" +
 	"\x0emerge_strategy\x18\f \x01(\tR\rmergeStrategy\x12\x1e\n" +
 	"\vlast_run_at\x18\r \x01(\tR\tlastRunAt\x12&\n" +
-	"\x0flast_run_status\x18\x0e \x01(\tR\rlastRunStatus\"\xb2\x02\n" +
+	"\x0flast_run_status\x18\x0e \x01(\tR\rlastRunStatus\x12!\n" +
+	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\x10 \x01(\tR\x04slug\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +
@@ -2641,7 +2744,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x10ValidationErrors\x12;\n" +
 	"\n" +
 	"violations\x18\x01 \x03(\v2\x1b.pipeline.v1.FieldViolationR\n" +
-	"violations\"\xb3\x02\n" +
+	"violations\"\xea\x02\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
@@ -2651,20 +2754,24 @@ const file_pipeline_proto_rawDesc = "" +
 	"\fdataset_name\x18\x05 \x01(\tR\vdatasetName\x12\x1a\n" +
 	"\bschedule\x18\x06 \x01(\tR\bschedule\x12+\n" +
 	"\x11write_disposition\x18\a \x01(\tR\x10writeDisposition\x12%\n" +
-	"\x0emerge_strategy\x18\b \x01(\tR\rmergeStrategy\"K\n" +
+	"\x0emerge_strategy\x18\b \x01(\tR\rmergeStrategy\x12!\n" +
+	"\fdisplay_name\x18\t \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\n" +
+	" \x01(\tR\x04slug\"K\n" +
 	"\x16CreatePipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"\x16\n" +
 	"\x14ListPipelinesRequest\"L\n" +
 	"\x15ListPipelinesResponse\x123\n" +
-	"\tpipelines\x18\x01 \x03(\v2\x15.pipeline.v1.PipelineR\tpipelines\"$\n" +
+	"\tpipelines\x18\x01 \x03(\v2\x15.pipeline.v1.PipelineR\tpipelines\"8\n" +
 	"\x12GetPipelineRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xd1\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\"\xd1\x01\n" +
 	"\x13GetPipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\x129\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2\x18.pipeline.v1.PipelineRunR\n" +
 	"recentRuns\x12#\n" +
 	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\x12'\n" +
-	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\x8a\x03\n" +
+	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\xc1\x03\n" +
 	"\x15UpdatePipelineRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
@@ -2678,7 +2785,9 @@ const file_pipeline_proto_rawDesc = "" +
 	"\aenabled\x18\t \x01(\bR\aenabled\x12%\n" +
 	"\x0emerge_strategy\x18\n" +
 	" \x01(\tR\rmergeStrategy\x12+\n" +
-	"\x11clear_credentials\x18\v \x01(\bR\x10clearCredentials\"K\n" +
+	"\x11clear_credentials\x18\v \x01(\bR\x10clearCredentials\x12!\n" +
+	"\fdisplay_name\x18\f \x01(\tR\vdisplayName\x12\x12\n" +
+	"\x04slug\x18\r \x01(\tR\x04slug\"K\n" +
 	"\x16UpdatePipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"'\n" +
 	"\x15DeletePipelineRequest\x12\x0e\n" +
@@ -2727,9 +2836,10 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x19GetPipelineConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"[\n" +
 	"\x1aGetPipelineConfigsResponse\x12=\n" +
-	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\x87\x03\n" +
+	"\tpipelines\x18\x01 \x03(\v2\x1f.pipeline.v1.PipelineConfigItemR\tpipelines\"\xac\x03\n" +
 	"\x12PipelineConfigItem\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
+	"\rpipeline_slug\x18\x0f \x01(\tR\fpipelineSlug\x12-\n" +
 	"\x12source_credentials\x18\x05 \x01(\tR\x11sourceCredentials\x12\x1f\n" +
 	"\vtrigger_now\x18\n" +
 	" \x01(\bR\n" +
@@ -2737,7 +2847,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x0epending_run_id\x18\v \x01(\tR\fpendingRunId\x12\x1e\n" +
 	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x125\n" +
 	"\x16credential_destination\x18\x0e \x01(\tR\x15credentialDestinationJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"J\x04\b\r\x10\x0eR\x04nameR\vsource_typeR\rsource_configR\fdataset_nameR\bscheduleR\x11write_dispositionR\aenabledR\x0emerge_strategy\"\xa7\x02\n" +
+	"J\x04\b\r\x10\x0eR\x04nameR\vsource_typeR\rsource_configR\fdataset_nameR\bscheduleR\x11write_dispositionR\aenabledR\x0emerge_strategy\"\xcc\x02\n" +
 	"\x18ReportPipelineRunRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +
 	"pipelineId\x12\x16\n" +
@@ -2749,7 +2859,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"rowsLoaded\x12#\n" +
 	"\rerror_message\x18\x06 \x01(\tR\ferrorMessage\x12\x15\n" +
 	"\x06run_id\x18\a \x01(\tR\x05runId\x123\n" +
-	"\bwarnings\x18\b \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\"\x1b\n" +
+	"\bwarnings\x18\b \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\x12#\n" +
+	"\rpipeline_slug\x18\t \x01(\tR\fpipelineSlug\"\x1b\n" +
 	"\x19ReportPipelineRunResponse\"\xaa\x01\n" +
 	"\n" +
 	"SourceTest\x12\x0e\n" +

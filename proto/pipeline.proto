@@ -26,7 +26,8 @@ service PipelineService {
   // ListPipelines returns all pipelines for the authenticated user's tenant.
   rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {}
 
-  // GetPipeline returns a single pipeline with its recent execution history.
+  // GetPipeline returns a single pipeline, by id or by slug, with its recent
+  // execution history.
   rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse) {}
 
   // UpdatePipeline modifies an existing pipeline's configuration.
@@ -118,7 +119,8 @@ message Pipeline {
   string id = 1;
   // Tenant slug this pipeline belongs to.
   string customer_slug = 2;
-  // Human-readable pipeline name.
+  // The display name, the same as display_name. Kept for clients that know
+  // neither display_name nor slug; read display_name.
   string name = 3;
   // dlt source type (e.g. "sql_database", "rest_api", "filesystem", "google_sheets").
   string source_type = 4;
@@ -141,6 +143,15 @@ message Pipeline {
   // Status of the most recent run ("pending", "running", "success", "failed"),
   // empty if never run.
   string last_run_status = 14;
+  // What the Console shows and renames. Mutable, unique per workspace.
+  string display_name = 15;
+  // The pipeline's name: a lowercase DNS label
+  // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
+  // create. It is the file's path in the workspace's pipelines repository
+  // (pipelines/<slug>.yaml) and what other resources and files refer to the
+  // pipeline by. A different slug is a different pipeline: rename is delete
+  // and create. id stays the server's identifier of this one pipeline.
+  string slug = 16;
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -201,6 +212,8 @@ message ValidationErrors {
 // --- User-facing requests/responses ---
 
 message CreatePipelineRequest {
+  // The display name, when display_name is empty: what clients that know
+  // neither display_name nor slug send.
   string name = 1;
   string source_type = 2;
   // JSON string: non-sensitive source configuration.
@@ -212,6 +225,15 @@ message CreatePipelineRequest {
   string write_disposition = 7;
   // "upsert" or "" (empty = delete-insert default).
   string merge_strategy = 8;
+  // What the Console shows (see Pipeline.display_name). Empty: name, and
+  // when both are empty, the slug.
+  string display_name = 9;
+  // The pipeline's permanent name (see Pipeline.slug). Empty: derived from
+  // the display name (letters without their accents, everything else that
+  // is not a letter or a digit as "-", cut to 63), with "-2", "-3" and so on
+  // when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
+  // ALREADY_EXISTS otherwise.
+  string slug = 10;
 }
 
 message CreatePipelineResponse {
@@ -225,7 +247,10 @@ message ListPipelinesResponse {
 }
 
 message GetPipelineRequest {
+  // Exactly one of id and slug.
   string id = 1;
+  // The pipeline's slug (Pipeline.slug): import by name.
+  string slug = 2;
 }
 
 message GetPipelineResponse {
@@ -245,6 +270,8 @@ message GetPipelineResponse {
 
 message UpdatePipelineRequest {
   string id = 1;
+  // The display name, for clients that know no display_name: ignored when
+  // display_name is set, and empty keeps the current one.
   string name = 2;
   string source_type = 3;
   // JSON string: non-sensitive source configuration.
@@ -263,6 +290,12 @@ message UpdatePipelineRequest {
   // never let go of it, and the connection could never be deleted. Mutually
   // exclusive with a non-empty source_credentials (INVALID_ARGUMENT).
   bool clear_credentials = 11;
+  // The new display name; empty keeps the current one (or takes name).
+  string display_name = 12;
+  // Optional: the slug the caller expects the pipeline to have. The slug
+  // cannot change, so any other value is refused (INVALID_ARGUMENT) and
+  // nothing is saved; empty is not checked.
+  string slug = 13;
 }
 
 message UpdatePipelineResponse {
@@ -366,6 +399,9 @@ message GetPipelineConfigsResponse {
 // poll-is-truth mode — the worker reads those from pipelines/<name>.yaml.
 message PipelineConfigItem {
   string id = 1;
+  // The pipeline's slug (Pipeline.slug): the stem of its definition file,
+  // which the worker keys the pipeline by.
+  string pipeline_slug = 15;
   // JSON string: sensitive credentials (API keys, passwords). Still served
   // because a synthesized file_upload pipeline's injected storage credentials
   // are not a source_credentials row and are never rendered as a .age file;
@@ -408,6 +444,9 @@ message ReportPipelineRunRequest {
   // Warnings of the run (see PipelineRun.warnings). Replaces any stored
   // for the run; a worker that sends none leaves an empty list.
   repeated RunWarning warnings = 8;
+  // The pipeline's slug. Names the pipeline when pipeline_id is empty
+  // (NOT_FOUND when no pipeline has it); with a pipeline_id, the id decides.
+  string pipeline_slug = 9;
 }
 
 message ReportPipelineRunResponse {}

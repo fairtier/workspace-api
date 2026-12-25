@@ -17,18 +17,24 @@ import (
 
 // ImportPipeline inserts a pipeline with its id preserved.
 func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) error {
+	if p.DisplayName == "" {
+		p.DisplayName = p.Name
+	}
 	encCreds, err := r.encryptCredentials(emptyJSONObject(p.SourceCredentials))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
 
-	_, err = r.DB.ExecContext(ctx,
-		`INSERT INTO pipelines (id, customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, credentials_external, enabled, created_at, updated_at, dlt_name, destination_unverified)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16)`,
-		p.ID, p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
+	// A file without an id gets one minted here (and, without a dlt_name,
+	// the dlt name that id gives it, migration 000013's trigger).
+	err = r.DB.QueryRowContext(ctx,
+		`INSERT INTO pipelines (id, customer_slug, name, display_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, credentials_external, enabled, created_at, updated_at, dlt_name, destination_unverified)
+		 VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $17, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16)
+		 RETURNING id, dlt_name`,
+		string(p.ID), p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy,
-		p.CredentialsExternal, p.Enabled, p.CreatedAt, p.UpdatedAt, p.DltName, p.DestinationUnverified,
-	)
+		p.CredentialsExternal, p.Enabled, p.CreatedAt, p.UpdatedAt, p.DltName, p.DestinationUnverified, p.DisplayName,
+	).Scan(&p.ID, &p.DltName)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists

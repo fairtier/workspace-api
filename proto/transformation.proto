@@ -245,6 +245,9 @@ message TransformationConfigItem {
   string pending_run_id = 11;
   // RFC 3339 timestamp of last successful run, empty if never run.
   string last_run_at = 12;
+  // The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
+  // the stem of its file in the worker's checkout; empty when there is none.
+  string trigger_after_pipeline_slug = 13;
 }
 
 message ReportTransformationRunRequest {

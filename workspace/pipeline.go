@@ -23,7 +23,13 @@ func (id PipelineID) String() string { return string(id) }
 type Pipeline struct {
 	ID           PipelineID
 	CustomerSlug string
-	Name         string
+	// Name is the pipeline's name (the API's slug): a lowercase DNS label,
+	// unique per workspace and fixed at create (pipeline_name.go). It is the
+	// path of the pipeline's files in the box repo.
+	Name string
+	// DisplayName is what the Console shows and renames; unique per workspace
+	// (as the name was before migration 000015).
+	DisplayName string
 	// DltName is the name dlt knows the pipeline by: its working directory,
 	// the load state it restores from the lake (incremental cursors included)
 	// and, for a source without a schema of its own, the schema. Fixed when
@@ -87,6 +93,9 @@ type PipelineRun struct {
 	// Warnings are what the run noticed without failing: a result that may
 	// be incomplete. Never nil once read back; empty for a clean run.
 	Warnings []RunWarning
+	// PipelineName is transient: the pipeline's name a worker's report gave,
+	// resolved into PipelineID (or checked against it) by ReportPipelineRun.
+	PipelineName string
 }
 
 // RunWarning is one warning of a pipeline run. Code is a stable snake_case
@@ -102,6 +111,9 @@ type RunWarning struct {
 type PipelineRepository interface {
 	CreatePipeline(ctx context.Context, p *Pipeline) error
 	GetPipeline(ctx context.Context, id PipelineID) (*Pipeline, error)
+	// GetPipelineByName returns a workspace's pipeline by its name (slug);
+	// ErrPipelineNotFound when there is none.
+	GetPipelineByName(ctx context.Context, customerSlug, name string) (*Pipeline, error)
 	ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]Pipeline, error)
 	UpdatePipeline(ctx context.Context, p *Pipeline) error
 	DeletePipeline(ctx context.Context, id PipelineID) error
@@ -263,24 +275,13 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	// Check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.
 	defer s.Schemas.LockSaves()()
+	if err := s.namePipeline(ctx, ws.Slug, p); err != nil {
+		return nil, err
+	}
 	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
 		return nil, err
 	}
-	if p.SourceType == "sql_database" {
-		if p.SourceConfig, err = defaultSQLDatabaseBackend(p.SourceConfig); err != nil {
-			return nil, err
-		}
-	}
-	creds, err := resolveSourceCredentials(credentialRequest{
-		sourceType: p.SourceType,
-		config:     p.SourceConfig,
-		entered:    p.SourceCredentials,
-	})
-	if err != nil {
-		return nil, err
-	}
-	p.SourceCredentials = creds
-	if err := s.swapGoogleOAuthGrant(ctx, ws.Slug, p); err != nil {
+	if err := s.prepareNewSource(ctx, ws.Slug, p); err != nil {
 		return nil, err
 	}
 
@@ -295,6 +296,59 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return p, nil
+}
+
+// prepareNewSource fills in what a new pipeline's source needs before its
+// row is written: the default SQL backend, the credentials as stored, and the
+// Google OAuth grant swapped for its token.
+func (s *PipelineService) prepareNewSource(ctx context.Context, customerSlug string, p *Pipeline) error {
+	if p.SourceType == "sql_database" {
+		cfg, err := defaultSQLDatabaseBackend(p.SourceConfig)
+		if err != nil {
+			return err
+		}
+		p.SourceConfig = cfg
+	}
+	creds, err := resolveSourceCredentials(credentialRequest{
+		sourceType: p.SourceType,
+		config:     p.SourceConfig,
+		entered:    p.SourceCredentials,
+	})
+	if err != nil {
+		return err
+	}
+	p.SourceCredentials = creds
+	return s.swapGoogleOAuthGrant(ctx, customerSlug, p)
+}
+
+// namePipeline settles a new pipeline's name and display name. A name given is
+// checked; none is derived from the display name and made free with -2, -3 …
+// (the unique constraint still decides a race). An empty display name is the
+// name.
+func (s *PipelineService) namePipeline(ctx context.Context, customerSlug string, p *Pipeline) error {
+	if p.Name != "" {
+		if !ValidPipelineName(p.Name) {
+			return invalidPipelineName(p.Name)
+		}
+	} else {
+		existing, err := s.Pipelines.ListPipelinesByCustomer(ctx, customerSlug)
+		if err != nil {
+			return fmt.Errorf("list pipelines: %w", err)
+		}
+		taken := make(map[string]bool, len(existing))
+		for _, e := range existing {
+			taken[e.Name] = true
+		}
+		base := DerivePipelineName(p.DisplayName)
+		if base == "" {
+			base = "pipeline"
+		}
+		p.Name = freePipelineName(base, func(n string) bool { return taken[n] })
+	}
+	if p.DisplayName == "" {
+		p.DisplayName = p.Name
+	}
+	return nil
 }
 
 // gitPrimarySyncTimeout bounds the synchronous request-path converge in
@@ -436,6 +490,27 @@ func (s *PipelineService) GetPipeline(ctx context.Context, callerID core.UserID,
 	return pipeline, runs, nil
 }
 
+// GetPipelineByName returns the caller's workspace's pipeline by its name
+// (slug), with its recent runs.
+func (s *PipelineService) GetPipelineByName(ctx context.Context, callerID core.UserID, name string) (*Pipeline, []PipelineRun, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get customer: %w", err)
+	}
+	if !ValidPipelineName(name) {
+		return nil, nil, ErrPipelineNotFound
+	}
+	pipeline, err := s.Pipelines.GetPipelineByName(ctx, ws.Slug, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	runs, err := s.Pipelines.ListRecentRuns(ctx, pipeline.ID, 10)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list recent runs: %w", err)
+	}
+	return pipeline, runs, nil
+}
+
 // UpdateOption tunes a pipeline save.
 type UpdateOption func(*updateOptions)
 
@@ -496,14 +571,10 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	// Read, check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.
 	defer s.Schemas.LockSaves()()
-	existing, err := s.Pipelines.GetPipeline(ctx, p.ID)
+	existing, err := s.existingForUpdate(ctx, ws.Slug, p)
 	if err != nil {
-		return nil, fmt.Errorf("get pipeline: %w", err)
+		return nil, err
 	}
-	if existing.CustomerSlug != ws.Slug {
-		return nil, ErrPipelineNotFound
-	}
-
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
@@ -520,6 +591,36 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("update pipeline: %w", err)
 	}
 	return s.finishUpdate(ctx, callerID, ws.Slug, p, existing, credsProvided || opt.clearCredentials)
+}
+
+// existingForUpdate reads the row an update replaces, the caller's own, and
+// holds the update to its name.
+func (s *PipelineService) existingForUpdate(ctx context.Context, customerSlug string, p *Pipeline) (*Pipeline, error) {
+	existing, err := s.Pipelines.GetPipeline(ctx, p.ID)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	if existing.CustomerSlug != customerSlug {
+		return nil, ErrPipelineNotFound
+	}
+	if err := keepPipelineName(p, existing); err != nil {
+		return nil, err
+	}
+	return existing, nil
+}
+
+// keepPipelineName holds an update to the pipeline's name, which is fixed at
+// create: one given must be the pipeline's (a precondition), and an empty
+// display name keeps the current one.
+func keepPipelineName(p, existing *Pipeline) error {
+	if p.Name != "" && p.Name != existing.Name {
+		return &ErrInvalidSourceConfig{Field: "slug", Msg: fmt.Sprintf("a pipeline's name cannot change (it is %q): create a pipeline under the new name instead, or change its display name", existing.Name)}
+	}
+	p.Name = existing.Name
+	if p.DisplayName == "" {
+		p.DisplayName = existing.DisplayName
+	}
+	return nil
 }
 
 // finishUpdate is the save tail after the cache row is written: reclaim an
@@ -982,31 +1083,64 @@ func (s *PipelineService) appendFileUploadPipeline(ctx context.Context, p Pipeli
 // id is a primary key, so colliding with an existing row fails the insert
 // rather than overwriting it.
 func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug string, run *PipelineRun) error {
-	if callerSlug != "" {
-		pipeline, err := s.Pipelines.GetPipeline(ctx, run.PipelineID)
-		if err != nil {
-			return fmt.Errorf("get pipeline: %w", err)
-		}
-		if pipeline.CustomerSlug != callerSlug {
-			return ErrPipelineNotFound
-		}
+	if err := s.resolveReportedPipeline(ctx, callerSlug, run); err != nil {
+		return err
 	}
 	run.Warnings = normalizeRunWarnings(run.Warnings)
-	if run.ID != "" {
-		err := s.Pipelines.UpdatePipelineRun(ctx, run)
-		if errors.Is(err, ErrPipelineRunNotFound) {
-			err = s.Pipelines.CreatePipelineRun(ctx, run)
-		}
-		if err != nil {
-			return fmt.Errorf("record pipeline run: %w", err)
-		}
-	} else {
-		if err := s.Pipelines.CreatePipelineRun(ctx, run); err != nil {
-			return fmt.Errorf("create pipeline run: %w", err)
-		}
+	if err := s.recordRun(ctx, run); err != nil {
+		return err
 	}
 	recordPipelineRun(ctx, run)
 	s.notifyRun(ctx, run)
+	return nil
+}
+
+// resolveReportedPipeline sets run.PipelineID and checks it is the caller's.
+//
+// A worker that knows only the file names the pipeline by its name. With an
+// id it goes by the id: a file at a stem the name does not match yet
+// (migration 000015 renamed it, the converge has not moved it) must not lose
+// the report.
+func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlug string, run *PipelineRun) error {
+	if run.PipelineID == "" {
+		if callerSlug == "" || run.PipelineName == "" {
+			return ErrPipelineNotFound
+		}
+		pipeline, err := s.Pipelines.GetPipelineByName(ctx, callerSlug, run.PipelineName)
+		if err != nil {
+			return fmt.Errorf("get pipeline: %w", err)
+		}
+		run.PipelineID = pipeline.ID
+		return nil
+	}
+	if callerSlug == "" {
+		return nil
+	}
+	pipeline, err := s.Pipelines.GetPipeline(ctx, run.PipelineID)
+	if err != nil {
+		return fmt.Errorf("get pipeline: %w", err)
+	}
+	if pipeline.CustomerSlug != callerSlug {
+		return ErrPipelineNotFound
+	}
+	return nil
+}
+
+// recordRun writes the report: an update of the run it names, or a new row.
+func (s *PipelineService) recordRun(ctx context.Context, run *PipelineRun) error {
+	if run.ID == "" {
+		if err := s.Pipelines.CreatePipelineRun(ctx, run); err != nil {
+			return fmt.Errorf("create pipeline run: %w", err)
+		}
+		return nil
+	}
+	err := s.Pipelines.UpdatePipelineRun(ctx, run)
+	if errors.Is(err, ErrPipelineRunNotFound) {
+		err = s.Pipelines.CreatePipelineRun(ctx, run)
+	}
+	if err != nil {
+		return fmt.Errorf("record pipeline run: %w", err)
+	}
 	return nil
 }
 
@@ -1076,17 +1210,17 @@ func (s *PipelineService) alertRunFailure(ctx context.Context, pipeline *Pipelin
 	if s.Alerts == nil || run.Status != "failed" {
 		return
 	}
-	if err := s.Alerts.AlertPipelineFailure(ctx, pipeline.CustomerSlug, pipeline.Name, run.ErrorMessage); err != nil && s.Logger != nil {
+	if err := s.Alerts.AlertPipelineFailure(ctx, pipeline.CustomerSlug, pipeline.DisplayName, run.ErrorMessage); err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "notify run: email alert", "pipeline_id", run.PipelineID, "err", err)
 	}
 }
 
 // publishRunNotification raises the in-app notification for a completed run.
 func (s *PipelineService) publishRunNotification(ctx context.Context, pipeline *Pipeline, run *PipelineRun) {
-	title := fmt.Sprintf("Pipeline %q succeeded", pipeline.Name)
+	title := fmt.Sprintf("Pipeline %q succeeded", pipeline.DisplayName)
 	body := ""
 	if run.Status == "failed" {
-		title = fmt.Sprintf("Pipeline %q failed", pipeline.Name)
+		title = fmt.Sprintf("Pipeline %q failed", pipeline.DisplayName)
 		body = run.ErrorMessage
 	} else if run.RowsLoaded > 0 {
 		body = fmt.Sprintf("Loaded %d rows.", run.RowsLoaded)

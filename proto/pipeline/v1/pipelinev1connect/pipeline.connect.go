@@ -90,7 +90,8 @@ type PipelineServiceClient interface {
 	CreatePipeline(context.Context, *connect.Request[v1.CreatePipelineRequest]) (*connect.Response[v1.CreatePipelineResponse], error)
 	// ListPipelines returns all pipelines for the authenticated user's tenant.
 	ListPipelines(context.Context, *connect.Request[v1.ListPipelinesRequest]) (*connect.Response[v1.ListPipelinesResponse], error)
-	// GetPipeline returns a single pipeline with its recent execution history.
+	// GetPipeline returns a single pipeline, by id or by slug, with its recent
+	// execution history.
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)
@@ -368,7 +369,8 @@ type PipelineServiceHandler interface {
 	CreatePipeline(context.Context, *connect.Request[v1.CreatePipelineRequest]) (*connect.Response[v1.CreatePipelineResponse], error)
 	// ListPipelines returns all pipelines for the authenticated user's tenant.
 	ListPipelines(context.Context, *connect.Request[v1.ListPipelinesRequest]) (*connect.Response[v1.ListPipelinesResponse], error)
-	// GetPipeline returns a single pipeline with its recent execution history.
+	// GetPipeline returns a single pipeline, by id or by slug, with its recent
+	// execution history.
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)

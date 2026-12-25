@@ -44,16 +44,26 @@ type Pipeline struct {
 	// central plane cannot decrypt). The mirror leaves the file alone until
 	// the next Console credential edit reclaims ownership (Phase 2B).
 	CredentialsExternal bool
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// DestinationUnverified marks a definition created by the import pass
+	// from a file in the box repo: its destination is the file's, not one
+	// credentials were entered for, so the poll serves no
+	// CredentialDestination for it until credentials are entered in the
+	// Console (CredentialsEntered on an update clears it).
+	DestinationUnverified bool
+	// CredentialsEntered is transient: an update that carries credentials
+	// typed in this request.
+	CredentialsEntered bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 
 	// Transient fields set by GetEnabledPipelines.
 	TriggerNow   bool
 	PendingRunID string
 	LastRunAt    *time.Time // Last successful run time (nil if never run)
 	// CredentialDestination is where the saved definition sends its
-	// credentials (destinationBinding as JSON; nil for a source type with no
-	// binding). Served whether or not the credentials are, so the worker can
+	// credentials (pollDestination: destinationBinding as JSON, or only the
+	// source type for a type with no binding; nil for a bound type whose
+	// destination cannot be read). Served whether or not the credentials are, so the worker can
 	// check a .credentials.age file that carries no binding of its own, or
 	// an older one replayed from the repository's history.
 	CredentialDestination json.RawMessage
@@ -501,6 +511,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)
+	p.CredentialsEntered = credsProvided
 	if err := s.resolveUpdateCredentials(ctx, ws.Slug, p, existing, opt); err != nil {
 		return nil, err
 	}
@@ -738,7 +749,9 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 	for _, p := range pipelines {
 		if p.SourceType != SourceTypeFileUpload {
 			p.SourceCredentials = s.pollCredentials(ctx, oauth, &p)
-			p.CredentialDestination, _ = servedDestination(p.SourceType, p.SourceConfig)
+			if !p.DestinationUnverified {
+				p.CredentialDestination = pollDestination(p.SourceType, p.SourceConfig)
+			}
 			out = append(out, p)
 			continue
 		}
@@ -944,7 +957,7 @@ func (s *PipelineService) appendFileUploadPipeline(ctx context.Context, p Pipeli
 	}
 	if ok {
 		p.SourceCredentials = bindCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials)
-		p.CredentialDestination, _ = servedDestination(p.SourceType, p.SourceConfig)
+		p.CredentialDestination = pollDestination(p.SourceType, p.SourceConfig)
 		*out = append(*out, p)
 	}
 }

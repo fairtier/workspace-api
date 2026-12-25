@@ -537,12 +537,44 @@ func TestGetEnabledPipelines_ServesCredentialDestination(t *testing.T) {
 		want := map[workspace.PipelineID]string{
 			"pid-1": `{"bucket_url":"s3://ft-acme/uploads/pid-1/","source_type":"filesystem"}`,
 			"pid-2": `{"bucket_url":"s3://mine/data/","source_type":"filesystem"}`,
-			"pid-3": ``,
+			"pid-3": `{"source_type":"rest_api"}`,
 		}
 		for _, p := range out {
 			if got := string(p.CredentialDestination); got != want[p.ID] {
 				t.Errorf("strip=%v %s: destination = %s, want %s", strip, p.ID, got, want[p.ID])
 			}
 		}
+	}
+}
+
+// An imported definition is the file's own: the poll does not vouch for it.
+func TestGetEnabledPipelines_NoDestinationForAnImportedDefinition(t *testing.T) {
+	imported := workspace.Pipeline{
+		ID:                    "pid-1",
+		CustomerSlug:          "acme",
+		SourceType:            "filesystem",
+		SourceConfig:          json.RawMessage(`{"bucket_url":"s3://from-the-file/"}`),
+		CredentialsExternal:   true,
+		DestinationUnverified: true,
+	}
+	svc := &workspace.PipelineService{
+		Workspaces: &mockCustomerReader{
+			getBySlugFn: func(context.Context, string) (*workspace.Workspace, error) {
+				return provisionedCustomer("acme"), nil
+			},
+		},
+		Pipelines: &mockPipelineRepo{
+			getEnabledPipelinesFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+				return []workspace.Pipeline{imported}, nil
+			},
+		},
+		StripPollCredentials: true,
+	}
+	out, err := svc.GetEnabledPipelines(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || out[0].CredentialDestination != nil {
+		t.Fatalf("an imported definition must not be vouched for: %+v", out)
 	}
 }

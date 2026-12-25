@@ -221,7 +221,8 @@ the same line. The destination of the saved definition is derived (never
 stored) and served twice: inside a `filesystem` or `duckdb` credential as
 `destination`, in the poll and in the rendered `.credentials.age` file, and as
 `credential_destination` in the poll record, also when the poll serves no
-credentials (`POLL_SOURCE_CREDENTIALS` off). The worker refuses to run the
+credentials (`POLL_SOURCE_CREDENTIALS` off); for a source type without a
+binding that is `{"source_type": "<saved type>"}`. The worker refuses to run the
 credentials with a definition that points elsewhere than either:
 
 ```json
@@ -238,6 +239,11 @@ change to it that keeps them passes the check above; a request that carries
 `destination` is refused. The poll's copy is what checks a credential file
 that has no binding of its own: one rendered before 0.50.0, one this service
 cannot read, or an older one pushed back from the repository's history. A
+pipeline the import pass created from a file in the repository has no saved
+destination anyone entered credentials for, so the poll serves none for it
+(`destination_unverified`, migration 000014) until credentials are entered for
+it in the Console; the worker then runs it only with a credential file that
+carries its own binding. Rows that existed before 0.50.0 count as verified. A
 filesystem `file_glob` (top-level or a table's) must stay inside `bucket_url`:
 no leading `/`, no `..` segment, no URL, because the worker joins it onto the
 bucket and a leading `/` replaces it. The worker's side, and what it does when

@@ -1804,8 +1804,8 @@ type PipelineConfigItem struct {
 	LastRunAt string `protobuf:"bytes,12,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
 	// JSON object: where the saved definition sends this pipeline's credentials
 	// ({"source_type": "filesystem", "bucket_url": ...} or the duckdb form, see
-	// README "Stored credentials and where a source points"); empty for a
-	// source type without a binding. Served even when source_credentials is
+	// README "Stored credentials and where a source points"); only
+	// {"source_type": ...} for a source type without a binding. Served even when source_credentials is
 	// not: the worker refuses to run credentials, from either place, with a
 	// definition in its checkout that points elsewhere.
 	CredentialDestination string `protobuf:"bytes,14,opt,name=credential_destination,json=credentialDestination,proto3" json:"credential_destination,omitempty"`

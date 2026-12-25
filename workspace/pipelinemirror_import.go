@@ -115,6 +115,9 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	// credential edit reclaims ownership the usual way.
 	_, hasCredentials := st.ageTree[credentialPathFor(filePath)]
 	p.CredentialsExternal = hasCredentials
+	// Its destination is the file's: the poll vouches for it only once
+	// credentials are entered for it in the Console (credential_destination).
+	p.DestinationUnverified = true
 	// Through the one credential path all the same: with nothing entered and
 	// nothing readable it keeps the (absent) row value, and the worker checks
 	// a rest_api pipeline's references and origins before every run. Refusing

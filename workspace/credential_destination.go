@@ -141,11 +141,28 @@ func bindCredentials(sourceType string, config, creds json.RawMessage) json.RawM
 	return marshalOr(m, creds)
 }
 
+// pollDestination is what the poll serves as a pipeline's
+// credential_destination: servedDestination for a bound source type, and the
+// saved source type alone for any other, so the worker also refuses a
+// definition that turns, say, a sql_database pipeline into a filesystem one
+// next to an older credential file of that type.
+func pollDestination(sourceType string, config json.RawMessage) json.RawMessage {
+	if _, bound := destinationFields[sourceType]; !bound {
+		b, _ := json.Marshal(map[string]string{"source_type": sourceType})
+		return b
+	}
+	b, _ := servedDestination(sourceType, config)
+	return b
+}
+
 // servedDestination is destinationBinding as JSON, or false for a config
 // whose destination cannot be read: a duckdb config with no valid extension
 // list included, which the comparison above tolerates but the worker would
 // refuse to run anyway.
 func servedDestination(sourceType string, config json.RawMessage) (json.RawMessage, bool) {
+	if _, bound := destinationFields[sourceType]; !bound {
+		return nil, false
+	}
 	if sourceType == SourceTypeDuckDB {
 		var c duckdbConfig
 		if unmarshalConfig(config, &c) != nil {

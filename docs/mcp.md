@@ -340,7 +340,8 @@ that organization). That is who administers tokens. On a self-hosted
 workspace that is the organization's seeded `admin` user, and nobody else until
 someone sets the flag in the workspace's Casdoor. On a workspace FairTier
 manages, FairTier also sets the flag on the users it adds for the account's
-owners, and forbids the users of people it removes; users the workspace made
+owners, and forbids the users of people removed from the account while it
+still has an owner, lifting only a ban it set itself; users the workspace made
 itself keep whatever the workspace gives them.
 The flag is read from Casdoor on each call, like membership, not from the
 sign-in token's claims.

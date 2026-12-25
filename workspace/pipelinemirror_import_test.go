@@ -87,8 +87,11 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 			t.Fatalf("imported = %d, want 1", len(imp.imported))
 		}
 		got := imp.imported[0]
-		if got.ID != pipe.ID {
-			t.Errorf("id = %q, want the id the file carries (%q)", got.ID, pipe.ID)
+		if got.ID != "" {
+			t.Errorf("id = %q, want none: the file carries no id, the database mints one", got.ID)
+		}
+		if got.DltName != pipe.DltName && pipe.DltName != "" {
+			t.Errorf("dlt name = %q, want the file's %q", got.DltName, pipe.DltName)
 		}
 		if got.CustomerSlug != "acme" {
 			t.Errorf("customer slug = %q, want acme", got.CustomerSlug)
@@ -105,7 +108,7 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 		if !got.DestinationUnverified {
 			t.Error("an imported definition is the file's own: the poll must not vouch for its destination")
 		}
-		if row := store.rows[pipe.ID]; row.Path != "pipelines/orders.yaml" || row.BlobSHA != repo.shas["pipelines/orders.yaml"] {
+		if row := store.rows[got.ID]; row.Path != "pipelines/orders.yaml" || row.BlobSHA != repo.shas["pipelines/orders.yaml"] {
 			t.Errorf("render bookkeeping not stamped for the imported file: %+v", row)
 		}
 		if repo.puts+repo.deletes != writes {
@@ -183,7 +186,7 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 			t.Fatalf("an unusable file must not fail the sweep: %v", err)
 		}
 
-		if len(imp.imported) != 1 || imp.imported[0].ID != pipe.ID {
+		if len(imp.imported) != 1 || imp.imported[0].Name != pipe.Name {
 			t.Fatalf("imported = %+v, want only the valid file", imp.imported)
 		}
 		if _, ok := repo.files["pipelines/broken.yaml"]; !ok {
@@ -259,6 +262,11 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 		if got.SourceType != workspace.SourceTypeFileUpload {
 			t.Errorf("source type = %q, want file_upload restored from the rewrite", got.SourceType)
 		}
+		// The file carries no id: (release B); the uploads prefix names it,
+		// so the uploads stay attached.
+		if strings.Contains(repo.files["pipelines/sales-drop.yaml"], "\nid: ") || got.ID != upload {
+			t.Errorf("id = %q, want %s from the uploads prefix", got.ID, upload)
+		}
 		if !strings.Contains(string(got.SourceConfig), `"file":"orders.csv"`) ||
 			!strings.Contains(string(got.SourceConfig), `"name":"orders"`) {
 			t.Errorf("uploaded files lost in the round trip: %s", got.SourceConfig)
@@ -268,12 +276,14 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 	t.Run("a real filesystem pipeline is not mistaken for a file drop", func(t *testing.T) {
 		pipe := importPipeline()
 		pipe.SourceType = "filesystem"
-		// Same shape as a file drop, but pointing at another pipeline's
-		// prefix — the marker is the pipeline's OWN id, so this stays plain.
+		// Same shape as a file drop, but pointing at another (live)
+		// pipeline's prefix — the marker is the pipeline's OWN id, which
+		// that one has, so this stays plain.
 		pipe.SourceConfig = json.RawMessage(`{"bucket_url":"s3://ft-acme/uploads/11111111-2222-4333-8444-555555555555/","file_glob":"*.csv"}`)
 		repo := renderedRepo(t, []workspace.Pipeline{pipe})
 		imp := &fakeImporter{}
-		m, _ := boxMirror(repo, nil, imp)
+		drop := workspace.Pipeline{ID: "11111111-2222-4333-8444-555555555555", CustomerSlug: "acme", Name: "drop", DisplayName: "Drop", DltName: "pipeline_drop", SourceType: workspace.SourceTypeFileUpload}
+		m, _ := boxMirror(repo, []workspace.Pipeline{drop}, imp)
 
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)

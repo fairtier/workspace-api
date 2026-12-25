@@ -15,8 +15,9 @@ import (
 
 // fakeOwnershipStore records credential-ownership flips.
 type fakeOwnershipStore struct {
-	external map[workspace.PipelineID]bool
-	dropped  []workspace.PipelineID
+	external   map[workspace.PipelineID]bool
+	dropped    []workspace.PipelineID
+	unresolved map[workspace.PipelineID]string
 }
 
 func newFakeOwnershipStore() *fakeOwnershipStore {
@@ -25,6 +26,14 @@ func newFakeOwnershipStore() *fakeOwnershipStore {
 
 func (f *fakeOwnershipStore) SetPipelineCredentialsExternal(_ context.Context, id workspace.PipelineID, external bool) error {
 	f.external[id] = external
+	return nil
+}
+
+func (f *fakeOwnershipStore) SetPipelineUnresolvedConnection(_ context.Context, id workspace.PipelineID, name string) error {
+	if f.unresolved == nil {
+		f.unresolved = map[workspace.PipelineID]string{}
+	}
+	f.unresolved[id] = name
 	return nil
 }
 

@@ -104,7 +104,11 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 	t.Run("none, and a display name dlt refuses: the id's", func(t *testing.T) {
 		pipe := importPipeline()
 		pipe.DisplayName = "merge-0.27-check"
-		got := importOne(t, keep, pipe)
+		// A file rendered before release B, which carries its id.
+		withID := func(s string) string {
+			return strings.Replace(s, "display_name:", "id: "+importPipelineID+"\ndisplay_name:", 1)
+		}
+		got := importOne(t, withID, pipe)
 		if len(got) != 1 || got[0].DltName != workspace.IDDltName(pipe.ID) {
 			t.Fatalf("imported = %+v, want dlt name %s", got, workspace.IDDltName(pipe.ID))
 		}
@@ -182,9 +186,20 @@ func TestPipelineMirror_AdoptKeepsTheDltName(t *testing.T) {
 			t.Fatalf("updates = %+v, notes = %+v; want a refusal naming the line to put back", *updated, notifier.notes)
 		}
 	})
+	t.Run("a file of before release B, with id: and name:, is adopted", func(t *testing.T) {
+		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
+		edited := strings.Replace(repo.files[path], "display_name: Orders\n", "id: "+importPipelineID+"\nname: Orders v2\n", 1)
+		repo.tamper(path, edited)
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 1 || (*updated)[0].DisplayName != "Orders v2" {
+			t.Fatalf("updates = %+v, want the edit adopted", *updated)
+		}
+	})
 	t.Run("a rename in the file keeps the dlt name", func(t *testing.T) {
 		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
-		repo.tamper(path, strings.Replace(repo.files[path], "name: Orders", "name: Orders v2", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "display_name: Orders", "display_name: Orders v2", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -192,12 +207,14 @@ func TestPipelineMirror_AdoptKeepsTheDltName(t *testing.T) {
 			t.Fatalf("updates = %+v, want the rename adopted", *updated)
 		}
 	})
-	t.Run("a file without its id: line is adopted by its path", func(t *testing.T) {
+	t.Run("a file without an id: line is adopted by its path", func(t *testing.T) {
 		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
-		edited := strings.Replace(repo.files[path], "id: "+importPipelineID+"\n", "", 1)
-		edited = strings.Replace(edited, "name: Orders\n", "display_name: Orders (EU)\n", 1)
+		if strings.Contains(repo.files[path], "id: ") {
+			t.Fatalf("release B renders no id: line:\n%s", repo.files[path])
+		}
+		edited := strings.Replace(repo.files[path], "display_name: Orders\n", "display_name: Orders (EU)\n", 1)
 		if edited == repo.files[path] {
-			t.Fatalf("fixture has no id or name line:\n%s", edited)
+			t.Fatalf("fixture has no display_name line:\n%s", edited)
 		}
 		repo.tamper(path, edited)
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {

@@ -1,0 +1,280 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// A pipeline file names the workspace connection its credentials use with a
+// top-level, non-secret `connection: <name>` (workspace as code, "Identity in
+// files"). A connection's name is unique per workspace (migration 000020), so
+// the line is one plain name.
+//
+// The reference itself stays where every reader already finds it:
+// oauth.connection_id in the pipeline's stored credentials, which the poll and
+// the .credentials.age render resolve into the connection's refresh token.
+// The file's line is rendered from it, and a file's line is applied to it:
+//
+//   - a name the workspace has attaches that connection (the oauth member of
+//     the credentials becomes {connection_id}; a google_sheets pipeline whose
+//     .age file the box owned is handed back to this service, which renders
+//     it from the connection);
+//   - a name it does not have is refused on an edit of a live pipeline, and
+//     accepted on an import or a restore as "needs connection": the name is
+//     kept in Pipeline.UnresolvedConnection, so the rendered file keeps the
+//     line, and the pipeline runs from its .credentials.age file; the adopt
+//     pass attaches the connection once one of that name exists;
+//   - no line on an edit of a pipeline that uses a connection is refused: a
+//     file cannot say which other credentials to use. Detach in the Console.
+
+// connectionIndex is a workspace's connections by id and by name.
+type connectionIndex struct {
+	names  map[string]string     // connection id → name
+	byName map[string]Connection // name → connection
+}
+
+// loadConnectionIndex lists the workspace's connections; none without a
+// connection store.
+func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug string) (connectionIndex, error) {
+	ix := connectionIndex{names: map[string]string{}, byName: map[string]Connection{}}
+	if m.Connections == nil {
+		return ix, nil
+	}
+	conns, err := m.Connections.ListConnections(ctx, customerSlug)
+	if err != nil {
+		return ix, fmt.Errorf("list connections: %w", err)
+	}
+	for _, c := range conns {
+		ix.names[c.ID] = c.Name
+		ix.byName[c.Name] = c
+	}
+	return ix, nil
+}
+
+// fileConnection is the connection: line of p's file: the name of the
+// connection creds (p's stored credentials) reference, else the name its
+// file gave it that the workspace does not have, else "".
+func (ix connectionIndex) fileConnection(p *Pipeline, creds json.RawMessage) string {
+	if id, ok := googleConnectionRef(p.SourceType, creds); ok {
+		return ix.names[id]
+	}
+	return p.UnresolvedConnection
+}
+
+// renderDefinitions renders every pipeline's definition file.
+func (m *PipelineMirror) renderDefinitions(ctx context.Context, customerSlug string, pipelines []Pipeline, slugs map[PipelineID]string) (map[string]definitionFile, error) {
+	connections, err := m.fileConnections(ctx, customerSlug, pipelines)
+	if err != nil {
+		return nil, err
+	}
+	return renderPipelineFiles(pipelines, slugs, connections)
+}
+
+// fileConnections is the connection: line of every pipeline that has one.
+func (m *PipelineMirror) fileConnections(ctx context.Context, customerSlug string, pipelines []Pipeline) (map[PipelineID]string, error) {
+	ix, err := m.loadConnectionIndex(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	var creds map[PipelineID]json.RawMessage
+	if len(ix.names) > 0 && m.PipelineCredentials != nil {
+		// The list the converge renders from carries no credentials.
+		if creds, err = m.PipelineCredentials.ListPipelineCredentialsByCustomer(ctx, customerSlug); err != nil {
+			return nil, fmt.Errorf("list pipeline credentials: %w", err)
+		}
+	}
+	out := make(map[PipelineID]string)
+	for i := range pipelines {
+		p := &pipelines[i]
+		if name := ix.fileConnection(p, creds[p.ID]); name != "" {
+			out[p.ID] = name
+		}
+	}
+	return out, nil
+}
+
+// connectionChange is what applying a file's connection: line did to a
+// pipeline, beyond its credentials.
+type connectionChange struct {
+	// reclaim: the box's .credentials.age file is replaced by this
+	// service's render from the attached connection.
+	reclaim bool
+}
+
+// applyFileConnection gives p the connection its file names (name, "" for no
+// line). p carries the credentials the row is about to store and the row's
+// UnresolvedConnection and CredentialsExternal. live is an edit of a live
+// pipeline: a name the workspace does not have is refused there, and kept as
+// needs connection otherwise (an import, a restore). reason is why the file
+// can't be taken, "" when it can.
+func applyFileConnection(p *Pipeline, name string, ix connectionIndex, live bool) (change connectionChange, reason string) {
+	current := ix.fileConnection(p, p.SourceCredentials)
+	if name == current {
+		return change, ""
+	}
+	_, attached := googleConnectionRef(p.SourceType, p.SourceCredentials)
+	if name == "" {
+		if attached && live {
+			return change, "the file drops the line connection: " + current + "; a pipeline that uses a connection keeps naming it, so put the line back, or detach the connection in the Console"
+		}
+		p.UnresolvedConnection = ""
+		return change, ""
+	}
+	if !isGoogleOAuthSourceType(p.SourceType) {
+		return change, "connection: names a Google connection, which a " + p.SourceType + " pipeline does not use; remove the line"
+	}
+	conn, ok := ix.byName[name]
+	if !ok {
+		if live {
+			return change, "it names the connection " + name + ", which this workspace does not have; connect it first" + keepLine(current)
+		}
+		p.UnresolvedConnection = name
+		return change, ""
+	}
+	return attachConnection(p, conn)
+}
+
+// attachConnection makes p's credentials reference conn.
+func attachConnection(p *Pipeline, conn Connection) (change connectionChange, reason string) {
+	creds, err := storeGoogleOAuth(p.SourceType, p.SourceCredentials, &googleOAuthCredential{ConnectionID: conn.ID})
+	if err != nil {
+		return change, "its credentials cannot take the connection " + conn.Name
+	}
+	// What the box owns is not this service's to check: a google_sheets
+	// credential is the oauth member alone and is replaced whole; any other
+	// keeps the box's file, which the worker prefers.
+	change.reclaim = p.CredentialsExternal && p.SourceType == "google_sheets"
+	if !p.CredentialsExternal || change.reclaim {
+		if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, creds); err != nil {
+			return connectionChange{}, "its credentials do not fit the connection " + conn.Name + ": " + refusalReason(p.SourceType, err)
+		}
+	}
+	p.SourceCredentials = creds
+	p.UnresolvedConnection = ""
+	if change.reclaim {
+		p.CredentialsExternal = false
+	}
+	return change, ""
+}
+
+func keepLine(current string) string {
+	if current == "" {
+		return ", or remove the line"
+	}
+	return ", or put back connection: " + current
+}
+
+// storeConnectionChange writes what applyFileConnection changed beside the
+// row's definition: the needs-connection name, and the reclaim of a box-owned
+// credential file. Best-effort like the ownership flips it mirrors; a failure
+// is logged and the next pass or save retries.
+func (m *PipelineMirror) storeConnectionChange(ctx context.Context, p *Pipeline, before string, change connectionChange) {
+	if m.Ownership == nil {
+		return
+	}
+	if p.UnresolvedConnection != before {
+		if err := m.Ownership.SetPipelineUnresolvedConnection(ctx, p.ID, p.UnresolvedConnection); err != nil && m.Logger != nil {
+			m.Logger.WarnContext(ctx, "set unresolved connection", "pipeline", p.ID, "err", err)
+		}
+	}
+	if !change.reclaim {
+		return
+	}
+	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, false); err != nil {
+		if m.Logger != nil {
+			m.Logger.WarnContext(ctx, "reclaim credentials for a connection: clear external flag", "pipeline", p.ID, "err", err)
+		}
+		return
+	}
+	if err := m.Ownership.DeletePipelineCredentialRender(ctx, p.ID); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "reclaim credentials for a connection: drop render row", "pipeline", p.ID, "err", err)
+	}
+}
+
+// adoptConnections is the workspace's connection index for one adopt pass,
+// listed once and only when a file needs it.
+func (m *PipelineMirror) adoptConnections(ctx context.Context, customerSlug string, st *pipelineAdoptState) (connectionIndex, error) {
+	if st.connections == nil {
+		ix, err := m.loadConnectionIndex(ctx, customerSlug)
+		if err != nil {
+			return ix, err
+		}
+		st.connections = &ix
+	}
+	return *st.connections, nil
+}
+
+// attachPendingConnections attaches the connection each needs-connection
+// pipeline's file names once the workspace has one of that name: the file is
+// unchanged, so no edit would ever be adopted for it. The caller holds
+// HoldSaves.
+func (m *PipelineMirror) attachPendingConnections(ctx context.Context, st *pipelineAdoptState) error {
+	for i := range st.pipelines {
+		listed := &st.pipelines[i]
+		if listed.UnresolvedConnection == "" || st.isSaved(listed.ID) {
+			continue
+		}
+		ix, err := m.adoptConnections(ctx, listed.CustomerSlug, st)
+		if err != nil {
+			return err
+		}
+		conn, ok := ix.byName[listed.UnresolvedConnection]
+		if !ok {
+			continue
+		}
+		if err := m.attachPendingConnection(ctx, listed, conn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attachPendingConnection attaches conn to the listed needs-connection
+// pipeline.
+func (m *PipelineMirror) attachPendingConnection(ctx context.Context, listed *Pipeline, conn Connection) error {
+	// The full row: the list carries no credentials.
+	p, err := m.Pipelines.GetPipeline(ctx, listed.ID)
+	if errors.Is(err, ErrPipelineNotFound) {
+		return nil // archived since the list
+	}
+	if err != nil {
+		return fmt.Errorf("get pipeline %s: %w", listed.ID, err)
+	}
+	change, reason := attachConnection(p, conn)
+	if reason != "" {
+		m.reportImportSkip(ctx, pipelineFilePath(p), "connection:"+conn.Name, reason)
+		return nil
+	}
+	p.UpdatedAt = time.Now()
+	if err := m.Pipelines.UpdatePipeline(ctx, p); err != nil {
+		return fmt.Errorf("attach connection %s to %s: %w", conn.Name, p.Name, err)
+	}
+	m.storeConnectionChange(ctx, p, conn.Name, change)
+	listed.UnresolvedConnection = ""
+	if m.Logger != nil {
+		m.Logger.InfoContext(ctx, "pipeline connection attached", "pipeline", p.ID, "connection", conn.Name)
+	}
+	return nil
+}
+
+// notifyNeedsConnection tells the user an imported pipeline names a
+// connection the workspace does not have.
+func (m *PipelineMirror) notifyNeedsConnection(ctx context.Context, p *Pipeline, filePath string) {
+	if p.UnresolvedConnection == "" {
+		return
+	}
+	if m.Logger != nil {
+		m.Logger.InfoContext(ctx, "imported pipeline needs a connection", "path", filePath, "pipeline", p.ID, "connection", p.UnresolvedConnection)
+	}
+	m.notify(ctx, Notification{
+		CustomerSlug: p.CustomerSlug,
+		Type:         "info",
+		Title:        "Pipeline needs a connection",
+		Body: fmt.Sprintf("%s names the connection %s, which this workspace does not have. The pipeline runs from its credentials file until you connect %s; it is then used without a change to the file.",
+			filePath, p.UnresolvedConnection, p.UnresolvedConnection),
+		Link: "/pipelines?pipeline=" + string(p.ID),
+	})
+}

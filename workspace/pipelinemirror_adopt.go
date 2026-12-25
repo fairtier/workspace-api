@@ -85,10 +85,13 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 		if st.isSaved(p.ID) {
 			continue // the save's converge writes it
 		}
-		if err := m.adoptDefinition(ctx, client, p, st.renders, st.yamlTree); err != nil {
+		if err := m.adoptDefinition(ctx, client, p, st); err != nil {
 			return err
 		}
 		m.notifyReservedDataset(ctx, p)
+	}
+	if err := m.attachPendingConnections(ctx, st); err != nil {
+		return err
 	}
 	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
 	return nil
@@ -109,6 +112,9 @@ type pipelineAdoptState struct {
 	// savedMissing is 1 when the saved pipeline's own file is gone: it is
 	// not deleted, but it still counts toward the mass-deletion guard.
 	savedMissing int
+	// connections is the workspace's connections, listed once a file needs
+	// them (adoptConnections).
+	connections *connectionIndex
 }
 
 // isSaved reports whether id is the pipeline being saved.
@@ -144,12 +150,12 @@ func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 
 // adoptDefinition inspects one pipeline's rendered definition for a foreign
 // commit and adopts or refuses it. A file that is gone is adoptDeletions'.
-func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileClient, p *Pipeline, defRenders map[PipelineID]PipelineDefinitionRender, yamlTree map[string]string) error {
-	row, tracked := defRenders[p.ID]
+func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileClient, p *Pipeline, st *pipelineAdoptState) error {
+	row, tracked := st.renders[p.ID]
 	if !tracked {
 		return nil // never rendered — the next save-converge bootstraps it
 	}
-	treeSHA, inTree := yamlTree[row.Path]
+	treeSHA, inTree := st.yamlTree[row.Path]
 	if !inTree || treeSHA == row.BlobSHA {
 		return nil
 	}
@@ -161,7 +167,7 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	if err != nil || current == nil {
 		return err
 	}
-	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, current)
+	adopted, change, refuseReason, err := m.adoptableWithConnection(ctx, st, content, current)
 	if err != nil {
 		return err
 	}
@@ -174,6 +180,7 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	if err := m.Pipelines.UpdatePipeline(ctx, adopted); err != nil {
 		return fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
+	m.storeConnectionChange(ctx, adopted, current.UnresolvedConnection, change)
 	recordAdoption(ctx, planePipelines, outcomeAdopted,
 		attrRepoPath.String(row.Path), attrPipelineID.String(string(p.ID)))
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
@@ -199,6 +206,24 @@ func (m *PipelineMirror) readForeignEdit(ctx context.Context, client RepoFileCli
 		return "", nil, fmt.Errorf("get pipeline %s: %w", id, err)
 	}
 	return content, current, nil
+}
+
+// adoptableWithConnection is adoptablePipeline with the file's connection:
+// line applied (pipelineconnection.go).
+func (m *PipelineMirror) adoptableWithConnection(ctx context.Context, st *pipelineAdoptState, content string, current *Pipeline) (*Pipeline, connectionChange, string, error) {
+	adopted, reason, err := m.adoptablePipeline(ctx, content, current)
+	if adopted == nil || err != nil {
+		return nil, connectionChange{}, reason, err
+	}
+	ix, err := m.adoptConnections(ctx, current.CustomerSlug, st)
+	if err != nil {
+		return nil, connectionChange{}, "", err
+	}
+	change, reason := applyFileConnection(adopted, adopted.fileConnection, ix, true)
+	if reason != "" {
+		return nil, connectionChange{}, reason, nil
+	}
+	return adopted, change, "", nil
 }
 
 // adoptablePipeline is parseAdoptablePipeline plus the refusal of a new
@@ -276,6 +301,7 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	adopted.SourceCredentials = creds
 	adopted.CreatedAt = current.CreatedAt
 	adopted.CredentialsExternal = current.CredentialsExternal
+	adopted.UnresolvedConnection = current.UnresolvedConnection
 	return adopted, ""
 }
 

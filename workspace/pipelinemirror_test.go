@@ -160,9 +160,15 @@ func TestPipelineMirror_Converge(t *testing.T) {
 			t.Fatal("README must not be touched")
 		}
 		content := repo.files["pipelines/orders-sync.yaml"]
-		for _, want := range []string{"id: 11111111-aaaa", "name: Orders Sync", "page_size: 100", "enabled: true"} {
+		for _, want := range []string{"\ndisplay_name: Orders Sync\n", "page_size: 100", "enabled: true"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("rendered file missing %q:\n%s", want, content)
+			}
+		}
+		// Release B: the path is the name, and the uid stays the server's.
+		for _, unwanted := range []string{"\nid:", "\nname:", "11111111-aaaa"} {
+			if strings.Contains(content, unwanted) {
+				t.Fatalf("rendered file has %q:\n%s", unwanted, content)
 			}
 		}
 		if strings.Contains(content, "credential") {
@@ -991,7 +997,7 @@ func (h *captureHandler) WithGroup(string) slog.Handler { return h }
 func TestPipelineMirror_Versions(t *testing.T) {
 	pipe := workspace.Pipeline{
 		ID:   "11111111-aaaa",
-		Name: "orders", DisplayName: "Orders",
+		Name: "orders", DisplayName: "Orders", DltName: "pipeline_orders",
 		SourceType:   "rest_api",
 		SourceConfig: json.RawMessage(`{"url":"https://example.com"}`),
 		DatasetName:  "raw",
@@ -1035,10 +1041,21 @@ func TestPipelineMirror_Versions(t *testing.T) {
 	})
 
 	t.Run("VersionAt rejects a foreign pipeline's file", func(t *testing.T) {
-		repo.atRef = strings.Replace(rendered, "11111111-aaaa", "99999999-bbbb", 1)
+		// A file of before release B names its pipeline by id: ...
+		repo.atRef = strings.Replace(rendered, "display_name:", "id: 99999999-bbbb\ndisplay_name:", 1)
 		_, err := m.VersionAt(context.Background(), "acme", pipe.ID, "c0ffee1234567")
 		if !errors.Is(err, workspace.ErrPipelineVersionMismatch) {
 			t.Fatalf("want ErrPipelineVersionMismatch, got %v", err)
+		}
+		// ... and one without id: by its dlt_name, which never passes to
+		// another pipeline (orders deleted and created again).
+		repo.atRef = strings.Replace(rendered, "dlt_name: pipeline_orders", "dlt_name: pipeline_old_orders", 1)
+		if repo.atRef == rendered {
+			t.Fatalf("fixture has no dlt_name line:\n%s", rendered)
+		}
+		_, err = m.VersionAt(context.Background(), "acme", pipe.ID, "c0ffee1234567")
+		if !errors.Is(err, workspace.ErrPipelineVersionMismatch) {
+			t.Fatalf("want ErrPipelineVersionMismatch for another dlt_name, got %v", err)
 		}
 	})
 

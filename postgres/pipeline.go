@@ -92,11 +92,11 @@ func (r *Repository) getPipeline(ctx context.Context, where string, args ...any)
 	var storedCreds string
 	var archivedAt sql.NullTime
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, created_at, updated_at, archived_at
+		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, destination_unverified, unresolved_connection, created_at, updated_at, archived_at
 		 FROM pipelines `+where,
 		args...,
 	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
-		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.DestinationUnverified, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
+		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.DestinationUnverified, &p.UnresolvedConnection, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrPipelineNotFound
 	}
@@ -128,7 +128,7 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 	// list view can show real last-run status/time without N+1 GetPipeline calls.
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
-		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.created_at, p.updated_at,
+		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.unresolved_connection, p.created_at, p.updated_at,
 		        p.archived_at, lr.last_run_time, lr.last_run_status
 		 FROM pipelines p
 		 LEFT JOIN LATERAL (
@@ -152,7 +152,7 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 		var archivedAt, lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
 		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig,
-			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CreatedAt, &p.UpdatedAt,
+			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.UnresolvedConnection, &p.CreatedAt, &p.UpdatedAt,
 			&archivedAt, &lastRunTime, &lastRunStatus); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)
 		}

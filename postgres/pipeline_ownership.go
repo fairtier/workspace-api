@@ -27,6 +27,22 @@ func (r *Repository) SetPipelineCredentialsExternal(ctx context.Context, id work
 	return nil
 }
 
+// SetPipelineUnresolvedConnection records the connection a pipeline's file
+// names that the workspace does not have, or clears it with "".
+func (r *Repository) SetPipelineUnresolvedConnection(ctx context.Context, id workspace.PipelineID, name string) error {
+	res, err := r.DB.ExecContext(ctx,
+		`UPDATE pipelines SET unresolved_connection = $2 WHERE id = $1`,
+		id, name,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: set unresolved connection: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return workspace.ErrPipelineNotFound
+	}
+	return nil
+}
+
 // DeletePipelineCredentialRender drops the render bookkeeping row — the
 // reclaim half: with the row gone the next converge re-renders the file
 // unconditionally, overwriting the foreign commit.

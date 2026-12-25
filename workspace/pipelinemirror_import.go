@@ -104,22 +104,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		m.reportImportSkip(ctx, filePath, blobSHA, reason)
 		return false, nil
 	}
-	// Under one dlt name two pipelines share one load state: the worker
-	// would already be running this file on the other pipeline's cursors.
-	if taken.dltNames[p.DltName] {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, "another pipeline already keeps its load state under dlt_name "+p.DltName+"; give this file a dlt_name of its own, or remove the line and give it a name no other pipeline has had")
-		return false, nil
-	}
-	if err := checkImportedDataset(content, p); err != nil {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, err.Error())
-		return false, nil
-	}
-	// A file someone wrote by hand may not take a schema a transformation
-	// lists. A rendered one is imported (refusing it would lose it, see
-	// checkImportedDataset); the catalog grants nothing to a clash either way.
-	// No file may load into a schema made for transformations: the header is
-	// only text, and no pipeline ever had such a dataset.
-	reason, err = m.importDatasetTaken(ctx, content, customerSlug, p.DatasetName)
+	reason, err = m.importRefusal(ctx, customerSlug, filePath, content, st, p, taken)
 	if err != nil {
 		return false, err
 	}
@@ -127,6 +112,51 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
 		return false, nil
 	}
+
+	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
+		if errors.Is(err, ErrPipelineAlreadyExists) {
+			m.reportImportSkip(ctx, filePath, blobSHA, "a pipeline with that id, name or display name already exists")
+			return false, nil
+		}
+		return false, fmt.Errorf("import %s: %w", filePath, err)
+	}
+	recordAdoption(ctx, planePipelines, outcomeImported,
+		attrRepoPath.String(filePath), attrPipelineID.String(string(p.ID)),
+		attrSourceType.String(p.SourceType))
+	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
+	m.notifyNeedsConnection(ctx, p, filePath)
+	taken.add(p.ID, p.Name)
+	taken.dltNames[p.DltName] = true
+	taken.displayNames[p.DisplayName] = true
+	return true, nil
+}
+
+// importRefusal is why a parsed file can't be imported, or "": it gives p its
+// credentials and connection on the way.
+func (m *PipelineMirror) importRefusal(ctx context.Context, customerSlug, filePath, content string, st *pipelineAdoptState, p *Pipeline, taken importedSet[PipelineID]) (string, error) {
+	// Under one dlt name two pipelines share one load state: the worker
+	// would already be running this file on the other pipeline's cursors.
+	if taken.dltNames[p.DltName] {
+		return "another pipeline already keeps its load state under dlt_name " + p.DltName + "; give this file a dlt_name of its own, or remove the line and give it a name no other pipeline has had", nil
+	}
+	if err := checkImportedDataset(content, p); err != nil {
+		return err.Error(), nil
+	}
+	// A file someone wrote by hand may not take a schema a transformation
+	// lists. A rendered one is imported (refusing it would lose it, see
+	// checkImportedDataset); the catalog grants nothing to a clash either way.
+	// No file may load into a schema made for transformations: the header is
+	// only text, and no pipeline ever had such a dataset.
+	reason, err := m.importDatasetTaken(ctx, content, customerSlug, p.DatasetName)
+	if err != nil || reason != "" {
+		return reason, err
+	}
+	return m.importCredentials(ctx, customerSlug, filePath, st, p)
+}
+
+// importCredentials gives an imported pipeline its credentials and the
+// connection its file names, or why it can't be taken.
+func (m *PipelineMirror) importCredentials(ctx context.Context, customerSlug, filePath string, st *pipelineAdoptState, p *Pipeline) (string, error) {
 	// This process holds only the box's age PUBLIC key, so a credential file
 	// it finds beside the definition is one it can never re-render. Marking
 	// it external keeps the converge from deleting it as stale; a Console
@@ -145,26 +175,18 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 		existing: true, storedUnknown: true,
 	})
 	if err != nil {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, refusalReason(p.SourceType, err))
-		return false, nil
+		return refusalReason(p.SourceType, err), nil
 	}
 	p.SourceCredentials = creds
-
-	if err := m.Importer.ImportPipeline(ctx, p); err != nil {
-		if errors.Is(err, ErrPipelineAlreadyExists) {
-			m.reportImportSkip(ctx, filePath, blobSHA, "a pipeline with that id, name or display name already exists")
-			return false, nil
-		}
-		return false, fmt.Errorf("import %s: %w", filePath, err)
+	// The connection the file names: attached when the workspace has it,
+	// else kept as needs connection, and the pipeline runs from its .age
+	// file. No render row exists yet, so nothing is reclaimed but the flag.
+	ix, err := m.adoptConnections(ctx, customerSlug, st)
+	if err != nil {
+		return "", err
 	}
-	recordAdoption(ctx, planePipelines, outcomeImported,
-		attrRepoPath.String(filePath), attrPipelineID.String(string(p.ID)),
-		attrSourceType.String(p.SourceType))
-	m.recordDefinitionRender(ctx, p.ID, filePath, blobSHA)
-	taken.add(p.ID, p.Name)
-	taken.dltNames[p.DltName] = true
-	taken.displayNames[p.DisplayName] = true
-	return true, nil
+	_, reason := applyFileConnection(p, p.fileConnection, ix, false)
+	return reason, nil
 }
 
 // importDatasetTaken is datasetTaken for a hand-written file and only the
@@ -226,6 +248,9 @@ func parseImportablePipeline(content, customerSlug, filePath string, taken impor
 		return nil, "the file is not valid YAML"
 	}
 	name := strings.TrimSuffix(path.Base(filePath), ".yaml")
+	if f.ID == "" {
+		f.ID = string(importedUploadID(f, content, taken))
+	}
 	if skip, reason := importIdentity(f, name, taken); skip {
 		return nil, reason
 	}
@@ -278,6 +303,42 @@ func importIdentity(f pipelineFile, name string, taken importedSet[PipelineID]) 
 		return true, "another pipeline already has that name"
 	}
 	return false, ""
+}
+
+// importedUploadID is the uid a rendered file_upload pipeline's file without
+// id: keeps, from its uploads prefix (fileUploadID), or "". Not one a live
+// pipeline has: that file reads another pipeline's uploads. Not a file
+// someone wrote by hand either.
+func importedUploadID(f pipelineFile, content string, taken importedSet[PipelineID]) PipelineID {
+	id := fileUploadID(f)
+	if id == "" || taken.ids[id] || !strings.HasPrefix(content, pipelineFileHeader) {
+		return ""
+	}
+	return id
+}
+
+// fileUploadID is the uid a file_upload pipeline's rendered file carries in
+// its uploads prefix (…/uploads/<uid>/, resolveFileUploadPipeline), or "".
+// The import of a file without id: takes it as the pipeline's id, so the
+// uploads stay attached and restoreFileUpload recognises the rewrite.
+func fileUploadID(f pipelineFile) PipelineID {
+	if f.SourceType != "filesystem" {
+		return ""
+	}
+	bucketURL, _ := f.SourceConfig["bucket_url"].(string)
+	rest, ok := strings.CutSuffix(bucketURL, "/")
+	if !ok {
+		return ""
+	}
+	i := strings.LastIndex(rest, "/uploads/")
+	if i < 0 {
+		return ""
+	}
+	id := rest[i+len("/uploads/"):]
+	if uuid.Validate(id) != nil || strings.Contains(id, "/") {
+		return ""
+	}
+	return PipelineID(id)
 }
 
 // restoreFileUpload reverses the file_upload → filesystem rewrite the render

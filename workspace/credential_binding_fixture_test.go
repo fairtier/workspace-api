@@ -41,7 +41,7 @@ var bindingFixtureInputs = []struct{ name, sourceType, config string }{
 	{"duckdb CRLF, tabs and unicode", "duckdb", `{"extension":"mysql","attach":"host={host}\tport=3306","tables":[{"name":"a","query":"SELECT 'ž'\r\nFROM src.a  "}]}`},
 	{"duckdb null attach and query", "duckdb", `{"extension":"mysql","attach":null,"tables":[{"name":"a","query":null}]}`},
 	{"duckdb multi-line query starting with a line separator", "duckdb", `{"extension":"mysql","tables":[{"name":"a","query":"\u2028SELECT 1\nFROM src.a"}]}`},
-	{"rest_api: YAML 1.1 special keys", "rest_api", `{"client":{"base_url":"https://example.com","headers":{"<<":"a","=":"b","x":{"<<":"c"}}},"resources":[{"name":"r","endpoint":{"path":"r"}}]}`},
+	{"rest_api: YAML 1.1 special keys", "rest_api", `{"client":{"base_url":"https://example.com","headers":{"<<":"a","=":"b","yes":"y","1:20":"t","x":{"<<":"c"}}},"resources":[{"name":"r","endpoint":{"path":"r"}}]}`},
 	{"sql_database: no binding", "sql_database", `{"tables":["orders"]}`},
 }
 

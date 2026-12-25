@@ -1074,9 +1074,14 @@ func (m quotedKeysMap) MarshalYAML() (any, error) {
 	sort.Strings(keys)
 	n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for _, k := range keys {
-		key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}
+		// Encoded as yaml.v3 would (it quotes "yes", "1:20" and the like),
+		// with the two special keys forced to double quotes.
+		key := &yaml.Node{}
+		if err := key.Encode(k); err != nil {
+			return nil, err
+		}
 		if yaml11Special(k) {
-			key.Style = yaml.DoubleQuotedStyle
+			key.Tag, key.Style = "!!str", yaml.DoubleQuotedStyle // yaml.v3 tags "<<" !!merge
 		}
 		var v yaml.Node
 		if err := v.Encode(m[k]); err != nil {

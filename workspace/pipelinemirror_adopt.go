@@ -82,7 +82,7 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 	// so the adopt loop below has nothing left to do for them — and working
 	// off the same snapshot keeps the pass at one tree listing.
 	if err := m.importUnrendered(ctx, client, customerSlug, st); err != nil {
-		return false, err
+		return st.reRender, err
 	}
 
 	trace.SpanFromContext(ctx).SetAttributes(
@@ -95,12 +95,12 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 			continue // the save's converge writes it
 		}
 		if err := m.adoptDefinition(ctx, client, p, st); err != nil {
-			return false, err
+			return st.reRender, err
 		}
 		m.notifyReservedDataset(ctx, p)
 	}
 	if err := m.attachPendingConnections(ctx, st); err != nil {
-		return false, err
+		return st.reRender, err
 	}
 	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
 	return st.reRender, nil
@@ -478,6 +478,12 @@ type AdoptSweeper struct {
 	// depends on reaching this service to check it. After the adopt pass, so
 	// an out-of-band edit is taken in before the converge would overwrite it.
 	ConvergeOnStart bool
+
+	// reRender is the workspaces a pass attached a connection in and that
+	// no converge has rendered since: kept across failed passes and failed
+	// converges, so the box's .credentials.age catches up. Sweeps run one
+	// at a time (Run, SweepOnce), so no lock.
+	reRender map[string]bool
 }
 
 // Run sweeps immediately, then on every tick until ctx is done — same shape
@@ -562,14 +568,29 @@ func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) bool {
 	if schemasChanged {
 		s.Transformations.schemasChanged(ctx, slug)
 	}
-	if pipelinesOK && reRender {
-		// A connection attached from a file: the box's .credentials.age
-		// file has the new token only once rendered.
-		if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
-			s.Logger.WarnContext(ctx, "converge after attaching a connection", "customer", slug, "err", err)
-		}
-	}
+	s.convergeAttached(ctx, slug, pipelinesOK, reRender)
 	return pipelinesOK
+}
+
+// convergeAttached renders slug's files after a pass attached a connection
+// (now or in a pass whose converge has not succeeded yet): the box's
+// .credentials.age file has the new token only once rendered. Not after a
+// failed pass, which would overwrite what it did not get to take in.
+func (s *AdoptSweeper) convergeAttached(ctx context.Context, slug string, pipelinesOK, attached bool) {
+	if attached {
+		if s.reRender == nil {
+			s.reRender = map[string]bool{}
+		}
+		s.reRender[slug] = true
+	}
+	if !pipelinesOK || !s.reRender[slug] {
+		return
+	}
+	if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
+		s.Logger.WarnContext(ctx, "converge after attaching a connection", "customer", slug, "err", err)
+		return
+	}
+	delete(s.reRender, slug)
 }
 
 func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipelinesOK, schemasChanged, reRender bool) {

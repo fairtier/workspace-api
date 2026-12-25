@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -313,6 +314,23 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		}
 		if !strings.Contains(repo.files[path], "\nconnection: team@example.com\n") {
 			t.Errorf("rendered file:\n%s", repo.files[path])
+		}
+	})
+	t.Run("the sweep renders the credential file of a pipeline it attached", func(t *testing.T) {
+		pipe := sheetsPipeline()
+		pipe.UnresolvedConnection = "team@example.com"
+		pipe.CredentialsExternal = true
+		repo, _, m, updated, _ := setup(t, pipe)
+		s := &workspace.AdoptSweeper{
+			Workspaces: &slugLister{cancel: func() {}}, Mirror: m,
+			Logger: slog.New(slog.DiscardHandler),
+		}
+		s.SweepOnce(ctx)
+		if len(*updated) != 1 {
+			t.Fatalf("updates = %+v, want the attach", *updated)
+		}
+		if _, ok := repo.files["pipelines/budget.credentials.age"]; !ok {
+			t.Errorf("no credential file rendered after the attach; files: %v", keysOf(repo.files))
 		}
 	})
 	t.Run("a reference to a deleted connection keeps the name the file waits for", func(t *testing.T) {

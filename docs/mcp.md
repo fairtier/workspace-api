@@ -4,8 +4,9 @@
 [Model Context Protocol](https://modelcontextprotocol.io), so a data engineer's
 own agent — Claude Code, Cursor, any MCP client — can look at the lakehouse,
 run read-only SQL, find out what is broken or stale, check on pipelines,
-transformations and [workflows](./workflows.md), trigger runs, build workflows,
-and edit the dbt and Rill repositories.
+transformations and [workflows](./workflows.md), trigger runs, create and
+change pipelines (credentials stay a person's to enter), build workflows, and
+edit the dbt and Rill repositories.
 
 It is a **proof of concept**, off by default. Read [the threat model](#threat-model)
 before turning it on.
@@ -43,6 +44,8 @@ A workspace, as the tools describe it to the agent:
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `trigger_pipeline` | write | Queue a pipeline run now (a run already queued or running is returned instead). |
+| `create_pipeline` | write | Create a pipeline through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
+| `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy or enabled flag; omitted fields are kept, and so are the stored credentials. |
 | `trigger_transformation` | write | Queue a transformation run now. |
 | `trigger_workflow` | write | Queue a workflow run now (an already-pending run is returned instead). |
 | `create_workflow` | write | Create a workflow from steps that reference existing pipeline/transformation ids. |
@@ -58,9 +61,9 @@ A token without the `workspace:write` scope does not see the write tools in
 `tools/list`, and calling one fails.
 
 There is deliberately **no delete tool** — not for workflows, pipelines or
-transformations. An agent can disable a workflow (`update_workflow` with
-`enabled: false`); deleting it, and its run history, stays a person's act in
-the Console.
+transformations. An agent can disable a workflow or a pipeline
+(`update_workflow` / `update_pipeline` with `enabled: false`); deleting it,
+and its run history, stays a person's act in the Console.
 
 ### Prompts
 
@@ -84,6 +87,57 @@ a run, writing a file) are replaced by "give the person the definition to
 create". Defined in [`mcpserver/prompts.go`](../mcpserver/prompts.go); a test
 checks that every tool a prompt names exists and that the SQL shapes they
 recommend pass the read-only guard.
+
+### Authoring a pipeline: credentials stay a person's
+
+`create_pipeline` and `update_pipeline` call the Console's own
+`CreatePipeline` / `UpdatePipeline` handlers, so an agent's definition meets
+exactly the checks a person's does: the rest_api schema and its forced
+`{"$secret": "<name>"}` references, the refusal of credential-named keys in
+the other types' configs, the public-host rule for URLs, the dataset rules
+(see [pipeline-sources.md](./pipeline-sources.md)). A refusal comes back as
+`invalid_argument` with the API's message, which never repeats the value.
+
+**No secret ever passes through a tool.** The tools have no credentials
+argument (their input schemas allow no extra property, so a call carrying
+`source_credentials` fails before any handler runs), and never send
+`clear_credentials`. An update therefore always means "keep what is stored",
+and the API decides whether that still fits — a rest_api secret only ever
+goes to the origins it was entered for (`resolveSourceCredentials`).
+
+**A pipeline is saved complete or not at all.** When a save would need a
+credential nobody has entered — a `$secret` name with no stored value, stored
+secrets the new config would send to another origin, or the connection
+string, access keys or Google sign-in of the other types — the API refuses
+it, and the tool turns that into `failed_precondition`: which pipeline, which
+secret names, which origin they will be sent to, that the rest of the
+definition passed, and that a person enters them in the Console (and that the
+agent must not ask for them in the chat). Nothing is stored.
+
+*Why not save it disabled, pending credentials?* Because "disabled" does not
+keep the worker away: `trigger_pipeline` (and the Console's "Run now") runs a
+disabled pipeline once, so a half-configured pipeline would be one click from
+a run without its secret. A pending-credentials state that every run path
+refuses, with the Console showing what to enter, would be the way to let an
+agent create such a pipeline (see the follow-ups); until then the agent hands
+the person its draft and the secret names, and the person creates it.
+
+On success both tools return the pipeline as `get_pipeline` shows it, plus
+`credentials`: the `$secret` names its config references and `missing`, what
+a person still has to enter before it can run — normally nothing; it is
+non-empty for a pipeline whose credentials a person cleared earlier, which a
+save that enters nothing keeps cleared.
+
+Two agent-specific checks come first. A `source_config` holding the text
+`[redacted]` is refused: that is how `get_pipeline` shows a hidden value, and
+saving it would store the marker in place of the value. And `source_config`
+is passed on byte for byte, so a large integer (an incremental cursor's
+`initial_value`) is not rounded through a float on the way.
+
+The commit the save makes in the box repository names the person the token
+belongs to as author, as a Console save does; unlike `write_repo_file`'s, it
+carries no `Via FairTier MCP` trailer (the pipeline mirror writes its own
+commit message), so the repository history does not tell the two apart.
 
 ### Authoring a workflow: tool or file
 
@@ -601,6 +655,15 @@ characters per error message).
   Needs a proto change, so a tagged release before the Console can use it.
 - **Proxying Rill's own MCP server**, so dashboard metrics are queryable through
   the same endpoint and token.
+- **Pipelines pending credentials.** Let `create_pipeline` save a pipeline
+  whose secrets are not entered yet, in a state that every run path (schedule,
+  `trigger_pipeline`, "Run now", a workflow step, the worker's poll) refuses
+  and the Console shows with the names to enter. Needs the state in the API
+  and the mirror, and Console work; until then such a create is refused.
+- **Google connections for agent-made pipelines.** A `google_sheets` or
+  Drive source references a workspace Connection, which is not a secret; the
+  tools could accept that reference. Today they take no credentials of any
+  kind.
 - **An audit log** of tool calls (who, which token, which tool, when), beyond the
   commit trailer and `last_used_at`.
 - **Tie tokens to the account**: refuse a token whose owner has been disabled or

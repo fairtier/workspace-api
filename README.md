@@ -23,7 +23,8 @@ services that run against a single data workspace:
   and an editor for the workspace's own git repositories.
 - **MCP** — an optional [Model Context Protocol](https://modelcontextprotocol.io)
   endpoint so a person's own agent (Claude Code, Cursor, …) can operate the
-  workspace, with a handful of playbook prompts (diagnose failures, build a
+  workspace — including creating and changing pipelines, whose credentials
+  stay a person's to enter — with a handful of playbook prompts (diagnose failures, build a
   workflow, profile a table, review a transformation), authenticated by
   revocable workspace access tokens. Off by default; see
   [docs/mcp.md](./docs/mcp.md).

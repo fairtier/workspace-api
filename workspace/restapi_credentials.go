@@ -208,7 +208,7 @@ func resolveRestAPICredentials(req credentialRequest) (json.RawMessage, error) {
 	if err := checkRestAPIOriginChange(refs, origins, stored, entered); err != nil {
 		return nil, err
 	}
-	merged, err := mergeRestAPISecrets(refs, stored.Secrets, entered.Secrets)
+	merged, err := mergeRestAPISecrets(refs, origins, stored.Secrets, entered.Secrets)
 	if err != nil {
 		return nil, err
 	}
@@ -224,26 +224,36 @@ func checkRestAPIOriginChange(refs, origins []string, stored, entered restAPICre
 	if len(refs) == 0 || len(stored.Secrets) == 0 || isSubset(origins, stored.Origins) {
 		return nil
 	}
+	var reused string
+	var enter []string
 	for _, name := range refs {
 		if _, ok := entered.Secrets[name]; ok {
 			continue
 		}
-		if _, ok := stored.Secrets[name]; !ok {
-			continue // missing outright; mergeRestAPISecrets names it
-		}
-		return &ErrInvalidSourceCredentials{
-			Field: "secrets." + name,
-			Msg: fmt.Sprintf("rest_api: the secrets of this pipeline were entered for %s; this config sends them to %s. Enter every secret again (%s is missing) to use them there",
-				originList(stored.Origins), originList(newOrigins(origins, stored.Origins)), name),
+		enter = append(enter, name)
+		if _, ok := stored.Secrets[name]; ok && reused == "" {
+			reused = name
 		}
 	}
-	return nil
+	if reused == "" {
+		return nil // nothing stored would travel; mergeRestAPISecrets names what is missing
+	}
+	moved := newOrigins(origins, stored.Origins)
+	return &ErrInvalidSourceCredentials{
+		Field: "secrets." + reused,
+		Msg: fmt.Sprintf("rest_api: the secrets of this pipeline were entered for %s; this config sends them to %s. Enter every secret again (%s is missing) to use them there",
+			originList(stored.Origins), originList(moved), reused),
+		EnterSecrets: enter,
+		SendsTo:      moved,
+	}
 }
 
 // mergeRestAPISecrets returns stored overlaid with entered, restricted to the
-// referenced names, and fails on a referenced name with no value.
-func mergeRestAPISecrets(refs []string, stored, entered map[string]string) (map[string]string, error) {
+// referenced names, and fails on a referenced name with no value. The error
+// names the first such name and lists them all in EnterSecrets.
+func mergeRestAPISecrets(refs, origins []string, stored, entered map[string]string) (map[string]string, error) {
 	merged := make(map[string]string, len(refs))
+	var missing []string
 	for _, name := range refs {
 		if v, ok := entered[name]; ok {
 			merged[name] = v
@@ -253,9 +263,14 @@ func mergeRestAPISecrets(refs []string, stored, entered map[string]string) (map[
 			merged[name] = v
 			continue
 		}
+		missing = append(missing, name)
+	}
+	if len(missing) > 0 {
 		return nil, &ErrInvalidSourceCredentials{
-			Field: "secrets." + name,
-			Msg:   fmt.Sprintf(`rest_api: the config references {"$secret": %q}, but no value was entered for it`, name),
+			Field:        "secrets." + missing[0],
+			Msg:          fmt.Sprintf(`rest_api: the config references {"$secret": %q}, but no value was entered for it`, missing[0]),
+			EnterSecrets: missing,
+			SendsTo:      origins,
 		}
 	}
 	return merged, nil

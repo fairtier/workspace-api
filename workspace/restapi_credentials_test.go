@@ -259,3 +259,42 @@ func TestResolveSourceCredentialsOtherTypes(t *testing.T) {
 		t.Fatal("test with kept, invalid credentials accepted")
 	}
 }
+
+// A refusal a person resolves by entering secrets says which, and where they
+// go: the MCP tools take no secrets and pass this on instead.
+func TestRestAPICredentialsRefusalNamesWhatToEnter(t *testing.T) {
+	refusal := func(t *testing.T, err error) *ErrInvalidSourceCredentials {
+		t.Helper()
+		var invalid *ErrInvalidSourceCredentials
+		if !errors.As(err, &invalid) {
+			t.Fatalf("error = %v, want *ErrInvalidSourceCredentials", err)
+		}
+		return invalid
+	}
+	t.Run("every missing name on a new pipeline", func(t *testing.T) {
+		_, err := resolveSourceCredentials(credentialRequest{sourceType: "rest_api", config: json.RawMessage(credCfgTwo)})
+		got := refusal(t, err)
+		if got.Field != "secrets.api_key" || strings.Join(got.EnterSecrets, ",") != "api_key,tenant" ||
+			strings.Join(got.SendsTo, ",") != "https://api.example.com" {
+			t.Errorf("refusal = %+v", got)
+		}
+	})
+	t.Run("only the new name when the others are stored", func(t *testing.T) {
+		_, err := resolveSourceCredentials(credentialRequest{
+			sourceType: "rest_api", config: json.RawMessage(credCfgTwo), stored: json.RawMessage(credStoredOne), existing: true,
+		})
+		if got := refusal(t, err); strings.Join(got.EnterSecrets, ",") != "tenant" {
+			t.Errorf("refusal = %+v", got)
+		}
+	})
+	t.Run("every referenced name, and only the new origin, after a move", func(t *testing.T) {
+		_, err := resolveSourceCredentials(credentialRequest{
+			sourceType: "rest_api", config: json.RawMessage(credCfgMoved), stored: json.RawMessage(credStoredOne), existing: true,
+		})
+		got := refusal(t, err)
+		if got.Field != "secrets.api_key" || strings.Join(got.EnterSecrets, ",") != "api_key" ||
+			strings.Join(got.SendsTo, ",") != "https://other.example.net" {
+			t.Errorf("refusal = %+v", got)
+		}
+	})
+}

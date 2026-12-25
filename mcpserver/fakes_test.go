@@ -156,6 +156,22 @@ func (f *fakeWorkspace) TriggerPipeline(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&pipelinev1.TriggerPipelineResponse{Run: &pipelinev1.PipelineRun{Id: "r2", PipelineId: req.Msg.Id, Status: "pending"}}), nil
 }
 
+// CreatePipeline and UpdatePipeline only record: the pipeline authoring
+// tools are tested against the real handlers (tools_pipelines_test.go).
+func (f *fakeWorkspace) CreatePipeline(ctx context.Context, _ *connect.Request[pipelinev1.CreatePipelineRequest]) (*connect.Response[pipelinev1.CreatePipelineResponse], error) {
+	if err := f.record(ctx, "CreatePipeline"); err != nil {
+		return nil, err
+	}
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fake"))
+}
+
+func (f *fakeWorkspace) UpdatePipeline(ctx context.Context, _ *connect.Request[pipelinev1.UpdatePipelineRequest]) (*connect.Response[pipelinev1.UpdatePipelineResponse], error) {
+	if err := f.record(ctx, "UpdatePipeline"); err != nil {
+		return nil, err
+	}
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fake"))
+}
+
 func (f *fakeWorkspace) ListTransformations(ctx context.Context, _ *connect.Request[transformationv1.ListTransformationsRequest]) (*connect.Response[transformationv1.ListTransformationsResponse], error) {
 	if err := f.record(ctx, "ListTransformations"); err != nil {
 		return nil, err

@@ -108,6 +108,10 @@ func (s *soakStore) ListArchivedPipelinesByCustomer(_ context.Context, customerS
 	return out, nil
 }
 
+func (s *soakStore) PipelineDependants(context.Context, workspace.PipelineID) ([]workspace.Dependant, error) {
+	return nil, nil
+}
+
 func (s *soakStore) ArchivePipeline(_ context.Context, id workspace.PipelineID, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

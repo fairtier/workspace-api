@@ -10,20 +10,30 @@ import (
 )
 
 func TestErrInUse(t *testing.T) {
+	wf := func(slug string) workspace.Dependant {
+		return workspace.Dependant{Kind: workspace.DependantWorkflow, ID: "id-" + slug, Slug: slug, DisplayName: "Workflow " + slug}
+	}
+	tr := func(slug string) workspace.Dependant {
+		return workspace.Dependant{Kind: workspace.DependantTransformation, ID: "id-" + slug, Slug: slug, DisplayName: "Transformation " + slug}
+	}
 	for _, tc := range []struct {
-		e    workspace.ErrInUse
+		deps []workspace.Dependant
 		want string
 	}{
-		{workspace.ErrInUse{Workflows: []string{"nightly"}}, "used by workflow nightly; remove it there first"},
-		{workspace.ErrInUse{Workflows: []string{"a", "b"}, Transformations: []string{"marts"}}, "used by workflows a, b and transformation marts; remove it there first"},
-		{workspace.ErrInUse{Transformations: []string{"x", "y"}}, "used by transformations x, y; remove it there first"},
+		{[]workspace.Dependant{wf("nightly")}, "used by workflow nightly; remove it there first"},
+		{[]workspace.Dependant{wf("a"), wf("b"), tr("marts")}, "used by workflows a, b and transformation marts; remove it there first"},
+		{[]workspace.Dependant{tr("x"), tr("y")}, "used by transformations x, y; remove it there first"},
 	} {
-		if got := tc.e.Error(); got != tc.want {
-			t.Errorf("%+v: %q, want %q", tc.e, got, tc.want)
+		err := workspace.InUse(tc.deps)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%+v: %v, want %q", tc.deps, err, tc.want)
 		}
-		if err := error(&tc.e); !errors.Is(err, workspace.ErrResourceInUse) {
-			t.Errorf("%+v is not ErrResourceInUse", tc.e)
+		if !errors.Is(err, workspace.ErrResourceInUse) {
+			t.Errorf("%+v is not ErrResourceInUse", tc.deps)
 		}
+	}
+	if err := workspace.InUse(nil); err != nil {
+		t.Errorf("InUse(nil) = %v, want nil", err)
 	}
 }
 

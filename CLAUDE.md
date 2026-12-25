@@ -30,7 +30,9 @@ one process-wide lock, `TransformationSchemas.HoldSaves(ctx)`; it is not
 reentrant except through the context it returns, so pass that context down,
 and strip it (`WithoutSavesHold`) before handing work to a goroutine. A
 delete of a pipeline or transformation something still names is refused
-(`ErrInUse`), never cascaded. Transformations and workflows have the same
+(`ErrInUse`, with a `pipeline.v1.InUse` detail), never cascaded; the
+dependants are read by one query per kind, shared by the delete and the
+read-only `List*Dependants` RPCs — never a second copy of the rules. Transformations and workflows have the same
 `Name`/`DisplayName` split (README § "Transformation and workflow names",
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.

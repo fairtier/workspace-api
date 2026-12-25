@@ -179,24 +179,24 @@ func (r *Repository) DeleteTransformation(ctx context.Context, id workspace.Tran
 		if err != nil {
 			return fmt.Errorf("postgres: delete transformation: %w", err)
 		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT DISTINCT 'workflow', w.name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
-			  WHERE s.transformation_id = $1 ORDER BY 2`, id)
-		if err != nil {
-			return fmt.Errorf("postgres: read what uses transformation %s: %w", id, err)
-		}
-		inUse, err := scanDependants(rows)
+		dependants, err := transformationDependants(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if inUse != nil {
-			return inUse
+		if err := workspace.InUse(dependants); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM transformations WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("postgres: delete transformation: %w", err)
 		}
 		return nil
 	})
+}
+
+// TransformationDependants lists what still names a transformation, by the
+// query DeleteTransformation refuses on.
+func (r *Repository) TransformationDependants(ctx context.Context, id workspace.TransformationID) ([]workspace.Dependant, error) {
+	return transformationDependants(ctx, r.DB, id)
 }
 
 func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug string) ([]workspace.Transformation, error) {

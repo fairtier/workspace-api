@@ -227,6 +227,22 @@ func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&pipelinev1.DeletePipelineResponse{}), nil
 }
 
+// ListPipelineDependants answers what a DeletePipeline would be refused for.
+func (s *PipelineServer) ListPipelineDependants(ctx context.Context, req *connect.Request[pipelinev1.ListPipelineDependantsRequest]) (*connect.Response[pipelinev1.ListPipelineDependantsResponse], error) {
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	deps, err := s.Service.PipelineDependants(ctx, callerID, workspace.PipelineID(req.Msg.Id))
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&pipelinev1.ListPipelineDependantsResponse{Dependants: dependantsToPB(deps)}), nil
+}
+
 // PurgePipeline is a person's act: an access token is refused here as well
 // as by the interceptor (accessTokenRefused).
 func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request[pipelinev1.PurgePipelineRequest]) (*connect.Response[pipelinev1.PurgePipelineResponse], error) {
@@ -616,6 +632,7 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 		LastRunStatus:    p.LastRunStatus,
 		RefusedBlobSha:   p.RepoFile.RefusedBlobSHA,
 		DeletionPending:  p.RepoFile.DeletionPending,
+		DeletionRefused:  p.RepoFile.DeletionRefused,
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)

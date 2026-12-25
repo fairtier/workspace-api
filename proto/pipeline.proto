@@ -9,7 +9,7 @@ option go_package = "github.com/fairtier/workspace-api/proto/pipeline/v1;pipelin
 //
 // User-facing RPCs (require JWT auth, available on public port):
 //   CreatePipeline, ListPipelines, GetPipeline, UpdatePipeline,
-//   DeletePipeline, TriggerPipeline
+//   DeletePipeline, ListPipelineDependants, TriggerPipeline
 //
 // Worker-facing RPCs (served on the authenticated internal port, not the
 // public one; tenant-bound service tokens):
@@ -39,10 +39,19 @@ service PipelineService {
   // free for a new pipeline. The pipeline stays readable by id with its run
   // history, and its dlt_name stays reserved: a definition file that comes
   // back carrying it restores the pipeline, with its history and load state.
-  // A workflow step running it is removed, and a transformation chained
-  // after it is no longer triggered. Deleting an archived pipeline does
+  // A pipeline that a workflow step runs, or that a transformation is set to
+  // run after, is refused with FAILED_PRECONDITION and an InUse detail
+  // naming each dependant (ListPipelineDependants answers the same
+  // beforehand); nothing is cascaded. Deleting an archived pipeline does
   // nothing.
   rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {}
+
+  // ListPipelineDependants lists what still names a pipeline: the workflows
+  // with a step that runs it and the transformations set to run after it.
+  // They are what DeletePipeline would be refused for, read by the same
+  // query, and what a deletion from git waits on while deletion_refused is
+  // set. Read-only; an archived pipeline has none.
+  rpc ListPipelineDependants(ListPipelineDependantsRequest) returns (ListPipelineDependantsResponse) {}
 
   // PurgePipeline removes an archived pipeline for good, run history
   // included. Workspace administrators only (PERMISSION_DENIED otherwise);
@@ -182,6 +191,13 @@ message Pipeline {
   // archived, as soon as nothing does).
   // Restoring the file clears it.
   bool deletion_pending = 19;
+  // True when deletion_pending waits on a reference: the deletion was
+  // refused because a workflow step or a transformation trigger still names
+  // the pipeline (ListPipelineDependants says which), and it goes through on
+  // the next check of the repository once nothing does. False while
+  // deletion_pending means the several-files-at-once guard holds it, even if
+  // something also names it.
+  bool deletion_refused = 20;
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -237,6 +253,32 @@ message FieldViolation {
 // ValidationErrors bundles the field-level violations for a rejected request.
 message ValidationErrors {
   repeated FieldViolation violations = 1;
+}
+
+// Dependant is one resource that still names a pipeline or a transformation,
+// so that deleting it would leave a dangling reference.
+message Dependant {
+  // What it is: "workflow" (a step runs the resource) or "transformation"
+  // (set to run after the pipeline). A client that meets a kind it does not
+  // know should still show the dependant by display_name.
+  string kind = 1;
+  // Its id, as its own Get takes it.
+  string id = 2;
+  // Its immutable name, the stem of its definition file
+  // (workflows/<slug>.yaml, transformations/<slug>.yaml).
+  string slug = 3;
+  // The label a person sees.
+  string display_name = 4;
+}
+
+// InUse is attached to a FAILED_PRECONDITION error's details (gRPC richer
+// error model) when DeletePipeline or DeleteTransformation is refused
+// because something still names the resource. Dependants are sorted by kind,
+// then slug, each named once. The error's message words the same in English
+// ("used by workflow nightly; remove it there first") for clients that read
+// no details.
+message InUse {
+  repeated Dependant dependants = 1;
 }
 
 // --- User-facing requests/responses ---
@@ -341,6 +383,15 @@ message DeletePipelineRequest {
 }
 
 message DeletePipelineResponse {}
+
+message ListPipelineDependantsRequest {
+  string id = 1;
+}
+
+message ListPipelineDependantsResponse {
+  // Sorted by kind, then slug; empty when nothing names the pipeline.
+  repeated Dependant dependants = 1;
+}
 
 message PurgePipelineRequest {
   string id = 1;

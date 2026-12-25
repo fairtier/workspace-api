@@ -250,8 +250,34 @@ func TestGitDeletion_MassDeletionHeld(t *testing.T) {
 	// The read surface says the deletion is pending.
 	svc := &workspace.PipelineService{Workspaces: f.pipes.Workspaces, Pipelines: f.r, RepoFiles: f.r}
 	got, _, err := svc.GetPipeline(ctx, "user-1", b.ID)
-	if err != nil || !got.RepoFile.DeletionPending {
-		t.Fatalf("read of a held pipeline: %+v, %v", got, err)
+	if err != nil || !got.RepoFile.DeletionPending || got.RepoFile.DeletionRefused {
+		t.Fatalf("read of a held pipeline: %+v, %v; want pending, not refused", got.RepoFile, err)
+	}
+}
+
+// A held file is never reference-checked, so a held pipeline that something
+// also names reads as held, not refused: its dependants do not say why it
+// waits, and removing them would not release it.
+func TestGitDeletion_HeldWinsOverReference(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "githeldref")
+	a, b := f.pipeline(t, "alpha"), f.pipeline(t, "beta")
+	f.workflow(t, "nightly", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(a.ID)))
+	f.render(t)
+
+	f.remove(t, "pipelines", "pipelines/alpha.yaml")
+	f.remove(t, "pipelines", "pipelines/beta.yaml")
+	f.sweep(t)
+	if !f.live(t, a.ID) || !f.live(t, b.ID) {
+		t.Fatal("two files gone at once archived a pipeline")
+	}
+	svc := &workspace.PipelineService{Workspaces: f.pipes.Workspaces, Pipelines: f.r, RepoFiles: f.r}
+	got, _, err := svc.GetPipeline(ctx, "user-1", a.ID)
+	if err != nil || !got.RepoFile.DeletionPending || got.RepoFile.DeletionRefused {
+		t.Fatalf("read of a held, referenced pipeline: %+v, %v; want pending, not refused", got.RepoFile, err)
+	}
+	if deps, err := svc.PipelineDependants(ctx, "user-1", a.ID); err != nil || len(deps) != 1 || deps[0].Slug != "nightly" {
+		t.Fatalf("dependants of the held pipeline = %+v, %v; want nightly", deps, err)
 	}
 }
 
@@ -339,6 +365,10 @@ func TestGitDeletion_RefusedWhileReferenced(t *testing.T) {
 	}
 	if row, _ := f.pipelineRender(t, orders.ID); !row.DeletionRefused {
 		t.Errorf("refusal not persisted: %+v", row)
+	}
+	svc := &workspace.PipelineService{Workspaces: f.pipes.Workspaces, Pipelines: f.r, RepoFiles: f.r}
+	if got, _, err := svc.GetPipeline(ctx, "user-1", orders.ID); err != nil || !got.RepoFile.DeletionPending || !got.RepoFile.DeletionRefused {
+		t.Fatalf("read of a refused deletion: %+v, %v; want pending and refused", got, err)
 	}
 	// A save's converge does not write the file back meanwhile.
 	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {

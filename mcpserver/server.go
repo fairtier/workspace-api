@@ -52,6 +52,9 @@ type PipelineBackend interface {
 	ListPipelines(context.Context, *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error)
 	GetPipeline(context.Context, *connect.Request[pipelinev1.GetPipelineRequest]) (*connect.Response[pipelinev1.GetPipelineResponse], error)
 	TriggerPipeline(context.Context, *connect.Request[pipelinev1.TriggerPipelineRequest]) (*connect.Response[pipelinev1.TriggerPipelineResponse], error)
+	// What still names a pipeline: get_pipeline's used_by. Read-only; the
+	// delete it explains is not reachable from here.
+	ListPipelineDependants(context.Context, *connect.Request[pipelinev1.ListPipelineDependantsRequest]) (*connect.Response[pipelinev1.ListPipelineDependantsResponse], error)
 	// Create and update carry no credentials from MCP: the tools never set
 	// source_credentials or clear_credentials (tools_pipelines.go).
 	CreatePipeline(context.Context, *connect.Request[pipelinev1.CreatePipelineRequest]) (*connect.Response[pipelinev1.CreatePipelineResponse], error)
@@ -62,6 +65,8 @@ type TransformationBackend interface {
 	ListTransformations(context.Context, *connect.Request[transformationv1.ListTransformationsRequest]) (*connect.Response[transformationv1.ListTransformationsResponse], error)
 	GetTransformation(context.Context, *connect.Request[transformationv1.GetTransformationRequest]) (*connect.Response[transformationv1.GetTransformationResponse], error)
 	TriggerTransformation(context.Context, *connect.Request[transformationv1.TriggerTransformationRequest]) (*connect.Response[transformationv1.TriggerTransformationResponse], error)
+	// What still names a transformation: get_transformation's used_by.
+	ListTransformationDependants(context.Context, *connect.Request[transformationv1.ListTransformationDependantsRequest]) (*connect.Response[transformationv1.ListTransformationDependantsResponse], error)
 }
 
 type RepoBackend interface {

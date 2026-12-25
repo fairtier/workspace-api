@@ -73,17 +73,21 @@ func domainError(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
-// validationDomainError handles the typed validation errors that carry a
-// structured field/message detail (checked before the sentinel mappings). The
-// bool reports whether err matched one of these typed errors.
+// validationDomainError handles the typed errors that carry a structured
+// detail — a field/message violation, or the dependants of a refused delete —
+// (checked before the sentinel mappings). The bool reports whether err
+// matched one of these typed errors.
 func validationDomainError(err error) (error, bool) {
 	var invalidCfg *workspace.ErrInvalidSourceConfig
 	var invalidCreds *workspace.ErrInvalidSourceCredentials
 	var invalidUpload *workspace.ErrInvalidUploadFile
 	var invalidWorkflow *workspace.ErrInvalidWorkflow
 	var invalidTransformation *workspace.ErrInvalidTransformation
+	var inUse *workspace.ErrInUse
 
 	switch {
+	case errors.As(err, &inUse):
+		return inUseError(err, inUse), true
 	case errors.As(err, &invalidCfg):
 		return validationError(err, invalidCfg.Field, invalidCfg.Msg), true
 	case errors.As(err, &invalidCreds):
@@ -114,4 +118,26 @@ func validationError(err error, field, msg string) error {
 		cerr.AddDetail(detail)
 	}
 	return cerr
+}
+
+// inUseError builds the FAILED_PRECONDITION of a delete refused because
+// something still names the resource, carrying an InUse detail with each
+// dependant so that a client can name them in its own language. The English
+// message stays for clients that ignore details.
+func inUseError(err error, inUse *workspace.ErrInUse) error {
+	cerr := connect.NewError(connect.CodeFailedPrecondition, err)
+	detail, derr := connect.NewErrorDetail(&pipelinev1.InUse{Dependants: dependantsToPB(inUse.Dependants)})
+	if derr == nil {
+		cerr.AddDetail(detail)
+	}
+	return cerr
+}
+
+// dependantsToPB is the wire form of what still names a resource; never nil.
+func dependantsToPB(deps []workspace.Dependant) []*pipelinev1.Dependant {
+	out := make([]*pipelinev1.Dependant, 0, len(deps))
+	for _, d := range deps {
+		out = append(out, &pipelinev1.Dependant{Kind: string(d.Kind), Id: d.ID, Slug: d.Slug, DisplayName: d.DisplayName})
+	}
+	return out
 }

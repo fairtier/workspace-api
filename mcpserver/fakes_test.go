@@ -134,7 +134,7 @@ func (f *fakeWorkspace) GetPipeline(ctx context.Context, req *connect.Request[pi
 	}
 	return connect.NewResponse(&pipelinev1.GetPipelineResponse{
 		Pipeline: &pipelinev1.Pipeline{
-			Id: "p1", Name: "orders", DisplayName: "orders", SourceType: "rest_api", DatasetName: "sales",
+			Id: "p1", Name: "orders", DisplayName: "orders", SourceType: "rest_api", DatasetName: "sales", DeletionPending: true, DeletionRefused: true,
 			SourceConfig: `{"base_url":"https://user:hunter2@api.example.test","headers":{"Authorization":"Bearer sk-live-123"},"resources":[{"name":"orders","endpoint":"/orders"}]}`,
 		},
 		RecentRuns: []*pipelinev1.PipelineRun{
@@ -154,6 +154,19 @@ func (f *fakeWorkspace) TriggerPipeline(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	return connect.NewResponse(&pipelinev1.TriggerPipelineResponse{Run: &pipelinev1.PipelineRun{Id: "r2", PipelineId: req.Msg.Id, Status: "pending"}}), nil
+}
+
+func (f *fakeWorkspace) ListPipelineDependants(ctx context.Context, req *connect.Request[pipelinev1.ListPipelineDependantsRequest]) (*connect.Response[pipelinev1.ListPipelineDependantsResponse], error) {
+	if err := f.record(ctx, "ListPipelineDependants"); err != nil {
+		return nil, err
+	}
+	if req.Msg.Id != "p1" {
+		return connect.NewResponse(&pipelinev1.ListPipelineDependantsResponse{}), nil
+	}
+	return connect.NewResponse(&pipelinev1.ListPipelineDependantsResponse{Dependants: []*pipelinev1.Dependant{
+		{Kind: "transformation", Id: "t1", Slug: "marts", DisplayName: "Sales marts"},
+		{Kind: "workflow", Id: "w1", Slug: "nightly", DisplayName: "Nightly load"},
+	}}), nil
 }
 
 // CreatePipeline and UpdatePipeline only record: the pipeline authoring
@@ -184,6 +197,13 @@ func (f *fakeWorkspace) GetTransformation(ctx context.Context, _ *connect.Reques
 		return nil, err
 	}
 	return connect.NewResponse(&transformationv1.GetTransformationResponse{Transformation: &transformationv1.Transformation{Id: "t1", Name: "marts"}}), nil
+}
+
+func (f *fakeWorkspace) ListTransformationDependants(ctx context.Context, _ *connect.Request[transformationv1.ListTransformationDependantsRequest]) (*connect.Response[transformationv1.ListTransformationDependantsResponse], error) {
+	if err := f.record(ctx, "ListTransformationDependants"); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&transformationv1.ListTransformationDependantsResponse{}), nil
 }
 
 func (f *fakeWorkspace) TriggerTransformation(ctx context.Context, _ *connect.Request[transformationv1.TriggerTransformationRequest]) (*connect.Response[transformationv1.TriggerTransformationResponse], error) {

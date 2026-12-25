@@ -56,8 +56,10 @@ most 200 characters, the failed step's error before the run's; see
 which step failed without a call of its own.
 
 **Deleting a pipeline or a transformation that a step runs is refused**
-(`FailedPrecondition`, "used by workflow nightly; remove it there first"),
-from the API and from git alike: a delete never leaves a dangling reference
+(`FailedPrecondition`, "used by workflow nightly; remove it there first",
+with a `pipeline.v1.InUse` detail naming each workflow by id, slug and
+display name; `ListPipelineDependants` / `ListTransformationDependants`
+answer the same beforehand), from the API and from git alike: a delete never leaves a dangling reference
 (README § "Deleting a pipeline archives it"). The check runs inside the
 delete's own transaction, with the target's row locked, so a step added
 concurrently is either seen or refused; and a step may not name an archived

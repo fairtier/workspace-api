@@ -99,6 +99,10 @@ func (s *soakTransformationStore) UpdateTransformation(_ context.Context, t *wor
 	return nil
 }
 
+func (s *soakTransformationStore) TransformationDependants(context.Context, workspace.TransformationID) ([]workspace.Dependant, error) {
+	return nil, nil
+}
+
 func (s *soakTransformationStore) DeleteTransformation(_ context.Context, id workspace.TransformationID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

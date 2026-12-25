@@ -99,9 +99,10 @@ type PipelineRun struct {
 	// Warnings are what the run noticed without failing: a result that may
 	// be incomplete. Never nil once read back; empty for a clean run.
 	Warnings []RunWarning
-	// PipelineName is transient: the pipeline's name a worker's report gave,
-	// resolved into PipelineID (or checked against it) by ReportPipelineRun.
-	PipelineName string
+	// PipelineName and PipelineDltName are transient: what a worker's report
+	// named the pipeline by, resolved into PipelineID by ReportPipelineRun.
+	PipelineName    string
+	PipelineDltName string
 }
 
 // RunWarning is one warning of a pipeline run. Code is a stable snake_case
@@ -127,6 +128,10 @@ type PipelineRepository interface {
 	// GetPipelineByName returns a workspace's live pipeline by its name
 	// (slug); ErrPipelineNotFound when there is none.
 	GetPipelineByName(ctx context.Context, customerSlug, name string) (*Pipeline, error)
+	// GetPipelineByDltName returns a workspace's pipeline by its dlt_name,
+	// live or archived (a dlt_name stays reserved while its row is archived,
+	// so there is at most one); ErrPipelineNotFound when there is none.
+	GetPipelineByDltName(ctx context.Context, customerSlug, dltName string) (*Pipeline, error)
 	ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]Pipeline, error)
 	// ListArchivedPipelinesByCustomer returns the archived pipelines, the
 	// most recently archived first.
@@ -1248,18 +1253,27 @@ func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug stri
 
 // resolveReportedPipeline sets run.PipelineID and checks it is the caller's.
 //
-// A worker that knows only the file names the pipeline by its name. With an
-// id it goes by the id: a file at a stem the name does not match yet
-// (migration 000015 renamed it, the converge has not moved it) must not lose
-// the report.
+// A report names its pipeline by, in this order:
+//
+//   - its id, which decides: a file at a stem the name does not match yet
+//     (migration 000015 renamed it, the converge has not moved it) must not
+//     lose the report;
+//   - its dlt_name, the name dlt ran it under, which no other pipeline of the
+//     workspace has had while the row exists: archived rows keep theirs. A
+//     run of a pipeline deleted while it ran lands in the deleted pipeline's
+//     history, never on a new pipeline that took its name;
+//   - its name alone, from a worker older than dlt_name in reports. A name
+//     passes to a new pipeline when the old one is deleted, so such a report
+//     is taken only when it says when the run started and the live pipeline
+//     of that name existed by then.
 func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlug string, run *PipelineRun) error {
 	if run.PipelineID == "" {
-		if callerSlug == "" || run.PipelineName == "" {
+		if callerSlug == "" {
 			return ErrPipelineNotFound
 		}
-		pipeline, err := s.Pipelines.GetPipelineByName(ctx, callerSlug, run.PipelineName)
+		pipeline, err := s.reportedPipelineByName(ctx, callerSlug, run)
 		if err != nil {
-			return fmt.Errorf("get pipeline: %w", err)
+			return err
 		}
 		run.PipelineID = pipeline.ID
 		return nil
@@ -1277,6 +1291,28 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 		return ErrPipelineNotFound
 	}
 	return nil
+}
+
+// reportedPipelineByName finds the pipeline a report without an id names.
+func (s *PipelineService) reportedPipelineByName(ctx context.Context, callerSlug string, run *PipelineRun) (*Pipeline, error) {
+	if run.PipelineDltName != "" {
+		pipeline, err := s.Pipelines.GetPipelineByDltName(ctx, callerSlug, run.PipelineDltName)
+		if err != nil {
+			return nil, fmt.Errorf("get pipeline: %w", err)
+		}
+		return pipeline, nil
+	}
+	if run.PipelineName == "" {
+		return nil, ErrPipelineNotFound
+	}
+	pipeline, err := s.Pipelines.GetPipelineByName(ctx, callerSlug, run.PipelineName)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	if run.StartedAt == nil || run.StartedAt.Before(pipeline.CreatedAt) {
+		return nil, fmt.Errorf("%w: the run of %s started before the pipeline of that name was created, or did not say when; it may be a deleted pipeline's", ErrPipelineNotFound, run.PipelineName)
+	}
+	return pipeline, nil
 }
 
 // recordRun writes the report: an update of the run it names, or a new row.

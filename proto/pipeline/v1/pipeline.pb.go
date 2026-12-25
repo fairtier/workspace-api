@@ -2091,9 +2091,18 @@ type ReportPipelineRunRequest struct {
 	// Warnings of the run (see PipelineRun.warnings). Replaces any stored
 	// for the run; a worker that sends none leaves an empty list.
 	Warnings []*RunWarning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// The pipeline's slug. Names the pipeline when pipeline_id is empty
-	// (NOT_FOUND when no pipeline has it); with a pipeline_id, the id decides.
-	PipelineSlug  string `protobuf:"bytes,9,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// The pipeline's slug. With neither pipeline_id nor dlt_name, it names the
+	// pipeline only when started_at is set and the live pipeline of that slug
+	// was created by then (NOT_FOUND otherwise): a slug passes to a new
+	// pipeline when the old one is deleted, so a late report could name the
+	// wrong one. Send dlt_name instead.
+	PipelineSlug string `protobuf:"bytes,9,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// The name dlt ran the pipeline under (the file's dlt_name). Names the
+	// pipeline when pipeline_id is empty, live or deleted: no other pipeline of
+	// the workspace has it while the deleted one's history is kept, so a run of
+	// a pipeline deleted while it ran is recorded in that pipeline's history.
+	// NOT_FOUND when no pipeline has it. With a pipeline_id, the id decides.
+	DltName       string `protobuf:"bytes,10,opt,name=dlt_name,json=dltName,proto3" json:"dlt_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2187,6 +2196,13 @@ func (x *ReportPipelineRunRequest) GetWarnings() []*RunWarning {
 func (x *ReportPipelineRunRequest) GetPipelineSlug() string {
 	if x != nil {
 		return x.PipelineSlug
+	}
+	return ""
+}
+
+func (x *ReportPipelineRunRequest) GetDltName() string {
+	if x != nil {
+		return x.DltName
 	}
 	return ""
 }
@@ -2954,7 +2970,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x0epending_run_id\x18\v \x01(\tR\fpendingRunId\x12\x1e\n" +
 	"\vlast_run_at\x18\f \x01(\tR\tlastRunAt\x125\n" +
 	"\x16credential_destination\x18\x0e \x01(\tR\x15credentialDestinationJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"J\x04\b\r\x10\x0eR\x04nameR\vsource_typeR\rsource_configR\fdataset_nameR\bscheduleR\x11write_dispositionR\aenabledR\x0emerge_strategy\"\xcc\x02\n" +
+	"J\x04\b\r\x10\x0eR\x04nameR\vsource_typeR\rsource_configR\fdataset_nameR\bscheduleR\x11write_dispositionR\aenabledR\x0emerge_strategy\"\xe7\x02\n" +
 	"\x18ReportPipelineRunRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +
 	"pipelineId\x12\x16\n" +
@@ -2967,7 +2983,9 @@ const file_pipeline_proto_rawDesc = "" +
 	"\rerror_message\x18\x06 \x01(\tR\ferrorMessage\x12\x15\n" +
 	"\x06run_id\x18\a \x01(\tR\x05runId\x123\n" +
 	"\bwarnings\x18\b \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\x12#\n" +
-	"\rpipeline_slug\x18\t \x01(\tR\fpipelineSlug\"\x1b\n" +
+	"\rpipeline_slug\x18\t \x01(\tR\fpipelineSlug\x12\x19\n" +
+	"\bdlt_name\x18\n" +
+	" \x01(\tR\adltName\"\x1b\n" +
 	"\x19ReportPipelineRunResponse\"\xaa\x01\n" +
 	"\n" +
 	"SourceTest\x12\x0e\n" +

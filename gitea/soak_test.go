@@ -168,6 +168,18 @@ func (s *soakStore) GetPipelineByName(_ context.Context, customerSlug, name stri
 	return nil, workspace.ErrPipelineNotFound
 }
 
+func (s *soakStore) GetPipelineByDltName(_ context.Context, customerSlug, dltName string) (*workspace.Pipeline, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, row := range s.rows {
+		if row.CustomerSlug == customerSlug && row.DltName == dltName {
+			cp := *row
+			return &cp, nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
+}
+
 func (s *soakStore) ListPipelinesByCustomer(_ context.Context, customerSlug string) ([]workspace.Pipeline, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

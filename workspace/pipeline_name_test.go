@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/workspace"
@@ -228,14 +229,15 @@ func TestPipelineService_ReportPipelineRunByName(t *testing.T) {
 		return nil
 	}
 
-	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", Status: "success"}); err != nil {
+	started := time.Now()
+	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", Status: "success", StartedAt: &started}); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 1 || created[0].PipelineID != rows[0].ID {
 		t.Fatalf("created = %+v, want the run on orders", created)
 	}
 	for _, name := range []string{"theirs", "nope"} {
-		err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: name, Status: "success"})
+		err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: name, Status: "success", StartedAt: &started})
 		if !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Errorf("report for %q: err = %v, want not found", name, err)
 		}
@@ -248,5 +250,20 @@ func TestPipelineService_ReportPipelineRunByName(t *testing.T) {
 	}
 	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{Status: "success"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
 		t.Fatalf("no id, no name: err = %v", err)
+	}
+	// A name alone passes to a new pipeline when the old one is deleted:
+	// without a start time, or with one before the pipeline existed, the
+	// report may be the deleted pipeline's.
+	before := rows[0].CreatedAt.Add(-time.Minute)
+	for _, run := range []workspace.PipelineRun{
+		{PipelineName: "orders", Status: "success"},
+		{PipelineName: "orders", Status: "success", StartedAt: &before},
+	} {
+		if err := svc.ReportPipelineRun(ctx, "acme", &run); !errors.Is(err, workspace.ErrPipelineNotFound) {
+			t.Errorf("report %+v: err = %v, want not found", run, err)
+		}
+	}
+	if len(created) != 2 {
+		t.Fatalf("created = %+v", created)
 	}
 }

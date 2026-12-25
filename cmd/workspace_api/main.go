@@ -115,7 +115,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create otelconnect interceptor: %w", err)
 	}
-	authOpts := connectHandlerOptions(otelInterceptor, core.NewAuthInterceptor(userAuth))
 
 	repo := &postgres.Repository{DB: db, Encryptor: enc}
 	resolver := &workspace.StaticResolver{Workspace: *ws}
@@ -380,6 +379,11 @@ func run() error {
 			SQLSafety:       sqlSafety(mcpQuery),
 		}, corsAllowedOrigins())
 	go logAgentSQLMode(ctx, mcpCfg, logger, mcpQuery, ws)
+	// The public ConnectRPC services take a person's sign-in, or an access
+	// token with the workspace:manage scope on the RPCs such a token may
+	// call (server.NewWorkspaceAuthInterceptor). Without MCP_ENABLED there
+	// is no token service, and every access token is refused.
+	authOpts := connectHandlerOptions(otelInterceptor, server.NewWorkspaceAuthInterceptor(userAuth, apiTokens(accessTokenServer)))
 
 	mux := http.NewServeMux()
 	server.RegisterWorkspacePlane(mux, server.WorkspacePlaneServers{
@@ -474,6 +478,16 @@ func run() error {
 	internalServer := newHTTPServer(":"+internalPort, tracedInternalMux, h2cProtocols)
 
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
+}
+
+// apiTokens is what verifies access tokens on the ConnectRPC services: the
+// token service when MCP_ENABLED built one, else nil, which refuses them all.
+// An untyped nil, so the interceptor's nil check sees it.
+func apiTokens(s *server.AccessTokenServer) server.AccessTokenAuthenticator {
+	if s == nil {
+		return nil
+	}
+	return s.Service
 }
 
 // connectHandlerOptions is every ConnectRPC handler's options: the

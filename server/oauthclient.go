@@ -65,6 +65,11 @@ func (s *OAuthClientServer) GetOAuthClient(ctx context.Context, req *connect.Req
 }
 
 func (s *OAuthClientServer) SetOAuthClient(ctx context.Context, req *connect.Request[oauthclientv1.SetOAuthClientRequest]) (*connect.Response[oauthclientv1.SetOAuthClientResponse], error) {
+	// The client pair is what every Google pipeline signs in through: a
+	// person's act, never a token's.
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	slug, provider, err := s.resolve(ctx, req.Msg.Provider)
 	if err != nil {
 		return nil, err

@@ -191,7 +191,7 @@ not evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 
 | Variable | Purpose |
 | --- | --- |
-| `MCP_ENABLED` | `true` serves `/mcp`, its OAuth protected-resource metadata, and `access_token.v1.AccessTokenService`. Anything else (the default) serves none of them. |
+| `MCP_ENABLED` | `true` serves `/mcp`, its OAuth protected-resource metadata, and `access_token.v1.AccessTokenService`, and lets the ConnectRPC API accept [`workspace:manage` tokens](#tokens-for-the-api-workspacemanage). Anything else (the default) serves none of them and refuses every access token. |
 | `WORKSPACE_API_URL` | This API's public base URL. The MCP resource identifier is `<url>/mcp`. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | Optional. A DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`; agent SQL is sent with it. Without it, agent SQL uses `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` restricted by the read-only request header. See [read-only SQL](#read-only-sql). |
 | `MCP_REQUIRE_READONLY_ENGINE` | Unset (the default) or `true`: agent SQL is refused when DuckFlight cannot give it a read-only session. `false`: it falls back to the read-write engine behind the lexical guard alone. Leave it unset; `false` exists only for a DuckFlight that predates read-only sessions. Before 0.44.1 the fallback was the default. |
@@ -255,12 +255,15 @@ An agent needs a credential that does not expire every hour, so the workspace
 issues **access tokens**: `ftw_` followed by 64 hex characters.
 
 - A token acts as the person who created it, within its scopes:
-  `workspace:read`, or `workspace:write` (which includes read).
+  `workspace:read`, or `workspace:write` (which includes read), for an agent;
+  or `workspace:manage` alone, for a machine.
 - It expires: 90 days by default, at most 365.
 - Only its SHA-256 is stored. The token itself is shown once, at creation.
-- It is accepted by `/mcp` **only**. Every other API — including the one that
-  creates tokens — keeps requiring a normal sign-in, so a leaked token cannot
-  create a successor or revoke anything.
+- Its scope decides where it works. A read or write token is accepted by
+  `/mcp` **only**; a manage token by the ConnectRPC API **only**
+  ([below](#tokens-for-the-api-workspacemanage)). No token can call the API
+  that creates and revokes tokens, which keeps requiring a normal sign-in, so
+  a leaked token cannot create a successor or revoke anything.
 - It works only while the person who created it is still in the workspace
   ([below](#who-may-use-a-token)), and a workspace administrator can see and
   revoke anyone's ([below](#administering-access-tokens)).
@@ -299,6 +302,42 @@ buf curl --schema proto \
   -d '{"name": "laptop claude code", "scopes": ["workspace:write"]}' \
   https://<your-workspace-api-host>/access_token.v1.AccessTokenService/CreateAccessToken
 ```
+
+### Tokens for the API (`workspace:manage`)
+
+A script, a CI job or an infrastructure-as-code run calls the same ConnectRPC
+API the Console calls, with a token instead of a sign-in:
+
+```bash
+curl -sS https://<your-workspace-api-host>/pipeline.v1.PipelineService/ListPipelines \
+  -H "Content-Type: application/json" -H "Authorization: Bearer ftw_…" -d '{}'
+```
+
+Create it like any other token, with `"scopes": ["workspace:manage"]`. The
+scope cannot be combined with `workspace:read` or `workspace:write`: a token
+is for the API or for `/mcp`, never both, and `/mcp` refuses a manage token
+with `401`. On the API a manage token acts as its owner and can do what they
+can, deleting included, on the RPCs a token may call. Those are an allowlist;
+everything else answers `PERMISSION_DENIED`, and new RPCs stay refused until
+someone adds them. Never on it:
+
+| Refused | Why |
+|---|---|
+| `AccessTokenService` (all of it) | A token must not mint its successor, revoke anything or see other tokens. |
+| `LakekeeperUserService` (all of it) | It creates catalog users and hands out their client secrets: granting access is a person's act. |
+| `BoxRepoService.SetPushMirror` | A mirror sends a whole repository to an address of the caller's choosing. Reading, deleting and syncing an existing mirror are allowed. |
+| `OAuthClientService.SetOAuthClient` | Every Google pipeline signs in through that client pair. Reading and deleting it are allowed. |
+| `AssistService`, `PipelineAssistService` | They spend inference that the workspace's host may pay for, and a machine has no use for a draft. |
+
+A read or write token on the API gets `PERMISSION_DENIED` too, and any token
+is `UNAUTHENTICATED` while `MCP_ENABLED` is off. The plain-HTTP endpoints
+(file upload, the Google consent start) accept a sign-in only. A manage token
+is checked like any other on each use ([below](#who-may-use-a-token)): it
+stops working when its owner leaves the workspace.
+
+What a manage token changes is recorded as its owner's work, as the Console's
+writes are; nothing yet names the token in a commit, and its `last_used_at` is
+the only trace of which token it was.
 
 ### Who may use a token
 
@@ -575,10 +614,10 @@ the tools offer. A read token reads everything the person can read, including
 all table data. Keep tokens out of repositories, prefer read tokens, prefer
 short expiries, and revoke what you do not use.
 
-**Revocation is per token.** Disabling a person in the identity provider does
-*not* revoke the access tokens (`ftw_…`) they created; revoke those too. (A
-follow-up should tie token validity to the account.) OAuth tokens are
-different: each is confirmed with Casdoor, so revoking it, or disabling or
+**A token lives and dies with its owner's membership.** Disabling or deleting
+a person in the workspace's Casdoor ends every access token (`ftw_…`) they
+created within 30 seconds ([Who may use a token](#who-may-use-a-token)). OAuth
+tokens are confirmed with Casdoor too, so revoking one, or disabling or
 deleting its person, ends it within 30 seconds. Casdoor also expires a
 person's tokens when it disables them, so re-enabling does not revive them.
 
@@ -742,7 +781,5 @@ characters per error message).
   kind.
 - **An audit log** of tool calls (who, which token, which tool, when), beyond the
   commit trailer and `last_used_at`.
-- **Tie tokens to the account**: refuse a token whose owner has been disabled or
-  removed in the identity provider.
 - **Roles.** Once workspaces have them, scopes should map onto them rather than
   onto "full member".

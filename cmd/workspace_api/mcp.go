@@ -190,10 +190,11 @@ func logAgentSQLMode(ctx context.Context, cfg mcpConfig, logger *slog.Logger, q 
 // plus its protected-resource metadata. Disabled, the server is nil (not
 // mounted) and mount does nothing.
 //
-// Access tokens are accepted by /mcp alone. The ConnectRPC services keep
-// authenticating sign-in tokens only — that is deliberate, and it is what
-// keeps a leaked access token from managing tokens. /mcp in turn accepts no
-// sign-in token: besides access tokens it takes only OAuth access tokens the
+// The token service also authenticates workspace:manage tokens on the
+// ConnectRPC services (server.NewWorkspaceAuthInterceptor), never on the RPCs
+// that manage tokens, users or roles — what keeps a leaked access token from
+// minting its successors. /mcp refuses manage tokens, and accepts no sign-in
+// token: besides its own access tokens it takes only OAuth access tokens the
 // workspace's Casdoor issued for the /mcp resource itself (when configured).
 func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver,
 	tokens workspace.AccessTokenStore, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,

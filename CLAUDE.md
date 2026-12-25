@@ -25,9 +25,17 @@ self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same
 user-facing handlers as tools to a person's own agent; see
-[docs/mcp.md](./docs/mcp.md). Workspace access tokens (`ftw_…`) are accepted
-by `/mcp` **only** — never widen the ConnectRPC auth interceptor to accept
-them, or a leaked token could mint its own successors. A token row is never
+[docs/mcp.md](./docs/mcp.md). Workspace access tokens (`ftw_…`) carry
+`workspace:read`/`workspace:write`, accepted by `/mcp` only, or
+`workspace:manage` alone, accepted by the ConnectRPC services only
+(`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
+**allowlist** (`server.accessTokenRPCs`), and it must never hold
+`AccessTokenService`, `LakekeeperUserService` (or anything else that manages
+users, roles or credentials), `SetPushMirror`, `SetOAuthClient` or the assist
+services — otherwise a leaked token mints its own successors or hands the
+workspace elsewhere. The handlers behind those refuse a token themselves too
+(`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a
+new RPC until it is put on one side. A token row is never
 enough on its own: every use also asks the workspace's own Casdoor that the
 owner is still an active member (`workspace.MemberDirectory`,
 `casdoor.MemberDirectory`, cached 30s), and a failure to ask refuses the call

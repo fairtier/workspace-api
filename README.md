@@ -26,8 +26,9 @@ services that run against a single data workspace:
   workspace — including creating and changing pipelines, whose credentials
   stay a person's to enter — with a handful of playbook prompts (diagnose failures, build a
   workflow, profile a table, review a transformation), authenticated by
-  revocable workspace access tokens. Off by default; see
-  [docs/mcp.md](./docs/mcp.md).
+  revocable workspace access tokens. The same tokens, with the
+  `workspace:manage` scope, let a script, CI or an IaC tool call the
+  ConnectRPC API. Off by default; see [docs/mcp.md](./docs/mcp.md).
 - **Health** — an unauthenticated `workspace_health.v1.HealthService`
   alongside the plain HTTP `/healthz` and `/readyz` probes.
 
@@ -117,7 +118,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `BOX_SNAPSHOT_TOKEN` | | Token for the snapshot sidecar. |
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts. Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
-| `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with. Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
+| `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with, and lets the ConnectRPC API accept `workspace:manage` access tokens ([docs/mcp.md](./docs/mcp.md#tokens-for-the-api-workspacemanage)). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET`, `MCP_OAUTH_INTROSPECTION_URL` | | A Casdoor client pair (tagged `dcr`, signing with the same cert as the allowed clients) and the introspection endpoint with which `/mcp` confirms OAuth access tokens. Both credentials set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on OAuth sign-in for hosted MCP clients such as claude.ai; see [docs/mcp.md](./docs/mcp.md#oauth-sign-in-claudeai-and-other-hosted-clients). |

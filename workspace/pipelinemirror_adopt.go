@@ -123,7 +123,15 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	if err != nil {
 		return fmt.Errorf("get %s: %w", row.Path, err)
 	}
-	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, p)
+	// The pass lists rows without their credentials (the list never selects
+	// them), and the adopted row keeps the stored ones: built from a listed
+	// row it would store none, and the next converge would render an empty
+	// .age file. So the edit is checked against the whole row, read here.
+	current, err := m.Pipelines.GetPipeline(ctx, p.ID)
+	if err != nil {
+		return fmt.Errorf("get pipeline %s: %w", p.ID, err)
+	}
+	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, current)
 	if err != nil {
 		return err
 	}

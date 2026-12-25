@@ -14,6 +14,16 @@ CI runs `go vet`, `golangci-lint`, `go test -race`, `buf lint`/`buf breaking`,
 a generated-code drift check, `govulncheck`, and a Docker build on every pull
 request — running `make test lint` locally first saves a round trip.
 
+The `postgres` package's `*_db_test.go` files need a real Postgres and skip
+without one. CI runs them against a `postgres:17` service; locally, point
+`TEST_DATABASE_URL` at a scratch database (they migrate it and clean up the
+rows they make):
+
+```bash
+docker run -d --rm -e POSTGRES_PASSWORD=test -p 127.0.0.1:5432:5432 postgres:17-alpine
+TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable' go test -race ./postgres/
+```
+
 ## Proto changes
 
 Generated stubs are committed; CI verifies they match the sources but does

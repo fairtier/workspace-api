@@ -139,7 +139,13 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 	if err != nil {
 		return false, fmt.Errorf("get %s: %w", row.Path, err)
 	}
-	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, t)
+	// The listed row carries no git credentials (the list never selects
+	// them), and the adopted row keeps the stored ones: read the whole row.
+	current, err := m.Transformations.GetTransformation(ctx, t.ID)
+	if err != nil {
+		return false, fmt.Errorf("get transformation %s: %w", t.ID, err)
+	}
+	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, current)
 	if err != nil {
 		return false, err
 	}

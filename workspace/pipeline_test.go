@@ -68,8 +68,22 @@ func (m *mockPipelineRepo) CreatePipeline(ctx context.Context, p *workspace.Pipe
 	return m.createPipelineFn(ctx, p)
 }
 
+// GetPipeline defaults to a scan of listPipelinesByCustomerFn (whose slug
+// argument the mocks ignore).
 func (m *mockPipelineRepo) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
-	return m.getPipelineFn(ctx, id)
+	if m.getPipelineFn != nil || m.listPipelinesByCustomerFn == nil {
+		return m.getPipelineFn(ctx, id)
+	}
+	ps, err := m.listPipelinesByCustomerFn(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range ps {
+		if ps[i].ID == id {
+			return &ps[i], nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
 }
 
 // GetPipelineByName defaults to a scan of listPipelinesByCustomerFn.

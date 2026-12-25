@@ -46,8 +46,22 @@ func (m *mockTransformationRepo) CreateTransformation(ctx context.Context, t *wo
 	return m.createTransformationFn(ctx, t)
 }
 
+// GetTransformation defaults to a scan of listTransformationsByCustomerFn
+// (whose slug argument the mocks ignore).
 func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
-	return m.getTransformationFn(ctx, id)
+	if m.getTransformationFn != nil {
+		return m.getTransformationFn(ctx, id)
+	}
+	all, err := m.ListTransformationsByCustomer(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if all[i].ID == id {
+			return &all[i], nil
+		}
+	}
+	return nil, workspace.ErrTransformationNotFound
 }
 
 func (m *mockTransformationRepo) GetTransformationByName(ctx context.Context, customerSlug, name string) (*workspace.Transformation, error) {

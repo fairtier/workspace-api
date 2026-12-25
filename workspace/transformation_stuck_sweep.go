@@ -32,7 +32,20 @@ func TransformationWorkerRunLimits(timeout time.Duration) WorkerRunLimits {
 // errTransformationStuck is the error recorded on a run the sweep failed,
 // and with it the body of the failure notification.
 const errTransformationStuck = "the worker never reported a result; it was interrupted or lost contact. " +
-	"The run was marked failed after %s in running."
+	"The run was marked failed after %s in the running state."
+
+// readableDuration renders a sweep timeout for people: "3 hours", not
+// "3h0m0s".
+func readableDuration(d time.Duration) string {
+	switch {
+	case d == time.Hour:
+		return "1 hour"
+	case d > 0 && d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", d/time.Hour)
+	default:
+		return d.Round(time.Minute).String()
+	}
+}
 
 // TransformationStuckRunSweeper fails transformation runs left in "running"
 // by a worker that never reported their result — killed or restarted
@@ -42,6 +55,14 @@ const errTransformationStuck = "the worker never reported a result; it was inter
 // run that goes zombie mid-uptime still heals. Unlike it, the sweep goes
 // through TransformationService, so each failed run raises the
 // notification a failed report would.
+//
+// It is the backstop, not the only path. A worker that restarts fails its
+// orphans at startup and reports them (notifying through
+// ReportTransformationRun), and a live worker whose run table is this
+// database also fails rows older than two hours on its own hourly pass, in
+// plain SQL and without a notification. This sweep covers a worker that is
+// gone or cannot reach the database, and only it notifies for a row it
+// finds still running.
 type TransformationStuckRunSweeper struct {
 	Service *TransformationService
 	// Slug scopes the sweep to one workspace's transformations; empty means
@@ -110,7 +131,7 @@ func (s *TransformationStuckRunSweeper) SweepOnce(ctx context.Context) (err erro
 // report is an unconditional upsert: a run the sweep got wrong is corrected
 // by the worker's result, so the timeout only has to be safe, not exact.
 func (s *TransformationService) SweepStuckRuns(ctx context.Context, customerSlug string, olderThan time.Duration) (int, error) {
-	msg := fmt.Sprintf(errTransformationStuck, olderThan)
+	msg := fmt.Sprintf(errTransformationStuck, readableDuration(olderThan))
 	runs, err := s.Transformations.FailStuckTransformationRuns(ctx, customerSlug, olderThan, msg)
 	if err != nil {
 		return 0, fmt.Errorf("fail stuck transformation runs: %w", err)

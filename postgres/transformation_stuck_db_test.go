@@ -103,6 +103,27 @@ func TestFailStuckTransformationRunsScopesAndSkipsOtherStatuses(t *testing.T) {
 	if err != nil || len(runs) != 1 || runs[0].ID != dead {
 		t.Fatalf("own slug: swept %+v, err %v; want only %s", runs, err, dead)
 	}
+	// Swept once, it is no longer running: a second pass finds nothing.
+	if again, err := fx.repo.FailStuckTransformationRuns(context.Background(), fx.slug, time.Hour, "x"); err != nil || len(again) != 0 {
+		t.Fatalf("second pass: swept %d, err %v; want 0", len(again), err)
+	}
+}
+
+// An empty slug sweeps every workspace (a central deployment).
+func TestFailStuckTransformationRunsEmptySlugSweepsAll(t *testing.T) {
+	fx := newWorkflowDBFixture(t)
+	dead := insertRunningTransformation(t, fx.repo, fx.tr, 4*time.Hour, 4*time.Hour)
+	runs, err := fx.repo.FailStuckTransformationRuns(context.Background(), "", time.Hour, "x")
+	if err != nil {
+		t.Fatalf("FailStuckTransformationRuns: %v", err)
+	}
+	found := false
+	for _, r := range runs {
+		found = found || r.ID == dead
+	}
+	if !found {
+		t.Errorf("empty slug did not sweep %s", dead)
+	}
 }
 
 // The worker's late report corrects a run the sweep got wrong: the update is

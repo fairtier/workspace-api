@@ -103,8 +103,7 @@ func TestTransformationStuckRunTimeoutFromWorkerEnv(t *testing.T) {
 		env  map[string]string
 		want time.Duration
 	}{
-		{name: "nothing set: worker default", want: workspace.DefaultTransformationStuckRunTimeout},
-		{name: "default is 2h plus grace", want: 3 * time.Hour},
+		{name: "nothing set: worker default of 2h plus grace", want: 3 * time.Hour},
 		{
 			name: "worker limit raised", env: map[string]string{"TRANSFORMATION_RUN_TIMEOUT_SECONDS": "14400"},
 			want: 4*time.Hour + workspace.StuckRunGrace,

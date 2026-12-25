@@ -128,10 +128,31 @@ func TestTransformationStuckRunSweepNotifiesEachFailedRun(t *testing.T) {
 	if n.Body != repo.gotMessage {
 		t.Errorf("Body = %q, want the recorded error %q", n.Body, repo.gotMessage)
 	}
-	for _, want := range []string{"never reported a result", "interrupted or lost contact", "3h0m0s"} {
+	for _, want := range []string{"never reported a result", "interrupted or lost contact", "after 3 hours"} {
 		if !strings.Contains(repo.gotMessage, want) {
 			t.Errorf("error message %q lacks %q", repo.gotMessage, want)
 		}
+	}
+}
+
+// A run the sweep already failed is no longer "running", so the next pass
+// finds nothing: one notification per dead run, not one per tick.
+func TestTransformationStuckRunSweepNotifiesOncePerRun(t *testing.T) {
+	started := time.Now().Add(-5 * time.Hour)
+	repo := newStuckTransformationRepo([]workspace.TransformationRun{{ID: "run-1", TransformationID: "tf-1", StartedAt: &started}}, nil)
+	notified := 0
+	s := sweeperFor(repo, notifierFunc(func(context.Context, workspace.Notification) error {
+		notified++
+		repo.swept = nil // the row now reads failed
+		return nil
+	}), "acme", 0)
+	for range 2 {
+		if err := s.SweepOnce(context.Background()); err != nil {
+			t.Fatalf("SweepOnce: %v", err)
+		}
+	}
+	if notified != 1 {
+		t.Errorf("notifications over two passes = %d, want 1", notified)
 	}
 }
 

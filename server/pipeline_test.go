@@ -40,7 +40,7 @@ func withBoxCaller(app, slug string) context.Context {
 
 func newTestPipelineService() *workspace.PipelineService {
 	return &workspace.PipelineService{
-		Pipelines: stubPipelineRepo{enabled: []workspace.Pipeline{{ID: "pipe-1", CustomerSlug: "acme"}}},
+		Pipelines: stubPipelineRepo{enabled: []workspace.Pipeline{{ID: "pipe-1", CustomerSlug: "acme", Name: "orders", DltName: "pipeline_pipe1"}}},
 	}
 }
 
@@ -54,7 +54,11 @@ func TestGetPipelineConfigs_TenantBinding(t *testing.T) {
 			t.Fatalf("GetPipelineConfigs() error = %v", err)
 		}
 		if len(resp.Msg.Pipelines) != 1 {
-			t.Errorf("got %d pipelines, want 1", len(resp.Msg.Pipelines))
+			t.Fatalf("got %d pipelines, want 1", len(resp.Msg.Pipelines))
+		}
+		// The worker checks the join by slug against the file's dlt_name.
+		if p := resp.Msg.Pipelines[0]; p.PipelineSlug != "orders" || p.DltName != "pipeline_pipe1" {
+			t.Errorf("poll item = slug %q, dlt_name %q", p.PipelineSlug, p.DltName)
 		}
 	})
 

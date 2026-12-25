@@ -514,6 +514,15 @@ message PipelineConfigItem {
   // not: the worker refuses to run credentials, from either place, with a
   // definition in its checkout that points elsewhere.
   string credential_destination = 14;
+  // The name dlt knows this pipeline by (its working directory and the load
+  // state it restores), fixed for the pipeline's life. A worker joining a
+  // definition file to this item by pipeline_slug checks it against the
+  // dlt name it would run that file under (the file's dlt_name line, or the
+  // name it derives without one): a checkout that lags a delete-and-recreate
+  // under the same slug carries the old pipeline's, and must not run under
+  // the new pipeline's id. Empty only from a workspace-api that predates
+  // this field: the join cannot be checked then, which is not a mismatch.
+  string dlt_name = 16;
 
   // Retired with the legacy poll-is-truth mode. Never reuse these numbers:
   // a pre-0.9.0 worker parses by field number and would read a new field as

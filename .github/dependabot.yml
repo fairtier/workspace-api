@@ -1,21 +1,51 @@
 version: 2
 # The default open-PR limit is 5 per ecosystem, which silently withholds the
-# rest: a week where both ecosystems have updates leaves some invisible in the
+# rest: a week where several ecosystems have updates leaves some invisible in the
 # PR list rather than reported as pending.
+#
+# Volume: per ecosystem, one weekly PR carries every minor and patch bump;
+# each major arrives as its own PR, because a major is the one that needs its
+# changelog read. The groups apply to version updates only: a security
+# update stays a PR of its own, without the cooldown, but only while
+# Dependabot security updates are switched on in the repository settings;
+# this file cannot turn them on. The cooldown waits a week after a release
+# (two for a major, in the ecosystems that take semver-major-days) before
+# proposing it, so a broken or compromised release has time to be yanked.
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      go-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # This ecosystem takes only default-days, no per-semver cooldown.
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
   # Also covers the pinned golang builder image (ARG GO_VERSION).
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # This ecosystem takes only default-days, no per-semver cooldown.
+    cooldown:
+      default-days: 7
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]

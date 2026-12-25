@@ -228,7 +228,8 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 
 // adoptFirst is the adopt pass a converge runs before it renders.
 func (m *PipelineMirror) adoptFirst(ctx context.Context, customerSlug string) error {
-	if err := m.adoptChanges(ctx, customerSlug); err != nil {
+	// What adoptChanges attached is rendered by the converge that follows.
+	if _, err := m.adoptChanges(ctx, customerSlug); err != nil {
 		return fmt.Errorf("adopt repo changes before converging: %w", err)
 	}
 	if err := m.adoptDeletions(ctx, customerSlug); err != nil {

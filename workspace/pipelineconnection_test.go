@@ -39,6 +39,23 @@ func googleConn(id, name string) workspace.Connection {
 	}
 }
 
+// googleConnScopes is a google connection that records the scopes it was
+// granted.
+func googleConnScopes(id, name string, scopes ...string) workspace.Connection {
+	c := googleConn(id, name)
+	sc, _ := json.Marshal(scopes)
+	c.Credentials = json.RawMessage(`{"refresh_token":"1//r-` + id + `","email":"` + name + `","client_id":"cid","scopes":` + string(sc) + `}`)
+	return c
+}
+
+func keysOf(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 const sheetsConfig = `{"range_names":["Sheet1!A1:D"],"spreadsheet_url_or_id":"https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"}`
 
 func sheetsPipeline() workspace.Pipeline {
@@ -192,21 +209,36 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		}
 		m.Connections = conns
 		var updated []workspace.Pipeline
+		// The row as stored: UpdatePipeline writes the definition, the
+		// ownership store the pending name and the external flag.
+		row := pipe
+		stored := func() workspace.Pipeline {
+			c := row
+			if name, ok := own.unresolved[c.ID]; ok {
+				c.UnresolvedConnection = name
+			}
+			if ext, ok := own.external[c.ID]; ok {
+				c.CredentialsExternal = ext
+			}
+			return c
+		}
 		m.Pipelines = &mockPipelineRepo{
 			listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
-				listed := pipe
+				listed := stored()
 				listed.SourceCredentials = nil // the list never selects them
 				return []workspace.Pipeline{listed}, nil
 			},
 			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
-				c := pipe
+				c := stored()
 				return &c, nil
 			},
 			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
 				updated = append(updated, *p)
+				row.SourceCredentials, row.Enabled, row.UpdatedAt = p.SourceCredentials, p.Enabled, p.UpdatedAt
 				return nil
 			},
 		}
+		m.PipelineCredentials = credsOf{&row}
 		return repo, notifier, m, &updated, own
 	}
 	attached := func() workspace.Pipeline {
@@ -259,7 +291,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		pipe := sheetsPipeline()
 		pipe.UnresolvedConnection = "team@example.com"
 		pipe.CredentialsExternal = true
-		_, _, m, updated, own := setup(t, pipe)
+		repo, _, m, updated, own := setup(t, pipe)
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -273,6 +305,57 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		}
 		if own.external[pipe.ID] || len(own.dropped) != 1 {
 			t.Errorf("external = %v, dropped = %v; want the credentials reclaimed", own.external[pipe.ID], own.dropped)
+		}
+		// Rendered at once, not at the next save: the box runs the new
+		// connection's token from now on.
+		if _, ok := repo.files["pipelines/budget.credentials.age"]; !ok {
+			t.Errorf("no credential file rendered after the attach; files: %v", keysOf(repo.files))
+		}
+		if !strings.Contains(repo.files[path], "\nconnection: team@example.com\n") {
+			t.Errorf("rendered file:\n%s", repo.files[path])
+		}
+	})
+	t.Run("a reference to a deleted connection keeps the name the file waits for", func(t *testing.T) {
+		pipe := sheetsPipeline()
+		pipe.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c9"}}`)
+		pipe.UnresolvedConnection = "finance@example.com"
+		repo, _, _, _, _ := setup(t, pipe)
+		if !strings.Contains(repo.files[path], "\nconnection: finance@example.com\n") {
+			t.Fatalf("rendered file lost the line:\n%s", repo.files[path])
+		}
+	})
+	t.Run("an edit adopted in the same pass wins over the pending attach", func(t *testing.T) {
+		pipe := sheetsPipeline()
+		pipe.UnresolvedConnection = "team@example.com"
+		repo, _, m, updated, own := setup(t, pipe)
+		// The pipeline waits for team@; the workspace now has it, and the
+		// file was edited to name me@.
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: team@example.com", "connection: me@example.com", 1))
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 1 || connectionRef(t, (*updated)[0].SourceCredentials) != "c1" {
+			t.Fatalf("updates = %+v, want only the edit's c1", *updated)
+		}
+		if own.unresolved[pipe.ID] != "" {
+			t.Errorf("unresolved = %q, want cleared", own.unresolved[pipe.ID])
+		}
+	})
+	t.Run("a connection without Drive access is refused for a gdrive source", func(t *testing.T) {
+		pipe := attached()
+		pipe.SourceType = "duckdb"
+		pipe.SourceConfig = json.RawMessage(`{"extensions":["gdrive"],"tables":[{"name":"inv","query":"SELECT * FROM read_csv('gdrive://x')"}]}`)
+		pipe.DatasetName = "raw_budget"
+		pipe.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c1"}}`)
+		conns := connectionList{googleConn("c1", "me@example.com"), googleConnScopes("c3", "noscope@example.com", "openid")}
+		repo, notes, m, updated, _ := setup(t, pipe)
+		m.Connections = conns
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: me@example.com", "connection: noscope@example.com", 1))
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "not authorized for Google Drive") {
+			t.Fatalf("updates = %+v, notes = %+v; want a refusal", *updated, notes.notes)
 		}
 	})
 	t.Run("a needs-connection pipeline waits while the connection is missing", func(t *testing.T) {
@@ -332,4 +415,11 @@ func TestPipelineMirror_ReleaseBRewritesReleaseAFiles(t *testing.T) {
 	if renders.rows[pipe.ID].BlobSHA != repo.shas[path] {
 		t.Fatalf("render row %+v not at the rewritten file's sha %s", renders.rows[pipe.ID], repo.shas[path])
 	}
+}
+
+// credsOf reads the stored credentials of the one row the test keeps.
+type credsOf struct{ p *workspace.Pipeline }
+
+func (c credsOf) ListPipelineCredentialsByCustomer(context.Context, string) (map[workspace.PipelineID]json.RawMessage, error) {
+	return map[workspace.PipelineID]json.RawMessage{c.p.ID: c.p.SourceCredentials}, nil
 }

@@ -226,9 +226,12 @@ pipeline's stored credentials, as before, so the poll and the
 line is rendered from it.
 
 - A file edit that names another connection the workspace has switches the
-  pipeline to it. One the workspace does not have is refused, and so is
-  dropping the line from a pipeline that uses one: a file cannot say which
-  other credentials to use, so detach in the Console.
+  pipeline to it, with the checks a Console save makes (a `duckdb` source
+  needs a connection granted Drive access). One the workspace does not have is
+  refused, and so is dropping the line from a pipeline that uses one: a file
+  cannot say which other credentials to use, so detach in the Console. A pass
+  that attached a connection renders the workspace's files at once, so the
+  box's `.credentials.age` carries the new token without waiting for a save.
 - A file imported (or one that brings back a deleted pipeline) naming a
   connection the workspace does not have is taken as **needs connection**:
   the name is kept (`pipelines.unresolved_connection`), so the rendered file
@@ -236,7 +239,11 @@ line is rendered from it.
   notification says so. Once a connection of that name exists, the adopt pass
   attaches it without a change to the file; a `google_sheets` pipeline's
   credential file is then rendered from the connection instead of kept as the
-  box's. Credentials entered in the Console replace the pending name.
+  box's. Credentials entered in the Console replace the pending name. A
+  pipeline whose connection was deleted while it was archived and that comes
+  back from a file naming one the workspace lacks keeps that name the same way.
+  Deleting a connection that pipelines use drops the line from their files
+  (they keep the dangling reference and fail until reconnected in the Console).
 - A `connection:` on a source that uses none (anything but `google_sheets`
   and a `duckdb` source with the `gdrive` extension) is refused.
 

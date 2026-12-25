@@ -52,28 +52,37 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	// save's converge can't fall between the reads and the writes.
 	ctx, unlock := m.Schemas.HoldSaves(ctx)
 	defer unlock()
-	if err := m.adoptChanges(ctx, customerSlug); err != nil {
+	reRender, err := m.adoptChanges(ctx, customerSlug)
+	if err != nil {
 		return err
 	}
-	return m.adoptDeletions(ctx, customerSlug)
+	if err := m.adoptDeletions(ctx, customerSlug); err != nil {
+		return err
+	}
+	if reRender {
+		return m.SyncCustomer(ctx, customerSlug, nil)
+	}
+	return nil
 }
 
 // adoptChanges is the pass without deletions: imports, moves, restores and
-// edits. The caller holds HoldSaves.
-func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) error {
+// edits. The caller holds HoldSaves. reRender is true when the pass attached
+// a connection, which reaches the box's .credentials.age file only with a
+// converge (a caller that converges anyway may ignore it).
+func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) (reRender bool, err error) {
 	client, _, ok, err := m.clientFor(ctx, customerSlug)
 	if err != nil || !ok || m.DefinitionRenders == nil {
-		return err // no bookkeeping — cannot tell foreign commits apart
+		return false, err // no bookkeeping — cannot tell foreign commits apart
 	}
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Hydration first (Phase 3B): rows created here match the tree exactly,
 	// so the adopt loop below has nothing left to do for them — and working
 	// off the same snapshot keeps the pass at one tree listing.
 	if err := m.importUnrendered(ctx, client, customerSlug, st); err != nil {
-		return err
+		return false, err
 	}
 
 	trace.SpanFromContext(ctx).SetAttributes(
@@ -86,15 +95,15 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 			continue // the save's converge writes it
 		}
 		if err := m.adoptDefinition(ctx, client, p, st); err != nil {
-			return err
+			return false, err
 		}
 		m.notifyReservedDataset(ctx, p)
 	}
 	if err := m.attachPendingConnections(ctx, st); err != nil {
-		return err
+		return false, err
 	}
 	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
-	return nil
+	return st.reRender, nil
 }
 
 // pipelineAdoptState is the snapshot one adopt pass works from: the two
@@ -115,6 +124,9 @@ type pipelineAdoptState struct {
 	// connections is the workspace's connections, listed once a file needs
 	// them (adoptConnections).
 	connections *connectionIndex
+	// reRender: the pass attached a connection to a pipeline, which the
+	// box's .credentials.age file carries only after a converge.
+	reRender bool
 }
 
 // isSaved reports whether id is the pipeline being saved.
@@ -180,7 +192,7 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	if err := m.Pipelines.UpdatePipeline(ctx, adopted); err != nil {
 		return fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
-	m.storeConnectionChange(ctx, adopted, current.UnresolvedConnection, change)
+	m.storeConnectionChange(ctx, st, adopted, current.UnresolvedConnection, change)
 	recordAdoption(ctx, planePipelines, outcomeAdopted,
 		attrRepoPath.String(row.Path), attrPipelineID.String(string(p.ID)))
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
@@ -545,15 +557,22 @@ func (s *AdoptSweeper) sweep(ctx context.Context) []string {
 // succeeded.
 func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) bool {
 	hctx, unlock := s.schemas().HoldSaves(ctx)
-	pipelinesOK, schemasChanged := s.adoptSlugLocked(hctx, slug)
+	pipelinesOK, schemasChanged, reRender := s.adoptSlugLocked(hctx, slug)
 	unlock()
 	if schemasChanged {
 		s.Transformations.schemasChanged(ctx, slug)
 	}
+	if pipelinesOK && reRender {
+		// A connection attached from a file: the box's .credentials.age
+		// file has the new token only once rendered.
+		if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
+			s.Logger.WarnContext(ctx, "converge after attaching a connection", "customer", slug, "err", err)
+		}
+	}
 	return pipelinesOK
 }
 
-func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipelinesOK, schemasChanged bool) {
+func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipelinesOK, schemasChanged, reRender bool) {
 	warn := func(pass string, err error) bool {
 		if err != nil {
 			s.Logger.WarnContext(ctx, pass, "customer", slug, "err", err)
@@ -563,7 +582,9 @@ func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipeli
 	var transformationsOK, workflowsOK bool
 	var moved map[WorkflowID]bool
 	if s.Mirror != nil {
-		pipelinesOK = warn("adopt sweep", s.Mirror.adoptChanges(ctx, slug))
+		var err error
+		reRender, err = s.Mirror.adoptChanges(ctx, slug)
+		pipelinesOK = warn("adopt sweep", err)
 	}
 	if s.Transformations != nil {
 		changed, err := s.Transformations.adoptChanges(ctx, slug)
@@ -587,7 +608,7 @@ func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipeli
 	if pipelinesOK {
 		pipelinesOK = warn("adopt sweep: deletions", s.Mirror.adoptDeletions(ctx, slug))
 	}
-	return pipelinesOK, schemasChanged
+	return pipelinesOK, schemasChanged, reRender
 }
 
 // schemas is the saves lock the wired mirrors share.

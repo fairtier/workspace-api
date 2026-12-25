@@ -56,12 +56,21 @@ func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug s
 
 // fileConnection is the connection: line of p's file: the name of the
 // connection creds (p's stored credentials) reference, else the name its
-// file gave it that the workspace does not have, else "".
+// file gave it that the workspace does not have (also beside a reference to
+// a connection deleted since), else "".
 func (ix connectionIndex) fileConnection(p *Pipeline, creds json.RawMessage) string {
+	if name := ix.attachedName(p, creds); name != "" {
+		return name
+	}
+	return p.UnresolvedConnection
+}
+
+// attachedName is the name of the existing connection creds reference, or "".
+func (ix connectionIndex) attachedName(p *Pipeline, creds json.RawMessage) string {
 	if id, ok := googleConnectionRef(p.SourceType, creds); ok {
 		return ix.names[id]
 	}
-	return p.UnresolvedConnection
+	return ""
 }
 
 // renderDefinitions renders every pipeline's definition file.
@@ -102,6 +111,9 @@ type connectionChange struct {
 	// reclaim: the box's .credentials.age file is replaced by this
 	// service's render from the attached connection.
 	reclaim bool
+	// attached: the credentials now reference another connection, which
+	// the box's .credentials.age file has only after a converge.
+	attached bool
 }
 
 // applyFileConnection gives p the connection its file names (name, "" for no
@@ -115,7 +127,7 @@ func applyFileConnection(p *Pipeline, name string, ix connectionIndex, live bool
 	if name == current {
 		return change, ""
 	}
-	_, attached := googleConnectionRef(p.SourceType, p.SourceCredentials)
+	attached := ix.attachedName(p, p.SourceCredentials) != ""
 	if name == "" {
 		if attached && live {
 			return change, "the file drops the line connection: " + current + "; a pipeline that uses a connection keeps naming it, so put the line back, or detach the connection in the Console"
@@ -137,27 +149,52 @@ func applyFileConnection(p *Pipeline, name string, ix connectionIndex, live bool
 	return attachConnection(p, conn)
 }
 
-// attachConnection makes p's credentials reference conn.
+// attachConnection makes p's credentials reference conn, with the checks a
+// Console save of the reference makes (PipelineService.checkGoogleConnection).
 func attachConnection(p *Pipeline, conn Connection) (change connectionChange, reason string) {
+	if conn.Type != ConnectionTypeGoogle {
+		return change, "the connection " + conn.Name + " is not a Google connection"
+	}
+	if scope := googleScopeRequired(p.SourceType); scope != "" && !conn.HasGoogleScope(scope) {
+		return change, "the connection " + conn.Name + " is not authorized for Google Drive; reconnect it and allow Drive access"
+	}
 	creds, err := storeGoogleOAuth(p.SourceType, p.SourceCredentials, &googleOAuthCredential{ConnectionID: conn.ID})
 	if err != nil {
 		return change, "its credentials cannot take the connection " + conn.Name
 	}
 	// What the box owns is not this service's to check: a google_sheets
 	// credential is the oauth member alone and is replaced whole; any other
-	// keeps the box's file, which the worker prefers.
+	// keeps the box's file, which the worker prefers. The oauth member is
+	// this service's either way, so a duckdb one is checked against the
+	// file's extensions all the same.
 	change.reclaim = p.CredentialsExternal && p.SourceType == "google_sheets"
-	if !p.CredentialsExternal || change.reclaim {
-		if err := ValidateSourceCredentials(p.SourceType, p.SourceConfig, creds); err != nil {
-			return connectionChange{}, "its credentials do not fit the connection " + conn.Name + ": " + refusalReason(p.SourceType, err)
-		}
+	if err := validateAttachedCredentials(p, creds, change.reclaim); err != nil {
+		return connectionChange{}, "its credentials do not fit the connection " + conn.Name + ": " + refusalReason(p.SourceType, err)
 	}
 	p.SourceCredentials = creds
 	p.UnresolvedConnection = ""
 	if change.reclaim {
 		p.CredentialsExternal = false
 	}
+	change.attached = true
 	return change, ""
+}
+
+// validateAttachedCredentials validates the credentials attachConnection
+// stores: whole when this service owns them, else the oauth member a duckdb
+// pipeline uses only with its gdrive extension.
+func validateAttachedCredentials(p *Pipeline, creds json.RawMessage, reclaim bool) error {
+	if !p.CredentialsExternal || reclaim {
+		return ValidateSourceCredentials(p.SourceType, p.SourceConfig, creds)
+	}
+	if p.SourceType != "duckdb" {
+		return nil
+	}
+	var cfg duckdbConfig
+	if err := json.Unmarshal(p.SourceConfig, &cfg); err != nil {
+		return &ErrInvalidSourceCredentials{Field: "oauth", Msg: "duckdb: source_config does not parse"}
+	}
+	return validateDuckDBOAuth(cfg, &googleOAuthCredential{ConnectionID: "attached"})
 }
 
 func keepLine(current string) string {
@@ -171,7 +208,10 @@ func keepLine(current string) string {
 // row's definition: the needs-connection name, and the reclaim of a box-owned
 // credential file. Best-effort like the ownership flips it mirrors; a failure
 // is logged and the next pass or save retries.
-func (m *PipelineMirror) storeConnectionChange(ctx context.Context, p *Pipeline, before string, change connectionChange) {
+func (m *PipelineMirror) storeConnectionChange(ctx context.Context, st *pipelineAdoptState, p *Pipeline, before string, change connectionChange) {
+	if change.attached {
+		st.reRender = true
+	}
 	if m.Ownership == nil {
 		return
 	}
@@ -180,17 +220,22 @@ func (m *PipelineMirror) storeConnectionChange(ctx context.Context, p *Pipeline,
 			m.Logger.WarnContext(ctx, "set unresolved connection", "pipeline", p.ID, "err", err)
 		}
 	}
-	if !change.reclaim {
-		return
+	if change.reclaim {
+		m.reclaimForConnection(ctx, p.ID)
 	}
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, false); err != nil {
+}
+
+// reclaimForConnection returns a box-owned credential file to this
+// service's render, for a connection attached from a file.
+func (m *PipelineMirror) reclaimForConnection(ctx context.Context, id PipelineID) {
+	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, false); err != nil {
 		if m.Logger != nil {
-			m.Logger.WarnContext(ctx, "reclaim credentials for a connection: clear external flag", "pipeline", p.ID, "err", err)
+			m.Logger.WarnContext(ctx, "reclaim credentials for a connection: clear external flag", "pipeline", id, "err", err)
 		}
 		return
 	}
-	if err := m.Ownership.DeletePipelineCredentialRender(ctx, p.ID); err != nil && m.Logger != nil {
-		m.Logger.WarnContext(ctx, "reclaim credentials for a connection: drop render row", "pipeline", p.ID, "err", err)
+	if err := m.Ownership.DeletePipelineCredentialRender(ctx, id); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "reclaim credentials for a connection: drop render row", "pipeline", id, "err", err)
 	}
 }
 
@@ -225,7 +270,7 @@ func (m *PipelineMirror) attachPendingConnections(ctx context.Context, st *pipel
 		if !ok {
 			continue
 		}
-		if err := m.attachPendingConnection(ctx, listed, conn); err != nil {
+		if err := m.attachPendingConnection(ctx, st, ix, listed, conn); err != nil {
 			return err
 		}
 	}
@@ -234,7 +279,7 @@ func (m *PipelineMirror) attachPendingConnections(ctx context.Context, st *pipel
 
 // attachPendingConnection attaches conn to the listed needs-connection
 // pipeline.
-func (m *PipelineMirror) attachPendingConnection(ctx context.Context, listed *Pipeline, conn Connection) error {
+func (m *PipelineMirror) attachPendingConnection(ctx context.Context, st *pipelineAdoptState, ix connectionIndex, listed *Pipeline, conn Connection) error {
 	// The full row: the list carries no credentials.
 	p, err := m.Pipelines.GetPipeline(ctx, listed.ID)
 	if errors.Is(err, ErrPipelineNotFound) {
@@ -242,6 +287,14 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, listed *Pi
 	}
 	if err != nil {
 		return fmt.Errorf("get pipeline %s: %w", listed.ID, err)
+	}
+	// The list is the pass's snapshot: an edit this pass adopted may have
+	// named another connection or dropped the line, and a Console save may
+	// have entered credentials. Only a row still waiting for conn, and using
+	// no connection that exists, is attached.
+	if p.UnresolvedConnection != conn.Name || ix.attachedName(p, p.SourceCredentials) != "" {
+		listed.UnresolvedConnection = p.UnresolvedConnection
+		return nil
 	}
 	change, reason := attachConnection(p, conn)
 	if reason != "" {
@@ -252,7 +305,7 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, listed *Pi
 	if err := m.Pipelines.UpdatePipeline(ctx, p); err != nil {
 		return fmt.Errorf("attach connection %s to %s: %w", conn.Name, p.Name, err)
 	}
-	m.storeConnectionChange(ctx, p, conn.Name, change)
+	m.storeConnectionChange(ctx, st, p, conn.Name, change)
 	listed.UnresolvedConnection = ""
 	if m.Logger != nil {
 		m.Logger.InfoContext(ctx, "pipeline connection attached", "pipeline", p.ID, "connection", conn.Name)

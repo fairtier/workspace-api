@@ -152,7 +152,7 @@ func (m *PipelineMirror) restoreFile(ctx context.Context, client RepoFileClient,
 		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
 		return true, nil
 	}
-	handled, err = m.storeRestored(ctx, restored, current, filePath, blobSHA, t.moved, change, taken)
+	handled, err = m.storeRestored(ctx, st, restored, current, filePath, blobSHA, t.moved, change, taken)
 	if err == nil {
 		// One file brings a row back: a second carrying the same dlt_name
 		// is a copy, the import pass's to refuse.
@@ -194,7 +194,7 @@ func restoreNameRefusal(t restoreTarget, taken importedSet[PipelineID]) string {
 }
 
 // storeRestored writes the un-archive or the move and its bookkeeping.
-func (m *PipelineMirror) storeRestored(ctx context.Context, restored, before *Pipeline, filePath, blobSHA string, moved bool, change connectionChange, taken importedSet[PipelineID]) (bool, error) {
+func (m *PipelineMirror) storeRestored(ctx context.Context, st *pipelineAdoptState, restored, before *Pipeline, filePath, blobSHA string, moved bool, change connectionChange, taken importedSet[PipelineID]) (bool, error) {
 	store, outcome := m.Pipelines.UnarchivePipeline, outcomeRestored
 	if moved {
 		store, outcome = m.Pipelines.MovePipeline, outcomeMoved
@@ -206,7 +206,7 @@ func (m *PipelineMirror) storeRestored(ctx context.Context, restored, before *Pi
 		}
 		return false, fmt.Errorf("%s %s: %w", outcome, filePath, err)
 	}
-	m.storeConnectionChange(ctx, restored, before.UnresolvedConnection, change)
+	m.storeConnectionChange(ctx, st, restored, before.UnresolvedConnection, change)
 	recordAdoption(ctx, planePipelines, outcome,
 		attrRepoPath.String(filePath), attrPipelineID.String(string(restored.ID)))
 	m.recordDefinitionRender(ctx, restored.ID, filePath, blobSHA)

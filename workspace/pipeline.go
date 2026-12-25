@@ -749,13 +749,22 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	if credentialsTouched && existing.CredentialsExternal {
 		s.reclaimCredentials(ctx, p.ID)
 	}
-	if credentialsTouched && existing.UnresolvedConnection != "" {
+	pending := credentialsTouched && existing.UnresolvedConnection != ""
+	if pending {
 		// Credentials entered here replace the connection the file named
 		// and the workspace never had; the next render drops the line.
-		s.clearUnresolvedConnection(ctx, p.ID)
+		s.setUnresolvedConnection(ctx, p.ID, "")
 	}
 	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, p.Name, func(ctx context.Context) error {
-		return s.Pipelines.UpdatePipeline(ctx, existing)
+		if err := s.Pipelines.UpdatePipeline(ctx, existing); err != nil {
+			return err
+		}
+		if pending {
+			// The stored credentials are the old ones again: so is the
+			// connection the file is waiting for.
+			s.setUnresolvedConnection(ctx, p.ID, existing.UnresolvedConnection)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -780,16 +789,16 @@ func (s *PipelineService) reclaimCredentials(ctx context.Context, id PipelineID)
 	}
 }
 
-// clearUnresolvedConnection forgets the connection name a file gave a
-// pipeline that the workspace does not have. Best-effort, like
+// setUnresolvedConnection sets the connection name a file gave a pipeline
+// that the workspace does not have ("" forgets it). Best-effort, like
 // reclaimCredentials: a failure leaves the line in the file until the next
 // credential edit.
-func (s *PipelineService) clearUnresolvedConnection(ctx context.Context, id PipelineID) {
+func (s *PipelineService) setUnresolvedConnection(ctx context.Context, id PipelineID, name string) {
 	if s.Ownership == nil {
 		return
 	}
-	if err := s.Ownership.SetPipelineUnresolvedConnection(ctx, id, ""); err != nil {
-		s.Logger.WarnContext(ctx, "clear unresolved connection", "pipeline", id, "err", err)
+	if err := s.Ownership.SetPipelineUnresolvedConnection(ctx, id, name); err != nil {
+		s.Logger.WarnContext(ctx, "set unresolved connection", "pipeline", id, "err", err)
 	}
 }
 

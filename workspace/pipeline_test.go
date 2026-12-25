@@ -1474,3 +1474,44 @@ func (f fixedVersion) VersionAt(context.Context, string, workspace.PipelineID, s
 	c := *f.p
 	return &c, nil
 }
+
+// A failed commit's compensation writes the previous row back only over the
+// version its own save left: a write that came in between is not undone.
+func TestPipelineUpdateCompensatesOverItsOwnVersion(t *testing.T) {
+	acmeResolver := &mockCustomerReader{
+		getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+			return &workspace.Workspace{Slug: "acme"}, nil
+		},
+	}
+	existing := &workspace.Pipeline{
+		ID: "p1", CustomerSlug: "acme", Name: "old", DisplayName: "old", Version: 6,
+		SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://old.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+	}
+	var pres []workspace.Precondition
+	svc := &workspace.PipelineService{
+		Workspaces: acmeResolver,
+		Pipelines: &mockPipelineRepo{
+			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+				cp := *existing
+				return &cp, nil
+			},
+			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+				pres = append(pres, p.IfVersion)
+				p.Version = 7 + int64(len(pres)) // the save's own write: 8
+				return nil
+			},
+		},
+		Mirror: &hardFailMirror{err: workspace.ErrBoxUnreachable},
+		Logger: slog.Default(),
+	}
+	_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
+		ID: "p1", DisplayName: "new", IfVersion: workspace.IfVersion(6),
+		SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+	})
+	if !errors.Is(err, workspace.ErrBoxUnreachable) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(pres) != 2 || !pres[1].Set() || pres[1].Version() != 8 {
+		t.Fatalf("preconditions = %+v, want the compensation made over version 8", pres)
+	}
+}

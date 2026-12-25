@@ -578,3 +578,43 @@ func TestGetEnabledPipelines_NoDestinationForAnImportedDefinition(t *testing.T) 
 		t.Fatalf("an imported definition must not be vouched for: %+v", out)
 	}
 }
+
+// An upload or delete writes the files list against the version it read; a
+// write that came in between is kept, and the change is made again on top.
+func TestFileDropDeleteKeepsAConcurrentWrite(t *testing.T) {
+	stored := workspace.Pipeline{
+		ID: "pid-1", CustomerSlug: "acme", SourceType: workspace.SourceTypeFileUpload, Version: 3,
+		SourceConfig: json.RawMessage(`{"files":[{"name":"orders","file":"orders.csv"}]}`),
+	}
+	writes := 0
+	svc := fileDropFixture(&stored, &mockObjectStore{})
+	svc.Pipelines = &mockPipelineRepo{
+		getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+			cp := stored
+			return &cp, nil
+		},
+		updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+			writes++
+			if writes == 1 {
+				// Another upload committed first.
+				stored.SourceConfig = json.RawMessage(`{"files":[{"name":"orders","file":"orders.csv"},{"name":"users","file":"users.csv"}]}`)
+				stored.Version = 4
+			}
+			if err := p.IfVersion.Check("pipeline", stored.Version); err != nil {
+				return err
+			}
+			stored.SourceConfig, stored.Version = p.SourceConfig, stored.Version+1
+			return nil
+		},
+	}
+	if err := svc.Delete(context.Background(), "u1", "pid-1", "orders.csv"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	var cfg struct {
+		Files []workspace.UploadedFile `json:"files"`
+	}
+	_ = json.Unmarshal(stored.SourceConfig, &cfg)
+	if writes != 2 || len(cfg.Files) != 1 || cfg.Files[0].File != "users.csv" {
+		t.Fatalf("after %d writes files = %+v, want the concurrent upload kept", writes, cfg.Files)
+	}
+}

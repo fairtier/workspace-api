@@ -526,7 +526,8 @@ own SQL (`AND version = $n`, or under the row lock a delete already takes),
 so it holds against every writer, not only those under the saves hold; the
 services check once more before they validate anything. A save that has to
 undo its write because the commit to git failed undoes it only over its own
-version, so a write that came in between is kept, and a file upload or
+version, so a write that came in between is kept (built on the failed save,
+which then stays too, and the next converge commits both), and a file upload or
 delete writes the pipeline's files list against the version it read, again
 on a conflict. Credentials are
 encrypted with a random nonce, so a save that keeps them reuses the stored

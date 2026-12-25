@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -119,11 +120,11 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 		return nil // already refused and reported this exact commit
 	}
 
-	content, _, err := client.GetContents(ctx, pipelinesRepo, row.Path)
-	if err != nil {
-		return fmt.Errorf("get %s: %w", row.Path, err)
+	content, current, err := m.readForeignEdit(ctx, client, row.Path, p.ID)
+	if err != nil || current == nil {
+		return err
 	}
-	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, p)
+	adopted, refuseReason, err := m.adoptablePipeline(ctx, content, current)
 	if err != nil {
 		return err
 	}
@@ -141,6 +142,26 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, p.CustomerSlug, row.Path, p.ID)
 	return nil
+}
+
+// readForeignEdit reads the edited file and the whole row it edits. The pass
+// lists rows without their credentials (the list never selects them), and
+// the adopted row keeps the stored ones: built from a listed row it would
+// store none, and the next converge would delete the .age file. A nil row
+// means it was archived since the list, and there is nothing to adopt into.
+func (m *PipelineMirror) readForeignEdit(ctx context.Context, client RepoFileClient, filePath string, id PipelineID) (string, *Pipeline, error) {
+	content, _, err := client.GetContents(ctx, pipelinesRepo, filePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("get %s: %w", filePath, err)
+	}
+	current, err := m.Pipelines.GetPipeline(ctx, id)
+	if errors.Is(err, ErrPipelineNotFound) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("get pipeline %s: %w", id, err)
+	}
+	return content, current, nil
 }
 
 // adoptablePipeline is parseAdoptablePipeline plus the refusal of a new

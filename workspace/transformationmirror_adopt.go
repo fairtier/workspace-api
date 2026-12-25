@@ -3,6 +3,7 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -135,11 +136,11 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 		return false, nil // already refused and reported this exact commit
 	}
 
-	content, _, err := client.GetContents(ctx, transformationsRepo, row.Path)
-	if err != nil {
-		return false, fmt.Errorf("get %s: %w", row.Path, err)
+	content, current, err := m.readForeignEdit(ctx, client, row.Path, t.ID)
+	if err != nil || current == nil {
+		return false, err
 	}
-	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, t)
+	adopted, refuseReason, err := m.parseAdoptableTransformation(ctx, content, current)
 	if err != nil {
 		return false, err
 	}
@@ -157,6 +158,25 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 	m.recordDefinitionRender(ctx, t.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, t.CustomerSlug, row.Path)
 	return true, nil
+}
+
+// readForeignEdit reads the edited file and the whole row it edits: the
+// listed row carries no git credentials (the list never selects them), and
+// the adopted row keeps the stored ones. A nil row means it was deleted since
+// the list, and there is nothing to adopt into.
+func (m *TransformationMirror) readForeignEdit(ctx context.Context, client RepoFileClient, filePath string, id TransformationID) (string, *Transformation, error) {
+	content, _, err := client.GetContents(ctx, transformationsRepo, filePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("get %s: %w", filePath, err)
+	}
+	current, err := m.Transformations.GetTransformation(ctx, id)
+	if errors.Is(err, ErrTransformationNotFound) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("get transformation %s: %w", id, err)
+	}
+	return content, current, nil
 }
 
 // fileSchemas normalizes a file's schemas and refuses names a pipeline loads

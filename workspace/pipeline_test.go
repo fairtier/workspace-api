@@ -68,8 +68,22 @@ func (m *mockPipelineRepo) CreatePipeline(ctx context.Context, p *workspace.Pipe
 	return m.createPipelineFn(ctx, p)
 }
 
+// GetPipeline defaults to a scan of listPipelinesByCustomerFn (whose slug
+// argument the mocks ignore).
 func (m *mockPipelineRepo) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
-	return m.getPipelineFn(ctx, id)
+	if m.getPipelineFn != nil || m.listPipelinesByCustomerFn == nil {
+		return m.getPipelineFn(ctx, id)
+	}
+	ps, err := m.listPipelinesByCustomerFn(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range ps {
+		if ps[i].ID == id {
+			return &ps[i], nil
+		}
+	}
+	return nil, workspace.ErrPipelineNotFound
 }
 
 // GetPipelineByName defaults to a scan of listPipelinesByCustomerFn.
@@ -77,7 +91,10 @@ func (m *mockPipelineRepo) GetPipelineByName(ctx context.Context, customerSlug, 
 	if m.getPipelineByNameFn != nil {
 		return m.getPipelineByNameFn(ctx, customerSlug, name)
 	}
-	ps, err := m.ListPipelinesByCustomer(ctx, customerSlug)
+	if m.listPipelinesByCustomerFn == nil {
+		return nil, workspace.ErrPipelineNotFound
+	}
+	ps, err := m.listPipelinesByCustomerFn(ctx, customerSlug)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +107,19 @@ func (m *mockPipelineRepo) GetPipelineByName(ctx context.Context, customerSlug, 
 }
 
 // ListPipelinesByCustomer is empty when no function is set: a create looks
-// the taken names up.
+// the taken names up. Like Postgres's list it carries no credentials; the
+// Get methods' defaults return the rows whole.
 func (m *mockPipelineRepo) ListPipelinesByCustomer(ctx context.Context, customerSlug string) ([]workspace.Pipeline, error) {
 	if m.listPipelinesByCustomerFn == nil {
 		return nil, nil
 	}
-	return m.listPipelinesByCustomerFn(ctx, customerSlug)
+	ps, err := m.listPipelinesByCustomerFn(ctx, customerSlug)
+	out := make([]workspace.Pipeline, len(ps))
+	for i, p := range ps {
+		p.SourceCredentials = nil
+		out[i] = p
+	}
+	return out, err
 }
 
 func (m *mockPipelineRepo) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) error {

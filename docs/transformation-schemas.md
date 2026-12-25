@@ -97,7 +97,9 @@ dropped, which is why such a namespace stays closed to pipelines.
 
 All transformations run as one catalog account, so a project can write to the
 schemas another transformation lists. The setting bounds what dbt as a whole
-may write, not one transformation against another. dbt can also delete one of
+may write, not one transformation against another (rights per
+transformation are designed but deferred, see
+[below](#per-transformation-catalog-rights-designed-deferred)). dbt can also delete one of
 its own empty schemas or change its properties; the next pass creates it again
 or puts the mark back.
 
@@ -156,3 +158,77 @@ POST <catalog>/catalog/v1/<warehouse-id>/namespaces/<name>/properties
 The migration (`000010_transformation_schemas`) is additive: an older binary
 ignores the column and the table. Rolling back below it with its down migration
 drops the record; the marks in the catalog remain and are recorded again.
+
+## Per-transformation catalog rights: designed, deferred
+
+Decided 2026-12-25: not built until there is a reason to. This section keeps
+the design so that the work starts from it when one comes.
+
+**Why not now.** The boundary that matters is already closed: dbt can't write
+to a namespace a pipeline loads into, and it can't create namespaces. What is
+left is one transformation against another inside the same workspace. Every
+member of a workspace can already edit both and read every table (there is a
+single Admin flag, no per-project access), so per-transformation rights would
+guard only against code: dbt packages, commits to a connected repository, and
+mistakes. And transformations commonly share one project, split by selector,
+where both would need the same schemas anyway.
+
+**What starts it.** Any one of:
+
+- the first workspace with transformations from two repositories with
+  different committers (a connected `repo_url` beside the hosted repository);
+- a customer asking for access per project;
+- a fully managed shape where several teams share one workspace.
+
+**The design.**
+
+- A transformation "owns" the schemas **declared on it** (its Schemas
+  setting), keyed by transformation id. The authority comes from outside the
+  code it confines, as it does today. Two transformations listing one schema
+  both write it.
+- Reads stay warehouse-wide, through a shared role `transformation-readers`.
+  Narrowing them later, as an opt-in, is a `select` per namespace on the
+  transformation's own role plus removal from the reader role.
+- Per transformation, three things: a Kubernetes ServiceAccount `dbt-<id>` in
+  the transform namespace, with no Kubernetes rights; its Lakekeeper user; and
+  a role `transformation-<id>` with `create` and `modify` on that
+  transformation's schemas.
+- workspace-api owns all three, in the reconcile it already runs (startup,
+  hourly, after saves and adopt passes). It gets a minimal in-cluster client
+  for ServiceAccounts, limited to that one namespace; without in-cluster
+  configuration (a workspace-api run outside Kubernetes) the step does
+  nothing. Drift is repaired by comparing the account's UID with the
+  registered user (a deleted and re-made account is registered again).
+  Accounts, users and roles with the prefixes that no transformation has any
+  more are swept. A rename changes nothing (the key is the id); a delete
+  removes all three.
+- The worker gets the account name in `TransformationConfigItem` and runs the
+  pod as that account.
+- It retires the machine's grant job (one fewer holder of the catalog
+  administrator's credential), the shared `dbt-run` account and the role
+  `transformations`, and the `container` run mode.
+
+**Rejected.**
+
+- One account, with a role per transformation selected at run time: the
+  account's token holds every role it is a member of, so the selection binds
+  nothing.
+- Binding the rights at run time in the worker: the worker would need the
+  catalog administrator's credential.
+- A GitOps job doing the grants: it doesn't run on the events (a save, a
+  delete) that change them.
+
+**Size and order, when started.** About two to three weeks. workspace-api
+first, then dlt-worker, then workspace-gitops, a soak, and the removal of the
+shared account, role, grant job and `container` mode last. Rollback is by
+pin. Checks on a test workspace: the accounts, users and grants exist; runs
+are green; the dbt-isolation probe is extended to expect a 403 when writing to
+another transformation's schema; an account deleted by hand is registered
+again; delete cleans up all three.
+
+**Unverified, to settle first.**
+
+- Whether a new principal with only `modify` on a namespace can replace the
+  tables an old principal created there, after the old principal's user is
+  deleted (Lakekeeper ownership). A half-day spike on a local k3s.
+- Whether Lakekeeper removes a role's grants when the role is deleted.

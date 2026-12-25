@@ -336,9 +336,13 @@ whether to offer them. Everyone else is refused with `PERMISSION_DENIED`.
 **Who is an administrator.** A workspace defines no roles of its own; the only
 administrative mark it has is Casdoor's: a user of the workspace's
 organization whose `isAdmin` is set (Casdoor's "Is admin", an administrator of
-that organization). That is who administers tokens. On a FairTier box that is
-the organization's seeded `admin` user, and nobody else until someone sets the
-flag in the workspace's Casdoor; members FairTier adds are not administrators.
+that organization). That is who administers tokens. On a self-hosted
+workspace that is the organization's seeded `admin` user, and nobody else until
+someone sets the flag in the workspace's Casdoor. On a workspace FairTier
+manages, FairTier also sets the flag on the users it adds for the account's
+owners, and forbids the users of people removed from the account while it
+still has an owner, lifting only a ban it set itself; users the workspace made
+itself keep whatever the workspace gives them.
 The flag is read from Casdoor on each call, like membership, not from the
 sign-in token's claims.
 

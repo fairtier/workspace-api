@@ -62,6 +62,35 @@ func TestPipelineArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("archive refuses a pipeline something still names", func(t *testing.T) {
+		err := r.ArchivePipeline(ctx, orders.ID, time.Now())
+		var inUse *workspace.ErrInUse
+		if !errors.As(err, &inUse) || !errors.Is(err, workspace.ErrResourceInUse) {
+			t.Fatalf("archive of a referenced pipeline: err = %v", err)
+		}
+		if want := "used by workflow nightly and transformation marts; remove it there first"; err.Error() != want {
+			t.Errorf("message = %q, want %q", err, want)
+		}
+		if _, err := r.GetPipeline(ctx, orders.ID); err != nil {
+			t.Fatalf("the refused archive changed the row: %v", err)
+		}
+		runs, _ := r.ListRecentRuns(ctx, orders.ID, 10)
+		for _, run := range runs {
+			if run.ID == pending.ID && run.Status != "pending" {
+				t.Errorf("the refused archive failed the pending run: %q", run.Status)
+			}
+		}
+		// Remove the references, as a user would, and the archive goes
+		// through.
+		tr.TriggerAfterPipelineID = ""
+		if err := r.UpdateTransformation(ctx, tr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM workflow_steps WHERE workflow_id = $1`, w.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("archive keeps the row and its history, and hides it from everything live", func(t *testing.T) {
 		if err := r.ArchivePipeline(ctx, orders.ID, time.Now()); err != nil {
 			t.Fatal(err)
@@ -113,14 +142,15 @@ func TestPipelineArchive(t *testing.T) {
 			}
 		}
 
-		gotTr, _ := r.GetTransformation(ctx, tr.ID)
-		if gotTr.TriggerAfterPipelineID != "" {
-			t.Errorf("transformation still triggered by an archived pipeline: %q", gotTr.TriggerAfterPipelineID)
+		// Nothing may name it while it is archived.
+		tr.TriggerAfterPipelineID = orders.ID
+		if err := r.UpdateTransformation(ctx, tr); err == nil {
+			t.Error("a transformation was chained after an archived pipeline")
 		}
-		gotW, _ := r.GetWorkflow(ctx, w.ID)
-		if len(gotW.Steps) != 0 {
-			t.Errorf("workflow still runs an archived pipeline: %+v", gotW.Steps)
+		if _, err := db.ExecContext(ctx, `INSERT INTO workflow_steps (workflow_id, position, kind, pipeline_id) VALUES ($1, 0, 'pipeline', $2)`, w.ID, orders.ID); err == nil {
+			t.Error("a workflow step names an archived pipeline")
 		}
+		tr.TriggerAfterPipelineID = ""
 		defs, _ := r.GetPipelineDefinitionRenders(ctx, slug)
 		credRenders, _ := r.GetPipelineCredentialRenders(ctx, slug)
 		if len(defs) != 0 || len(credRenders) != 0 {
@@ -245,6 +275,37 @@ func TestPipelineArchive(t *testing.T) {
 		}
 		if err := <-done; !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Fatalf("pending run queued after the archive committed: err = %v", err)
+		}
+	})
+
+	t.Run("a reference racing the archive waits for it, then is refused", func(t *testing.T) {
+		target := create(t, "target", "Target")
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The archive's first step: lock the row, then read its references.
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM pipelines WHERE id = $1 FOR UPDATE`, target.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := db.ExecContext(ctx, `INSERT INTO workflow_steps (workflow_id, position, kind, pipeline_id) VALUES ($1, 0, 'pipeline', $2)`, w.ID, target.ID)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("the step did not wait for the archive: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pipelines SET archived_at = now() WHERE id = $1`, target.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil {
+			t.Fatal("a step was added to a pipeline archived concurrently")
 		}
 	})
 

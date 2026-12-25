@@ -56,6 +56,9 @@ const MaxWorkflowSteps = 20
 type Workflow struct {
 	ID           WorkflowID
 	CustomerSlug string
+	// RepoFile is what the adopt pass last made of the resource's file in the
+	// box repo (read surfaces only; RepoFiles on the service fills it).
+	RepoFile RepoFileState
 	// Name is the workflow's name (the API's slug): a lowercase DNS label,
 	// unique per workspace and fixed at create (resource_name.go). It is the
 	// path of its file in the box repo, workflows/<name>.yaml.
@@ -262,8 +265,14 @@ type WorkflowService struct {
 	Mirror WorkflowMirrorer
 	// Users resolves the acting user so mirrored commits carry them as git
 	// author. Optional.
-	Users  UserReader
-	Logger *slog.Logger
+	Users UserReader
+	// Schemas serialises the saves with the adopt passes and the pipeline
+	// and transformation saves (HoldSaves). Nil: no lock.
+	Schemas *TransformationSchemas
+	// RepoFiles fills the read surfaces' RepoFile from the render
+	// bookkeeping. Nil leaves it empty.
+	RepoFiles WorkflowDefinitionRenderReader
+	Logger    *slog.Logger
 }
 
 // commitMirror converges the box repo on the request path. deleted, when
@@ -290,7 +299,10 @@ func (s *WorkflowService) commitMirror(ctx context.Context, callerID core.UserID
 // commitOrCompensate is the git-first save tail: converge the repo and, on
 // failure, roll the row back so the failed save leaves no state. A failed
 // compensation is logged, not returned.
-func (s *WorkflowService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id WorkflowID, deleted *Workflow, compensate func(context.Context) error) error {
+func (s *WorkflowService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id WorkflowID, name string, deleted *Workflow, compensate func(context.Context) error) error {
+	// The saved workflow is newer intent than a commit to its file
+	// (PipelineService.commitOrCompensate).
+	ctx = withSavedResource(ctx, planeWorkflows, string(id), name)
 	err := s.commitMirror(ctx, callerID, customerSlug, deleted)
 	if err == nil {
 		return nil
@@ -329,6 +341,10 @@ func (s *WorkflowService) ownedWorkflow(ctx context.Context, callerID core.UserI
 
 // CreateWorkflow creates a new, enabled workflow in the caller's workspace.
 func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.UserID, w *Workflow) (*Workflow, error) {
+	// Under the saves lock, with the adopt passes and the other kinds'
+	// saves: a step can't name a target a delete is removing.
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("get customer: %w", err)
@@ -348,7 +364,7 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 	if err := s.Workflows.CreateWorkflow(ctx, w); err != nil {
 		return nil, fmt.Errorf("create workflow: %w", err)
 	}
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", w.ID, nil, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", w.ID, w.Name, nil, func(ctx context.Context) error {
 		return s.Workflows.DeleteWorkflow(ctx, w.ID)
 	}); err != nil {
 		return nil, err
@@ -421,6 +437,9 @@ func (s *WorkflowService) ListWorkflows(ctx context.Context, callerID core.UserI
 	for i := range workflows {
 		workflows[i].LastRunError = ErrorSummary(workflows[i].LastRunError, maxLastRunErrorLen)
 	}
+	if err := withWorkflowRepoFiles(ctx, s.RepoFiles, ws.Slug, workflows); err != nil {
+		return nil, err
+	}
 	return workflows, nil
 }
 
@@ -444,6 +463,11 @@ func (s *WorkflowService) withRecentRuns(ctx context.Context, w *Workflow) (*Wor
 	if len(runs) > 0 {
 		w.SetLastRun(&runs[0])
 	}
+	one := []Workflow{*w}
+	if err := withWorkflowRepoFiles(ctx, s.RepoFiles, w.CustomerSlug, one); err != nil {
+		return nil, nil, err
+	}
+	w.RepoFile = one[0].RepoFile
 	return w, runs, nil
 }
 
@@ -466,6 +490,10 @@ func (s *WorkflowService) GetWorkflowByName(ctx context.Context, callerID core.U
 
 // UpdateWorkflow replaces a workflow's definition, verifying ownership.
 func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.UserID, w *Workflow) (*Workflow, error) {
+	// Under the saves lock, with the adopt passes and the other kinds'
+	// saves: a step can't name a target a delete is removing.
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	ws, existing, err := s.ownedWorkflow(ctx, callerID, w.ID)
 	if err != nil {
 		return nil, err
@@ -484,7 +512,7 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := s.Workflows.UpdateWorkflow(ctx, w); err != nil {
 		return nil, fmt.Errorf("update workflow: %w", err)
 	}
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", w.ID, nil, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", w.ID, existing.Name, nil, func(ctx context.Context) error {
 		return s.Workflows.UpdateWorkflow(ctx, existing)
 	}); err != nil {
 		return nil, err
@@ -495,6 +523,10 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 // SetWorkflowEnabled turns a workflow's schedule on or off, verifying
 // ownership, without touching its definition.
 func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.UserID, id WorkflowID, enabled bool) (*Workflow, error) {
+	// Under the saves lock, with the adopt passes and the other kinds'
+	// saves: a step can't name a target a delete is removing.
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	ws, w, err := s.ownedWorkflow(ctx, callerID, id)
 	if err != nil {
 		return nil, err
@@ -502,7 +534,7 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 	if err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now()); err != nil {
 		return nil, fmt.Errorf("set workflow enabled: %w", err)
 	}
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "set enabled", id, nil, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "set enabled", id, w.Name, nil, func(ctx context.Context) error {
 		return s.Workflows.SetWorkflowEnabled(ctx, id, w.Enabled, w.UpdatedAt)
 	}); err != nil {
 		return nil, err
@@ -513,6 +545,10 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 // DeleteWorkflow deletes a workflow and its run history, verifying
 // ownership.
 func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.UserID, id WorkflowID) error {
+	// Under the saves lock, with the adopt passes and the other kinds'
+	// saves: a step can't name a target a delete is removing.
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	ws, existing, err := s.ownedWorkflow(ctx, callerID, id)
 	if err != nil {
 		return err
@@ -524,7 +560,7 @@ func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.User
 	// gone (FK cascade), the same loss as a successful delete. The id is kept
 	// when the store can import, so the file the failed commit left behind
 	// still names this workflow.
-	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, existing, func(ctx context.Context) error {
+	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, existing.Name, existing, func(ctx context.Context) error {
 		if imp, ok := s.Workflows.(WorkflowImporter); ok {
 			return imp.ImportWorkflow(ctx, existing)
 		}

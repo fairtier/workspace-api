@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fairtier/workspace-api/core"
@@ -250,8 +251,7 @@ type TransformationSchemas struct {
 	Logger *slog.Logger
 
 	mu sync.Mutex
-	// saves serialises the saves that check a pipeline dataset or a
-	// transformation schema against the other kind (LockSaves).
+	// saves serialises the writes to definitions (HoldSaves).
 	saves sync.Mutex
 	// afterSave, in tests, is called when a background pass ends.
 	afterSave func()
@@ -284,15 +284,51 @@ func (s *TransformationSchemas) session(ctx context.Context, ws *Workspace) (*ca
 	return &catalogSession{url: url, token: token, warehouseID: id}, true, nil
 }
 
-// LockSaves serialises pipeline and transformation saves of one process, so
-// that a dataset and a schema of the same name, saved at once, can't both pass
-// their check. Nil receiver: nothing to lock.
-func (s *TransformationSchemas) LockSaves() func() {
+// HoldSaves serialises the writes of one process to pipelines,
+// transformations and workflows: the API's saves and the adopt passes that
+// take repo commits in. A dataset and a schema of the same name, saved at
+// once, can't both pass their check, a delete can't miss a reference a save
+// is adding, and a save's converge can't run between an adopt pass's reads
+// and its writes. Nil receiver: nothing to lock.
+//
+// The lock is a plain mutex, so it is not reentrant by itself; the context
+// returned carries the hold instead, and HoldSaves on a context that already
+// holds the lock (a save's converge running the adopt pass first) takes
+// nothing and releases nothing. Pass that context down, and don't hand it to
+// a goroutine that outlives the hold (WithoutSavesHold).
+func (s *TransformationSchemas) HoldSaves(ctx context.Context) (context.Context, func()) {
 	if s == nil {
-		return func() {}
+		return ctx, func() {}
+	}
+	if h, ok := ctx.Value(savesHoldKey{}).(*savesHold); ok && h != nil && h.s == s && h.held.Load() {
+		return ctx, func() {}
 	}
 	s.saves.Lock()
-	return s.saves.Unlock
+	h := &savesHold{s: s}
+	h.held.Store(true)
+	return context.WithValue(ctx, savesHoldKey{}, h), func() {
+		h.held.Store(false)
+		s.saves.Unlock()
+	}
+}
+
+// savesHold is one HoldSaves hold, carried by the context of the code that
+// runs under it. held turns false on release, so a context that outlived its
+// hold takes the lock again rather than run unlocked.
+type savesHold struct {
+	s    *TransformationSchemas
+	held atomic.Bool
+}
+
+type savesHoldKey struct{}
+
+// WithoutSavesHold is ctx without the HoldSaves hold it may carry, for work
+// started in the background under a hold: it takes the lock for itself.
+func WithoutSavesHold(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(savesHoldKey{}).(*savesHold); !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, savesHoldKey{}, (*savesHold)(nil))
 }
 
 // reserved returns the namespaces recorded as made for transformations.
@@ -686,7 +722,8 @@ func (s *TransformationSchemas) importEarlier(ctx context.Context, slug string, 
 	}
 	// Read, check and write under the lock of the API's saves, so that no
 	// save of a pipeline or a transformation falls between.
-	defer s.LockSaves()()
+	ctx, unlock := s.HoldSaves(ctx)
+	defer unlock()
 	transformations, err := s.Transformations.ListTransformationsByCustomer(ctx, slug)
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)
@@ -914,7 +951,7 @@ func (s *TransformationSchemas) reconcileAfterSave(ctx context.Context, slug str
 	if s == nil {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
+	ctx = WithoutSavesHold(context.WithoutCancel(ctx))
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()

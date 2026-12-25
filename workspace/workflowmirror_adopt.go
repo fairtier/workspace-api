@@ -37,29 +37,30 @@ import (
 //   - a rendered file that is gone and was not moved → the workflow is
 //     deleted (Importer only). Never on an empty repo listing, which is a
 //     reset or unreadable repo rather than anyone's intent, and never when
-//     massDeletionFiles or more rendered files are gone at once: that is far
-//     more often a bad merge, a reset branch or an agent's sweeping edit than
-//     a decision, and each deletion takes run history with it. The pass then
-//     deletes nothing and says so once, and keeps holding each of those
-//     workflows (persisted) until its file is back or it is deleted in the
-//     Console; deleting several workflows on purpose is the Console's job,
-//     or one file per sweep.
+//     massDeletionFiles or more definition files of the repo (workflows and
+//     transformations alike) are gone at once: that is far more often a bad
+//     merge, a reset branch or an agent's sweeping edit than a decision, and
+//     each deletion takes run history with it. The pass then deletes nothing
+//     and says so once, and keeps holding each of those workflows
+//     (persisted) until its file is back or it is deleted in the Console;
+//     deleting several workflows on purpose is the Console's job, or one
+//     file per sweep. See mirror_deletions.go, shared with the pipeline and
+//     transformation passes.
 //
-// Additions and deletions go further than the pipeline and transformation
-// passes, which leave them to the Console. A workflow is pure configuration —
-// no credentials, no data, only references — so on the box, where the repo
-// is the source of truth, a file in git is allowed to be the whole of it.
-// Deleting the file deletes the workflow's run history with it, exactly as
-// DeleteWorkflow does.
+// A workflow is pure configuration — no credentials, no data, only
+// references — so on the box, where the repo is the source of truth, a file
+// in git is allowed to be the whole of it. Deleting the file deletes the
+// workflow's run history with it, exactly as DeleteWorkflow does. Nothing
+// references a workflow, so no deletion of one is ever refused.
 //
 // Loop safety: every write the mirror makes, and every commit this pass
 // adopts, is recorded as the row's blob sha, so the next pass sees nothing
 // foreign. A re-render after an adoption (the file normalised to the
 // rendered form) is the mirror's own write and raises no drift.
 
-// AdoptCustomer runs one workflow adopt pass for a customer. Run it after the
-// pipeline and transformation passes of the same sweep: a step can only
-// resolve against targets that exist.
+// AdoptCustomer runs one workflow adopt pass for a customer, deletions
+// included. Run it after the pipeline and transformation passes of the same
+// sweep: a step can only resolve against targets that exist.
 func (m *WorkflowMirror) AdoptCustomer(ctx context.Context, customerSlug string) (err error) {
 	ctx, span := tracer.Start(ctx, "WorkflowMirror.AdoptCustomer", trace.WithAttributes(
 		attrSlug.String(customerSlug),
@@ -67,36 +68,83 @@ func (m *WorkflowMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	))
 	defer func() { endSpan(span, err) }()
 
-	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
-	if err != nil || !ok {
-		return err
-	}
-	if m.DefinitionRenders == nil {
-		return nil // no bookkeeping — cannot tell foreign commits apart
-	}
-	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	// Under the lock of the API's saves, as the other two passes: a
+	// workflow save's converge can't fall between the reads and the writes.
+	ctx, unlock := m.Schemas.HoldSaves(ctx)
+	defer unlock()
+	moved, err := m.adoptChanges(ctx, customerSlug)
 	if err != nil {
 		return err
 	}
-	span.SetAttributes(
+	return m.adoptDeletions(ctx, customerSlug, moved)
+}
+
+// adoptChanges is the pass without deletions: renames, imports and edits.
+// It returns the workflows adopted (or refused) at a new path, which
+// adoptDeletions must not take for deleted. The caller holds HoldSaves.
+func (m *WorkflowMirror) adoptChanges(ctx context.Context, customerSlug string) (map[WorkflowID]bool, error) {
+	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
+	if err != nil || !ok || m.DefinitionRenders == nil {
+		return nil, err // no bookkeeping — cannot tell foreign commits apart
+	}
+	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.Int("workspace.repo.definition_files", len(st.yamlTree)),
 		attribute.Int("workspace.workflows", len(st.workflows)),
 	)
 
 	moved, err := m.adoptUntracked(ctx, client, customerSlug, st)
 	if err != nil {
+		return nil, err
+	}
+	for i := range st.workflows {
+		w := &st.workflows[i]
+		if moved[w.ID] || st.isSaved(w.ID) {
+			continue
+		}
+		if err := m.adoptTracked(ctx, client, w, st); err != nil {
+			return nil, err
+		}
+	}
+	return moved, nil
+}
+
+// adoptDeletions deletes the workflows whose rendered file is gone, behind
+// the mass-deletion guard (Importer only). moved is adoptChanges' result.
+// The caller holds HoldSaves.
+func (m *WorkflowMirror) adoptDeletions(ctx context.Context, customerSlug string, moved map[WorkflowID]bool) error {
+	if m.Importer == nil || m.DefinitionRenders == nil {
+		return nil
+	}
+	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
+	if err != nil || !ok {
+		return err
+	}
+	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	if err != nil {
 		return err
 	}
 	if err := m.guardMassDeletion(ctx, customerSlug, st, moved); err != nil {
 		return err
 	}
+	return m.deleteMissing(ctx, st, moved)
+}
+
+// deleteMissing deletes the workflows whose file is gone and not held.
+func (m *WorkflowMirror) deleteMissing(ctx context.Context, st *workflowAdoptState, moved map[WorkflowID]bool) error {
 	for i := range st.workflows {
 		w := &st.workflows[i]
-		if moved[w.ID] {
+		row, tracked := st.renders[w.ID]
+		if !tracked || moved[w.ID] || st.isSaved(w.ID) {
 			continue
 		}
-		if err := m.adoptTracked(ctx, client, w, st); err != nil {
-			return err
+		if _, inTree := st.yamlTree[row.Path]; !inTree {
+			if err := m.adoptDeletion(ctx, w, row.Path, st); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -109,6 +157,9 @@ type workflowAdoptState struct {
 	renders   map[WorkflowID]WorkflowDefinitionRender
 	tracked   map[string]WorkflowID // render path → workflow
 	yamlTree  map[string]string
+	// transformationTree is the repo's transformations/*.yaml, for the
+	// mass-deletion guard, which counts both kinds of the one repo.
+	transformationTree map[string]string
 	// repoEmpty is a listing with no files at all: a reset or unreadable
 	// repo, never a reason to delete anything.
 	repoEmpty bool
@@ -116,6 +167,12 @@ type workflowAdoptState struct {
 	// like repoEmpty, never deleted.
 	held map[WorkflowID]bool
 	keys *workflowTargetKeys
+	// saved is the workflow whose save runs this pass, if any.
+	saved savedResource
+}
+
+func (st *workflowAdoptState) isSaved(id WorkflowID) bool {
+	return st.saved.id != "" && st.saved.id == string(id)
 }
 
 func (m *WorkflowMirror) loadAdoptState(ctx context.Context, client RepoFileClient, customerSlug string) (*workflowAdoptState, error) {
@@ -123,7 +180,8 @@ func (m *WorkflowMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
-	st := &workflowAdoptState{yamlTree: workflowTreeYAML(tree), repoEmpty: len(tree) == 0}
+	st := &workflowAdoptState{yamlTree: workflowTreeYAML(tree), transformationTree: transformationTreeYAML(tree), repoEmpty: len(tree) == 0}
+	st.saved, _ = savedOf(ctx, planeWorkflows)
 	if st.keys, err = m.loadTargetKeys(ctx, customerSlug); err != nil {
 		return nil, err
 	}
@@ -153,6 +211,9 @@ func (m *WorkflowMirror) adoptUntracked(ctx context.Context, client RepoFileClie
 		if _, ok := st.tracked[filePath]; ok {
 			continue
 		}
+		if st.saved.name != "" && filePath == workflowsDir+st.saved.name+".yaml" {
+			continue // the saved workflow's own file: its converge writes or removes it
+		}
 		if err := m.adoptUntrackedFile(ctx, client, customerSlug, filePath, st, moved); err != nil {
 			return nil, err
 		}
@@ -174,6 +235,9 @@ func (m *WorkflowMirror) adoptUntrackedFile(ctx context.Context, client RepoFile
 			m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		}
 		return nil
+	}
+	if f.ID != "" && st.isSaved(WorkflowID(f.ID)) {
+		return nil // a copy of the saved workflow's file: the save is newer intent
 	}
 	if w, known := st.byID[WorkflowID(f.ID)]; known {
 		ok, err := m.adoptKnownID(ctx, customerSlug, filePath, blobSHA, f, w, st)
@@ -316,8 +380,7 @@ func (st *workflowAdoptState) displayNameTaken(display string) bool {
 	return false
 }
 
-// adoptTracked inspects one rendered workflow's file for a foreign commit or
-// a deletion.
+// adoptTracked inspects one rendered workflow's file for a foreign commit.
 func (m *WorkflowMirror) adoptTracked(ctx context.Context, client RepoFileClient, w *Workflow, st *workflowAdoptState) error {
 	row, tracked := st.renders[w.ID]
 	if !tracked {
@@ -325,7 +388,7 @@ func (m *WorkflowMirror) adoptTracked(ctx context.Context, client RepoFileClient
 	}
 	treeSHA, inTree := st.yamlTree[row.Path]
 	if !inTree {
-		return m.adoptDeletion(ctx, w, row.Path, st)
+		return nil // adoptDeletions'
 	}
 	if treeSHA == row.BlobSHA || treeSHA == row.RefusedBlobSHA {
 		return nil
@@ -383,12 +446,6 @@ func (m *WorkflowMirror) storeAdopted(ctx context.Context, adopted, current *Wor
 	return "", nil
 }
 
-// massDeletionFiles is how many rendered workflow files may not vanish in
-// one pass: at this many or more newly missing files, none of their
-// workflows is deleted. One removed file is the normal way to delete a
-// workflow from git; two or more at once is treated like an empty repo.
-const massDeletionFiles = 2
-
 // guardMassDeletion decides which missing files this pass must not delete,
 // into st.held. A hold is persisted on the file's render row and lasts until
 // the file is back at its path (or rendered or adopted again, which rewrites
@@ -397,26 +454,31 @@ const massDeletionFiles = 2
 // customer repairs it, nor after a restart.
 //
 // Files missing for the first time (gone, not moved, not already held) are
-// held when, counted with the files still held, massDeletionFiles or more
-// are missing: a removal next to a held one is not taken as a decision
-// either. One notification per distinct set of held files. A single missing
-// file with nothing held is left to adoptDeletion.
+// held when, counted with the files still held and with the transformation
+// files missing from the same repo, massDeletionFiles or more are missing
+// (filesToHold). One notification per distinct set of held files.
 func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug string, st *workflowAdoptState, moved map[WorkflowID]bool) error {
 	st.held = map[WorkflowID]bool{}
 	if m.Importer == nil || st.repoEmpty {
 		return nil // nothing would be deleted anyway
 	}
-	fresh := m.sortMissing(ctx, st, moved)
-	holding := len(fresh) > 0 && len(st.held)+len(fresh) >= massDeletionFiles
-	if holding {
-		for _, id := range fresh {
-			if err := m.DefinitionRenders.MarkWorkflowDefinitionDeletionHeld(ctx, id, true); err != nil {
-				// Not persisted, not deleted: the pass stops here and the
-				// next sweep tries again.
-				return fmt.Errorf("hold deletion of %s: %w", st.renders[id].Path, err)
-			}
-			st.held[id] = true
+	missing := m.sortMissing(ctx, st, moved)
+	others := 0
+	if len(missing) > 0 {
+		var err error
+		if others, err = m.missingTransformationFiles(ctx, customerSlug, st); err != nil {
+			return err
 		}
+	}
+	hold := filesToHold(missing, others)
+	for _, f := range hold {
+		id := WorkflowID(f.id)
+		if err := m.DefinitionRenders.MarkWorkflowDefinitionDeletionHeld(ctx, id, true); err != nil {
+			// Not persisted, not deleted: the pass stops here and the next
+			// sweep tries again.
+			return fmt.Errorf("hold deletion of %s: %w", f.path, err)
+		}
+		st.held[id] = true
 	}
 	if len(st.held) == 0 {
 		// Nothing held any more: the same files going missing again later is
@@ -424,33 +486,52 @@ func (m *WorkflowMirror) guardMassDeletion(ctx context.Context, customerSlug str
 		m.skips.forget(workflowsDir)
 		return nil
 	}
-	if holding {
+	if len(hold) > 0 {
 		m.reportHeld(ctx, customerSlug, st)
 	}
 	return nil
 }
 
+// missingTransformationFiles counts the rendered transformation files gone
+// from the same repo: the guard counts per repository.
+func (m *WorkflowMirror) missingTransformationFiles(ctx context.Context, customerSlug string, st *workflowAdoptState) (int, error) {
+	if m.TransformationRenders == nil {
+		return 0, nil
+	}
+	rows, err := m.TransformationRenders.GetTransformationDefinitionRenders(ctx, customerSlug)
+	if err != nil {
+		return 0, fmt.Errorf("get transformation definition renders: %w", err)
+	}
+	paths := make([]string, 0, len(rows))
+	for _, r := range rows {
+		paths = append(paths, r.Path)
+	}
+	return otherMissing(paths, st.transformationTree), nil
+}
+
 // sortMissing walks the rendered files: it puts those an earlier pass held
 // and that are still gone into st.held, releases the holds of files that are
-// back, and returns the files missing for the first time.
-func (m *WorkflowMirror) sortMissing(ctx context.Context, st *workflowAdoptState, moved map[WorkflowID]bool) []WorkflowID {
-	var fresh []WorkflowID
+// back, and returns every missing file, held or not. The saved workflow is
+// left out: its converge writes the file.
+func (m *WorkflowMirror) sortMissing(ctx context.Context, st *workflowAdoptState, moved map[WorkflowID]bool) []missingFile {
+	var missing []missingFile
 	for _, w := range st.workflows {
 		row, tracked := st.renders[w.ID]
-		if !tracked || moved[w.ID] {
+		if !tracked || moved[w.ID] || st.isSaved(w.ID) {
 			continue
 		}
 		_, inTree := st.yamlTree[row.Path]
 		switch {
 		case inTree && row.DeletionHeld:
 			m.releaseDeletionHold(ctx, w.ID)
-		case !inTree && row.DeletionHeld:
-			st.held[w.ID] = true
 		case !inTree:
-			fresh = append(fresh, w.ID)
+			if row.DeletionHeld {
+				st.held[w.ID] = true
+			}
+			missing = append(missing, missingFile{id: string(w.ID), path: row.Path, held: row.DeletionHeld})
 		}
 	}
-	return fresh
+	return missing
 }
 
 // reportHeld raises one notification per distinct set of held files.
@@ -472,7 +553,7 @@ func (m *WorkflowMirror) reportHeld(ctx context.Context, customerSlug string, st
 		m.Logger.WarnContext(ctx, "workflow files removed in bulk; deleting nothing", "slug", customerSlug, "files", held)
 	}
 	m.notify(ctx, customerSlug, "Workflow files removed: nothing deleted",
-		fmt.Sprintf("%d workflow files are missing from your workspace repo (%s). Removing several at once looks more like a reset or a bad merge than a decision, so no workflow has been deleted and their run history is kept. Restore the files from git history, or delete the workflows in the Console. Once no other workflow file is missing, removing a single file deletes its workflow again.", len(held), strings.Join(held, ", ")),
+		fmt.Sprintf("%s missing from your workspace repo (%s). Removing several definition files at once (workflows and transformations count together) looks more like a reset or a bad merge than a decision, so no workflow has been deleted and their run history is kept. Restore the files from git history, or delete the workflows in the Console. Once no other definition file is missing, removing a single file deletes its workflow again.", filesMissing(len(held), "workflow"), strings.Join(held, ", ")),
 		"/workflows")
 }
 

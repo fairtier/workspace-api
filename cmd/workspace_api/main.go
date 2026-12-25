@@ -219,6 +219,7 @@ func run() error {
 		OAuthClients: repo,
 		// A dataset may not be a transformation's schema.
 		Transformations: repo,
+		RepoFiles:       repo,
 		Logger:          logger,
 	}
 
@@ -263,6 +264,13 @@ func run() error {
 	transformationSchemas := startTransformationSchemas(ctx, logger, ws, resolver, repo, transformationMirror)
 	pipelineSvc.Schemas = transformationSchemas
 	pipelineMirror.Schemas = transformationSchemas
+	// One lock for every definition write: the API's saves of all three
+	// kinds and the adopt passes (HoldSaves).
+	workflowMirror.Schemas = transformationSchemas
+	// The mass-deletion guard counts the transformations repo's missing
+	// files of both kinds together.
+	workflowMirror.TransformationRenders = repo
+	transformationMirror.WorkflowRenders = repo
 
 	transformationSvc := &workspace.TransformationService{
 		Workspaces:      resolver,
@@ -271,10 +279,11 @@ func run() error {
 		Notifications:   notificationSvc,
 		// A target rename or delete changes workflow files (step keys,
 		// cascaded steps), so every converge re-renders them after.
-		Mirror:  &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
-		Users:   commitUsers,
-		Schemas: transformationSchemas,
-		Logger:  logger,
+		Mirror:    &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
+		Users:     commitUsers,
+		Schemas:   transformationSchemas,
+		RepoFiles: repo,
+		Logger:    logger,
 	}
 	transformationServer := &server.TransformationServer{Service: transformationSvc}
 
@@ -286,6 +295,8 @@ func run() error {
 		Notifications:   notificationSvc,
 		Mirror:          workflowMirror,
 		Users:           commitUsers,
+		Schemas:         transformationSchemas,
+		RepoFiles:       repo,
 		Logger:          logger,
 	}
 
@@ -525,9 +536,11 @@ func newHTTPServer(addr string, h http.Handler, protocols *http.Protocols) *http
 // read-only toward the repo. WORKSPACE_IMPORT_FROM_REPO=off disables it.
 // Central never wires this: there the Console is the only create path.
 //
-// For workflows the same switch also turns on the adoption of additions and
-// deletions from the repo (see workspace/workflowmirror_adopt.go): with it
-// off, only edits to already-rendered workflow files are adopted.
+// The same switch turns on the adoption of deletions from the repo: a
+// rendered file removed in git archives its pipeline or deletes its
+// transformation or workflow (workspace/mirror_deletions.go). With it off,
+// only edits to already-rendered files are adopted, and a converge writes a
+// removed file back.
 func wireRepoImport(pipelines *workspace.PipelineMirror, transformations *workspace.TransformationMirror, workflows *workspace.WorkflowMirror, repo *postgres.Repository, logger *slog.Logger) {
 	if os.Getenv("WORKSPACE_IMPORT_FROM_REPO") == "off" {
 		logger.Info("repo import disabled: definitions already in the workspace repositories will not be loaded into this database")

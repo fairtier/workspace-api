@@ -257,10 +257,14 @@ worker runs it. Upgrade the worker first.
 `DeletePipeline` archives (migration `000017`): the row and its run history
 stay, its files leave the pipelines repository on the same save, and the
 worker is never served it again (a run still pending is failed and no new
-one can be queued; one already running reports into the history). What
-referred to it goes as it did when a delete removed the row: a workflow step
-running it is removed, and a transformation chained after it is no longer
-triggered. An archived pipeline is listed apart (`ListPipelines` with
+one can be queued; one already running reports into the history). A pipeline
+that something still names — a workflow step, a transformation's
+`trigger_after_pipeline` — is not archived: the delete is refused
+(`FailedPrecondition`, "used by workflow nightly and transformation marts;
+remove it there first"), checked in the archive's own transaction with the
+row locked, and nothing may name an archived pipeline (migration `000019`).
+Deleting a transformation that a workflow step runs is refused the same way.
+An archived pipeline is listed apart (`ListPipelines` with
 `archived`) and readable by id with its runs; nothing edits, runs or tests
 it, and by name it is not found.
 
@@ -292,16 +296,50 @@ a late report by `dlt_name` then reaches.
   beside it too; the old one is kept until it is. A copy, with the old file
   still there, is neither and is not imported.
 - Both run before the import pass, which would refuse such a file because
-  the `dlt_name` is taken. A file deleted in git does not archive its
-  pipeline yet; the next save renders it again.
+  the `dlt_name` is taken, and before deletions.
+- **A file deleted in git archives its pipeline** (box only), as
+  `DeletePipeline` does; a rendered `transformations/<name>.yaml` deleted in
+  git deletes its transformation, and a `workflows/<name>.yaml` its workflow.
+  Never on an empty repository listing. A file present but invalid is never a
+  deletion: the resource keeps its last good state, and its read shows the
+  refused commit (`refused_blob_sha`). Three things keep a resource whose
+  file is gone, and its read then says `deletion_pending`:
+  - *The mass-deletion guard.* Two or more definition files of one
+    repository missing at once are all held, persisted, until each file is
+    back or its resource is deleted in the Console, and the user is told
+    once. It counts per repository: the `transformations` repository holds
+    `transformations/` and `workflows/`, so one missing file of each is two;
+    the `pipelines` repository counts its `.yaml` files (a
+    `.credentials.age` is not a second file). A Console save of that kind
+    writes held files back, which releases them.
+  - *A reference.* A deletion that would leave a dangling reference is
+    refused as the API's is, the user is told once per set of dependants,
+    and it is tried again on every pass; no converge writes that file back
+    meanwhile. The sweep adopts every edit before it tries any deletion
+    (workflows, then transformations, then pipelines), so a commit that
+    removes `orders.yaml` and the workflow step that runs it goes through in
+    one sweep. A save's own converge adopts only its kind, so there such a
+    deletion waits for the next sweep.
+  - *A save of that resource*, which is newer intent: its converge writes
+    the file back, as it overwrites an edit.
+
+  A single missing file goes through at once. A tree listing cannot tell a
+  force-push that drops one file from a `git rm`, and that is acceptable:
+  a pipeline is only archived (its file coming back restores it with its
+  history and load state), a transformation's definition is its file, which
+  git history keeps, and anything larger is held. Whether the box's Gitea
+  refuses force-pushes to the default branch is not settled yet.
+- **A sync adopts before it converges.** Every save's converge
+  (`SyncCustomer`, for pipelines, transformations and workflows) first runs
+  that kind's adopt pass, deletions included, under the one lock all
+  definition writes share, so a save can't write back a file just deleted in
+  git, nor overwrite an edit to another resource.
 - **Purge** (`PurgePipeline`, workspace administrators only, an archived
   pipeline only) deletes the row for good, run history included, and frees
   the `dlt_name`. It is refused for access tokens. Removing the demo project
   purges its pipelines itself (`DiscardPipeline`), but only those nobody
   edited; an edited one may point at the user's own source by now, and is
   archived like any other.
-- A workflow step or trigger removed by the archive does not come back with
-  the pipeline.
 
 ### Stored credentials and where a source points
 

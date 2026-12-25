@@ -1,0 +1,207 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// pipelinesDir is never a file path, so it keys the held-set notification
+// apart from any file's.
+const pipelinesDir = "pipelines/"
+
+// adoptDeletions archives the pipelines whose rendered file is gone from the
+// repo (box only; see mirror_deletions.go for what stops one). It runs after
+// adoptChanges, which has already taken in moves and returning files, so a
+// file still missing here was removed. The caller holds HoldSaves.
+func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string) error {
+	st, err := m.deletionState(ctx, customerSlug)
+	if err != nil || st == nil {
+		return err
+	}
+	missing := m.sortMissing(ctx, st)
+	held, err := m.guardMassDeletion(ctx, customerSlug, st, missing)
+	if err != nil {
+		return err
+	}
+	for _, f := range missing {
+		if held[f.id] {
+			continue
+		}
+		if err := m.adoptDeletion(ctx, customerSlug, PipelineID(f.id), f.path, st.renders[PipelineID(f.id)]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deletionState is the snapshot a deletion pass works from, or nil when it
+// has nothing to do: no importer (central), out of scope, no bookkeeping, or
+// an empty listing.
+func (m *PipelineMirror) deletionState(ctx context.Context, customerSlug string) (*pipelineAdoptState, error) {
+	if m.Importer == nil || m.DefinitionRenders == nil {
+		return nil, nil
+	}
+	client, _, ok, err := m.clientFor(ctx, customerSlug)
+	if err != nil || !ok {
+		return nil, err
+	}
+	st, err := m.loadAdoptState(ctx, client, customerSlug)
+	if err != nil || st.repoEmpty {
+		return nil, err
+	}
+	return st, nil
+}
+
+// sortMissing returns the rendered files the tree no longer has, and clears
+// the hold or refusal of a file that is back. The saved pipeline is left out:
+// its converge writes the file.
+func (m *PipelineMirror) sortMissing(ctx context.Context, st *pipelineAdoptState) []missingFile {
+	var missing []missingFile
+	for _, p := range st.pipelines {
+		row, tracked := st.renders[p.ID]
+		if !tracked || st.isSaved(p.ID) {
+			continue
+		}
+		if _, inTree := st.yamlTree[row.Path]; inTree {
+			if row.DeletionPending() {
+				m.clearDeletion(ctx, p.ID)
+			}
+			continue
+		}
+		missing = append(missing, missingFile{id: string(p.ID), path: row.Path, held: row.DeletionHeld})
+	}
+	return missing
+}
+
+// clearDeletion drops the hold or refusal of a file that is back.
+// Best-effort: a flag left set only keeps a pipeline that a later removal
+// would otherwise archive, and the next pass tries again.
+func (m *PipelineMirror) clearDeletion(ctx context.Context, id PipelineID) {
+	if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, id, false, false); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "clear pipeline deletion flags", "pipeline", id, "err", err)
+	}
+}
+
+// guardMassDeletion holds the missing files when massDeletionFiles or more
+// are missing at once, and returns every held one. A hold is persisted and
+// lasts until the file is back (or rendered or adopted again) or the
+// pipeline is deleted in the Console.
+func (m *PipelineMirror) guardMassDeletion(ctx context.Context, customerSlug string, st *pipelineAdoptState, missing []missingFile) (map[string]bool, error) {
+	held := map[string]bool{}
+	for _, f := range missing {
+		if f.held {
+			held[f.id] = true
+		}
+	}
+	hold := filesToHold(missing, 0)
+	for _, f := range hold {
+		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, PipelineID(f.id), true, false); err != nil {
+			// Not persisted, not archived: the pass stops here and the next
+			// sweep tries again.
+			return nil, fmt.Errorf("hold deletion of %s: %w", f.path, err)
+		}
+		held[f.id] = true
+	}
+	if len(held) == 0 {
+		// Nothing held any more: the same files going missing again later is
+		// a new event and is reported again.
+		m.deletionSkips.forget(pipelinesDir)
+		return held, nil
+	}
+	if len(hold) > 0 {
+		m.reportHeld(ctx, customerSlug, heldPaths(missing, held))
+	}
+	return held, nil
+}
+
+// reportHeld raises one notification per distinct set of held files.
+func (m *PipelineMirror) reportHeld(ctx context.Context, customerSlug string, held []string) {
+	trace.SpanFromContext(ctx).AddEvent("workspace.repo.mass_deletion_held",
+		trace.WithAttributes(attribute.Int("workspace.repo.missing_files", len(held))))
+	if !m.deletionSkips.firstReport(pipelinesDir, strings.Join(held, "\n")) {
+		return
+	}
+	recordAdoption(ctx, planePipelines, outcomeSkipped, attrReason.String("mass deletion"))
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "pipeline files removed in bulk; archiving nothing", "slug", customerSlug, "files", held)
+	}
+	m.notify(ctx, Notification{
+		CustomerSlug: customerSlug,
+		Type:         "info",
+		Title:        "Pipeline files removed: nothing deleted",
+		Body:         fmt.Sprintf("%d pipeline files are missing from your workspace repo (%s). Removing several at once looks more like a reset or a bad merge than a decision, so no pipeline has been deleted. Restore the files from git history, or delete the pipelines in the Console. Once no other pipeline file is missing, removing a single file deletes its pipeline again.", len(held), strings.Join(held, ", ")),
+		Link:         "/pipelines",
+	})
+}
+
+// adoptDeletion archives one pipeline whose file was removed, or records why
+// it can't be: something still uses it.
+func (m *PipelineMirror) adoptDeletion(ctx context.Context, customerSlug string, id PipelineID, filePath string, row PipelineDefinitionRender) error {
+	p, err := m.Pipelines.GetPipeline(ctx, id)
+	if errors.Is(err, ErrPipelineNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get pipeline %s: %w", id, err)
+	}
+	err = m.Pipelines.ArchivePipeline(ctx, id, time.Now())
+	var inUse *ErrInUse
+	switch {
+	case errors.As(err, &inUse):
+		m.refuseDeletion(ctx, p, filePath, row, inUse)
+		return nil
+	case errors.Is(err, ErrPipelineNotFound):
+		return nil
+	case err != nil:
+		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
+	}
+	m.deletionSkips.forget(filePath)
+	recordAdoption(ctx, planePipelines, outcomeDeleted, attrRepoPath.String(filePath), attrPipelineID.String(string(id)))
+	m.notify(ctx, Notification{
+		CustomerSlug: customerSlug,
+		Type:         "info",
+		Title:        "Pipeline deleted from your repo",
+		Body:         fmt.Sprintf("%s was removed outside the Console, so the pipeline %s has been deleted. It stays under Deleted with its run history; putting the file back restores it, with its run history and load state.", filePath, p.DisplayName),
+		Link:         "/pipelines",
+	})
+	return nil
+}
+
+// refuseDeletion keeps a pipeline whose file was removed while something
+// still uses it, and says so once per set of dependants. The deletion is
+// tried again on every pass.
+func (m *PipelineMirror) refuseDeletion(ctx context.Context, p *Pipeline, filePath string, row PipelineDefinitionRender, inUse *ErrInUse) {
+	if !row.DeletionRefused {
+		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, p.ID, false, true); err != nil && m.Logger != nil {
+			m.Logger.WarnContext(ctx, "mark pipeline deletion refused", "pipeline", p.ID, "err", err)
+		}
+	}
+	if !m.deletionSkips.firstReport(filePath, refusedDeletionKey(inUse)) {
+		return
+	}
+	recordAdoption(ctx, planePipelines, outcomeRefused, attrRepoPath.String(filePath),
+		attrPipelineID.String(string(p.ID)), attrReason.String("in use"))
+	m.notify(ctx, Notification{
+		CustomerSlug: p.CustomerSlug,
+		Type:         "info",
+		Title:        "Pipeline file removed, but the pipeline is still in use",
+		Body:         fmt.Sprintf("%s was removed outside the Console, but the pipeline %s is %s. It has not been deleted; once nothing uses it any more, it is deleted on the next check of the repo.", filePath, p.DisplayName, inUse.Error()),
+		Link:         "/pipelines?pipeline=" + string(p.ID),
+	})
+}
+
+// notify sends n, best-effort.
+func (m *PipelineMirror) notify(ctx context.Context, n Notification) {
+	if m.Notifications == nil {
+		return
+	}
+	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "notify", "title", n.Title, "err", err)
+	}
+}

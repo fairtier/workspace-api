@@ -614,6 +614,8 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 		CreatedAt:        p.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:        p.UpdatedAt.UTC().Format(time.RFC3339),
 		LastRunStatus:    p.LastRunStatus,
+		RefusedBlobSha:   p.RepoFile.RefusedBlobSHA,
+		DeletionPending:  p.RepoFile.DeletionPending,
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)

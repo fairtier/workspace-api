@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,23 +20,38 @@ import (
 const archivedRunMessage = "not run: the pipeline was deleted before the worker started this run"
 
 // ArchivePipeline archives a live pipeline at the given time. In one
-// transaction it also does what deleting the row did to what refers to it:
-// the pipeline's workflow steps go (workflow_steps CASCADE), transformations
-// chained after it lose the trigger (SET NULL), and its render bookkeeping
-// goes (the mirror no longer renders it, and a file that comes back is then
-// untracked, which is how the import pass finds it). A pending run is failed;
-// a running one is left to report. ErrPipelineNotFound when there is no live
-// pipeline with that id.
+// transaction: a pipeline that a workflow step or a transformation's trigger
+// still names is refused (*workspace.ErrInUse), a pending run is failed (a
+// running one is left to report), and its render bookkeeping goes (the
+// mirror no longer renders it, and a file that comes back is then untracked,
+// which is how the import pass finds it). ErrPipelineNotFound when there is
+// no live pipeline with that id.
+//
+// The row is locked FOR UPDATE before the references are read: a save adding
+// a reference concurrently either committed before (and is seen) or waits
+// for this archive and is then refused by references_live_pipeline
+// (migration 000019).
 func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineID, at time.Time) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE pipelines SET archived_at = $2, updated_at = $2 WHERE id = $1 AND archived_at IS NULL`,
-			id, at)
+		var locked string
+		err := tx.QueryRowContext(ctx,
+			`SELECT id FROM pipelines WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return workspace.ErrPipelineNotFound
+		}
 		if err != nil {
 			return fmt.Errorf("postgres: archive pipeline: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return workspace.ErrPipelineNotFound
+		inUse, err := pipelineDependants(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if inUse != nil {
+			return inUse
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE pipelines SET archived_at = $2, updated_at = $2 WHERE id = $1`, id, at); err != nil {
+			return fmt.Errorf("postgres: archive pipeline: %w", err)
 		}
 		for _, q := range []struct {
 			what, sql string
@@ -43,9 +59,6 @@ func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineI
 		}{
 			{"fail pending runs", `UPDATE pipeline_runs SET status = 'failed', completed_at = $2, error_message = $3
 			                        WHERE pipeline_id = $1 AND status = 'pending'`, []any{id, at, archivedRunMessage}},
-			{"remove workflow steps", `DELETE FROM workflow_steps WHERE pipeline_id = $1`, []any{id}},
-			{"clear transformation triggers", `UPDATE transformations SET trigger_after_pipeline_id = NULL
-			                                    WHERE trigger_after_pipeline_id = $1`, []any{id}},
 			{"drop definition render", `DELETE FROM pipeline_definition_renders WHERE pipeline_id = $1`, []any{id}},
 			{"drop credential render", `DELETE FROM pipeline_credential_renders WHERE pipeline_id = $1`, []any{id}},
 		} {
@@ -55,6 +68,45 @@ func (r *Repository) ArchivePipeline(ctx context.Context, id workspace.PipelineI
 		}
 		return nil
 	})
+}
+
+// pipelineDependants is what still names a pipeline, or nil.
+func pipelineDependants(ctx context.Context, tx *sql.Tx, id workspace.PipelineID) (*workspace.ErrInUse, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT 'workflow', w.name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+		  WHERE s.pipeline_id = $1
+		 UNION
+		 SELECT 'transformation', t.name FROM transformations t
+		  WHERE t.trigger_after_pipeline_id = $1
+		 ORDER BY 1, 2`, id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: read what uses pipeline %s: %w", id, err)
+	}
+	return scanDependants(rows)
+}
+
+// scanDependants reads (kind, name) rows into an ErrInUse, nil for none.
+func scanDependants(rows *sql.Rows) (*workspace.ErrInUse, error) {
+	defer rows.Close()
+	var e workspace.ErrInUse
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return nil, fmt.Errorf("postgres: scan dependant: %w", err)
+		}
+		if kind == "workflow" {
+			e.Workflows = append(e.Workflows, name)
+		} else {
+			e.Transformations = append(e.Transformations, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read dependants: %w", err)
+	}
+	if len(e.Workflows) == 0 && len(e.Transformations) == 0 {
+		return nil, nil
+	}
+	return &e, nil
 }
 
 // UnarchivePipeline makes an archived pipeline live again with the

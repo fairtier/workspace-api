@@ -24,7 +24,13 @@ see README § "Pipeline names and the name dlt gets". A pipeline delete
 archives the row (`ArchivedAt`); every `PipelineRepository` read but
 `GetPipelineIncludingArchived` and `ListArchivedPipelinesByCustomer` sees live
 rows only, so a new reader is archive-safe by default — see README § "Deleting
-a pipeline archives it". Transformations and workflows have the same
+a pipeline archives it". Every write to a definition (the API's saves of all
+three kinds, the adopt passes, the converge, which adopts first) runs under
+one process-wide lock, `TransformationSchemas.HoldSaves(ctx)`; it is not
+reentrant except through the context it returns, so pass that context down,
+and strip it (`WithoutSavesHold`) before handing work to a goroutine. A
+delete of a pipeline or transformation something still names is refused
+(`ErrInUse`), never cascaded. Transformations and workflows have the same
 `Name`/`DisplayName` split (README § "Transformation and workflow names",
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.

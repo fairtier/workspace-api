@@ -329,6 +329,8 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 		Name:                   w.DisplayName,
 		DisplayName:            w.DisplayName,
 		Slug:                   w.Name,
+		RefusedBlobSha:         w.RepoFile.RefusedBlobSHA,
+		DeletionPending:        w.RepoFile.DeletionPending,
 		Description:            w.Description,
 		Schedule:               w.Schedule,
 		Enabled:                w.Enabled,

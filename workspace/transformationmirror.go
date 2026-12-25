@@ -37,6 +37,17 @@ type TransformationDefinitionRender struct {
 	// pipeline). It suppresses repeat notifications for the same refused
 	// commit; a successful render or adoption clears it.
 	RefusedBlobSHA string
+	// DeletionHeld and DeletionRefused are PipelineDefinitionRender's: a
+	// file deleted in git whose transformation is kept, held by the
+	// mass-deletion guard or refused because a workflow step uses it.
+	DeletionHeld    bool
+	DeletionRefused bool
+}
+
+// DeletionPending is whether the file is gone from the repo while its
+// transformation stays, held or refused.
+func (r TransformationDefinitionRender) DeletionPending() bool {
+	return r.DeletionHeld || r.DeletionRefused
 }
 
 // TransformationDefinitionRenderStore persists transformation
@@ -51,6 +62,9 @@ type TransformationDefinitionRenderStore interface {
 	// MarkTransformationDefinitionRefused stamps the refused blob sha
 	// without touching the last-render bookkeeping (adopt pass).
 	MarkTransformationDefinitionRefused(ctx context.Context, id TransformationID, refusedSHA string) error
+	// MarkTransformationDefinitionDeletion sets the held and refused flags
+	// of a deletion from git (adopt pass).
+	MarkTransformationDefinitionDeletion(ctx context.Context, id TransformationID, held, refused bool) error
 }
 
 // TransformationMirror renders a customer's transformation execution configs
@@ -89,14 +103,20 @@ type TransformationMirror struct {
 	// took a transformation from the repo, so the catalog's grants follow
 	// the repo's schemas without waiting for the next periodic pass.
 	OnSchemasChanged func(ctx context.Context, customerSlug string)
-	// Schemas serialises the adopt pass with the API's saves (LockSaves).
+	// Schemas serialises the adopt pass with the API's saves (HoldSaves).
 	// Nil: no lock.
 	Schemas *TransformationSchemas
-	Logger  *slog.Logger
+	// WorkflowRenders lets the mass-deletion guard count the workflow files
+	// missing from the same repo. Optional: nil counts transformations only.
+	WorkflowRenders WorkflowDefinitionRenderReader
+	Logger          *slog.Logger
 
 	// importSkips dedupes the import pass's "could not import" warnings
 	// across sweeps.
 	importSkips importSkips
+	// deletionSkips dedupes the held and refused deletion notifications:
+	// transformationsDir → the held set, a file path → its dependants.
+	deletionSkips importSkips
 }
 
 // transformationFile is the rendered YAML shape of one transformation
@@ -146,6 +166,15 @@ func (m *TransformationMirror) SyncCustomer(ctx context.Context, customerSlug st
 	}
 	inScope = true
 
+	// Adopt before converging, deletions included, so the converge can't
+	// write back what git just changed or removed (PipelineMirror.SyncCustomer).
+	// The catalog follows on the save's own reconcile.
+	ctx, unlock := m.Schemas.HoldSaves(ctx)
+	defer unlock()
+	if err := m.adoptFirst(ctx, customerSlug); err != nil {
+		return err
+	}
+
 	transformations, err := m.Transformations.ListTransformationsByCustomer(ctx, customerSlug)
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)
@@ -170,6 +199,17 @@ func (m *TransformationMirror) SyncCustomer(ctx context.Context, customerSlug st
 		return m.converge(ctx, client, customerSlug, desired, defRenders, author)
 	} else if err != nil {
 		return err
+	}
+	return nil
+}
+
+// adoptFirst is the adopt pass a converge runs before it renders.
+func (m *TransformationMirror) adoptFirst(ctx context.Context, customerSlug string) error {
+	if _, err := m.adoptChanges(ctx, customerSlug); err != nil {
+		return fmt.Errorf("adopt repo changes before converging: %w", err)
+	}
+	if _, err := m.adoptDeletions(ctx, customerSlug); err != nil {
+		return fmt.Errorf("adopt repo deletions before converging: %w", err)
 	}
 	return nil
 }
@@ -215,6 +255,9 @@ func (m *TransformationMirror) upsertFile(ctx context.Context, client RepoFileCl
 	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
+		if waitsOnReference(ctx, planeTransformations, string(df.transformationID), defRenders[df.transformationID].DeletionRefused) {
+			return nil // deleted in git: writing it back would undo that
+		}
 		newSHA, err := client.PutContents(ctx, transformationsRepo, filePath, df.content, "", msg, author)
 		if err != nil {
 			return fmt.Errorf("put %s: %w", filePath, err)

@@ -164,18 +164,39 @@ func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Tran
 	return nil
 }
 
+// DeleteTransformation deletes a transformation, its run history with it. A
+// transformation a workflow step still runs is refused (*workspace.ErrInUse):
+// the row is locked FOR UPDATE before the steps are read, so a step added
+// concurrently is either seen or fails its foreign key once the row is gone.
 func (r *Repository) DeleteTransformation(ctx context.Context, id workspace.TransformationID) error {
-	res, err := r.DB.ExecContext(ctx,
-		`DELETE FROM transformations WHERE id = $1`, id,
-	)
-	if err != nil {
-		return fmt.Errorf("postgres: delete transformation: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return workspace.ErrTransformationNotFound
-	}
-	return nil
+	return r.inTx(ctx, func(tx *sql.Tx) error {
+		var locked string
+		err := tx.QueryRowContext(ctx,
+			`SELECT id FROM transformations WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return workspace.ErrTransformationNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: delete transformation: %w", err)
+		}
+		rows, err := tx.QueryContext(ctx,
+			`SELECT DISTINCT 'workflow', w.name FROM workflow_steps s JOIN workflows w ON w.id = s.workflow_id
+			  WHERE s.transformation_id = $1 ORDER BY 2`, id)
+		if err != nil {
+			return fmt.Errorf("postgres: read what uses transformation %s: %w", id, err)
+		}
+		inUse, err := scanDependants(rows)
+		if err != nil {
+			return err
+		}
+		if inUse != nil {
+			return inUse
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM transformations WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("postgres: delete transformation: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *Repository) GetEnabledTransformations(ctx context.Context, customerSlug string) ([]workspace.Transformation, error) {

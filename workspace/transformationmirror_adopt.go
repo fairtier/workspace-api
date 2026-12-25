@@ -15,25 +15,27 @@ import (
 // Adopt-on-drift for transformations (control-plane/workspace-split Phase
 // 2F, the twin of the pipeline adopt pass): the box's transformations repo
 // is the source of truth for execution configs, so out-of-band commits to
-// transformations/<slug>.yaml are pulled INTO the central cache instead of
-// being overwritten. Strictly read-only toward the repo.
+// transformations/<name>.yaml are pulled INTO the database instead of being
+// overwritten. Strictly read-only toward the repo.
 //
 // Semantics per foreign commit (blob sha differs from the last recorded
 // render):
 //   - parses cleanly, same id, trigger pipeline (if any) belongs to the
-//     same customer → the central row adopts the repo state; the user is
-//     notified "updated from git".
+//     same customer → the row adopts the repo state; the user is notified
+//     "updated from your repo".
 //   - anything else → the file is left alone, the user is notified once
-//     (the refused sha is recorded), and the central cache keeps its state.
-//     The next Console save still overwrites — an explicit save is newer
-//     intent.
+//     (the refused sha is recorded), and the row keeps its state. The next
+//     Console save still overwrites — an explicit save is newer intent.
 //
-// New files and deletions are NOT adopted: the Console remains the only
-// create/delete path. Git credentials are never part of the file, so they
-// are never touched.
+// On the box (Importer wired) a new file is imported (importUnrendered) and
+// a rendered file that is gone deletes its transformation (adoptDeletions,
+// after the mass-deletion guard, counted with the workflow files of the same
+// repo, and the reference check, mirror_deletions.go). Git credentials are
+// never part of the file, so they are never touched.
 
-// AdoptCustomer runs one adopt pass for a customer. Out-of-scope customers
-// (shared substrate, no deposited credential) are skipped silently.
+// AdoptCustomer runs one adopt pass for a customer, deletions included.
+// Out-of-scope customers (shared substrate, no deposited credential) are
+// skipped silently.
 func (m *TransformationMirror) AdoptCustomer(ctx context.Context, customerSlug string) (err error) {
 	ctx, span := tracer.Start(ctx, "TransformationMirror.AdoptCustomer", trace.WithAttributes(
 		attrSlug.String(customerSlug),
@@ -41,35 +43,43 @@ func (m *TransformationMirror) AdoptCustomer(ctx context.Context, customerSlug s
 	))
 	defer func() { endSpan(span, err) }()
 
-	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
-	if err != nil || !ok {
-		return err
+	// Under the lock of the API's saves, from reading the rows on: a dataset
+	// and a schema of the same name can't both pass their checks.
+	lctx, unlock := m.Schemas.HoldSaves(ctx)
+	changed, err := m.adoptChanges(lctx, customerSlug)
+	if err == nil {
+		var deleted bool
+		deleted, err = m.adoptDeletions(lctx, customerSlug)
+		changed = changed || deleted
 	}
-	if m.DefinitionRenders == nil {
-		return nil // no bookkeeping — cannot tell foreign commits apart
-	}
-
-	unlock := m.Schemas.LockSaves()
-	imported, adopted, err := m.adoptLocked(ctx, client, customerSlug, span)
 	unlock()
-	if err != nil {
-		return err
+	if changed {
+		m.schemasChanged(ctx, customerSlug)
 	}
-	if (imported > 0 || adopted) && m.OnSchemasChanged != nil {
-		m.OnSchemasChanged(ctx, customerSlug)
-	}
-	return nil
+	return err
 }
 
-// adoptLocked is the import and adopt pass, run under the lock of the API's
-// saves from reading the rows on: a dataset and a schema of the same name
-// can't both pass their checks.
-func (m *TransformationMirror) adoptLocked(ctx context.Context, client RepoFileClient, customerSlug string, span trace.Span) (int, bool, error) {
+// schemasChanged runs OnSchemasChanged, outside the saves lock (the
+// reconcile it starts takes the lock itself).
+func (m *TransformationMirror) schemasChanged(ctx context.Context, customerSlug string) {
+	if m.OnSchemasChanged != nil {
+		m.OnSchemasChanged(WithoutSavesHold(ctx), customerSlug)
+	}
+}
+
+// adoptChanges is the import and adopt pass without deletions, reporting
+// whether it took any transformation from the repo. The caller holds
+// HoldSaves.
+func (m *TransformationMirror) adoptChanges(ctx context.Context, customerSlug string) (bool, error) {
+	client, _, ok, err := boxMirrorClientFor(ctx, m.Workspaces, m.Credentials, m.NewClient, customerSlug, m.Logger)
+	if err != nil || !ok || m.DefinitionRenders == nil {
+		return false, err // no bookkeeping — cannot tell foreign commits apart
+	}
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
-		return 0, false, err
+		return false, err
 	}
-	span.SetAttributes(
+	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.Int("workspace.repo.definition_files", len(st.yamlTree)),
 		attribute.Int("workspace.transformations", len(st.transformations)),
 	)
@@ -77,17 +87,20 @@ func (m *TransformationMirror) adoptLocked(ctx context.Context, client RepoFileC
 	// so the adopt loop below has nothing left to do for them.
 	imported, err := m.importUnrendered(ctx, client, customerSlug, st)
 	if err != nil {
-		return 0, false, err
+		return imported > 0, err
 	}
 	adopted, err := m.adoptAll(ctx, client, st)
-	return imported, adopted, err
+	return imported > 0 || adopted, err
 }
 
-// adoptAll runs adoptDefinition for every row, reporting whether any was
-// adopted.
+// adoptAll runs adoptDefinition for every row but the one being saved,
+// reporting whether any was adopted.
 func (m *TransformationMirror) adoptAll(ctx context.Context, client RepoFileClient, st *transformationAdoptState) (bool, error) {
 	changed := false
 	for i := range st.transformations {
+		if st.isSaved(st.transformations[i].ID) {
+			continue // the save's converge writes it
+		}
 		adopted, err := m.adoptDefinition(ctx, client, &st.transformations[i], st.renders, st.yamlTree)
 		if err != nil {
 			return changed, err
@@ -103,6 +116,18 @@ type transformationAdoptState struct {
 	transformations []Transformation
 	renders         map[TransformationID]TransformationDefinitionRender
 	yamlTree        map[string]string
+	// workflowTree is the repo's workflows/*.yaml, for the mass-deletion
+	// guard, which counts both kinds of the one repo.
+	workflowTree map[string]string
+	// repoEmpty is a listing with no files at all: a reset or unreadable
+	// repo, never a reason to delete anything.
+	repoEmpty bool
+	// saved is the transformation whose save runs this pass, if any.
+	saved savedResource
+}
+
+func (st *transformationAdoptState) isSaved(id TransformationID) bool {
+	return st.saved.id != "" && st.saved.id == string(id)
 }
 
 func (m *TransformationMirror) loadAdoptState(ctx context.Context, client RepoFileClient, customerSlug string) (*transformationAdoptState, error) {
@@ -110,7 +135,12 @@ func (m *TransformationMirror) loadAdoptState(ctx context.Context, client RepoFi
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
-	st := &transformationAdoptState{yamlTree: transformationTreeYAML(tree)}
+	st := &transformationAdoptState{
+		yamlTree:     transformationTreeYAML(tree),
+		workflowTree: workflowTreeYAML(tree),
+		repoEmpty:    len(tree) == 0,
+	}
+	st.saved, _ = savedOf(ctx, planeTransformations)
 
 	if st.transformations, err = m.Transformations.ListTransformationsByCustomer(ctx, customerSlug); err != nil {
 		return nil, fmt.Errorf("list transformations: %w", err)
@@ -122,7 +152,8 @@ func (m *TransformationMirror) loadAdoptState(ctx context.Context, client RepoFi
 }
 
 // adoptDefinition inspects one transformation's rendered file for a foreign
-// commit and adopts or refuses it, reporting whether it adopted.
+// commit and adopts or refuses it, reporting whether it adopted. A file that
+// is gone is adoptDeletions'.
 func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoFileClient, t *Transformation, defRenders map[TransformationID]TransformationDefinitionRender, yamlTree map[string]string) (bool, error) {
 	row, tracked := defRenders[t.ID]
 	if !tracked {
@@ -130,7 +161,7 @@ func (m *TransformationMirror) adoptDefinition(ctx context.Context, client RepoF
 	}
 	treeSHA, inTree := yamlTree[row.Path]
 	if !inTree || treeSHA == row.BlobSHA {
-		return false, nil // deleted files are healed by the next save-converge
+		return false, nil
 	}
 	if treeSHA == row.RefusedBlobSHA {
 		return false, nil // already refused and reported this exact commit

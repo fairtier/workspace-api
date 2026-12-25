@@ -25,14 +25,14 @@ import (
 // Either way the row keeps its id, run history and load state, and takes the
 // file's definition, checked as an adopted edit is. This runs before the
 // import pass, which would refuse such a file (the dlt_name is taken), and
-// before deletions are adopted (step 7 of the plan), which would otherwise
+// before deletions are adopted (adoptDeletions), which would otherwise
 // archive a moved file's pipeline and then refuse to bring it back under a
 // dlt_name the archive still holds. A copy, where the old file is still
 // there, is neither: the import pass refuses it.
 //
 // Like the import pass it creates live pipelines out of files, so it runs
 // only where the import pass does (Importer wired, the box), under the
-// LockSaves the adopt pass already holds.
+// HoldSaves the adopt pass already holds.
 
 // restoreCandidates indexes the rows a file can bring back by dlt_name.
 type restoreCandidates struct {
@@ -47,11 +47,13 @@ func (m *PipelineMirror) loadRestoreCandidates(ctx context.Context, customerSlug
 		return c, fmt.Errorf("list archived pipelines: %w", err)
 	}
 	for _, p := range archived {
-		c.archived[p.DltName] = p
+		if !st.isSaved(p.ID) {
+			c.archived[p.DltName] = p
+		}
 	}
 	for _, p := range st.pipelines {
 		row, tracked := st.renders[p.ID]
-		if !tracked {
+		if !tracked || st.isSaved(p.ID) {
 			continue // no file known for it: nothing says it moved
 		}
 		if _, inTree := st.yamlTree[row.Path]; !inTree {

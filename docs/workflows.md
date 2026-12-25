@@ -55,15 +55,20 @@ most 200 characters, the failed step's error before the run's; see
 `last_failed_step_position` / `last_failed_step_name` — so a list row can say
 which step failed without a call of its own.
 
-**Deleting a referenced pipeline or transformation removes the step** (FK
-`ON DELETE CASCADE`) rather than being refused, and the workflow's file is
-re-rendered without it. Deletions also arrive from
-unattended paths — a definition file removed from the repository and adopted,
-the demo teardown — where a refusal would wedge the sweep. It matches what
-`trigger_after_pipeline_id` does (`SET NULL`). Run history is unaffected:
-step runs keep their own snapshot. A workflow left with no steps is not served
-to the worker, and `TriggerWorkflow` refuses it (`FailedPrecondition`). A run
-queued *before* the last step disappeared is failed the next time configs are
+**Deleting a pipeline or a transformation that a step runs is refused**
+(`FailedPrecondition`, "used by workflow nightly; remove it there first"),
+from the API and from git alike: a delete never leaves a dangling reference
+(README § "Deleting a pipeline archives it"). The check runs inside the
+delete's own transaction, with the target's row locked, so a step added
+concurrently is either seen or refused; and a step may not name an archived
+pipeline (migration `000019`). A file removed in git whose resource a step
+still runs is kept and retried on every adopt pass, and the sweep adopts
+workflow edits before it tries deletions, so a commit that removes the step
+and the file together goes through in one sweep. Run history is unaffected
+by any delete: step runs keep their own snapshot. A workflow with no steps
+(written that way, or from before deletes were refused) is not served to the
+worker, and `TriggerWorkflow` refuses it (`FailedPrecondition`). A run queued
+*before* the last step disappeared is failed the next time configs are
 served ("not run: every step of this workflow was removed …"), with the usual
 notification, rather than staying `pending` forever.
 

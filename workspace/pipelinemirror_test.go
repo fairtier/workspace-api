@@ -1096,6 +1096,16 @@ func (f *fakeDefRenderStore) MarkPipelineDefinitionRefused(_ context.Context, id
 	return nil
 }
 
+func (f *fakeDefRenderStore) MarkPipelineDefinitionDeletion(_ context.Context, id workspace.PipelineID, held, refused bool) error {
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.DeletionHeld, row.DeletionRefused = held, refused
+	f.rows[id] = row
+	return nil
+}
+
 type fakeNotifier struct {
 	notes []workspace.Notification
 }
@@ -1141,7 +1151,8 @@ func TestPipelineMirror_DriftDetection(t *testing.T) {
 		rendered := repo.files[path]
 
 		repo.tamper(path, "schedule: '* * * * *' # sneaky")
-		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+		// A save of this pipeline: newer intent than the commit.
+		if err := m.SyncCustomer(workspace.SavedPipeline(context.Background(), pipe.ID, pipe.Name), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
 		if repo.files[path] != rendered {
@@ -1213,7 +1224,7 @@ func TestPipelineMirror_DriftDetection(t *testing.T) {
 		repo.shas[path] = fmt.Sprintf("revert%d", repo.seq)
 
 		putsBefore := repo.puts
-		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+		if err := m.SyncCustomer(workspace.SavedPipeline(context.Background(), pipe.ID, pipe.Name), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
 		if repo.puts != putsBefore {

@@ -119,6 +119,18 @@ message Transformation {
   // The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
   // or empty.
   string trigger_after_pipeline_slug = 17;
+  // The blob SHA of the last commit to this transformation's file
+  // (transformations/<slug>.yaml) that the workspace refused to apply (the file is
+  // not valid, or the change is not allowed), or empty when nothing was
+  // refused since the file was last written or applied. While it is set,
+  // this message shows the configuration the transformation kept, not the file's.
+  string refused_blob_sha = 18;
+  // True while the transformation's file is gone from the repository but the
+  // transformation is kept: either several definition files went missing at once
+  // (held until the files are back or it is deleted through this API), or a workflow
+  // step still names it (it is deleted as soon as nothing does).
+  // Restoring the file clears it.
+  bool deletion_pending = 19;
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact

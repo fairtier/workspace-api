@@ -17,7 +17,8 @@ func (r *Repository) UpsertTransformationDefinitionRender(ctx context.Context, r
 		 ON CONFLICT (transformation_id)
 		 DO UPDATE SET path = EXCLUDED.path,
 		               blob_sha = EXCLUDED.blob_sha,
-		               refused_blob_sha = '', updated_at = now()`,
+		               refused_blob_sha = '', deletion_held = false, deletion_refused = false,
+		               updated_at = now()`,
 		render.TransformationID, render.Path, render.BlobSHA,
 	)
 	if err != nil {
@@ -30,7 +31,7 @@ func (r *Repository) UpsertTransformationDefinitionRender(ctx context.Context, r
 // for all of a customer's transformations, keyed by transformation id.
 func (r *Repository) GetTransformationDefinitionRenders(ctx context.Context, customerSlug string) (map[workspace.TransformationID]workspace.TransformationDefinitionRender, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT r.transformation_id, r.path, r.blob_sha, r.refused_blob_sha
+		`SELECT r.transformation_id, r.path, r.blob_sha, r.refused_blob_sha, r.deletion_held, r.deletion_refused
 		 FROM transformation_definition_renders r
 		 JOIN transformations t ON t.id = r.transformation_id
 		 WHERE t.customer_slug = $1`,
@@ -44,7 +45,7 @@ func (r *Repository) GetTransformationDefinitionRenders(ctx context.Context, cus
 	out := make(map[workspace.TransformationID]workspace.TransformationDefinitionRender)
 	for rows.Next() {
 		var render workspace.TransformationDefinitionRender
-		if err := rows.Scan(&render.TransformationID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA); err != nil {
+		if err := rows.Scan(&render.TransformationID, &render.Path, &render.BlobSHA, &render.RefusedBlobSHA, &render.DeletionHeld, &render.DeletionRefused); err != nil {
 			return nil, fmt.Errorf("postgres: scan transformation definition render: %w", err)
 		}
 		out[render.TransformationID] = render
@@ -64,6 +65,21 @@ func (r *Repository) MarkTransformationDefinitionRefused(ctx context.Context, id
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: mark transformation definition refused: %w", err)
+	}
+	return nil
+}
+
+// MarkTransformationDefinitionDeletion sets the held and refused flags of a deletion
+// from git without touching the last-render bookkeeping (adopt pass).
+func (r *Repository) MarkTransformationDefinitionDeletion(ctx context.Context, id workspace.TransformationID, held, refused bool) error {
+	_, err := r.DB.ExecContext(ctx,
+		`UPDATE transformation_definition_renders
+		 SET deletion_held = $2, deletion_refused = $3, updated_at = now()
+		 WHERE transformation_id = $1`,
+		id, held, refused,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: mark transformation definition deletion: %w", err)
 	}
 	return nil
 }

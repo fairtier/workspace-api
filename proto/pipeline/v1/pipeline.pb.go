@@ -64,9 +64,22 @@ type Pipeline struct {
 	// RFC 3339 time the pipeline was deleted (archived); empty while it is
 	// live. An archived pipeline is never run and cannot be edited, and a live
 	// pipeline may have its slug and display name.
-	ArchivedAt    string `protobuf:"bytes,17,opt,name=archived_at,json=archivedAt,proto3" json:"archived_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ArchivedAt string `protobuf:"bytes,17,opt,name=archived_at,json=archivedAt,proto3" json:"archived_at,omitempty"`
+	// The blob SHA of the last commit to this pipeline's file
+	// (pipelines/<slug>.yaml) that the workspace refused to apply (the file is
+	// not valid, or the change is not allowed), or empty when nothing was
+	// refused since the file was last written or applied. While it is set,
+	// this message shows the configuration the pipeline kept, not the file's.
+	RefusedBlobSha string `protobuf:"bytes,18,opt,name=refused_blob_sha,json=refusedBlobSha,proto3" json:"refused_blob_sha,omitempty"`
+	// True while the pipeline's file is gone from the repository but the
+	// pipeline is kept: either several definition files went missing at once
+	// (held until the files are back or it is deleted through this API), or a workflow
+	// step or a transformation trigger still names it (it is deleted, i.e.
+	// archived, as soon as nothing does).
+	// Restoring the file clears it.
+	DeletionPending bool `protobuf:"varint,19,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -216,6 +229,20 @@ func (x *Pipeline) GetArchivedAt() string {
 		return x.ArchivedAt
 	}
 	return ""
+}
+
+func (x *Pipeline) GetRefusedBlobSha() string {
+	if x != nil {
+		return x.RefusedBlobSha
+	}
+	return ""
+}
+
+func (x *Pipeline) GetDeletionPending() bool {
+	if x != nil {
+		return x.DeletionPending
+	}
+	return false
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -2815,7 +2842,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xa4\x04\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\xf9\x04\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2838,7 +2865,9 @@ const file_pipeline_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x12\x1f\n" +
 	"\varchived_at\x18\x11 \x01(\tR\n" +
-	"archivedAt\"\xb2\x02\n" +
+	"archivedAt\x12(\n" +
+	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
+	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +

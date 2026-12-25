@@ -162,6 +162,18 @@ func (f *soakTransformationRenderStore) MarkTransformationDefinitionRefused(_ co
 	return nil
 }
 
+func (f *soakTransformationRenderStore) MarkTransformationDefinitionDeletion(_ context.Context, id workspace.TransformationID, held, refused bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.DeletionHeld, row.DeletionRefused = held, refused
+	f.rows[id] = row
+	return nil
+}
+
 // soakPipelineReader resolves the one pipeline id the trigger scenarios use.
 type soakPipelineReader struct{}
 

@@ -22,10 +22,9 @@ import (
 // row, keeping the id the file carries, so the box, the dlt-worker's run rows
 // and the central cache all keep addressing the same pipeline.
 //
-// It is strictly read-only toward the repo — the property that makes the whole
-// sweep safe to run while central still owns the write path — and it never
-// deletes: a row whose file disappeared is left alone, because the box holds
-// run history the repo does not.
+// It is strictly read-only toward the repo, and it never deletes: a row whose
+// file disappeared is adoptDeletions' (pipelinemirror_delete.go), which
+// archives it and keeps its run history.
 //
 // Turned on by wiring Importer, which the box binary does and central does
 // not: centrally the Console remains the only create path (git-centric gaps
@@ -48,6 +47,9 @@ func (m *PipelineMirror) importUnrendered(ctx context.Context, client RepoFileCl
 		return nil
 	}
 	tracked := trackedPaths(st.renders, func(r PipelineDefinitionRender) string { return r.Path })
+	// The file of the pipeline being saved: a deleted one's is still in the
+	// tree, and taking it would bring the pipeline straight back.
+	tracked[st.savedPath()] = true
 	taken := liveImportedSet(st.pipelines)
 
 	// Moves and returning files first (pipelinemirror_restore.go): they

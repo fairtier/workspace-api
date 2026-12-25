@@ -154,6 +154,17 @@ message Workflow {
   // workflow: rename is delete and create. id stays the server's identifier
   // of this one workflow.
   string slug = 16;
+  // The blob SHA of the last commit to this workflow's file
+  // (workflows/<slug>.yaml) that the workspace refused to apply (the file is
+  // not valid, or the change is not allowed), or empty when nothing was
+  // refused since the file was last written or applied. While it is set,
+  // this message shows the configuration the workflow kept, not the file's.
+  string refused_blob_sha = 17;
+  // True while the workflow's file is gone from the repository but the
+  // workflow is kept: several definition files went missing at once, and it is
+  // held until the files are back or it is deleted through this API.
+  // Restoring the file clears it.
+  bool deletion_pending = 18;
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a

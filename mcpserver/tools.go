@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,6 +39,8 @@ func toolset() []tool {
 		readTool("list_pipelines", "List pipelines", listPipelinesDesc, listPipelines),
 		readTool("get_pipeline", "Get a pipeline and its recent runs", getPipelineDesc, getPipeline),
 		writeTool("trigger_pipeline", "Run a pipeline now", triggerPipelineDesc, effects{destructive: true, openWorld: true}, triggerPipeline),
+		writeTool("create_pipeline", "Create a pipeline", createPipelineDesc, effects{destructive: true, openWorld: true}, createPipeline),
+		writeTool("update_pipeline", "Change a pipeline", updatePipelineDesc, effects{destructive: true, idempotent: true, openWorld: true}, updatePipeline),
 		// Transformation.
 		readTool("list_transformations", "List transformations", listTransformationsDesc, listTransformations),
 		readTool("get_transformation", "Get a transformation and its recent runs", getTransformationDesc, getTransformation),
@@ -83,6 +88,18 @@ func writeTool[In, Out any](name, title, desc string, e effects, h handlerFunc[I
 	return newTool(name, desc+writeScopeNote, ann, true, h)
 }
 
+// inputSchema is the schema the SDK would infer for In, except that a
+// jsonObject argument is described as the JSON object it is.
+func inputSchema[In any]() *jsonschema.Schema {
+	s, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[jsonObject](): {Type: "object"},
+	}})
+	if err != nil {
+		panic(fmt.Sprintf("input schema for %T: %v", *new(In), err))
+	}
+	return s
+}
+
 const writeScopeNote = "\n\nRequires an access token with the workspace:write scope."
 
 func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write bool, h handlerFunc[In, Out]) tool {
@@ -90,7 +107,7 @@ func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write boo
 		name:  name,
 		write: write,
 		register: func(s *mcp.Server, b Backends) {
-			mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann},
+			mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann, InputSchema: inputSchema[In]()},
 				func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 					var zero Out
 					ctx, err := callContext(ctx, req, write)

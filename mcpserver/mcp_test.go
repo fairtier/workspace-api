@@ -40,6 +40,12 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWith(t, nil)
+}
+
+// newTestEnvWith is newTestEnv with some backends replaced by override.
+func newTestEnvWith(t *testing.T, override func(*Backends)) *testEnv {
+	t.Helper()
 	jwks, sign := testJWKS(t)
 	pats := &workspace.AccessTokenService{
 		Workspaces: &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", CasdoorOrg: testOrg}},
@@ -50,7 +56,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	Register(mux, fake.backends(), Options{
+	backends := fake.backends()
+	if override != nil {
+		override(&backends)
+	}
+	Register(mux, backends, Options{
 		ResourceURL:          srv.URL + Path,
 		AuthorizationServers: []string{testIssuer},
 		AllowedOrigins:       []string{testConsole},
@@ -183,7 +193,7 @@ var (
 		"list_transformations", "get_transformation", "list_workflows", "get_workflow", "list_workflow_runs",
 		"list_repo_files", "read_repo_file", "get_repo_file_status", "list_notifications",
 	}
-	writeTools = []string{"trigger_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
+	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
 )
 
 func TestMCP_ToolsListDependsOnScope(t *testing.T) {
@@ -210,7 +220,7 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 	slices.Sort(got)
 	want = append(slices.Clone(readTools), writeTools...)
 	slices.Sort(want)
-	if !slices.Equal(got, want) || len(got) != 21 {
+	if !slices.Equal(got, want) || len(got) != 23 {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 

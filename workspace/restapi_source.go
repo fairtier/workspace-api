@@ -453,6 +453,26 @@ func restAPIConfigOrigins(top map[string]any) []string {
 	return sortedKeys(set)
 }
 
+// RestAPISecretNames returns the secret names a rest_api source_config
+// references, sorted; none for a config that is not a JSON object.
+func RestAPISecretNames(config json.RawMessage) []string {
+	var doc any
+	if err := json.Unmarshal(config, &doc); err != nil {
+		return nil
+	}
+	return restAPISecretRefs(doc)
+}
+
+// RestAPIConfigOrigins returns the origins a rest_api source_config sends its
+// secrets to (client.base_url and client.auth.access_token_url), sorted.
+func RestAPIConfigOrigins(config json.RawMessage) []string {
+	var doc map[string]any
+	if err := json.Unmarshal(config, &doc); err != nil {
+		return nil
+	}
+	return restAPIConfigOrigins(doc)
+}
+
 // restAPISecretRefs collects the names of every {"$secret": "<name>"} object
 // anywhere in a config, sorted and de-duplicated.
 func restAPISecretRefs(v any) []string {

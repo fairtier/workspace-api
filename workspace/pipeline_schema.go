@@ -23,9 +23,18 @@ func (e *ErrInvalidSourceConfig) Error() string { return e.Msg }
 // ErrInvalidSourceCredentials indicates that the pipeline's sourceCredentials
 // JSON failed schema validation for the given source type. Field is the JSON
 // path of the offending field, used to build a FieldViolation.
+//
+// A rest_api refusal that only a person entering secrets can resolve also
+// says which: EnterSecrets are the referenced names that need a value in this
+// save, and SendsTo the origins those values would be sent to. A client that
+// may not carry secrets itself (the MCP tools) tells its user exactly that;
+// the message stays as the Console has always shown it.
 type ErrInvalidSourceCredentials struct {
 	Field string
 	Msg   string
+
+	EnterSecrets []string
+	SendsTo      []string
 }
 
 func (e *ErrInvalidSourceCredentials) Error() string { return e.Msg }

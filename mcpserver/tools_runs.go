@@ -138,24 +138,30 @@ func getPipeline(ctx context.Context, b Backends, in idIn) (getPipelineOut, erro
 	if err != nil {
 		return getPipelineOut{}, err
 	}
-	p := resp.Msg.Pipeline
+	return getPipelineOutOf(resp.Msg), nil
+}
+
+// getPipelineOutOf is get_pipeline's view of a GetPipeline answer: source
+// config redacted, no credentials.
+func getPipelineOutOf(msg *pipelinev1.GetPipelineResponse) getPipelineOut {
+	p := msg.Pipeline
 	out := getPipelineOut{
 		Pipeline: pipelineDetail{
 			pipelineSummary:  pipelineSummaryOf(p),
 			SourceConfig:     redactJSON(p.SourceConfig),
 			WriteDisposition: p.WriteDisposition,
 			MergeStrategy:    p.MergeStrategy,
-			ConnectionID:     resp.Msg.ConnectionId,
-			HasCredentials:   resp.Msg.HasCredentials,
+			ConnectionID:     msg.ConnectionId,
+			HasCredentials:   msg.HasCredentials,
 			CreatedAt:        p.CreatedAt,
 			UpdatedAt:        p.UpdatedAt,
 		},
-		RecentRuns: make([]pipelineRun, 0, len(resp.Msg.RecentRuns)),
+		RecentRuns: make([]pipelineRun, 0, len(msg.RecentRuns)),
 	}
-	for _, r := range resp.Msg.RecentRuns {
+	for _, r := range msg.RecentRuns {
 		out.RecentRuns = append(out.RecentRuns, pipelineRunOf(r))
 	}
-	return out, nil
+	return out
 }
 
 func triggerPipeline(ctx context.Context, b Backends, in idIn) (triggerPipelineOut, error) {

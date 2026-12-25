@@ -134,7 +134,7 @@ func findTransformationRun(runs []TransformationRun, id string) (TransformationR
 func buildPipelineErrorContext(p *Pipeline, run PipelineRun) string {
 	var b strings.Builder
 	b.WriteString("A FairTier data pipeline run failed.\n\nPipeline configuration:\n")
-	fmt.Fprintf(&b, "- name: %s\n- source_type: %s\n- dataset_name: %s\n", p.Name, p.SourceType, p.DatasetName)
+	fmt.Fprintf(&b, "- name: %s\n- slug: %s\n- source_type: %s\n- dataset_name: %s\n", p.DisplayName, p.Name, p.SourceType, p.DatasetName)
 	if p.Schedule != "" {
 		fmt.Fprintf(&b, "- schedule: %s\n", p.Schedule)
 	}

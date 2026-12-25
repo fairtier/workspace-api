@@ -600,11 +600,52 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 		return nil
 	}
 	for _, filePath := range sortedPaths(credentials) {
+		if err := m.moveExternalCredentialFile(ctx, client, filePath, credentials[filePath], defRenders, existingAge, author); err != nil {
+			return err
+		}
 		if err := m.upsertCredentialFile(ctx, client, filePath, credentials[filePath], recipient, renders, existingAge, author); err != nil {
 			return err
 		}
 	}
 	return deleteStale(ctx, client, pipelinesRepo, existingAge, credentials, author)
+}
+
+// moveExternalCredentialFile carries a box-managed .credentials.age file
+// along when its pipeline's definition moves (the one-off move after
+// migration 000015, or a rename on a release before it). The mirror never
+// writes such a file, so without this the new path would stay empty and the
+// old one would be deleted as stale: the customer's only copy of those
+// credentials. The ciphertext is armored text, copied as it is.
+func (m *PipelineMirror) moveExternalCredentialFile(ctx context.Context, client RepoFileClient, filePath string, cf credentialFile, defRenders map[PipelineID]PipelineDefinitionRender, existing map[string]string, author *CommitAuthor) error {
+	if !cf.external {
+		return nil
+	}
+	if _, ok := existing[filePath]; ok {
+		return nil
+	}
+	render, ok := defRenders[cf.pipelineID]
+	if !ok {
+		return nil
+	}
+	oldPath := strings.TrimSuffix(render.Path, ".yaml") + ".credentials.age"
+	if oldPath == filePath {
+		return nil
+	}
+	if _, ok := existing[oldPath]; !ok {
+		return nil
+	}
+	content, _, err := client.GetContents(ctx, pipelinesRepo, oldPath)
+	if err != nil {
+		return fmt.Errorf("get %s: %w", oldPath, err)
+	}
+	msg := fmt.Sprintf("Move %s to %s via FairTier Console", oldPath, filePath)
+	sha, err := client.PutContents(ctx, pipelinesRepo, filePath, content, "", msg, author)
+	if err != nil {
+		return fmt.Errorf("put %s: %w", filePath, err)
+	}
+	recordCommit(ctx, planePipelines, "upsert", filePath)
+	existing[filePath] = sha
+	return nil
 }
 
 // partitionPipelineTree splits the repo tree into definition and credential

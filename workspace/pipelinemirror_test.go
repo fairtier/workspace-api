@@ -358,6 +358,35 @@ func TestPipelineMirror_AgeCredentials(t *testing.T) {
 	}
 	const credsJSON = `{"password":"s3cr3t"}`
 
+	t.Run("a box-managed credential file moves with its definition", func(t *testing.T) {
+		_, recipient := newIdentity(t)
+		const armored = "-----BEGIN AGE ENCRYPTED FILE-----\nYm94\n-----END AGE ENCRYPTED FILE-----\n"
+		// Migration 000015 named the pipeline orders-eu; its files are still
+		// at the stem it had.
+		repo := newFakeMirrorRepo(map[string]string{
+			"pipelines/Orders_EU.yaml":            "# Rendered by the FairTier Console — a Console save overwrites this file.\n",
+			"pipelines/Orders_EU.credentials.age": armored,
+		})
+		p := pipe("11111111-aaaa", "Orders EU")
+		p.CredentialsExternal = true
+		m := withAge(mirrorFor(boxCustomer(), repo, []workspace.Pipeline{p}), recipient, fakeCredReader{}, &fakeRenderStore{})
+		defs := newFakeDefRenderStore()
+		defs.rows[p.ID] = workspace.PipelineDefinitionRender{PipelineID: p.ID, Path: "pipelines/Orders_EU.yaml", BlobSHA: repo.shas["pipelines/Orders_EU.yaml"]}
+		m.DefinitionRenders = defs
+
+		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.files["pipelines/orders-eu.credentials.age"]; got != armored {
+			t.Fatalf("credential file not carried over, files: %v", sortedKeys(repo.files))
+		}
+		for _, gone := range []string{"pipelines/Orders_EU.yaml", "pipelines/Orders_EU.credentials.age"} {
+			if _, ok := repo.files[gone]; ok {
+				t.Fatalf("%s should have moved, files: %v", gone, sortedKeys(repo.files))
+			}
+		}
+	})
+
 	t.Run("renders armored credential file beside the yaml", func(t *testing.T) {
 		identity, recipient := newIdentity(t)
 		repo := newFakeMirrorRepo(map[string]string{"README.md": "readme"})

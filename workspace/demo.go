@@ -375,7 +375,8 @@ func (s *DemoService) failLoad(callerID core.UserID, seed *DemoSeed, cause error
 // must stay a read-only token scoped to the public demo bucket.
 func (s *DemoService) createPipelines(ctx context.Context, callerID core.UserID, tier demo.Tier, seed *DemoSeed) error {
 	trips := &Pipeline{
-		Name:              "NYC Taxi Trips",
+		Name:              "nyc-taxi-trips",
+		DisplayName:       "NYC Taxi Trips",
 		SourceType:        "filesystem",
 		SourceConfig:      s.demoSourceConfig(demo.TripsTable, tier.Files),
 		SourceCredentials: s.demoCredentials(),
@@ -393,7 +394,8 @@ func (s *DemoService) createPipelines(ctx context.Context, callerID core.UserID,
 	seed.TripsPipelineID = created.ID
 
 	zones := &Pipeline{
-		Name:              "Taxi Zones",
+		Name:              "taxi-zones",
+		DisplayName:       "Taxi Zones",
 		SourceType:        "filesystem",
 		SourceConfig:      s.demoSourceConfig(demo.ZonesTable, []string{demo.ZonesObject}),
 		SourceCredentials: s.demoCredentials(),

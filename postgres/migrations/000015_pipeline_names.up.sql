@@ -19,7 +19,7 @@ ALTER TABLE pipelines RENAME CONSTRAINT pipelines_customer_slug_name_key
     TO pipelines_customer_slug_display_name_key;
 ALTER TABLE pipelines ADD COLUMN name TEXT;
 
-CREATE FUNCTION pg_temp.pipeline_label(s TEXT) RETURNS TEXT
+CREATE OR REPLACE FUNCTION pg_temp.pipeline_label(s TEXT) RETURNS TEXT
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
         WHEN s ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' THEN s

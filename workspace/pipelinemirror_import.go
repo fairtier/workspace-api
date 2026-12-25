@@ -208,6 +208,11 @@ func parseImportablePipeline(content, customerSlug string, taken importedSet[Pip
 		return nil, "the file's source_config cannot be read"
 	}
 	restoreFileUpload(p)
+	dltName, ok := importedDltName(f.DltName, p)
+	if !ok {
+		return nil, "the file's dlt_name is not a name dlt can use for a pipeline"
+	}
+	p.DltName = dltName
 	if err := validatePipelineSourceConfig(p); err != nil {
 		return nil, "the file's source_config is not valid: " + refusalReason(p.SourceType, err)
 	}

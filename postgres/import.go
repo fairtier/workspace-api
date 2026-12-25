@@ -23,11 +23,11 @@ func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) 
 	}
 
 	_, err = r.DB.ExecContext(ctx,
-		`INSERT INTO pipelines (id, customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, credentials_external, enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		`INSERT INTO pipelines (id, customer_slug, name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, credentials_external, enabled, created_at, updated_at, dlt_name)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''))`,
 		p.ID, p.CustomerSlug, p.Name, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy,
-		p.CredentialsExternal, p.Enabled, p.CreatedAt, p.UpdatedAt,
+		p.CredentialsExternal, p.Enabled, p.CreatedAt, p.UpdatedAt, p.DltName,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {

@@ -448,11 +448,13 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 }
 
 // pipelineFromFile maps a parsed rendered definition back onto a Pipeline.
-// Credentials are never part of the file, so they are never touched.
+// Credentials are never part of the file, so they are never touched. The
+// dlt name is carried, but no update stores it: it is fixed at creation.
 func pipelineFromFile(id PipelineID, f pipelineFile) (*Pipeline, error) {
 	p := &Pipeline{
 		ID:               id,
 		Name:             f.Name,
+		DltName:          f.DltName,
 		SourceType:       f.SourceType,
 		DatasetName:      f.DatasetName,
 		Schedule:         f.Schedule,
@@ -932,6 +934,7 @@ func (m *PipelineMirror) notifyDefinitionDrift(ctx context.Context, customerSlug
 type pipelineFile struct {
 	ID               string         `yaml:"id"`
 	Name             string         `yaml:"name"`
+	DltName          string         `yaml:"dlt_name,omitempty"`
 	SourceType       string         `yaml:"source_type"`
 	SourceConfig     map[string]any `yaml:"source_config,omitempty"`
 	DatasetName      string         `yaml:"dataset_name"`
@@ -987,6 +990,7 @@ func renderPipelineFile(p *Pipeline) (string, error) {
 	f := pipelineFile{
 		ID:               string(p.ID),
 		Name:             p.Name,
+		DltName:          p.DltName,
 		SourceType:       p.SourceType,
 		DatasetName:      p.DatasetName,
 		Schedule:         p.Schedule,

@@ -21,9 +21,16 @@ func (id PipelineID) String() string { return string(id) }
 
 // Pipeline represents a dlt data-loading pipeline configuration.
 type Pipeline struct {
-	ID                PipelineID
-	CustomerSlug      string
-	Name              string
+	ID           PipelineID
+	CustomerSlug string
+	Name         string
+	// DltName is the name dlt knows the pipeline by: its working directory,
+	// the load state it restores from the lake (incremental cursors included)
+	// and, for a source without a schema of its own, the schema. Fixed when
+	// the pipeline is created (Postgres names a new one after its id, see
+	// migration 000013) and never changed, so a rename keeps all of that and
+	// the display name needs to be nothing dlt can use. Not editable.
+	DltName           string
 	SourceType        string
 	SourceConfig      json.RawMessage
 	SourceCredentials json.RawMessage

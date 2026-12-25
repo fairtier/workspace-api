@@ -172,6 +172,29 @@ confusing but loses no data: the nightly backup deletes only files with its own
 names. A check in the worker would be a second copy of dlt's naming rules to
 keep in step.
 
+### Pipeline names and the name dlt gets
+
+A pipeline's display name can be anything the Console accepts. dlt does not
+see it: dlt keeps a pipeline's working directory, the load state it restores
+from the lake (incremental cursors included) and, for a source without a
+schema of its own, the schema under a name of its own, and it refuses names
+with `. % { }` and other characters a file name can't have. That name is the
+`dlt_name` in the pipeline's file. A pipeline created here gets
+`pipeline_<its id as 32 hex digits>`, and it is never changed afterwards, also
+not by a rename, so a rename keeps the pipeline's state.
+
+Pipelines that existed before migration `000013` keep the name they have been
+running under, their display name; only one dlt refused, which therefore
+never ran, gets the id's name. A file imported from the repository keeps its
+`dlt_name`; one without the line gets the name the worker ran it under (the
+display name when dlt accepts it, else the id's). A repository edit that would
+make the worker use another name, by changing the line or by removing it, is
+refused, because the worker would already be running the edited file as a
+new pipeline. Put the line back. The worker reads the line from dlt-worker
+0.28.0; an older worker uses the display name, so a pipeline created here
+before the worker is upgraded switches names and starts over once the new
+worker runs it. Upgrade the worker first.
+
 ### Stored credentials and where a source points
 
 A pipeline's source credentials are write-only: no API returns them, and a save,
@@ -341,7 +364,11 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. From a
+Down migrations drop what the up migrations added, data included. `000013`
+(the pipelines' dlt names) is safe to roll back only before any pipeline was
+created after it: the files still carry their `dlt_name` until the next save
+re-renders them, but a pipeline created later then runs under its display name
+with no load state. From a
 release without workflows the steps are `000009` (held workflow deletions:
 every hold is released, so a workflow whose file is still missing is deleted
 by the next sweep of the release that has the guard again — restore the files

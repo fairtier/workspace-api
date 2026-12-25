@@ -383,6 +383,8 @@ func TestGetEnabledPipelines_ServesGDriveSecret(t *testing.T) {
 		`"REFRESH_TOKEN":"1//refresh"`,
 		`"CLIENT_ID":"acme-cid"`,
 		`"CLIENT_SECRET":"acme-secret"`,
+		// Bound after the injection, to the saved query.
+		`"destination":{"attach":"","extensions":["gdrive"],"queries":["SELECT 1"],"source_type":"duckdb"}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("served credential missing %s: %s", want, got)

@@ -85,6 +85,9 @@ func validateSourceConfig(sourceType string, raw json.RawMessage, writeDispositi
 // public http(s) origin has nothing to authenticate to, and demanding a
 // credential there would mean inventing one.
 func ValidateSourceCredentials(sourceType string, config, raw json.RawMessage) error {
+	if err := refuseEnteredBinding(sourceType, raw); err != nil {
+		return err
+	}
 	switch sourceType {
 	case "rest_api":
 		return validateRestAPICredentialsShape(raw, false)
@@ -318,7 +321,37 @@ func validateFilesystemConfig(raw json.RawMessage) error {
 	if cfg.BucketURL == "" {
 		return &ErrInvalidSourceConfig{Field: "bucket_url", Msg: "filesystem: bucket_url is required"}
 	}
+	if err := validateFileGlob("file_glob", cfg.FileGlob); err != nil {
+		return err
+	}
+	var withTables struct {
+		Tables []filesystemTable `json:"tables"`
+	}
+	if err := json.Unmarshal(raw, &withTables); err != nil {
+		return &ErrInvalidSourceConfig{Field: "tables", Msg: fmt.Sprintf("filesystem: invalid tables: %v", err)}
+	}
+	for i, t := range withTables.Tables {
+		if err := validateFileGlob(fmt.Sprintf("tables[%d].file_glob", i), t.FileGlob); err != nil {
+			return err
+		}
+	}
 	return validateBucketURL(cfg.BucketURL)
+}
+
+// validateFileGlob refuses a glob that leaves bucket_url: dlt joins the glob
+// onto it with posixpath.join, so a glob that starts with "/" replaces the
+// bucket and prefix outright, and the source's credentials are used on
+// another bucket. dlt-worker refuses the same globs (pipeline_runner
+// _check_file_glob) for a definition that reaches it by git.
+func validateFileGlob(field, glob string) error {
+	bad := strings.HasPrefix(glob, "/") || strings.Contains(glob, "://")
+	for _, seg := range strings.Split(glob, "/") {
+		bad = bad || seg == ".."
+	}
+	if bad {
+		return &ErrInvalidSourceConfig{Field: field, Msg: "filesystem: " + field + " must be relative to bucket_url: no leading /, no .. and no URL"}
+	}
+	return nil
 }
 
 // bucketURLSchemes are the object stores a filesystem source may read. Not

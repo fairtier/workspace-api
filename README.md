@@ -209,14 +209,57 @@ again:
 | `rest_api` | its secrets are bound to the origins they were entered for; see [docs/pipeline-sources.md](./docs/pipeline-sources.md#credentials) |
 | `filesystem` | `bucket_url` |
 | `duckdb` | `attach`, the extensions and the tables' queries: a query can send what the engine holds (a DuckDB `secret`, the attached database) to a URL of its own |
-| `sql_database`, `google_sheets`, `file_upload` | none: the host is in the credential, or there is only one |
+| `file_upload` | none to edit: the worker gets it as `filesystem` with the workspace's storage keys, bound to the pipeline's own upload prefix |
+| `sql_database`, `google_sheets` | none: the host is in the credential, or there is only one |
 
 Credentials this service cannot read (a `.credentials.age` file managed in the
 repository) count as present: a repository edit that moves one of these fields
 is refused, even when it re-encrypts the file too; make that change in the
-Console. The refusal keeps this service's copy of the pipeline; the pipeline
-worker runs the definitions in its own checkout, so on a workspace whose
-`pipelines` repository others can push to, guard that repository too.
+Console. The refusal keeps this service's copy of the pipeline, while the
+pipeline worker runs the definitions in its own checkout, so the worker holds
+the same line. The destination of the saved definition is derived (never
+stored) and served twice: inside a `filesystem` or `duckdb` credential as
+`destination`, in the poll and in the rendered `.credentials.age` file, and as
+`credential_destination` in the poll record, also when the poll serves no
+credentials (`POLL_SOURCE_CREDENTIALS` off); for a source type without a
+binding that is `{"source_type": "<saved type>"}`. The worker refuses to run the
+credentials with a definition that points elsewhere than either:
+
+```json
+{"access_key_id": "…", "secret_access_key": "…", "endpoint_url": "…",
+ "destination": {"source_type": "filesystem", "bucket_url": "s3://bucket/prefix/"}}
+{"attach_params": {…}, "secret": {…},
+ "destination": {"source_type": "duckdb", "attach": "host={host} …",
+                 "extensions": ["mysql"], "queries": ["", "SELECT …"]}}
+```
+
+`queries` has one entry per table, `""` for a table with the default query. The
+saved definition is the one the credentials were entered for, since every
+change to it that keeps them passes the check above; a request that carries
+`destination` is refused. The poll's copy is what checks a credential file
+that has no binding of its own: one rendered before 0.50.0, one this service
+cannot read, or an older one pushed back from the repository's history. A
+pipeline the import pass created from a file in the repository has no saved
+destination anyone entered credentials for, so the poll serves none for it
+(`destination_unverified`, migration 000014) until credentials are entered for
+it in the Console; the worker then runs it only with a credential file that
+carries its own binding. Rows that existed before 0.50.0 count as verified.
+On startup, after its first adopt pass, the service renders the pipelines
+repository once, so a credential file it rendered before 0.50.0 gets its
+binding without waiting for a save. It skips a workspace whose adopt pass
+failed, so edits not yet taken in are not overwritten; a repo edit the pass
+refused is overwritten by the restart, as by the next save. The shapes are pinned by a fixture both
+sides test against: `workspace/testdata/credential_binding/cases.json` (the
+rendered file and the binding per case; regenerate with
+`UPDATE_BINDING_FIXTURE=1 go test ./workspace/ -run TestCredentialBindingFixture`),
+which dlt-worker vendors and parses with its own YAML reader. The renderer
+double-quotes the strings that reader would misread (a multi-line string that
+starts with whitespace, `=`, `<<`), which used to make the worker skip the file. A
+filesystem `file_glob` (top-level or a table's) must stay inside `bucket_url`:
+no leading `/`, no `..` segment, no URL, because the worker joins it onto the
+bucket and a leading `/` replaces it. The worker's side, and what it does when
+neither destination is known, is dlt-worker's `credential_binding.py` (its
+README, "Where a credential may go").
 
 A transformation's stored git credentials are kept only while `repo_url`
 stays on the same host.

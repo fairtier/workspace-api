@@ -543,6 +543,7 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Transformations: s.TransformationMirror,
 		Workflows:       s.WorkflowMirror,
 		Logger:          logger,
+		ConvergeOnStart: true,
 	}
 	go sweeper.Run(ctx, loadDurationEnv("PIPELINE_ADOPT_SWEEP_INTERVAL", 10*time.Minute))
 

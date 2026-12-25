@@ -380,6 +380,13 @@ message PipelineConfigItem {
   // for the pipeline. Without it, a rebuilt scheduler.json reads every
   // pipeline as never-run and re-fires the whole set at once.
   string last_run_at = 12;
+  // JSON object: where the saved definition sends this pipeline's credentials
+  // ({"source_type": "filesystem", "bucket_url": ...} or the duckdb form, see
+  // README "Stored credentials and where a source points"); only
+  // {"source_type": ...} for a source type without a binding. Served even when source_credentials is
+  // not: the worker refuses to run credentials, from either place, with a
+  // definition in its checkout that points elsewhere.
+  string credential_destination = 14;
 
   // Retired with the legacy poll-is-truth mode. Never reuse these numbers:
   // a pre-0.9.0 worker parses by field number and would read a new field as

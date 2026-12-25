@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -365,7 +367,8 @@ func (m *PipelineMirror) loadCredentialState(ctx context.Context, customerSlug s
 // credentialPlaintext applies serve-time parity to a stored credential:
 // OAuth google_sheets rows store only the refresh token, but the worker
 // also needs the customer's client pair to refresh access tokens, so the
-// rendered file carries it too.
+// rendered file carries it too. A filesystem or duckdb credential is bound
+// to its destination (bindCredentials).
 //
 // When the pair cannot be resolved — no app connected, or the credential was
 // minted by a different one — the file is rendered WITHOUT it rather than with
@@ -376,9 +379,9 @@ func (m *PipelineMirror) credentialPlaintext(ctx context.Context, oauth *oauthCl
 	pipeline := *p
 	pipeline.SourceCredentials = raw
 	if injected, ok := oauth.inject(ctx, &pipeline); ok {
-		return injected
+		raw = injected
 	}
-	return raw
+	return bindCredentials(p.SourceType, p.SourceConfig, raw)
 }
 
 // PipelineVersion is one historical rendering of a pipeline definition in
@@ -1003,11 +1006,97 @@ func renderPipelineFile(p *Pipeline) (string, error) {
 			return "", fmt.Errorf("unmarshal source config: %w", err)
 		}
 	}
+	for k, v := range f.SourceConfig {
+		f.SourceConfig[k] = quoteForPyYAML(v)
+	}
 	out, err := yaml.Marshal(f)
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
 	return pipelineFileHeader + string(out), nil
+}
+
+// quoteForPyYAML marks the strings yaml.v3 would write in a form the
+// worker's YAML parser (PyYAML, YAML 1.1) cannot read back, so they are
+// written double-quoted and the worker does not skip the pipeline's file:
+//   - a multi-line string that starts with whitespace, which yaml.v3 writes as
+//     a block scalar with an indentation indicator (`|4-`) that PyYAML
+//     rejects inside a sequence;
+//   - "=" and "<<", plain scalars that mean something else to YAML 1.1 (the
+//     value and merge keys), as values and as keys: a plain `<<:` key is a
+//     merge to PyYAML, which drops the key.
+//
+// The shared binding fixture (credential_binding_fixture_test.go) is parsed
+// by the worker's own PyYAML in dlt-worker's tests.
+func quoteForPyYAML(v any) any {
+	switch t := v.(type) {
+	case string:
+		if needsDoubleQuotes(t) {
+			return doubleQuoted(t)
+		}
+		return t
+	case map[string]any:
+		special := false
+		for k, e := range t {
+			t[k] = quoteForPyYAML(e)
+			special = special || yaml11Special(k)
+		}
+		if special {
+			return quotedKeysMap(t)
+		}
+		return t
+	case []any:
+		for i, e := range t {
+			t[i] = quoteForPyYAML(e)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+func yaml11Special(s string) bool { return s == "=" || s == "<<" }
+
+func needsDoubleQuotes(s string) bool {
+	first, _ := utf8.DecodeRuneInString(s)
+	return yaml11Special(s) || strings.Contains(s, "\n") && unicode.IsSpace(first)
+}
+
+// quotedKeysMap is a map written with its YAML 1.1 special keys
+// double-quoted; keys in sorted order.
+type quotedKeysMap map[string]any
+
+func (m quotedKeysMap) MarshalYAML() (any, error) {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, k := range keys {
+		// Encoded as yaml.v3 would (it quotes "yes", "1:20" and the like),
+		// with the two special keys forced to double quotes.
+		key := &yaml.Node{}
+		if err := key.Encode(k); err != nil {
+			return nil, err
+		}
+		if yaml11Special(k) {
+			key.Tag, key.Style = "!!str", yaml.DoubleQuotedStyle // yaml.v3 tags "<<" !!merge
+		}
+		var v yaml.Node
+		if err := v.Encode(m[k]); err != nil {
+			return nil, err
+		}
+		n.Content = append(n.Content, key, &v)
+	}
+	return n, nil
+}
+
+// doubleQuoted is a string yaml.v3 writes double-quoted.
+type doubleQuoted string
+
+func (s doubleQuoted) MarshalYAML() (any, error) {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(s), Style: yaml.DoubleQuotedStyle}, nil
 }
 
 // pipelineFileSlug derives a file-name-safe slug from the pipeline name,

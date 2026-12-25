@@ -358,6 +358,14 @@ type AdoptSweeper struct {
 	Workflows  *WorkflowMirror
 	Workspaces WorkspaceLister
 	Logger     *slog.Logger
+	// ConvergeOnStart renders each workspace's pipelines repo once, right
+	// after the first adopt pass, so whatever this process renders differently
+	// from the process before it reaches the repo without waiting for a
+	// save: a credential file rendered without a binding to its destination
+	// (before 0.50.0) is rendered again with one, and the worker no longer
+	// depends on reaching this service to check it. After the adopt pass, so
+	// an out-of-band edit is taken in before the converge would overwrite it.
+	ConvergeOnStart bool
 }
 
 // Run sweeps immediately, then on every tick until ctx is done — same shape
@@ -366,8 +374,13 @@ type AdoptSweeper struct {
 func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	first := true
 	for {
-		s.sweep(ctx)
+		adopted := s.sweep(ctx)
+		if first && s.ConvergeOnStart {
+			s.converge(ctx, adopted)
+		}
+		first = false
 		select {
 		case <-ctx.Done():
 			return
@@ -376,7 +389,23 @@ func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (s *AdoptSweeper) sweep(ctx context.Context) {
+// converge renders the pipelines repo of each workspace whose pipeline adopt
+// pass just succeeded (ConvergeOnStart). A workspace whose pass failed is
+// left alone: rendering it from the database would overwrite the repo edits
+// the pass did not get to take in. Errors are logged; the next save converges.
+func (s *AdoptSweeper) converge(ctx context.Context, slugs []string) {
+	if s.Mirror == nil {
+		return
+	}
+	for _, slug := range slugs {
+		if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
+			s.Logger.WarnContext(ctx, "startup converge", "customer", slug, "err", err)
+		}
+	}
+}
+
+// sweep returns the workspaces whose pipeline adopt pass succeeded.
+func (s *AdoptSweeper) sweep(ctx context.Context) []string {
 	// Ticker-driven like the stuck-run sweep, so it needs its own root span to
 	// be a trace at all. One span per pass, not per workspace: a box sweeps a
 	// single slug, and the per-mirror children already separate the work.
@@ -388,17 +417,22 @@ func (s *AdoptSweeper) sweep(ctx context.Context) {
 	if err != nil {
 		listErr = err
 		s.Logger.WarnContext(ctx, "adopt sweep: list workspaces", "err", err)
-		return
+		return nil
 	}
 	span.SetAttributes(attribute.Int("workspace.count", len(slugs)))
+	var adopted []string
 	for _, slug := range slugs {
-		s.adoptSlug(ctx, slug)
+		if s.adoptSlug(ctx, slug) {
+			adopted = append(adopted, slug)
+		}
 	}
+	return adopted
 }
 
 // adoptSlug runs every wired adopt pass for one workspace, in dependency
 // order: pipelines, transformations, then the workflows that reference both.
-func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) {
+// It reports whether the pipeline pass ran and succeeded.
+func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) bool {
 	type pass struct {
 		name  string
 		adopt func(context.Context, string) error
@@ -413,9 +447,15 @@ func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) {
 	if s.Workflows != nil {
 		passes = append(passes, pass{"workflow adopt sweep", s.Workflows.AdoptCustomer})
 	}
-	for _, p := range passes {
-		if err := p.adopt(ctx, slug); err != nil {
+	pipelinesAdopted := false
+	for i, p := range passes {
+		err := p.adopt(ctx, slug)
+		if err != nil {
 			s.Logger.WarnContext(ctx, p.name, "customer", slug, "err", err)
 		}
+		if i == 0 && s.Mirror != nil {
+			pipelinesAdopted = err == nil
+		}
 	}
+	return pipelinesAdopted
 }

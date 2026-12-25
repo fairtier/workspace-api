@@ -102,6 +102,9 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 		if !got.CredentialsExternal {
 			t.Error("a pipeline whose .age file exists must import as externally-managed — this process cannot re-render it, and the converge would delete it as stale")
 		}
+		if !got.DestinationUnverified {
+			t.Error("an imported definition is the file's own: the poll must not vouch for its destination")
+		}
 		if row := store.rows[pipe.ID]; row.Path != "pipelines/orders.yaml" || row.BlobSHA != repo.shas["pipelines/orders.yaml"] {
 			t.Errorf("render bookkeeping not stamped for the imported file: %+v", row)
 		}

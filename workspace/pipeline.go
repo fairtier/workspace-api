@@ -44,13 +44,29 @@ type Pipeline struct {
 	// central plane cannot decrypt). The mirror leaves the file alone until
 	// the next Console credential edit reclaims ownership (Phase 2B).
 	CredentialsExternal bool
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// DestinationUnverified marks a definition created by the import pass
+	// from a file in the box repo: its destination is the file's, not one
+	// credentials were entered for, so the poll serves no
+	// CredentialDestination for it until credentials are entered in the
+	// Console (CredentialsEntered on an update clears it).
+	DestinationUnverified bool
+	// CredentialsEntered is transient: an update that carries credentials
+	// typed in this request.
+	CredentialsEntered bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 
 	// Transient fields set by GetEnabledPipelines.
 	TriggerNow   bool
 	PendingRunID string
 	LastRunAt    *time.Time // Last successful run time (nil if never run)
+	// CredentialDestination is where the saved definition sends its
+	// credentials (pollDestination: destinationBinding as JSON, or only the
+	// source type for a type with no binding; nil for a bound type whose
+	// destination cannot be read). Served whether or not the credentials are, so the worker can
+	// check a .credentials.age file that carries no binding of its own, or
+	// an older one replayed from the repository's history.
+	CredentialDestination json.RawMessage
 
 	// Transient fields set by ListPipelinesByCustomer / GetPipeline: the most
 	// recent run regardless of status, for the list view.
@@ -495,6 +511,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)
+	p.CredentialsEntered = credsProvided
 	if err := s.resolveUpdateCredentials(ctx, ws.Slug, p, existing, opt); err != nil {
 		return nil, err
 	}
@@ -731,13 +748,9 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 	out := pipelines[:0]
 	for _, p := range pipelines {
 		if p.SourceType != SourceTypeFileUpload {
-			if s.StripPollCredentials {
-				// Phase 3 kill-switch: the worker reads these from its
-				// age-encrypted checkout files instead (OAuth client
-				// included — the mirror injects it before encrypting).
-				p.SourceCredentials = nil
-			} else if injected, ok := oauth.inject(ctx, &p); ok {
-				p.SourceCredentials = injected
+			p.SourceCredentials = s.pollCredentials(ctx, oauth, &p)
+			if !p.DestinationUnverified {
+				p.CredentialDestination = pollDestination(p.SourceType, p.SourceConfig)
 			}
 			out = append(out, p)
 			continue
@@ -755,6 +768,22 @@ func (s *PipelineService) GetEnabledPipelines(ctx context.Context, customerSlug 
 		s.appendFileUploadPipeline(ctx, p, *storage, &out)
 	}
 	return out, nil
+}
+
+// pollCredentials returns a pipeline's credentials as the poll serves them.
+func (s *PipelineService) pollCredentials(ctx context.Context, oauth *oauthClientResolver, p *Pipeline) json.RawMessage {
+	if s.StripPollCredentials {
+		// Phase 3 kill-switch: the worker reads these from its
+		// age-encrypted checkout files instead (OAuth client
+		// included — the mirror injects it before encrypting).
+		return nil
+	}
+	creds := p.SourceCredentials
+	if injected, ok := oauth.inject(ctx, p); ok {
+		creds = injected
+	}
+	// After the injection: a gdrive duckdb source gets both.
+	return bindCredentials(p.SourceType, p.SourceConfig, creds)
 }
 
 // oauthClientResolver looks a customer's own Google OAuth app up at most once
@@ -927,6 +956,8 @@ func (s *PipelineService) appendFileUploadPipeline(ctx context.Context, p Pipeli
 		return
 	}
 	if ok {
+		p.SourceCredentials = bindCredentials(p.SourceType, p.SourceConfig, p.SourceCredentials)
+		p.CredentialDestination = pollDestination(p.SourceType, p.SourceConfig)
 		*out = append(*out, p)
 	}
 }

@@ -56,6 +56,18 @@ type Pipeline struct {
 	// CredentialDestination for it until credentials are entered in the
 	// Console (CredentialsEntered on an update clears it).
 	DestinationUnverified bool
+	// UnresolvedConnection is the connection the pipeline's file names when
+	// the workspace has no connection of that name ("needs connection"): the
+	// import pass took the file anyway, and the pipeline runs from its
+	// .credentials.age file. The mirror renders it as the file's
+	// connection: line, so the file keeps it; a connection the pipeline does
+	// use is oauth.connection_id in its credentials, never this. Written only
+	// by the import pass and SetPipelineUnresolvedConnection, like
+	// CredentialsExternal (pipelineconnection.go).
+	UnresolvedConnection string
+	// fileConnection is transient: the connection: line of the file the
+	// pipeline was read from (pipelineFromFile).
+	fileConnection string
 	// CredentialsEntered is transient: an update that carries credentials
 	// typed in this request.
 	CredentialsEntered bool
@@ -206,6 +218,10 @@ type PipelineVersioner interface {
 type PipelineCredentialOwnershipStore interface {
 	SetPipelineCredentialsExternal(ctx context.Context, id PipelineID, external bool) error
 	DeletePipelineCredentialRender(ctx context.Context, id PipelineID) error
+	// SetPipelineUnresolvedConnection records (or, with "", clears) the
+	// connection a pipeline's file names that the workspace does not have
+	// (Pipeline.UnresolvedConnection).
+	SetPipelineUnresolvedConnection(ctx context.Context, id PipelineID, name string) error
 }
 
 // PipelineService orchestrates pipeline CRUD and run reporting.
@@ -733,8 +749,22 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	if credentialsTouched && existing.CredentialsExternal {
 		s.reclaimCredentials(ctx, p.ID)
 	}
+	pending := credentialsTouched && existing.UnresolvedConnection != ""
+	if pending {
+		// Credentials entered here replace the connection the file named
+		// and the workspace never had; the next render drops the line.
+		s.setUnresolvedConnection(ctx, p.ID, "")
+	}
 	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, p.Name, func(ctx context.Context) error {
-		return s.Pipelines.UpdatePipeline(ctx, existing)
+		if err := s.Pipelines.UpdatePipeline(ctx, existing); err != nil {
+			return err
+		}
+		if pending {
+			// The stored credentials are the old ones again: so is the
+			// connection the file is waiting for.
+			s.setUnresolvedConnection(ctx, p.ID, existing.UnresolvedConnection)
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -756,6 +786,19 @@ func (s *PipelineService) reclaimCredentials(ctx context.Context, id PipelineID)
 	}
 	if err := s.Ownership.DeletePipelineCredentialRender(ctx, id); err != nil {
 		s.Logger.WarnContext(ctx, "reclaim credentials: drop render row", "pipeline", id, "err", err)
+	}
+}
+
+// setUnresolvedConnection sets the connection name a file gave a pipeline
+// that the workspace does not have ("" forgets it). Best-effort, like
+// reclaimCredentials: a failure leaves the line in the file until the next
+// credential edit.
+func (s *PipelineService) setUnresolvedConnection(ctx context.Context, id PipelineID, name string) {
+	if s.Ownership == nil {
+		return
+	}
+	if err := s.Ownership.SetPipelineUnresolvedConnection(ctx, id, name); err != nil {
+		s.Logger.WarnContext(ctx, "set unresolved connection", "pipeline", id, "err", err)
 	}
 }
 

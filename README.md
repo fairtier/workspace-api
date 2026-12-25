@@ -198,11 +198,54 @@ file has (`pipelines/nyc-taxi-trips.yaml` → `nyc-taxi-trips`), so no file
 moves; their old name became the display name. A stem that is not a label is
 slugged, one longer than 63 characters cut; a pipeline with no file yet gets
 the name the mirror would have given its file. In those rare cases the file
-moves once, and the worker runs that pipeline once out of schedule. Until the
-file format drops `id:` (the next step), the mirror still writes `id:` and
-`name: <display name>`; it reads files with or without `id:`, and with
-`display_name:` or `name:` as the display name, so a file a person writes
-needs neither: the path is the name.
+moves once, and the worker runs that pipeline once out of schedule.
+
+Since release B of workspace as code (0.59.0) the mirror writes no `id:`: the
+path is the name, `dlt_name:` the data identity, and the uid stays this
+service's (run history, the uploads prefix). It writes the display name as
+`display_name:` and the connection by name (`connection:`, below), and the
+startup converge rewrites every file it rendered into that shape. It still
+reads `id:` (a file that carries one must carry its pipeline's) and `name:`
+as the display name of an older file, until strict schemas. A file without
+`id:` is told from another pipeline's by its `dlt_name`: a version of the file
+from before the pipeline was deleted and created again under the name is not
+offered as its history. A `file_upload` pipeline's file (rendered as the
+`filesystem` source that reads `…/uploads/<uid>/`) imported into an empty
+database takes its uid from that prefix, so its uploads stay attached; not
+when a live pipeline already has that uid, nor for a file someone wrote by
+hand.
+
+#### The connection a pipeline uses
+
+A pipeline whose Google credentials come from a workspace connection names it
+in its file, `connection: <the connection's name>`; no secret, and no id. A
+connection's name is unique in the workspace, whatever its type (migration
+`000020`). The reference this service keeps is the connection's id in the
+pipeline's stored credentials, as before, so the poll and the
+`.credentials.age` render resolve the connection's token the same way; the
+line is rendered from it.
+
+- A file edit that names another connection the workspace has switches the
+  pipeline to it, with the checks a Console save makes (a `duckdb` source
+  needs a connection granted Drive access). One the workspace does not have is
+  refused, and so is dropping the line from a pipeline that uses one: a file
+  cannot say which other credentials to use, so detach in the Console. A pass
+  that attached a connection renders the workspace's files at once, so the
+  box's `.credentials.age` carries the new token without waiting for a save.
+- A file imported (or one that brings back a deleted pipeline) naming a
+  connection the workspace does not have is taken as **needs connection**:
+  the name is kept (`pipelines.unresolved_connection`), so the rendered file
+  keeps the line, the pipeline runs from its `.credentials.age` file, and a
+  notification says so. Once a connection of that name exists, the adopt pass
+  attaches it without a change to the file; a `google_sheets` pipeline's
+  credential file is then rendered from the connection instead of kept as the
+  box's. Credentials entered in the Console replace the pending name. A
+  pipeline whose connection was deleted while it was archived and that comes
+  back from a file naming one the workspace lacks keeps that name the same way.
+  Deleting a connection that pipelines use drops the line from their files
+  (they keep the dangling reference and fail until reconnected in the Console).
+- A `connection:` on a source that uses none (anything but `google_sheets`
+  and a `duckdb` source with the `gdrive` extension) is refused.
 
 ### Transformation and workflow names
 
@@ -572,7 +615,16 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. `000018`
+Down migrations drop what the up migrations added, data included. `000020`
+(connection names) restores the per-type unique key and keeps the names it
+gave duplicates (`<name> (<type> <id>)`; none exist while `google` is the only
+type), and drops `unresolved_connection`: a pipeline imported as needs
+connection keeps running from its `.credentials.age` file, and its file loses
+the `connection:` line. The files themselves need nothing: the older release's
+startup converge renders every file it owns back into its own shape (`id:`
+and `name: <display name>`, no `connection:`), and it reads a file written in
+this shape (no `id:`, `display_name:`, `connection:` ignored) as long as it is
+0.51.0 or later. `000018`
 (transformation and workflow names) rolls back like `000015`: the display
 names become the names again, and a transformation or workflow renamed after
 it, or one whose file a migration-time slug moved, moves its file once on the

@@ -189,7 +189,7 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 	pipelines, fileUploadCreds := m.resolveFileUploads(ctx, ws, pipelines)
 
 	slugs := pipelineFileSlugs(pipelines)
-	desired, err := renderPipelineFiles(pipelines, slugs)
+	desired, err := m.renderDefinitions(ctx, customerSlug, pipelines, slugs)
 	if err != nil {
 		return err
 	}
@@ -228,7 +228,8 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 
 // adoptFirst is the adopt pass a converge runs before it renders.
 func (m *PipelineMirror) adoptFirst(ctx context.Context, customerSlug string) error {
-	if err := m.adoptChanges(ctx, customerSlug); err != nil {
+	// What adoptChanges attached is rendered by the converge that follows.
+	if _, err := m.adoptChanges(ctx, customerSlug); err != nil {
 		return fmt.Errorf("adopt repo changes before converging: %w", err)
 	}
 	if err := m.adoptDeletions(ctx, customerSlug); err != nil {
@@ -431,10 +432,11 @@ var ErrPipelineVersionMismatch = errors.New("the selected version does not belon
 // customer is out of mirror scope (shared substrate, no deposited
 // credential).
 func (m *PipelineMirror) ListVersions(ctx context.Context, customerSlug string, id PipelineID) ([]PipelineVersion, error) {
-	client, filePath, err := m.versionClient(ctx, customerSlug, id)
+	client, current, err := m.versionClient(ctx, customerSlug, id)
 	if err != nil {
 		return nil, err
 	}
+	filePath := pipelineFilePath(current)
 	commits, err := client.ListCommits(ctx, pipelinesRepo, filePath, fileHistoryLimit)
 	if err != nil {
 		return nil, fmt.Errorf("list %s history: %w", filePath, err)
@@ -453,10 +455,11 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 	if !isCommitSHA(sha) {
 		return nil, &ErrInvalidSourceConfig{Field: "sha", Msg: "version must be a commit sha"}
 	}
-	client, filePath, err := m.versionClient(ctx, customerSlug, id)
+	client, current, err := m.versionClient(ctx, customerSlug, id)
 	if err != nil {
 		return nil, err
 	}
+	filePath := pipelineFilePath(current)
 	content, _, err := client.GetContentsAt(ctx, pipelinesRepo, filePath, sha)
 	if err != nil {
 		return nil, fmt.Errorf("get %s at %s: %w", filePath, sha, err)
@@ -468,11 +471,21 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 	}
 	// The path can have belonged to another pipeline at that sha (one
 	// deleted and created again under the name, or before names were fixed);
-	// an id the file carries is the guard.
-	if f.ID != "" && f.ID != string(id) {
+	// an id the file carries is the guard, and the dlt_name for a file
+	// without one: it never passes to another pipeline.
+	if !versionOf(f, current) {
 		return nil, ErrPipelineVersionMismatch
 	}
 	return pipelineFromFile(id, f)
+}
+
+// versionOf reports whether a historical file is p's: by the id it carries,
+// else by its dlt_name.
+func versionOf(f pipelineFile, p *Pipeline) bool {
+	if f.ID != "" {
+		return f.ID == string(p.ID)
+	}
+	return f.DltName == "" || p.DltName == "" || f.DltName == p.DltName
 }
 
 // pipelineFromFile maps a parsed rendered definition back onto a Pipeline.
@@ -489,6 +502,7 @@ func pipelineFromFile(id PipelineID, f pipelineFile) (*Pipeline, error) {
 		WriteDisposition: f.WriteDisposition,
 		MergeStrategy:    f.MergeStrategy,
 		Enabled:          f.Enabled,
+		fileConnection:   f.Connection,
 	}
 	if len(f.SourceConfig) > 0 {
 		raw, err := json.Marshal(f.SourceConfig)
@@ -500,27 +514,34 @@ func pipelineFromFile(id PipelineID, f pipelineFile) (*Pipeline, error) {
 	return p, nil
 }
 
-// versionClient resolves the mirror client and the pipeline's current
-// rendered file path, mapping out-of-scope customers to
+// pipelineFilePath is where a pipeline's definition is rendered: its name is
+// the path (pipelineFileSlugs).
+func pipelineFilePath(p *Pipeline) string {
+	return "pipelines/" + p.Name + ".yaml"
+}
+
+// versionClient resolves the mirror client and the pipeline (whose name is
+// its rendered file path), mapping out-of-scope customers to
 // ErrBoxRepoUnavailable and unknown ids to ErrPipelineNotFound (the id must
 // be in the caller's own pipeline set, which also enforces tenancy).
-func (m *PipelineMirror) versionClient(ctx context.Context, customerSlug string, id PipelineID) (RepoFileClient, string, error) {
+func (m *PipelineMirror) versionClient(ctx context.Context, customerSlug string, id PipelineID) (RepoFileClient, *Pipeline, error) {
 	client, _, ok, err := m.clientFor(ctx, customerSlug)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if !ok {
-		return nil, "", ErrBoxRepoUnavailable
+		return nil, nil, ErrBoxRepoUnavailable
 	}
 	pipelines, err := m.Pipelines.ListPipelinesByCustomer(ctx, customerSlug)
 	if err != nil {
-		return nil, "", fmt.Errorf("list pipelines: %w", err)
+		return nil, nil, fmt.Errorf("list pipelines: %w", err)
 	}
-	slug, ok := pipelineFileSlugs(pipelines)[id]
-	if !ok {
-		return nil, "", ErrPipelineNotFound
+	for _, p := range pipelines {
+		if p.ID == id {
+			return client, &p, nil
+		}
 	}
-	return client, "pipelines/" + slug + ".yaml", nil
+	return nil, nil, ErrPipelineNotFound
 }
 
 // clientFor runs the mirror's gates (slug-keyed twin of
@@ -1037,11 +1058,19 @@ func (m *PipelineMirror) notifyDefinitionDrift(ctx context.Context, customerSlug
 // release B of workspace as code it still carries id: and, as name:, the
 // display name; readers also take a file without id: and with display_name:
 // (fileDisplayName).
+//
+// Release B of workspace as code writes no id: and no name: (the path is the
+// name; display_name: is the label), and the connection by name. Both are
+// still read, until strict schemas: id: as a guard that a file is this
+// pipeline's, name: as the display name of a file written before.
 type pipelineFile struct {
-	ID               string         `yaml:"id"`
-	Name             string         `yaml:"name"`
-	DisplayName      string         `yaml:"display_name,omitempty"`
-	DltName          string         `yaml:"dlt_name,omitempty"`
+	ID          string `yaml:"id,omitempty"`
+	Name        string `yaml:"name,omitempty"`
+	DisplayName string `yaml:"display_name,omitempty"`
+	DltName     string `yaml:"dlt_name,omitempty"`
+	// Connection names the workspace connection the credentials use
+	// (pipelineconnection.go); never a secret.
+	Connection       string         `yaml:"connection,omitempty"`
 	SourceType       string         `yaml:"source_type"`
 	SourceConfig     map[string]any `yaml:"source_config,omitempty"`
 	DatasetName      string         `yaml:"dataset_name"`
@@ -1079,10 +1108,10 @@ type definitionFile struct {
 }
 
 // renderPipelineFiles maps pipelines to path → desired definition file.
-func renderPipelineFiles(pipelines []Pipeline, slugs map[PipelineID]string) (map[string]definitionFile, error) {
+func renderPipelineFiles(pipelines []Pipeline, slugs map[PipelineID]string, connections map[PipelineID]string) (map[string]definitionFile, error) {
 	files := make(map[string]definitionFile, len(pipelines))
 	for _, p := range pipelines {
-		content, err := renderPipelineFile(&p)
+		content, err := renderPipelineFile(&p, connections[p.ID])
 		if err != nil {
 			return nil, fmt.Errorf("render pipeline %s: %w", p.ID, err)
 		}
@@ -1091,13 +1120,15 @@ func renderPipelineFiles(pipelines []Pipeline, slugs map[PipelineID]string) (map
 	return files, nil
 }
 
-func renderPipelineFile(p *Pipeline) (string, error) {
-	// Release A of workspace as code: still id: and the display name as
-	// name:, the shape every reader before it knows.
+func renderPipelineFile(p *Pipeline, connection string) (string, error) {
+	// Release B of workspace as code: no id: (the path is the name, and
+	// dlt_name the data identity), the display name as display_name:, and
+	// the connection by name. Readers since release A (workspace-api 0.51.0,
+	// dlt-worker 0.32.0) take this shape.
 	f := pipelineFile{
-		ID:               string(p.ID),
-		Name:             p.DisplayName,
+		DisplayName:      p.DisplayName,
 		DltName:          p.DltName,
+		Connection:       connection,
 		SourceType:       p.SourceType,
 		DatasetName:      p.DatasetName,
 		Schedule:         p.Schedule,

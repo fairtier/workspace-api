@@ -72,7 +72,7 @@ type googleConnectionCredentials struct {
 // slug-scoped: a caller can never address another workspace's connection.
 type ConnectionStore interface {
 	// CreateConnection inserts a new connection (credentials encrypted at
-	// rest). ErrConnectionAlreadyExists when (customer, type, name) is taken.
+	// rest). ErrConnectionAlreadyExists when (customer, name) is taken: a name is unique per workspace, whatever the type (migration 000020), because a pipeline file names its connection by it.
 	CreateConnection(ctx context.Context, c *Connection) error
 
 	// ReauthorizeConnection replaces an existing connection's credentials in
@@ -100,8 +100,8 @@ var (
 	// caller's workspace.
 	ErrConnectionNotFound = errors.New("connection not found")
 
-	// ErrConnectionAlreadyExists rejects a duplicate (type, name) per
-	// workspace. Reserved for a genuine clash — an explicit name already taken
+	// ErrConnectionAlreadyExists rejects a duplicate name per workspace, of any
+	// type. Reserved for a genuine clash — an explicit name already taken
 	// by a DIFFERENT account. Re-authorizing an account that is already
 	// connected is a reconnect, not a duplicate, and updates it in place.
 	ErrConnectionAlreadyExists = errors.New("a connection with this name already exists")

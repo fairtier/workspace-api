@@ -256,6 +256,17 @@ func (s *soakStore) SetPipelineCredentialsExternal(_ context.Context, id workspa
 	return nil
 }
 
+func (s *soakStore) SetPipelineUnresolvedConnection(_ context.Context, id workspace.PipelineID, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.rows[id]
+	if !ok {
+		return workspace.ErrPipelineNotFound
+	}
+	row.UnresolvedConnection = name
+	return nil
+}
+
 func (s *soakStore) DeletePipelineCredentialRender(_ context.Context, id workspace.PipelineID) error {
 	delete(s.renders.rows, id)
 	return nil

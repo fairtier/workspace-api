@@ -54,7 +54,7 @@ func buildBindingFixture(t *testing.T) []byte {
 			SourceType: in.sourceType, SourceConfig: json.RawMessage(in.config),
 			DatasetName: "raw", WriteDisposition: "replace", Enabled: true,
 		}
-		file, err := renderPipelineFile(&p)
+		file, err := renderPipelineFile(&p, "")
 		if err != nil {
 			t.Fatalf("%s: render: %v", in.name, err)
 		}

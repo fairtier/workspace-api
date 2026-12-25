@@ -220,10 +220,16 @@ hand.
 A pipeline whose Google credentials come from a workspace connection names it
 in its file, `connection: <the connection's name>`; no secret, and no id. A
 connection's name is unique in the workspace, whatever its type (migration
-`000020`). The reference this service keeps is the connection's id in the
-pipeline's stored credentials, as before, so the poll and the
-`.credentials.age` render resolve the connection's token the same way; the
-line is rendered from it.
+`000020`). The reference this service keeps is `pipelines.connection_id`
+(migration `000021`, a foreign key to `connections`), which the line is
+rendered from and which every read returns (`GetPipelineResponse.connection_id`,
+MCP `get_pipeline`), lists included. Every write of a pipeline's credentials
+sets it from their `oauth.connection_id`, which they keep too: the poll and
+the `.credentials.age` render resolve the token from there, and a rollback
+to a release without the column finds the reference where it looks. A
+reference to a connection the workspace does not have stores no
+`connection_id`. The service fills the column from the credentials when it
+starts, for rows written before it.
 
 - A file edit that names another connection the workspace has switches the
   pipeline to it, with the checks a Console save makes (a `duckdb` source
@@ -242,8 +248,18 @@ line is rendered from it.
   box's. Credentials entered in the Console replace the pending name. A
   pipeline whose connection was deleted while it was archived and that comes
   back from a file naming one the workspace lacks keeps that name the same way.
-  Deleting a connection that pipelines use drops the line from their files
-  (they keep the dangling reference and fail until reconnected in the Console).
+  A pipeline waiting like this reads as `unresolved_connection` (the
+  `Pipeline` message, MCP `get_pipeline`, the Console). Once a connection of
+  that name exists but cannot be used (not a Google connection, or no Drive
+  access for a `duckdb` source), a notification says why, once while the
+  process runs; the pipeline keeps waiting.
+- Deleting a connection a live pipeline uses is refused
+  (`FailedPrecondition`), checked under a lock on the connection row, so a
+  pipeline attached in the same instant cannot slip past. An archived
+  pipeline does not hold it: the delete clears its `connection_id` (the
+  foreign key is `ON DELETE SET NULL`) and keeps the connection's name as its
+  unresolved connection, so a pipeline brought back from its file waits for a
+  connection of that name and takes it as soon as there is one.
 - A `connection:` on a source that uses none (anything but `google_sheets`
   and a `duckdb` source with the `gdrive` extension) is refused.
 
@@ -626,16 +642,22 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-Down migrations drop what the up migrations added, data included. Release B
-for transformations and workflows (0.60.0) has no migration: rolling back to
-0.59.0 is starting the older binary. Its startup converge renders pipelines
-only, so the transformation and workflow files keep release B's shape until
-a save of that resource (any target's save, for workflows) writes them back
-with `id:`, `name:` and the trigger's id; meanwhile it reads them (no `id:`,
-`display_name:`, the trigger by name), as every release since 0.55.0 does,
-and takes them for its own renders, so nothing is adopted or notified. What a rollback does not undo: a
-file moved in git while B ran became a new resource with a new uid, and the
-old one, its run history with it, stays deleted. `000020`
+Down migrations drop what the up migrations added, data included. 0.60.0
+adds one, `000021` (the pipeline's connection column): rolling back to
+0.59.0 is `down 1`, then the older binary. It drops the column and loses
+nothing: the credentials kept `oauth.connection_id` in step on every write,
+and that is where an older release reads it. An archived pipeline whose
+connection was deleted keeps the name as its `unresolved_connection`
+(`000020`'s column). Going up again refills the column at start. Release B
+for transformations and workflows (also 0.60.0) needs nothing more. 0.59.0's
+startup converge renders pipelines only, so the transformation and workflow
+files keep release B's shape until a save of that resource (any target's
+save, for workflows) writes them back with `id:`, `name:` and the trigger's
+id; meanwhile it reads them (no `id:`, `display_name:`, the trigger by name),
+as every release since 0.55.0 does, and takes them for its own renders, so
+nothing is adopted or notified. What a rollback does not undo: a file moved
+in git while B ran became a new resource with a new uid, and the old one,
+its run history with it, stays deleted. `000020`
 (connection names) restores the per-type unique key and keeps the names it
 gave duplicates (`<name> (<type> <id>)`; none exist while `google` is the only
 type), and drops `unresolved_connection`: a pipeline imported as needs

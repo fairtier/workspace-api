@@ -108,14 +108,66 @@ func (r *Repository) ListConnections(ctx context.Context, customerSlug string) (
 // DeleteConnection removes a connection, slug-scoped. Deleting a row that is
 // not there is not an error.
 func (r *Repository) DeleteConnection(ctx context.Context, customerSlug, id string) error {
-	_, err := r.DB.ExecContext(ctx,
-		`DELETE FROM connections WHERE customer_slug = $1 AND id = $2`,
-		customerSlug, id,
-	)
+	return r.inTx(ctx, func(tx *sql.Tx) error {
+		// The lock on the connection keeps a pipeline from taking it between
+		// the check and the delete: a write that sets pipelines.connection_id
+		// to it takes a key-share lock on that row. A write that keeps the
+		// same value takes none (an unarchive), so the pipelines that hold it
+		// are locked as well, below.
+		var name string
+		err := tx.QueryRowContext(ctx,
+			`SELECT name FROM connections WHERE customer_slug = $1 AND id = $2 FOR UPDATE`,
+			customerSlug, id,
+		).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: lock connection: %w", err)
+		}
+		inUse, err := connectionHeldLive(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return workspace.ErrConnectionInUse
+		}
+		// An archived pipeline keeps the name, as a file naming a connection
+		// the workspace does not have does: it attaches again once one of
+		// that name exists (migration 000021). The FK clears the id.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE pipelines SET unresolved_connection = COALESCE(NULLIF(unresolved_connection, ''), $2) WHERE connection_id = $1`, id, name,
+		); err != nil {
+			return fmt.Errorf("postgres: keep connection name on archived pipelines: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM connections WHERE customer_slug = $1 AND id = $2`, customerSlug, id,
+		); err != nil {
+			return fmt.Errorf("postgres: delete connection: %w", err)
+		}
+		return nil
+	})
+}
+
+// connectionHeldLive locks every pipeline that references the connection
+// and reports whether one of them is live. FOR UPDATE waits for a write in
+// flight on such a row (an unarchive) and decides on what it committed.
+func connectionHeldLive(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT archived_at IS NULL FROM pipelines WHERE connection_id = $1 FOR UPDATE`, id)
 	if err != nil {
-		return fmt.Errorf("postgres: delete connection: %w", err)
+		return false, fmt.Errorf("postgres: check connection use: %w", err)
 	}
-	return nil
+	defer func() { _ = rows.Close() }()
+	live := false
+	for rows.Next() {
+		var l bool
+		if err := rows.Scan(&l); err != nil {
+			return false, fmt.Errorf("postgres: check connection use: %w", err)
+		}
+		live = live || l
+	}
+	return live, rows.Err()
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.

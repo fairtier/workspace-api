@@ -156,23 +156,26 @@ func (r *Repository) unarchive(ctx context.Context, tx *sql.Tx, p *workspace.Pip
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
-	res, err := tx.ExecContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`UPDATE pipelines
 		    SET name = $2, display_name = $3, source_type = $4, source_config = $5, source_credentials = $6,
 		        dataset_name = $7, schedule = $8, write_disposition = $9, merge_strategy = $10, enabled = $11,
-		        updated_at = $12, archived_at = NULL
-		  WHERE id = $1 AND archived_at IS NOT NULL`,
+		        updated_at = $12, archived_at = NULL,
+		        connection_id = `+connectionOf("pipelines.customer_slug", "$13")+`
+		  WHERE id = $1 AND archived_at IS NOT NULL
+		  RETURNING COALESCE(connection_id, '')`,
 		p.ID, p.Name, p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt,
-	)
+		workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
+	).Scan(&p.ConnectionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.ErrPipelineNotFound
+	}
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
 		}
 		return fmt.Errorf("postgres: unarchive pipeline: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return workspace.ErrPipelineNotFound
 	}
 	p.ArchivedAt = nil
 	return nil

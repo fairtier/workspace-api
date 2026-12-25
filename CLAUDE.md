@@ -24,8 +24,10 @@ immutable `Name` (`slug` on the wire; the proto's `name` field stays the
 display name for old clients); `DisplayName` is the label a rename changes —
 see README § "Pipeline names and the name dlt gets". The mirror writes no
 `id:` into a pipeline file (release B); its connection is a top-level
-`connection: <name>` rendered from `oauth.connection_id` in the stored
-credentials, and a file's line is applied back through one function,
+`connection: <name>` rendered from `pipelines.connection_id` (migration
+000021; the store writes it from `oauth.connection_id` in the credentials on
+every write, and the credentials keep that copy for rollback), and a file's
+line is applied back through one function,
 `applyFileConnection` (`workspace/pipelineconnection.go`; README § "The
 connection a pipeline uses"). A pipeline delete
 archives the row (`ArchivedAt`); every `PipelineRepository` read but

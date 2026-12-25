@@ -85,8 +85,15 @@ type Pipeline struct {
 	// deletion_pending means the several-files-at-once guard holds it, even if
 	// something also names it.
 	DeletionRefused bool `protobuf:"varint,20,opt,name=deletion_refused,json=deletionRefused,proto3" json:"deletion_refused,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// "Needs connection": the name of the connection the pipeline's file names
+	// (connection: <name>) when this workspace has no connection of that name.
+	// The pipeline runs from its credentials file meanwhile; once a connection
+	// of that name exists it is attached without a change to the file. Empty
+	// when the pipeline uses no connection or uses one this workspace has
+	// (GetPipelineResponse.connection_id).
+	UnresolvedConnection string `protobuf:"bytes,21,opt,name=unresolved_connection,json=unresolvedConnection,proto3" json:"unresolved_connection,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -257,6 +264,13 @@ func (x *Pipeline) GetDeletionRefused() bool {
 		return x.DeletionRefused
 	}
 	return false
+}
+
+func (x *Pipeline) GetUnresolvedConnection() string {
+	if x != nil {
+		return x.UnresolvedConnection
+	}
+	return ""
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -3088,7 +3102,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xa4\x05\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\xd9\x05\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -3114,7 +3128,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"archivedAt\x12(\n" +
 	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
 	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
-	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\"\xb2\x02\n" +
+	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\x123\n" +
+	"\x15unresolved_connection\x18\x15 \x01(\tR\x14unresolvedConnection\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +

@@ -13,10 +13,11 @@ import (
 // files"). A connection's name is unique per workspace (migration 000020), so
 // the line is one plain name.
 //
-// The reference itself stays where every reader already finds it:
-// oauth.connection_id in the pipeline's stored credentials, which the poll and
-// the .credentials.age render resolve into the connection's refresh token.
-// The file's line is rendered from it, and a file's line is applied to it:
+// The reference is pipelines.connection_id (Pipeline.ConnectionID, migration
+// 000021), which the file's line is rendered from; the store writes it from
+// oauth.connection_id in the stored credentials, which the poll and the
+// .credentials.age render resolve into the connection's refresh token, and
+// which a file's line is applied to:
 //
 //   - a name the workspace has attaches that connection (the oauth member of
 //     the credentials becomes {connection_id}; a google_sheets pipeline whose
@@ -73,6 +74,15 @@ func (ix connectionIndex) attachedName(p *Pipeline, creds json.RawMessage) strin
 	return ""
 }
 
+// listedFileConnection is fileConnection for a listed row, which carries
+// its connection_id and no credentials.
+func (ix connectionIndex) listedFileConnection(p *Pipeline) string {
+	if name := ix.names[p.ConnectionID]; p.ConnectionID != "" && name != "" {
+		return name
+	}
+	return p.UnresolvedConnection
+}
+
 // renderDefinitions renders every pipeline's definition file.
 func (m *PipelineMirror) renderDefinitions(ctx context.Context, customerSlug string, pipelines []Pipeline, slugs map[PipelineID]string) (map[string]definitionFile, error) {
 	connections, err := m.fileConnections(ctx, customerSlug, pipelines)
@@ -88,17 +98,10 @@ func (m *PipelineMirror) fileConnections(ctx context.Context, customerSlug strin
 	if err != nil {
 		return nil, err
 	}
-	var creds map[PipelineID]json.RawMessage
-	if len(ix.names) > 0 && m.PipelineCredentials != nil {
-		// The list the converge renders from carries no credentials.
-		if creds, err = m.PipelineCredentials.ListPipelineCredentialsByCustomer(ctx, customerSlug); err != nil {
-			return nil, fmt.Errorf("list pipeline credentials: %w", err)
-		}
-	}
 	out := make(map[PipelineID]string)
 	for i := range pipelines {
 		p := &pipelines[i]
-		if name := ix.fileConnection(p, creds[p.ID]); name != "" {
+		if name := ix.listedFileConnection(p); name != "" {
 			out[p.ID] = name
 		}
 	}
@@ -298,7 +301,7 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, st *pipeli
 	}
 	change, reason := attachConnection(p, conn)
 	if reason != "" {
-		m.reportImportSkip(ctx, pipelineFilePath(p), "connection:"+conn.Name, reason)
+		m.refuseAttach(ctx, p, conn, reason)
 		return nil
 	}
 	p.UpdatedAt = time.Now()
@@ -311,6 +314,30 @@ func (m *PipelineMirror) attachPendingConnection(ctx context.Context, st *pipeli
 		m.Logger.InfoContext(ctx, "pipeline connection attached", "pipeline", p.ID, "connection", conn.Name)
 	}
 	return nil
+}
+
+// refuseAttach reports that a needs-connection pipeline cannot take the
+// connection of the name its file gives (not a Google connection, or one
+// without the Drive access a duckdb source needs): logged and notified once
+// per pipeline, connection and reason while this process runs; the pipeline
+// keeps waiting, and the next pass tries again (a reconnect with Drive access
+// is then attached).
+func (m *PipelineMirror) refuseAttach(ctx context.Context, p *Pipeline, conn Connection, reason string) {
+	filePath := pipelineFilePath(p)
+	if !m.importSkips.firstReport(filePath, "connection:"+conn.ID+":"+reason) {
+		return
+	}
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "pipeline connection not attached", "path", filePath, "pipeline", p.ID, "connection", conn.Name, "reason", reason)
+	}
+	m.notify(ctx, Notification{
+		CustomerSlug: p.CustomerSlug,
+		Type:         "info",
+		Title:        "Pipeline connection could not be used",
+		Body: fmt.Sprintf("%s names the connection %s, which this workspace now has, but %s. The pipeline still runs from its credentials file and still needs a connection.",
+			filePath, conn.Name, reason),
+		Link: "/pipelines?pipeline=" + string(p.ID),
+	})
 }
 
 // notifyNeedsConnection tells the user an imported pipeline names a

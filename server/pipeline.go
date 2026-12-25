@@ -161,7 +161,7 @@ func (s *PipelineServer) GetPipeline(ctx context.Context, req *connect.Request[p
 	return connect.NewResponse(&pipelinev1.GetPipelineResponse{
 		Pipeline:       pipelineToPB(pipeline),
 		RecentRuns:     runsPB,
-		ConnectionId:   pipeline.ConnectionID(),
+		ConnectionId:   pipeline.ConnectionID,
 		HasCredentials: pipeline.HasCredentials(),
 	}), nil
 }
@@ -616,24 +616,25 @@ func (s *PipelineServer) ReportPipelineRun(ctx context.Context, req *connect.Req
 
 func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 	pb := &pipelinev1.Pipeline{
-		Id:               string(p.ID),
-		CustomerSlug:     p.CustomerSlug,
-		Name:             p.DisplayName,
-		DisplayName:      p.DisplayName,
-		Slug:             p.Name,
-		SourceType:       p.SourceType,
-		SourceConfig:     string(p.SourceConfig),
-		DatasetName:      p.DatasetName,
-		Schedule:         p.Schedule,
-		WriteDisposition: p.WriteDisposition,
-		MergeStrategy:    p.MergeStrategy,
-		Enabled:          p.Enabled,
-		CreatedAt:        p.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:        p.UpdatedAt.UTC().Format(time.RFC3339),
-		LastRunStatus:    p.LastRunStatus,
-		RefusedBlobSha:   p.RepoFile.RefusedBlobSHA,
-		DeletionPending:  p.RepoFile.DeletionPending,
-		DeletionRefused:  p.RepoFile.DeletionRefused,
+		Id:                   string(p.ID),
+		CustomerSlug:         p.CustomerSlug,
+		Name:                 p.DisplayName,
+		DisplayName:          p.DisplayName,
+		Slug:                 p.Name,
+		SourceType:           p.SourceType,
+		SourceConfig:         string(p.SourceConfig),
+		DatasetName:          p.DatasetName,
+		Schedule:             p.Schedule,
+		WriteDisposition:     p.WriteDisposition,
+		MergeStrategy:        p.MergeStrategy,
+		Enabled:              p.Enabled,
+		CreatedAt:            p.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:            p.UpdatedAt.UTC().Format(time.RFC3339),
+		LastRunStatus:        p.LastRunStatus,
+		RefusedBlobSha:       p.RepoFile.RefusedBlobSHA,
+		DeletionPending:      p.RepoFile.DeletionPending,
+		DeletionRefused:      p.RepoFile.DeletionRefused,
+		UnresolvedConnection: p.UnresolvedConnection,
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)

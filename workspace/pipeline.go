@@ -65,6 +65,15 @@ type Pipeline struct {
 	// by the import pass and SetPipelineUnresolvedConnection, like
 	// CredentialsExternal (pipelineconnection.go).
 	UnresolvedConnection string
+	// ConnectionID is the workspace connection the pipeline's Google
+	// credentials use (pipelines.connection_id), "" for none: read on every
+	// read, list included, and safe to show (a reference, not credential
+	// material; an editor that cannot show which account is attached cannot
+	// offer to detach it). The store writes it from the credentials'
+	// oauth.connection_id (CredentialConnectionRef) on every write of them,
+	// keeping that copy for a rollback to a release without the column; a
+	// reference to a connection the workspace does not have stores as "".
+	ConnectionID string
 	// fileConnection is transient: the connection: line of the file the
 	// pipeline was read from (pipelineFromFile).
 	fileConnection string

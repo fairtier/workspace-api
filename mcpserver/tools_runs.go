@@ -11,7 +11,7 @@ import (
 
 const listPipelinesDesc = `List the workspace's pipelines: declarative dlt ingestion jobs that load a source (REST API, SQL database, files, Google Sheets, ...) into Iceberg tables in the namespace named by dataset_name. Shows each pipeline's schedule (cron, empty = manual only), whether it is enabled, and its last run's status.`
 
-const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned. ` + usedByNote
+const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned. connection_id is the workspace connection its Google credentials use; unresolved_connection, when set, is the connection its file names that the workspace does not have ("needs connection": it runs from its credentials file until a person connects one of that name, which is then used without a change to the file). ` + usedByNote
 
 const triggerPipelineDesc = `Queue a run of one pipeline now, outside its schedule. The run is picked up by the workspace's worker within seconds and executes asynchronously: this returns the queued run immediately; poll get_pipeline to follow it. If a run is already queued or running, that run is returned instead of a new one. A run fetches from the pipeline's source and writes to its tables (with write_disposition "replace", replacing their contents).`
 
@@ -64,11 +64,13 @@ type pipelineDetail struct {
 	WriteDisposition string `json:"write_disposition,omitempty"`
 	MergeStrategy    string `json:"merge_strategy,omitempty"`
 	ConnectionID     string `json:"connection_id,omitempty"`
-	HasCredentials   bool   `json:"has_credentials"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-	DeletionPending  bool   `json:"deletion_pending"`
-	DeletionRefused  bool   `json:"deletion_refused"`
+	// UnresolvedConnection is "needs connection" (Pipeline.unresolved_connection).
+	UnresolvedConnection string `json:"unresolved_connection,omitempty"`
+	HasCredentials       bool   `json:"has_credentials"`
+	CreatedAt            string `json:"created_at"`
+	UpdatedAt            string `json:"updated_at"`
+	DeletionPending      bool   `json:"deletion_pending"`
+	DeletionRefused      bool   `json:"deletion_refused"`
 }
 
 type pipelineRun struct {
@@ -178,16 +180,17 @@ func getPipelineOutOf(msg *pipelinev1.GetPipelineResponse) getPipelineOut {
 	p := msg.Pipeline
 	out := getPipelineOut{
 		Pipeline: pipelineDetail{
-			pipelineSummary:  pipelineSummaryOf(p),
-			SourceConfig:     redactJSON(p.SourceConfig),
-			WriteDisposition: p.WriteDisposition,
-			MergeStrategy:    p.MergeStrategy,
-			ConnectionID:     msg.ConnectionId,
-			HasCredentials:   msg.HasCredentials,
-			CreatedAt:        p.CreatedAt,
-			UpdatedAt:        p.UpdatedAt,
-			DeletionPending:  p.DeletionPending,
-			DeletionRefused:  p.DeletionRefused,
+			pipelineSummary:      pipelineSummaryOf(p),
+			SourceConfig:         redactJSON(p.SourceConfig),
+			WriteDisposition:     p.WriteDisposition,
+			MergeStrategy:        p.MergeStrategy,
+			ConnectionID:         msg.ConnectionId,
+			UnresolvedConnection: p.UnresolvedConnection,
+			HasCredentials:       msg.HasCredentials,
+			CreatedAt:            p.CreatedAt,
+			UpdatedAt:            p.UpdatedAt,
+			DeletionPending:      p.DeletionPending,
+			DeletionRefused:      p.DeletionRefused,
 		},
 		RecentRuns: make([]pipelineRun, 0, len(msg.RecentRuns)),
 	}

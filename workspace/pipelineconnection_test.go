@@ -108,6 +108,7 @@ func TestPipelineMirror_RendersTheConnectionByName(t *testing.T) {
 	pending.ID, pending.Name, pending.DltName, pending.DisplayName = "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", "forecast", "pipeline_forecast", "Forecast"
 	pending.UnresolvedConnection = "finance@example.com"
 	plain := importPipeline()
+	attached.ConnectionID = "c1" // the list's connection_id column
 
 	repo := newFakeMirrorRepo(nil)
 	m := withAge(mirrorFor(boxCustomer(), repo, []workspace.Pipeline{attached, pending, plain}), testRecipient(t),
@@ -188,7 +189,9 @@ func TestPipelineMirror_ImportsTheConnectionByName(t *testing.T) {
 func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	ctx := context.Background()
 	const path = "pipelines/budget.yaml"
-	conns := connectionList{googleConn("c1", "me@example.com"), googleConn("c2", "team@example.com")}
+	notGoogle := googleConn("c5", "warehouse")
+	notGoogle.Type = "postgres"
+	conns := connectionList{googleConn("c1", "me@example.com"), googleConn("c2", "team@example.com"), notGoogle}
 	setup := func(t *testing.T, pipe workspace.Pipeline) (*fakeMirrorRepo, *fakeNotifier, *workspace.PipelineMirror, *[]workspace.Pipeline, *fakeOwnershipStore) {
 		t.Helper()
 		repo := newFakeMirrorRepo(nil)
@@ -226,11 +229,15 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		m.Pipelines = &mockPipelineRepo{
 			listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
 				listed := stored()
-				listed.SourceCredentials = nil // the list never selects them
+				// The list never selects the credentials; the store keeps
+				// connection_id in step with them.
+				listed.ConnectionID = workspace.CredentialConnectionRef(listed.SourceType, listed.SourceCredentials)
+				listed.SourceCredentials = nil
 				return []workspace.Pipeline{listed}, nil
 			},
 			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
 				c := stored()
+				c.ConnectionID = workspace.CredentialConnectionRef(c.SourceType, c.SourceCredentials)
 				return &c, nil
 			},
 			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
@@ -245,6 +252,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	attached := func() workspace.Pipeline {
 		p := sheetsPipeline()
 		p.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c1"}}`)
+		p.ConnectionID = "c1"
 		return p
 	}
 
@@ -314,6 +322,23 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		}
 		if !strings.Contains(repo.files[path], "\nconnection: team@example.com\n") {
 			t.Errorf("rendered file:\n%s", repo.files[path])
+		}
+	})
+	t.Run("a pending connection that cannot be used is notified once", func(t *testing.T) {
+		pipe := sheetsPipeline()
+		pipe.UnresolvedConnection = "warehouse"
+		pipe.CredentialsExternal = true
+		_, notes, m, updated, _ := setup(t, pipe)
+		for range 2 {
+			if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(*updated) != 0 {
+			t.Fatalf("updates = %+v, want none", *updated)
+		}
+		if len(notes.notes) != 1 || notes.notes[0].Title != "Pipeline connection could not be used" || !strings.Contains(notes.notes[0].Body, "not a Google connection") {
+			t.Fatalf("notes = %+v, want one refusal", notes.notes)
 		}
 	})
 	t.Run("the sweep renders the credential file of a pipeline it attached", func(t *testing.T) {
@@ -400,6 +425,7 @@ func TestPipelineMirror_ReleaseBRewritesReleaseAFiles(t *testing.T) {
 	ctx := context.Background()
 	pipe := sheetsPipeline()
 	pipe.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c1"}}`)
+	pipe.ConnectionID = "c1"
 	const path = "pipelines/budget.yaml"
 	releaseA := "# Rendered by the FairTier Console — a Console save overwrites this file.\n" +
 		"id: " + string(pipe.ID) + "\nname: Budget\n" + strings.TrimPrefix(sheetsFileWith(""), "display_name: Budget\n")

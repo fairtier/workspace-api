@@ -776,6 +776,10 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	}
 	pending := s.credentialBookkeeping(ctx, p, existing, credentialsTouched)
 	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, p.Name, func(ctx context.Context) error {
+		// Only over this save's own write: a writer outside the saves
+		// hold that came in after it keeps its change (the converge then
+		// renders that), rather than being silently undone.
+		existing.IfVersion = IfVersion(p.Version)
 		if err := s.Pipelines.UpdatePipeline(ctx, existing); err != nil {
 			return err
 		}
@@ -813,17 +817,18 @@ func (s *PipelineService) credentialBookkeeping(ctx context.Context, p, existing
 	return pending
 }
 
-// rereadVersion takes the version a save's own bookkeeping left the pipeline
-// at. Under the saves hold nothing else moves it in between; a failed read
-// keeps the version of the save's main write (the next save is refused as
-// stale, and the caller reads again).
+// rereadVersion takes the pipeline as a save's own bookkeeping left it: the
+// whole row, not only its version, so that what the caller is answered is
+// the state that version stands for, also when a writer outside the saves
+// hold came in between. A failed read keeps the version of the save's main
+// write (the next save is refused as stale, and the caller reads again).
 func (s *PipelineService) rereadVersion(ctx context.Context, p *Pipeline) {
 	cur, err := s.Pipelines.GetPipeline(ctx, p.ID)
 	if err != nil {
 		s.Logger.WarnContext(ctx, "read pipeline version after save", "pipeline", p.ID, "err", err)
 		return
 	}
-	p.Version = cur.Version
+	*p = *cur
 }
 
 // reclaimCredentials returns an externally-managed .age file to Console

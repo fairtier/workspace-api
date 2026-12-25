@@ -1,5 +1,7 @@
--- The older release has no versions and checks none; a client's etag is
--- simply ignored by it. Going up again numbers every row afresh.
+-- The older release has no versions and checks none; a client's version is
+-- simply ignored by it. The sequence stays: going up again numbers every row
+-- afresh from where it left off, so no version is handed out twice and a
+-- version a client kept from before the rollback can only conflict.
 DROP TRIGGER workflow_steps_version ON workflow_steps;
 DROP FUNCTION workflow_steps_version_bump();
 DROP TRIGGER warehouses_version ON warehouses;
@@ -14,4 +16,3 @@ ALTER TABLE workflows DROP COLUMN version;
 ALTER TABLE transformations DROP COLUMN version;
 ALTER TABLE pipelines DROP COLUMN version;
 DROP FUNCTION resource_version_bump();
-DROP SEQUENCE resource_version_seq;

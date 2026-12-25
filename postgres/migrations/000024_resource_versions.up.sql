@@ -6,7 +6,10 @@
 -- resource deleted and made again under the same name never takes a version
 -- an old read still holds, and versions order changes across resources (the
 -- audit trail's before and after).
-CREATE SEQUENCE resource_version_seq;
+-- IF NOT EXISTS: a rollback keeps the sequence (see the down migration), so
+-- going up again continues from where it was and never hands out a version
+-- a client may still hold.
+CREATE SEQUENCE IF NOT EXISTS resource_version_seq;
 
 -- The version moves on any change to the row except in the columns a
 -- trigger names (TG_ARGV): its own, updated_at, and bookkeeping that is not

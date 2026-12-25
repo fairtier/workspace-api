@@ -50,6 +50,7 @@ A workspace, as the tools describe it to the agent:
 | `trigger_workflow` | write | Queue a workflow run now (an already-pending run is returned instead). |
 | `create_workflow` | write | Create a workflow from steps that reference existing pipeline/transformation ids. |
 | `update_workflow` | write | Change name, description, schedule, enabled flag or the whole step list; omitted fields are kept. |
+| `write_repo_file` | write | Commit one file to `transformations` or `rill` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. |
 
 The get and list tools show each pipeline's, transformation's and workflow's
 `version`. `update_pipeline` and `update_workflow` take an optional
@@ -57,7 +58,6 @@ The get and list tools show each pipeline's, transformation's and workflow's
 (README § "Resource versions"). Without one, the tool still makes its
 read-modify-write against the version it read, so an edit made between its
 read and its write is refused, never overwritten.
-| `write_repo_file` | write | Commit one file to `transformations` or `rill` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. |
 
 Every tool calls the same API handlers the Console calls, as the person the
 token belongs to, so what a tool can reach is exactly what that person can reach

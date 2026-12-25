@@ -525,6 +525,8 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("update workflow: %w", err)
 	}
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", w.ID, existing.Name, nil, func(ctx context.Context) error {
+		// Only over this save's own write (see PipelineService.finishUpdate).
+		existing.IfVersion = IfVersion(w.Version)
 		return s.Workflows.UpdateWorkflow(ctx, existing)
 	}); err != nil {
 		return nil, err

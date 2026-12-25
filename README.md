@@ -524,14 +524,19 @@ version is never handed out twice, so a resource deleted and made again
 under the same name never matches an old read. The check is in the write's
 own SQL (`AND version = $n`, or under the row lock a delete already takes),
 so it holds against every writer, not only those under the saves hold; the
-services check once more before they validate anything. Credentials are
+services check once more before they validate anything. A save that has to
+undo its write because the commit to git failed undoes it only over its own
+version, so a write that came in between is kept, and a file upload or
+delete writes the pipeline's files list against the version it read, again
+on a conflict. Credentials are
 encrypted with a random nonce, so a save that keeps them reuses the stored
 ciphertext rather than moving the version for nothing; a key rotation
 (§ "Rotating the credential encryption key") re-encrypts them and does move every version once. The
 credentials of a pipeline whose `.credentials.age` file is box-managed live
 only in git: the adopt pass records that file's blob SHA in
 `pipelines.credentials_external_sha` on each new commit, and that is what
-moves the version. A warehouse's version is that of its display-name row,
+moves the version (the first adopt pass after the upgrade records the SHA
+of every such file, so those pipelines move once then). A warehouse's version is that of its display-name row,
 `0` until it first has one; its storage is the catalog's and fixed at
 create.
 
@@ -757,10 +762,11 @@ name an imported transformation or workflow still waits for (it keeps its
 name as its display name) and the mark of a pipeline whose credential file an
 attached connection has not reached (the older release's startup converge
 renders it). The release after 0.61.0 adds `000024` (resource versions):
-`down 1` drops the versions, the sequence and the triggers and loses nothing
-of a resource; the older release checks no `expected_version` (it ignores the
-field), and going up again numbers every row afresh, so a client holding a
-version from before gets one conflict and reads again. `000022` (connection and warehouse names) drops the warehouse
+`down 1` drops the versions and the triggers and loses nothing of a
+resource; the older release checks no `expected_version` (it ignores the
+field). It keeps the sequence, so going up again numbers every row afresh
+from where it left off: a version a client kept from before can only
+conflict, and the client reads again. `000022` (connection and warehouse names) drops the warehouse
 display names and gives each connection its display name back as its name;
 the older release's startup converge renders every file's `connection:` line
 from it again, and a needs-connection pipeline that names its connection by

@@ -578,6 +578,8 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	}
 
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", t.ID, existing.Name, func(ctx context.Context) error {
+		// Only over this save's own write (see PipelineService.finishUpdate).
+		existing.IfVersion = IfVersion(t.Version)
 		return s.Transformations.UpdateTransformation(ctx, existing)
 	}); err != nil {
 		return nil, err

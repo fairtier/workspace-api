@@ -169,6 +169,19 @@ message Pipeline {
   // live. An archived pipeline is never run and cannot be edited, and a live
   // pipeline may have its slug and display name.
   string archived_at = 17;
+  // The blob SHA of the last commit to this pipeline's file
+  // (pipelines/<slug>.yaml) that the workspace refused to apply (the file is
+  // not valid, or the change is not allowed), or empty when nothing was
+  // refused since the file was last written or applied. While it is set,
+  // this message shows the configuration the pipeline kept, not the file's.
+  string refused_blob_sha = 18;
+  // True while the pipeline's file is gone from the repository but the
+  // pipeline is kept: either several definition files went missing at once
+  // (held until the files are back or it is deleted through this API), or a workflow
+  // step or a transformation trigger still names it (it is deleted, i.e.
+  // archived, as soon as nothing does).
+  // Restoring the file clears it.
+  bool deletion_pending = 19;
 }
 
 // PipelineRun records a single execution of a pipeline.

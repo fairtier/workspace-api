@@ -39,6 +39,16 @@ func (f *fakeTransformationRenderStore) MarkTransformationDefinitionRefused(_ co
 	return nil
 }
 
+func (f *fakeTransformationRenderStore) MarkTransformationDefinitionDeletion(_ context.Context, id workspace.TransformationID, held, refused bool) error {
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.DeletionHeld, row.DeletionRefused = held, refused
+	f.rows[id] = row
+	return nil
+}
+
 func transformationMirrorFor(ws *workspace.Workspace, repo *fakeMirrorRepo, store *fakeTransformationRenderStore, notifier *fakeNotifier, transformations *[]workspace.Transformation) *workspace.TransformationMirror {
 	return &workspace.TransformationMirror{
 		Workspaces: &mockCustomerReader{
@@ -156,7 +166,8 @@ func TestTransformationMirror_SyncCustomer(t *testing.T) {
 		}
 
 		repo.tamper(path, "hand edit")
-		if err := m.SyncCustomer(context.Background(), "acme", nil); err != nil {
+		saved := transformations[0]
+		if err := m.SyncCustomer(workspace.SavedTransformation(context.Background(), saved.ID, saved.Name), "acme", nil); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(repo.files[path], "hand edit") {

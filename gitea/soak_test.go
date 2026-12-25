@@ -295,6 +295,16 @@ func (f *soakDefRenderStore) MarkPipelineDefinitionRefused(_ context.Context, id
 	return nil
 }
 
+func (f *soakDefRenderStore) MarkPipelineDefinitionDeletion(_ context.Context, id workspace.PipelineID, held, refused bool) error {
+	row, ok := f.rows[id]
+	if !ok {
+		return nil
+	}
+	row.DeletionHeld, row.DeletionRefused = held, refused
+	f.rows[id] = row
+	return nil
+}
+
 type soakNotifier struct {
 	notes []workspace.Notification
 }

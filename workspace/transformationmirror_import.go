@@ -40,6 +40,9 @@ func (m *TransformationMirror) importUnrendered(ctx context.Context, client Repo
 		return 0, nil
 	}
 	tracked := trackedPaths(st.renders, func(r TransformationDefinitionRender) string { return r.Path })
+	// The file of the transformation being saved: a deleted one's is still
+	// in the tree, and taking it would bring it straight back.
+	tracked[transformationsDir+st.saved.name+".yaml"] = true
 	taken := newImportedSet[TransformationID]()
 	// Names whose transformation has its file: an id-less file under such a
 	// name is someone else's, not that transformation's own untracked file.

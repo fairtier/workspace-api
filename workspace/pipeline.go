@@ -67,6 +67,9 @@ type Pipeline struct {
 	// free for a new pipeline, and its dlt_name stays reserved: a file that
 	// comes back carrying it un-archives the row (pipelinemirror_restore.go).
 	ArchivedAt *time.Time
+	// RepoFile is what the adopt pass last made of the resource's file in the
+	// box repo (read surfaces only; RepoFiles on the service fills it).
+	RepoFile RepoFileState
 
 	// Transient fields set by GetEnabledPipelines.
 	TriggerNow   bool
@@ -142,12 +145,12 @@ type PipelineRepository interface {
 	DeletePipeline(ctx context.Context, id PipelineID) error
 
 	// ArchivePipeline archives a live pipeline: the row and its run history
-	// stay, its workflow steps and transformation triggers go as a deleted
-	// row's did, a pending run fails, and its render bookkeeping goes, so the
-	// next converge deletes its files. ErrPipelineNotFound when no live
-	// pipeline has the id. The service's delete calls it under LockSaves; so
-	// will the adopt pass when a file deleted in git archives its pipeline,
-	// with the lock it already holds.
+	// stay, a pending run fails, and its render bookkeeping goes, so the next
+	// converge deletes its files. A pipeline a workflow step or a
+	// transformation's trigger names is refused with *ErrInUse, checked in
+	// the archive's own transaction. ErrPipelineNotFound when no live
+	// pipeline has the id. The service's delete and the adopt pass (a file
+	// deleted in git) call it under HoldSaves.
 	ArchivePipeline(ctx context.Context, id PipelineID, at time.Time) error
 	// UnarchivePipeline makes an archived pipeline live again with p's name
 	// and definition, keeping its id, dlt_name and history.
@@ -264,7 +267,11 @@ type PipelineService struct {
 	// Members says who administers the workspace: only an administrator may
 	// purge an archived pipeline. Nil refuses every purge as unavailable.
 	Members MemberDirectory
-	Logger  *slog.Logger
+	// RepoFiles fills the read surfaces' RepoFile from the render
+	// bookkeeping: a refused commit, a held or refused deletion. Nil leaves
+	// it empty.
+	RepoFiles PipelineDefinitionRenderReader
+	Logger    *slog.Logger
 }
 
 // validateSave is validateDefinition plus the checks that need the
@@ -320,7 +327,8 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 
 	// Check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	if err := s.namePipeline(ctx, ws.Slug, p); err != nil {
 		return nil, err
 	}
@@ -335,7 +343,7 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("create pipeline: %w", err)
 	}
 
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", p.ID, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", p.ID, p.Name, func(ctx context.Context) error {
 		return s.Pipelines.DeletePipeline(ctx, p.ID)
 	}); err != nil {
 		return nil, err
@@ -422,7 +430,10 @@ func (s *PipelineService) commitMirror(ctx context.Context, callerID core.UserID
 // failure roll the cache row back via compensate so the failed save leaves
 // no state. A failed compensation is logged, not returned — the periodic
 // converge heals a cache row that ran ahead of the repo.
-func (s *PipelineService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id PipelineID, compensate func(context.Context) error) error {
+func (s *PipelineService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id PipelineID, name string, compensate func(context.Context) error) error {
+	// The saved pipeline is newer intent than a commit to its file: the adopt
+	// pass the converge runs first leaves it to the converge.
+	ctx = withSavedResource(ctx, planePipelines, string(id), name)
 	err := s.commitMirror(ctx, callerID, customerSlug)
 	if err == nil {
 		return nil
@@ -509,7 +520,9 @@ func (s *PipelineService) ListPipelines(ctx context.Context, callerID core.UserI
 	if err != nil {
 		return nil, fmt.Errorf("list pipelines: %w", err)
 	}
-
+	if err := withPipelineRepoFiles(ctx, s.RepoFiles, ws.Slug, pipelines); err != nil {
+		return nil, err
+	}
 	return pipelines, nil
 }
 
@@ -542,6 +555,9 @@ func (s *PipelineService) GetPipeline(ctx context.Context, callerID core.UserID,
 	if pipeline.CustomerSlug != ws.Slug {
 		return nil, nil, ErrPipelineNotFound
 	}
+	if err := s.withRepoFile(ctx, pipeline); err != nil {
+		return nil, nil, err
+	}
 
 	runs, err := s.Pipelines.ListRecentRuns(ctx, id, 10)
 	if err != nil {
@@ -565,11 +581,24 @@ func (s *PipelineService) GetPipelineByName(ctx context.Context, callerID core.U
 	if err != nil {
 		return nil, nil, fmt.Errorf("get pipeline: %w", err)
 	}
+	if err := s.withRepoFile(ctx, pipeline); err != nil {
+		return nil, nil, err
+	}
 	runs, err := s.Pipelines.ListRecentRuns(ctx, pipeline.ID, 10)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list recent runs: %w", err)
 	}
 	return pipeline, runs, nil
+}
+
+// withRepoFile fills p.RepoFile (RepoFiles).
+func (s *PipelineService) withRepoFile(ctx context.Context, p *Pipeline) error {
+	one := []Pipeline{*p}
+	if err := withPipelineRepoFiles(ctx, s.RepoFiles, p.CustomerSlug, one); err != nil {
+		return err
+	}
+	p.RepoFile = one[0].RepoFile
+	return nil
 }
 
 // UpdateOption tunes a pipeline save.
@@ -631,7 +660,8 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 
 	// Read, check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	existing, err := s.existingForUpdate(ctx, ws.Slug, p)
 	if err != nil {
 		return nil, err
@@ -699,7 +729,7 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	if credentialsTouched && existing.CredentialsExternal {
 		s.reclaimCredentials(ctx, p.ID)
 	}
-	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, customerSlug, "update", p.ID, p.Name, func(ctx context.Context) error {
 		return s.Pipelines.UpdatePipeline(ctx, existing)
 	}); err != nil {
 		return nil, err
@@ -769,7 +799,9 @@ func (s *PipelineService) resolveUpdateCredentials(ctx context.Context, customer
 
 // DeletePipeline archives a pipeline, verifying ownership: its row and run
 // history stay, its files leave the box repo, and its name is free for a new
-// pipeline (ArchivePipeline). Deleting an archived pipeline does nothing.
+// pipeline (ArchivePipeline). A pipeline a workflow step or a
+// transformation's trigger still names is refused (*ErrInUse). Deleting an
+// archived pipeline does nothing.
 // PurgePipeline removes one for good.
 func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.UserID, id PipelineID) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
@@ -779,7 +811,8 @@ func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.User
 
 	// Under the lock the adopt pass holds, so that a file coming back can't
 	// un-archive the row between this archive and the converge after it.
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)
@@ -792,13 +825,15 @@ func (s *PipelineService) DeletePipeline(ctx context.Context, callerID core.User
 	}
 
 	if err := s.Pipelines.ArchivePipeline(ctx, id, time.Now()); err != nil {
+		if errors.Is(err, ErrResourceInUse) {
+			return err // "used by workflow nightly; remove it there first"
+		}
 		return fmt.Errorf("archive pipeline: %w", err)
 	}
 
-	// Compensation un-archives the row as it was. What the archive did to
-	// what referred to it (workflow steps, transformation triggers, a pending
-	// run) stays done, as a deleted row's FK cascade did before archive.
-	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
+	// Compensation un-archives the row as it was. A pending run the archive
+	// failed stays failed.
+	return s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, existing.Name, func(ctx context.Context) error {
 		return s.Pipelines.UnarchivePipeline(ctx, existing)
 	})
 }
@@ -848,7 +883,8 @@ func (s *PipelineService) DiscardPipeline(ctx context.Context, callerID core.Use
 }
 
 func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id PipelineID) error {
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	existing, err := s.Pipelines.GetPipelineIncludingArchived(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)

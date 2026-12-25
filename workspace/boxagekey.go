@@ -66,7 +66,19 @@ type PipelineDefinitionRender struct {
 	// It suppresses repeat notifications for the same refused commit; a
 	// successful render or adoption clears it (Phase 2B).
 	RefusedBlobSHA string
+	// DeletionHeld marks a file that vanished with others at once (the
+	// mass-deletion guard, mirror_deletions.go): the pipeline is kept until
+	// the file is back or the pipeline is deleted in the Console.
+	DeletionHeld bool
+	// DeletionRefused marks a file deleted in git whose pipeline something
+	// still uses (a workflow step, a transformation's trigger): it is kept,
+	// and the deletion is tried again on every pass.
+	DeletionRefused bool
 }
+
+// DeletionPending is whether the file is gone from the repo while its
+// pipeline stays, held or refused.
+func (r PipelineDefinitionRender) DeletionPending() bool { return r.DeletionHeld || r.DeletionRefused }
 
 // PipelineDefinitionRenderStore persists definition-render bookkeeping.
 // Rows are removed by the pipeline-delete FK cascade; the mirror only ever
@@ -79,6 +91,9 @@ type PipelineDefinitionRenderStore interface {
 	// MarkPipelineDefinitionRefused stamps the refused blob sha without
 	// touching the last-render bookkeeping (Phase 2B adopt pass).
 	MarkPipelineDefinitionRefused(ctx context.Context, id PipelineID, refusedSHA string) error
+	// MarkPipelineDefinitionDeletion sets the held and refused flags of a
+	// deletion from git, without touching the last-render bookkeeping.
+	MarkPipelineDefinitionDeletion(ctx context.Context, id PipelineID, held, refused bool) error
 }
 
 // CredentialFingerprinter produces the deterministic fingerprint the mirror

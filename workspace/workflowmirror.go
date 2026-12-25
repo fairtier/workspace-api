@@ -102,6 +102,13 @@ type WorkflowMirror struct {
 	// files and DELETES workflows whose file was removed. Unset, only edits
 	// to already-rendered files are adopted.
 	Importer WorkflowImporter
+	// Schemas serialises the adopt pass and the converge with the API's
+	// saves (HoldSaves). Nil: no lock.
+	Schemas *TransformationSchemas
+	// TransformationRenders lets the mass-deletion guard count the
+	// transformation files missing from the same repo. Optional: nil counts
+	// workflows only.
+	TransformationRenders TransformationDefinitionRenderReader
 	// NewClient builds a Gitea client for a box.
 	NewClient func(baseURL, username, token string) RepoFileClient
 	Logger    *slog.Logger
@@ -168,6 +175,14 @@ func (m *WorkflowMirror) sync(ctx context.Context, customerSlug string, author *
 	}
 	inScope = true
 
+	// Adopt before converging, deletions included, so the converge can't
+	// write back what git just changed or removed (PipelineMirror.SyncCustomer).
+	ctx, unlock := m.Schemas.HoldSaves(ctx)
+	defer unlock()
+	if err := m.adoptFirst(ctx, customerSlug); err != nil {
+		return err
+	}
+
 	// Targets first, workflows second: a step can only reference a target
 	// that already existed when the workflow was read.
 	keys, err := m.loadTargetKeys(ctx, customerSlug)
@@ -194,6 +209,18 @@ func (m *WorkflowMirror) sync(ctx context.Context, customerSlug string, author *
 		return m.converge(ctx, client, customerSlug, desired, defRenders, ours, author)
 	} else if err != nil {
 		return err
+	}
+	return nil
+}
+
+// adoptFirst is the adopt pass a converge runs before it renders.
+func (m *WorkflowMirror) adoptFirst(ctx context.Context, customerSlug string) error {
+	moved, err := m.adoptChanges(ctx, customerSlug)
+	if err != nil {
+		return fmt.Errorf("adopt repo changes before converging: %w", err)
+	}
+	if err := m.adoptDeletions(ctx, customerSlug, moved); err != nil {
+		return fmt.Errorf("adopt repo deletions before converging: %w", err)
 	}
 	return nil
 }
@@ -580,10 +607,10 @@ type RepoSyncer interface {
 }
 
 // ThenSyncWorkflows wraps a pipeline or transformation mirror so that every
-// successful converge of it re-renders the workflow files too. A workflow
-// file names its steps by the targets' names, which are fixed, but a deleted
-// target takes its step with it (FK cascade), which changes workflow files
-// without any workflow being saved.
+// successful converge of it re-renders the workflow files too: a target's
+// save runs the workflow adopt pass and converge after its own, so a
+// workflow edit in git is taken in no later than that save. (A delete of a
+// target a step runs is refused, so no workflow file changes underneath.)
 //
 // The workflow converge is best-effort: its failure is logged and the
 // primary save still succeeds, because nothing the user saved is lost — the

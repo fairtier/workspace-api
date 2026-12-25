@@ -337,6 +337,8 @@ func transformationToPB(t *workspace.Transformation) *transformationv1.Transform
 		DisplayName:              t.DisplayName,
 		Slug:                     t.Name,
 		TriggerAfterPipelineSlug: t.TriggerAfterPipelineName,
+		RefusedBlobSha:           t.RepoFile.RefusedBlobSHA,
+		DeletionPending:          t.RepoFile.DeletionPending,
 		RepoUrl:                  t.RepoURL,
 		RepoRef:                  t.RepoRef,
 		Schedule:                 t.Schedule,

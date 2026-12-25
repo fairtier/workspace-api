@@ -77,8 +77,20 @@ type Transformation struct {
 	// The slug of the pipeline trigger_after_pipeline_id names (Pipeline.slug),
 	// or empty.
 	TriggerAfterPipelineSlug string `protobuf:"bytes,17,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The blob SHA of the last commit to this transformation's file
+	// (transformations/<slug>.yaml) that the workspace refused to apply (the file is
+	// not valid, or the change is not allowed), or empty when nothing was
+	// refused since the file was last written or applied. While it is set,
+	// this message shows the configuration the transformation kept, not the file's.
+	RefusedBlobSha string `protobuf:"bytes,18,opt,name=refused_blob_sha,json=refusedBlobSha,proto3" json:"refused_blob_sha,omitempty"`
+	// True while the transformation's file is gone from the repository but the
+	// transformation is kept: either several definition files went missing at once
+	// (held until the files are back or it is deleted through this API), or a workflow
+	// step still names it (it is deleted as soon as nothing does).
+	// Restoring the file clears it.
+	DeletionPending bool `protobuf:"varint,19,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Transformation) Reset() {
@@ -228,6 +240,20 @@ func (x *Transformation) GetTriggerAfterPipelineSlug() string {
 		return x.TriggerAfterPipelineSlug
 	}
 	return ""
+}
+
+func (x *Transformation) GetRefusedBlobSha() string {
+	if x != nil {
+		return x.RefusedBlobSha
+	}
+	return ""
+}
+
+func (x *Transformation) GetDeletionPending() bool {
+	if x != nil {
+		return x.DeletionPending
+	}
+	return false
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -1589,7 +1615,7 @@ var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\"\xb9\x04\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\"\x8e\x05\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1610,7 +1636,9 @@ const file_transformation_proto_rawDesc = "" +
 	"\aschemas\x18\x0e \x03(\tR\aschemas\x12!\n" +
 	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x12=\n" +
-	"\x1btrigger_after_pipeline_slug\x18\x11 \x01(\tR\x18triggerAfterPipelineSlug\"\xbe\x03\n" +
+	"\x1btrigger_after_pipeline_slug\x18\x11 \x01(\tR\x18triggerAfterPipelineSlug\x12(\n" +
+	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
+	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +

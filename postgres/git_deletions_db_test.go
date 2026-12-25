@@ -1,0 +1,434 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/workspace"
+)
+
+// Workspace as code, step 7: a definition file deleted in git deletes its
+// resource, behind the mass-deletion guard and the reference check, and a
+// save's converge adopts first. Against Postgres, so the reference check and
+// the persisted holds are the real ones.
+
+type noteSink struct{ notes []workspace.Notification }
+
+func (n *noteSink) Notify(_ context.Context, note workspace.Notification) error {
+	n.notes = append(n.notes, note)
+	return nil
+}
+
+func (n *noteSink) titled(title string) int {
+	c := 0
+	for _, note := range n.notes {
+		if note.Title == title {
+			c++
+		}
+	}
+	return c
+}
+
+// boxFixture is the mirror fixture in box mode: importers wired, one saves
+// lock, notifications collected, and the workflow mirror too.
+type boxFixture struct {
+	*mirrorFixture
+	flows   *workspace.WorkflowMirror
+	notes   *noteSink
+	schemas *workspace.TransformationSchemas
+	// rendered is every file as the last render wrote it: the git history a
+	// person restores a file from.
+	rendered map[string]string
+}
+
+func newBoxFixture(t *testing.T, prefix string) *boxFixture {
+	t.Helper()
+	f := &boxFixture{mirrorFixture: newMirrorFixture(t, prefix), notes: &noteSink{}}
+	// No catalog: the dataset checks only read the reserved namespaces.
+	f.schemas = &workspace.TransformationSchemas{Workspaces: f.pipes.Workspaces, Reserved: f.r}
+	// The seeded repos are never empty; an empty listing deletes nothing.
+	f.git.repo("pipelines")["README.md"] = "pipelines"
+	f.git.repo("transformations")["dbt_project.yml"] = "name: t"
+	f.pipes.Importer, f.pipes.Notifications, f.pipes.Schemas = f.r, f.notes, f.schemas
+	f.trans.Importer, f.trans.Notifications, f.trans.Schemas, f.trans.WorkflowRenders = f.r, f.notes, f.schemas, f.r
+	f.flows = &workspace.WorkflowMirror{
+		Workspaces: f.pipes.Workspaces, Credentials: f.pipes.Credentials, Workflows: f.r,
+		Pipelines: f.r, Transformations: f.r, DefinitionRenders: f.r, Importer: f.r,
+		Notifications: f.notes, Schemas: f.schemas, TransformationRenders: f.r,
+		NewClient: f.pipes.NewClient,
+	}
+	return f
+}
+
+func (f *boxFixture) pipeline(t *testing.T, name string) *workspace.Pipeline {
+	t.Helper()
+	now := time.Now()
+	p := &workspace.Pipeline{
+		CustomerSlug: f.slug, Name: name, DisplayName: name, SourceType: "sql_database",
+		SourceConfig: []byte(`{"table_names":["t"]}`), SourceCredentials: []byte(`{"connection_string":"postgres://u:p@db.example.com/app"}`),
+		DatasetName: "raw_" + name, Enabled: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := f.r.CreatePipeline(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (f *boxFixture) transformation(t *testing.T, name string, after workspace.PipelineID) *workspace.Transformation {
+	t.Helper()
+	now := time.Now()
+	tr := &workspace.Transformation{
+		CustomerSlug: f.slug, Name: name, DisplayName: name, RepoRef: "main",
+		TriggerAfterPipelineID: after, Enabled: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := f.r.CreateTransformation(context.Background(), tr); err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+func (f *boxFixture) workflow(t *testing.T, name string, steps ...workspace.WorkflowStep) *workspace.Workflow {
+	t.Helper()
+	now := time.Now()
+	for i := range steps {
+		steps[i].Position = i
+	}
+	w := &workspace.Workflow{CustomerSlug: f.slug, Name: name, DisplayName: name, Enabled: true, Steps: steps, CreatedAt: now, UpdatedAt: now}
+	if err := f.r.CreateWorkflow(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// render converges every repo, as saves would.
+func (f *boxFixture) render(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	for _, sync := range []func(context.Context, string, *workspace.CommitAuthor) error{f.pipes.SyncCustomer, f.trans.SyncCustomer, f.flows.SyncCustomer} {
+		if err := sync(ctx, f.slug, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.rendered = map[string]string{}
+	for _, files := range f.git.files {
+		for path, content := range files {
+			f.rendered[path] = content
+		}
+	}
+}
+
+func (f *boxFixture) remove(t *testing.T, repo, path string) {
+	t.Helper()
+	if _, ok := f.git.repo(repo)[path]; !ok {
+		t.Fatalf("%s/%s is not in the repo", repo, path)
+	}
+	delete(f.git.repo(repo), path)
+}
+
+// sweep runs one adopt sweep over every mirror, as the box does.
+func (f *boxFixture) sweep(t *testing.T) {
+	t.Helper()
+	s := &workspace.AdoptSweeper{
+		Mirror: f.pipes, Transformations: f.trans, Workflows: f.flows,
+		Workspaces: f.pipes.Workspaces.(*workspace.StaticResolver),
+		Logger:     slog.New(slog.NewTextHandler(testWriter{t}, nil)),
+	}
+	s.SweepOnce(context.Background())
+}
+
+func (f *boxFixture) live(t *testing.T, id workspace.PipelineID) bool {
+	t.Helper()
+	_, err := f.r.GetPipeline(context.Background(), id)
+	if err != nil && !errors.Is(err, workspace.ErrPipelineNotFound) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+func (f *boxFixture) pipelineRender(t *testing.T, id workspace.PipelineID) (workspace.PipelineDefinitionRender, bool) {
+	t.Helper()
+	rows, err := f.r.GetPipelineDefinitionRenders(context.Background(), f.slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok := rows[id]
+	return row, ok
+}
+
+func TestGitDeletion_ArchivesPipelineAndDeletesTransformation(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitdel")
+	orders := f.pipeline(t, "orders")
+	marts := f.transformation(t, "marts", "")
+	f.render(t)
+	if err := f.r.CreatePipelineRun(ctx, &workspace.PipelineRun{PipelineID: orders.ID, Status: "success"}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.remove(t, "pipelines", "pipelines/orders.yaml")
+	f.sweep(t)
+	if f.live(t, orders.ID) {
+		t.Fatal("a pipeline whose file was deleted in git is still live")
+	}
+	got, err := f.r.GetPipelineIncludingArchived(ctx, orders.ID)
+	if err != nil || got.ArchivedAt == nil {
+		t.Fatalf("not archived: %+v, %v", got, err)
+	}
+	if runs, _ := f.r.ListRecentRuns(ctx, orders.ID, 10); len(runs) != 1 {
+		t.Errorf("run history = %d runs, want it kept", len(runs))
+	}
+	f.sweep(t)
+	if n := f.notes.titled("Pipeline deleted from your repo"); n != 1 {
+		t.Errorf("deletion notified %d times, want once", n)
+	}
+
+	// The file coming back restores it, same id, history kept.
+	f.git.repo("pipelines")["pipelines/orders.yaml"] = renderedOf(t, f, orders)
+	f.sweep(t)
+	if !f.live(t, orders.ID) {
+		t.Fatal("the returning file did not restore the pipeline")
+	}
+
+	f.remove(t, "transformations", "transformations/marts.yaml")
+	f.sweep(t)
+	if _, err := f.r.GetTransformation(ctx, marts.ID); !errors.Is(err, workspace.ErrTransformationNotFound) {
+		t.Fatalf("a transformation whose file was deleted in git: err = %v", err)
+	}
+	if n := f.notes.titled("Transformation deleted from your repo"); n != 1 {
+		t.Errorf("transformation deletion notified %d times, want once", n)
+	}
+}
+
+// renderedOf is the file the mirror rendered for p before it was removed,
+// kept by the test as a person's git history would.
+func renderedOf(t *testing.T, f *boxFixture, p *workspace.Pipeline) string {
+	t.Helper()
+	content, ok := f.rendered["pipelines/"+p.Name+".yaml"]
+	if !ok {
+		t.Fatalf("no rendered copy of %s", p.Name)
+	}
+	return content
+}
+
+func TestGitDeletion_MassDeletionHeld(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitmass")
+	a, b := f.pipeline(t, "alpha"), f.pipeline(t, "beta")
+	f.render(t)
+
+	f.remove(t, "pipelines", "pipelines/alpha.yaml")
+	f.remove(t, "pipelines", "pipelines/beta.yaml")
+	f.sweep(t)
+	f.sweep(t)
+	if !f.live(t, a.ID) || !f.live(t, b.ID) {
+		t.Fatal("two files gone at once archived a pipeline")
+	}
+	if n := f.notes.titled("Pipeline files removed: nothing deleted"); n != 1 {
+		t.Errorf("hold notified %d times, want once", n)
+	}
+	for _, id := range []workspace.PipelineID{a.ID, b.ID} {
+		if row, _ := f.pipelineRender(t, id); !row.DeletionHeld {
+			t.Errorf("hold of %s not persisted: %+v", id, row)
+		}
+	}
+	// The held set does not decay: one file back leaves the other held.
+	f.git.repo("pipelines")["pipelines/alpha.yaml"] = f.rendered["pipelines/alpha.yaml"]
+	f.sweep(t)
+	if !f.live(t, b.ID) {
+		t.Fatal("a held deletion went through once the other file came back")
+	}
+	if row, _ := f.pipelineRender(t, a.ID); row.DeletionHeld {
+		t.Error("the hold of a file that is back was not released")
+	}
+
+	// The read surface says the deletion is pending.
+	svc := &workspace.PipelineService{Workspaces: f.pipes.Workspaces, Pipelines: f.r, RepoFiles: f.r}
+	got, _, err := svc.GetPipeline(ctx, "user-1", b.ID)
+	if err != nil || !got.RepoFile.DeletionPending {
+		t.Fatalf("read of a held pipeline: %+v, %v", got, err)
+	}
+}
+
+// A save during a mass deletion keeps its own resource, but its missing
+// file still counts: the other file stays held instead of going through as
+// a single deletion.
+func TestGitDeletion_SaveDuringMassDeletionHolds(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitmasssave")
+	a, b := f.pipeline(t, "alpha"), f.pipeline(t, "beta")
+	f.render(t)
+	f.remove(t, "pipelines", "pipelines/alpha.yaml")
+	f.remove(t, "pipelines", "pipelines/beta.yaml")
+
+	svc := &workspace.PipelineService{
+		Workspaces: f.pipes.Workspaces, Pipelines: f.r, Mirror: f.pipes,
+		Schemas: f.schemas, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	a.DisplayName = "Alpha, saved"
+	if _, err := svc.UpdatePipeline(ctx, "user-1", a); err != nil {
+		t.Fatal(err)
+	}
+	if !f.live(t, b.ID) {
+		t.Fatal("a save during a two-file deletion let the other file through")
+	}
+	// The save's converge writes both files back: a held file is repaired
+	// like the accident a mass deletion usually is.
+	for _, path := range []string{"pipelines/alpha.yaml", "pipelines/beta.yaml"} {
+		if _, ok := f.git.repo("pipelines")[path]; !ok {
+			t.Errorf("%s was not written back", path)
+		}
+	}
+}
+
+func TestGitDeletion_GuardCountsPerRepository(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitrepo")
+	p := f.pipeline(t, "orders")
+	marts := f.transformation(t, "marts", "")
+	nightly := f.workflow(t, "nightly", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(p.ID)))
+	f.render(t)
+
+	f.remove(t, "transformations", "transformations/marts.yaml")
+	f.remove(t, "transformations", "workflows/nightly.yaml")
+	f.sweep(t)
+	if _, err := f.r.GetTransformation(ctx, marts.ID); err != nil {
+		t.Fatalf("one transformation and one workflow file gone at once deleted the transformation: %v", err)
+	}
+	if _, err := f.r.GetWorkflow(ctx, nightly.ID); err != nil {
+		t.Fatalf("one transformation and one workflow file gone at once deleted the workflow: %v", err)
+	}
+	rows, _ := f.r.GetTransformationDefinitionRenders(ctx, f.slug)
+	if !rows[marts.ID].DeletionHeld {
+		t.Errorf("transformation not held: %+v", rows[marts.ID])
+	}
+	wrows, _ := f.r.GetWorkflowDefinitionRenders(ctx, f.slug)
+	if !wrows[nightly.ID].DeletionHeld {
+		t.Errorf("workflow not held: %+v", wrows[nightly.ID])
+	}
+}
+
+func TestGitDeletion_RefusedWhileReferenced(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitref")
+	orders := f.pipeline(t, "orders")
+	other := f.pipeline(t, "customers")
+	f.workflow(t, "nightly",
+		workspace.NewWorkflowStep(workspace.StepKindPipeline, string(orders.ID)),
+		workspace.NewWorkflowStep(workspace.StepKindPipeline, string(other.ID)))
+	f.render(t)
+
+	f.remove(t, "pipelines", "pipelines/orders.yaml")
+	f.sweep(t)
+	f.sweep(t)
+	if !f.live(t, orders.ID) {
+		t.Fatal("a pipeline a workflow runs was archived from git")
+	}
+	if n := f.notes.titled("Pipeline file removed, but the pipeline is still in use"); n != 1 {
+		t.Fatalf("refusal notified %d times, want once", n)
+	}
+	for _, n := range f.notes.notes {
+		if n.Title == "Pipeline file removed, but the pipeline is still in use" && !strings.Contains(n.Body, "used by workflow nightly; remove it there first") {
+			t.Errorf("refusal body = %q", n.Body)
+		}
+	}
+	if row, _ := f.pipelineRender(t, orders.ID); !row.DeletionRefused {
+		t.Errorf("refusal not persisted: %+v", row)
+	}
+	// A save's converge does not write the file back meanwhile.
+	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.git.repo("pipelines")["pipelines/orders.yaml"]; ok {
+		t.Fatal("a converge wrote back a file deleted in git")
+	}
+
+	// The commit that removes the step too goes through in one sweep: the
+	// workflow edit is adopted before the deletion is tried.
+	wf := f.git.repo("transformations")["workflows/nightly.yaml"]
+	edited := strings.Replace(wf, "  - pipeline: orders\n", "", 1)
+	if edited == wf {
+		t.Fatalf("no orders step in\n%s", wf)
+	}
+	f.git.repo("transformations")["workflows/nightly.yaml"] = edited
+	f.sweep(t)
+	if f.live(t, orders.ID) {
+		t.Fatal("the pipeline is still live after the step that ran it was removed in the same commit")
+	}
+}
+
+func TestGitDeletion_SyncAdoptsFirst(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitsync")
+	orders := f.pipeline(t, "orders")
+	f.pipeline(t, "customers")
+	f.render(t)
+
+	// Deleted in git, then any save converges before a sweep has run: the
+	// save must not resurrect the file.
+	f.remove(t, "pipelines", "pipelines/orders.yaml")
+	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.git.repo("pipelines")["pipelines/orders.yaml"]; ok {
+		t.Fatal("the converge wrote back a file deleted in git")
+	}
+	if f.live(t, orders.ID) {
+		t.Fatal("the converge did not adopt the deletion first")
+	}
+}
+
+func TestGitDeletion_APIRefusesAndSaveIsNewerIntent(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "gitapi")
+	orders := f.pipeline(t, "orders")
+	marts := f.transformation(t, "marts", orders.ID)
+	f.render(t)
+	svc := &workspace.PipelineService{
+		Workspaces: f.pipes.Workspaces, Pipelines: f.r, Mirror: f.pipes,
+		Schemas: f.schemas, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	caller := core.UserID("user-1")
+
+	err := svc.DeletePipeline(ctx, caller, orders.ID)
+	if !errors.Is(err, workspace.ErrResourceInUse) || err.Error() != "used by transformation marts; remove it there first" {
+		t.Fatalf("delete of a triggering pipeline: err = %v", err)
+	}
+
+	marts.TriggerAfterPipelineID = ""
+	if err := f.r.UpdateTransformation(ctx, marts); err != nil {
+		t.Fatal(err)
+	}
+	// The delete's converge runs the adopt pass under the lock the delete
+	// holds (no deadlock), and leaves the deleted pipeline's file, still in
+	// the tree, alone: taking it would un-archive the pipeline.
+	done := make(chan error, 1)
+	go func() { done <- svc.DeletePipeline(ctx, caller, orders.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("DeletePipeline deadlocked on the saves lock")
+	}
+	if f.live(t, orders.ID) {
+		t.Fatal("the delete's own converge brought the pipeline back")
+	}
+	if _, ok := f.git.repo("pipelines")["pipelines/orders.yaml"]; ok {
+		t.Fatal("the deleted pipeline's file is still in the repo")
+	}
+}
+
+// testWriter sends a logger's output to the test log.
+type testWriter struct{ t *testing.T }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Log(strings.TrimSpace(string(p)))
+	return len(p), nil
+}

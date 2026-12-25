@@ -28,6 +28,9 @@ func (id TransformationID) String() string { return string(id) }
 type Transformation struct {
 	ID           TransformationID
 	CustomerSlug string
+	// RepoFile is what the adopt pass last made of the resource's file in the
+	// box repo (read surfaces only; RepoFiles on the service fills it).
+	RepoFile RepoFileState
 	// Name is the transformation's name (the API's slug): a lowercase DNS
 	// label, unique per workspace and fixed at create (resource_name.go). It
 	// is the path of its file in the box repo, transformations/<name>.yaml.
@@ -102,6 +105,8 @@ type TransformationRepository interface {
 	GetTransformationByName(ctx context.Context, customerSlug, name string) (*Transformation, error)
 	ListTransformationsByCustomer(ctx context.Context, customerSlug string) ([]Transformation, error)
 	UpdateTransformation(ctx context.Context, t *Transformation) error
+	// DeleteTransformation deletes the row and its run history; one a
+	// workflow step still runs is refused with *ErrInUse.
 	DeleteTransformation(ctx context.Context, id TransformationID) error
 
 	// GetEnabledTransformations returns all enabled transformations for a
@@ -173,7 +178,10 @@ type TransformationService struct {
 	// the catalog's grants in step after each save. Optional: nil keeps the
 	// setting but grants nothing (a deployment without a catalog to manage).
 	Schemas *TransformationSchemas
-	Logger  *slog.Logger
+	// RepoFiles fills the read surfaces' RepoFile from the render
+	// bookkeeping. Nil leaves it empty.
+	RepoFiles TransformationDefinitionRenderReader
+	Logger    *slog.Logger
 }
 
 // validateSchemas normalizes t.Schemas and refuses names a pipeline uses or
@@ -226,7 +234,10 @@ func (s *TransformationService) commitMirror(ctx context.Context, callerID core.
 // failure roll the cache row back via compensate so the failed save leaves
 // no state. A failed compensation is logged, not returned — the periodic
 // converge heals a cache row that ran ahead of the repo.
-func (s *TransformationService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id TransformationID, compensate func(context.Context) error) error {
+func (s *TransformationService) commitOrCompensate(ctx context.Context, callerID core.UserID, customerSlug, op string, id TransformationID, name string, compensate func(context.Context) error) error {
+	// The saved transformation is newer intent than a commit to its file
+	// (PipelineService.commitOrCompensate).
+	ctx = withSavedResource(ctx, planeTransformations, string(id), name)
 	err := s.commitMirror(ctx, callerID, customerSlug)
 	if err == nil {
 		return nil
@@ -405,15 +416,17 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	}
 	t.Enabled = true
 
+	// Check and write under one lock with pipeline saves, so that a dataset
+	// and a schema of the same name can't both pass, and the trigger
+	// pipeline can't be deleted between its check and the write.
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	if err := s.nameTransformation(ctx, ws.Slug, t); err != nil {
 		return nil, err
 	}
 	if err := s.validateRepoAndTrigger(ctx, ws.Slug, t); err != nil {
 		return nil, err
 	}
-	// Check and write under one lock with pipeline saves, so that a dataset
-	// and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
 	if err := s.validateSchemas(ctx, ws, t, nil); err != nil {
 		return nil, err
 	}
@@ -422,7 +435,7 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 		return nil, fmt.Errorf("create transformation: %w", err)
 	}
 
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", t.ID, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "create", t.ID, t.Name, func(ctx context.Context) error {
 		return s.Transformations.DeleteTransformation(ctx, t.ID)
 	}); err != nil {
 		return nil, err
@@ -442,7 +455,9 @@ func (s *TransformationService) ListTransformations(ctx context.Context, callerI
 	if err != nil {
 		return nil, fmt.Errorf("list transformations: %w", err)
 	}
-
+	if err := withTransformationRepoFiles(ctx, s.RepoFiles, ws.Slug, transformations); err != nil {
+		return nil, err
+	}
 	return transformations, nil
 }
 
@@ -459,6 +474,9 @@ func (s *TransformationService) GetTransformation(ctx context.Context, callerID 
 	}
 	if t.CustomerSlug != ws.Slug {
 		return nil, nil, ErrTransformationNotFound
+	}
+	if err := s.withRepoFile(ctx, t); err != nil {
+		return nil, nil, err
 	}
 
 	runs, err := s.Transformations.ListRecentTransformationRuns(ctx, id, 10)
@@ -483,11 +501,24 @@ func (s *TransformationService) GetTransformationByName(ctx context.Context, cal
 	if err != nil {
 		return nil, nil, fmt.Errorf("get transformation: %w", err)
 	}
+	if err := s.withRepoFile(ctx, t); err != nil {
+		return nil, nil, err
+	}
 	runs, err := s.Transformations.ListRecentTransformationRuns(ctx, t.ID, 10)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list recent runs: %w", err)
 	}
 	return t, runs, nil
+}
+
+// withRepoFile fills t.RepoFile (RepoFiles).
+func (s *TransformationService) withRepoFile(ctx context.Context, t *Transformation) error {
+	one := []Transformation{*t}
+	if err := withTransformationRepoFiles(ctx, s.RepoFiles, t.CustomerSlug, one); err != nil {
+		return err
+	}
+	t.RepoFile = one[0].RepoFile
+	return nil
 }
 
 // UpdateTransformation updates a transformation, verifying ownership.
@@ -499,7 +530,8 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 
 	// Read, check and write under one lock with pipeline saves, so that a dataset
 	// and a schema of the same name can't both pass.
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	existing, err := s.existingForUpdate(ctx, ws.Slug, t)
 	if err != nil {
 		return nil, err
@@ -527,7 +559,7 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, fmt.Errorf("update transformation: %w", err)
 	}
 
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", t.ID, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "update", t.ID, existing.Name, func(ctx context.Context) error {
 		return s.Transformations.UpdateTransformation(ctx, existing)
 	}); err != nil {
 		return nil, err
@@ -536,7 +568,8 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	return t, nil
 }
 
-// DeleteTransformation deletes a transformation, verifying ownership.
+// DeleteTransformation deletes a transformation, verifying ownership. One a
+// workflow step still runs is refused (*ErrInUse).
 func (s *TransformationService) DeleteTransformation(ctx context.Context, callerID core.UserID, id TransformationID) error {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
@@ -544,7 +577,8 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	}
 
 	// Under the save lock: the import may be adding a schema to this row.
-	defer s.Schemas.LockSaves()()
+	ctx, unlock := s.Schemas.HoldSaves(ctx)
+	defer unlock()
 	existing, err := s.Transformations.GetTransformation(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get transformation: %w", err)
@@ -554,6 +588,9 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	}
 
 	if err := s.Transformations.DeleteTransformation(ctx, id); err != nil {
+		if errors.Is(err, ErrResourceInUse) {
+			return err // "used by workflow nightly; remove it there first"
+		}
 		return fmt.Errorf("delete transformation: %w", err)
 	}
 
@@ -561,7 +598,7 @@ func (s *TransformationService) DeleteTransformation(ctx context.Context, caller
 	// history is already gone (FK cascade) — same loss as a successful
 	// delete, but the config survives, matching the repo state the
 	// failed commit left behind.
-	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, func(ctx context.Context) error {
+	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "delete", id, existing.Name, func(ctx context.Context) error {
 		return s.Transformations.CreateTransformation(ctx, existing)
 	}); err != nil {
 		return err

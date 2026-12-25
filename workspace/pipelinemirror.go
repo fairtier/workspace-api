@@ -113,6 +113,9 @@ type PipelineMirror struct {
 	// reservedDatasets dedupes the "rename this dataset" notification across
 	// sweeps, keyed by pipeline → the reserved folder it loads into.
 	reservedDatasets importSkips
+	// deletionSkips dedupes the held and refused deletion notifications:
+	// pipelinesDir → the held set, a file path → its dependants.
+	deletionSkips importSkips
 }
 
 // credentialFingerprintContext domain-separates the mirror's fingerprints
@@ -163,6 +166,16 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 	}
 	inScope = true
 
+	// Adopt before converging, deletions included, so the converge can't
+	// write back what git just changed or removed. Under the saves lock — a
+	// save already holds it, and this takes nothing then; a caller that
+	// doesn't (a startup converge, a connection change) gets it here.
+	ctx, unlock := m.Schemas.HoldSaves(ctx)
+	defer unlock()
+	if err := m.adoptFirst(ctx, customerSlug); err != nil {
+		return err
+	}
+
 	pipelines, err := m.Pipelines.ListPipelinesByCustomer(ctx, customerSlug)
 	if err != nil {
 		return fmt.Errorf("list pipelines: %w", err)
@@ -209,6 +222,17 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 		return m.converge(ctx, client, customerSlug, desired, credentials, recipient, renders, defRenders, author)
 	} else if err != nil {
 		return err
+	}
+	return nil
+}
+
+// adoptFirst is the adopt pass a converge runs before it renders.
+func (m *PipelineMirror) adoptFirst(ctx context.Context, customerSlug string) error {
+	if err := m.adoptChanges(ctx, customerSlug); err != nil {
+		return fmt.Errorf("adopt repo changes before converging: %w", err)
+	}
+	if err := m.adoptDeletions(ctx, customerSlug); err != nil {
+		return fmt.Errorf("adopt repo deletions before converging: %w", err)
 	}
 	return nil
 }
@@ -906,6 +930,9 @@ func (m *PipelineMirror) upsertFile(ctx context.Context, client RepoFileClient, 
 	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
+		if waitsOnReference(ctx, m.Importer != nil, planePipelines, string(df.pipelineID), defRenders[df.pipelineID].DeletionRefused) {
+			return nil // deleted in git: writing it back would undo that
+		}
 		newSHA, err := client.PutContents(ctx, pipelinesRepo, filePath, df.content, "", msg, author)
 		if err != nil {
 			return fmt.Errorf("put %s: %w", filePath, err)

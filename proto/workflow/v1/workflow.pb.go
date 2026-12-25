@@ -151,9 +151,20 @@ type Workflow struct {
 	// repository (workflows/<slug>.yaml). A different slug is a different
 	// workflow: rename is delete and create. id stays the server's identifier
 	// of this one workflow.
-	Slug          string `protobuf:"bytes,16,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Slug string `protobuf:"bytes,16,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The blob SHA of the last commit to this workflow's file
+	// (workflows/<slug>.yaml) that the workspace refused to apply (the file is
+	// not valid, or the change is not allowed), or empty when nothing was
+	// refused since the file was last written or applied. While it is set,
+	// this message shows the configuration the workflow kept, not the file's.
+	RefusedBlobSha string `protobuf:"bytes,17,opt,name=refused_blob_sha,json=refusedBlobSha,proto3" json:"refused_blob_sha,omitempty"`
+	// True while the workflow's file is gone from the repository but the
+	// workflow is kept: several definition files went missing at once, and it is
+	// held until the files are back or it is deleted through this API.
+	// Restoring the file clears it.
+	DeletionPending bool `protobuf:"varint,18,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -296,6 +307,20 @@ func (x *Workflow) GetSlug() string {
 		return x.Slug
 	}
 	return ""
+}
+
+func (x *Workflow) GetRefusedBlobSha() string {
+	if x != nil {
+		return x.RefusedBlobSha
+	}
+	return ""
+}
+
+func (x *Workflow) GetDeletionPending() bool {
+	if x != nil {
+		return x.DeletionPending
+	}
+	return false
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -2003,7 +2028,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
 	"\bposition\x18\x04 \x01(\x05R\bposition\x12\x19\n" +
-	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xd0\x04\n" +
+	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xa5\x05\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2023,7 +2048,9 @@ const file_workflow_proto_rawDesc = "" +
 	"\x19last_failed_step_position\x18\r \x01(\x05H\x00R\x16lastFailedStepPosition\x88\x01\x01\x121\n" +
 	"\x15last_failed_step_name\x18\x0e \x01(\tR\x12lastFailedStepName\x12!\n" +
 	"\fdisplay_name\x18\x0f \x01(\tR\vdisplayName\x12\x12\n" +
-	"\x04slug\x18\x10 \x01(\tR\x04slugB\x1c\n" +
+	"\x04slug\x18\x10 \x01(\tR\x04slug\x12(\n" +
+	"\x10refused_blob_sha\x18\x11 \x01(\tR\x0erefusedBlobSha\x12)\n" +
+	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPendingB\x1c\n" +
 	"\x1a_last_failed_step_position\"\xc7\x02\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +

@@ -15,26 +15,31 @@ import (
 
 // Adopt-on-drift (control-plane/workspace-split Phase 2B): the box's
 // pipelines repo is the source of truth, so out-of-band commits are pulled
-// INTO the central cache instead of being overwritten. AdoptCustomer is
-// strictly read-only toward the repo — it writes only central rows — which
-// keeps it safe to run anywhere (the platform worker) without the age or
-// OAuth material the rendering converge needs.
+// INTO the database instead of being overwritten. The pass is strictly
+// read-only toward the repo — it writes only rows — which keeps it safe to
+// run without the age or OAuth material the rendering converge needs.
 //
 // Semantics per foreign definition commit (blob sha differs from the last
 // recorded render):
-//   - parses cleanly, same id, same source type → the central row adopts the
-//     repo state; the user is notified "updated from git".
+//   - parses cleanly, same id, same source type → the row adopts the repo
+//     state; the user is notified "updated from your repo".
 //   - anything else → the file is left alone, the user is notified once (the
-//     refused sha is recorded), and the central cache keeps its state. The
-//     next Console save still overwrites — an explicit save is newer intent.
+//     refused sha is recorded), and the row keeps its state. The next Console
+//     save still overwrites — an explicit save is newer intent.
 //
 // Foreign .age commits flip the pipeline to externally-managed credentials
 // (see upsertCredentialFile — same flag, shared with the save-path converge).
-// New files and deletions are NOT adopted: the Console remains the only
-// create/delete path (git-centric gaps #4 decision).
+//
+// On the box (Importer wired) the pass also takes in what git adds and
+// removes: a new file is imported (importUnrendered), a moved or returning
+// file moves or un-archives its pipeline by dlt_name
+// (pipelinemirror_restore.go), and a rendered file that is gone archives its
+// pipeline (adoptDeletions, after the mass-deletion guard and the reference
+// check, mirror_deletions.go).
 
-// AdoptCustomer runs one adopt pass for a customer. Out-of-scope customers
-// (shared substrate, no deposited credential) are skipped silently.
+// AdoptCustomer runs one adopt pass for a customer, deletions included.
+// Out-of-scope customers (shared substrate, no deposited credential) are
+// skipped silently.
 func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string) (err error) {
 	ctx, span := tracer.Start(ctx, "PipelineMirror.AdoptCustomer", trace.WithAttributes(
 		attrSlug.String(customerSlug),
@@ -42,17 +47,24 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 	))
 	defer func() { endSpan(span, err) }()
 
-	client, _, ok, err := m.clientFor(ctx, customerSlug)
-	if err != nil || !ok {
+	// Under the lock of the API's saves, from reading the rows on: a dataset
+	// and a schema of the same name can't both pass their checks, and a
+	// save's converge can't fall between the reads and the writes.
+	ctx, unlock := m.Schemas.HoldSaves(ctx)
+	defer unlock()
+	if err := m.adoptChanges(ctx, customerSlug); err != nil {
 		return err
 	}
-	if m.DefinitionRenders == nil {
-		return nil // no bookkeeping — cannot tell foreign commits apart
-	}
+	return m.adoptDeletions(ctx, customerSlug)
+}
 
-	// Under the lock of the API's saves, from reading the rows on: a dataset
-	// and a schema of the same name can't both pass their checks.
-	defer m.Schemas.LockSaves()()
+// adoptChanges is the pass without deletions: imports, moves, restores and
+// edits. The caller holds HoldSaves.
+func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) error {
+	client, _, ok, err := m.clientFor(ctx, customerSlug)
+	if err != nil || !ok || m.DefinitionRenders == nil {
+		return err // no bookkeeping — cannot tell foreign commits apart
+	}
 	st, err := m.loadAdoptState(ctx, client, customerSlug)
 	if err != nil {
 		return err
@@ -64,12 +76,15 @@ func (m *PipelineMirror) AdoptCustomer(ctx context.Context, customerSlug string)
 		return err
 	}
 
-	span.SetAttributes(
+	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.Int("workspace.repo.definition_files", len(st.yamlTree)),
 		attribute.Int("workspace.pipelines", len(st.pipelines)),
 	)
 	for i := range st.pipelines {
 		p := &st.pipelines[i]
+		if st.isSaved(p.ID) {
+			continue // the save's converge writes it
+		}
 		if err := m.adoptDefinition(ctx, client, p, st.renders, st.yamlTree); err != nil {
 			return err
 		}
@@ -86,6 +101,27 @@ type pipelineAdoptState struct {
 	renders   map[PipelineID]PipelineDefinitionRender
 	yamlTree  map[string]string
 	ageTree   map[string]string
+	// repoEmpty is a listing with no files at all: a reset or unreadable
+	// repo, never a reason to delete anything.
+	repoEmpty bool
+	// saved is the pipeline whose save runs this pass, if any.
+	saved savedResource
+	// savedMissing is 1 when the saved pipeline's own file is gone: it is
+	// not deleted, but it still counts toward the mass-deletion guard.
+	savedMissing int
+}
+
+// isSaved reports whether id is the pipeline being saved.
+func (st *pipelineAdoptState) isSaved(id PipelineID) bool {
+	return st.saved.id != "" && st.saved.id == string(id)
+}
+
+// savedPath is the definition path of the pipeline being saved, or "".
+func (st *pipelineAdoptState) savedPath() string {
+	if st.saved.name == "" {
+		return ""
+	}
+	return "pipelines/" + st.saved.name + ".yaml"
 }
 
 func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClient, customerSlug string) (*pipelineAdoptState, error) {
@@ -93,7 +129,8 @@ func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", pipelinesRepo, err)
 	}
-	st := &pipelineAdoptState{}
+	st := &pipelineAdoptState{repoEmpty: len(tree) == 0}
+	st.saved, _ = savedOf(ctx, planePipelines)
 	st.yamlTree, st.ageTree = partitionPipelineTree(tree)
 
 	if st.pipelines, err = m.Pipelines.ListPipelinesByCustomer(ctx, customerSlug); err != nil {
@@ -106,7 +143,7 @@ func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 }
 
 // adoptDefinition inspects one pipeline's rendered definition for a foreign
-// commit and adopts or refuses it.
+// commit and adopts or refuses it. A file that is gone is adoptDeletions'.
 func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileClient, p *Pipeline, defRenders map[PipelineID]PipelineDefinitionRender, yamlTree map[string]string) error {
 	row, tracked := defRenders[p.ID]
 	if !tracked {
@@ -114,7 +151,7 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	}
 	treeSHA, inTree := yamlTree[row.Path]
 	if !inTree || treeSHA == row.BlobSHA {
-		return nil // deleted files are healed by the next save-converge
+		return nil
 	}
 	if treeSHA == row.RefusedBlobSHA {
 		return nil // already refused and reported this exact commit
@@ -426,6 +463,10 @@ func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
+// SweepOnce runs one sweep of every workspace, without the startup
+// converge: what Run does on each tick.
+func (s *AdoptSweeper) SweepOnce(ctx context.Context) { s.sweep(ctx) }
+
 // converge renders the pipelines repo of each workspace whose pipeline adopt
 // pass just succeeded (ConvergeOnStart). A workspace whose pass failed is
 // left alone: rendering it from the database would overwrite the repo edits
@@ -466,33 +507,72 @@ func (s *AdoptSweeper) sweep(ctx context.Context) []string {
 	return adopted
 }
 
-// adoptSlug runs every wired adopt pass for one workspace, in dependency
-// order: pipelines, transformations, then the workflows that reference both.
-// It reports whether the pipeline pass ran and succeeded.
+// adoptSlug runs every wired adopt pass for one workspace, under one hold of
+// the saves lock, in two rounds: first what git changed (pipelines,
+// transformations, then the workflows that reference both), then what git
+// removed, dependants first (workflows, transformations, pipelines). So a
+// commit that removes a pipeline's file and the workflow step that runs it
+// adopts the workflow edit before it tries the pipeline's deletion, which a
+// remaining reference would refuse, and goes through in one sweep. A
+// mirror's deletions run only when its changes did: a file it could not read
+// is not a file that is gone. It reports whether the pipeline pass ran and
+// succeeded.
 func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) bool {
-	type pass struct {
-		name  string
-		adopt func(context.Context, string) error
+	hctx, unlock := s.schemas().HoldSaves(ctx)
+	pipelinesOK, schemasChanged := s.adoptSlugLocked(hctx, slug)
+	unlock()
+	if schemasChanged {
+		s.Transformations.schemasChanged(ctx, slug)
 	}
-	var passes []pass
+	return pipelinesOK
+}
+
+func (s *AdoptSweeper) adoptSlugLocked(ctx context.Context, slug string) (pipelinesOK, schemasChanged bool) {
+	warn := func(pass string, err error) bool {
+		if err != nil {
+			s.Logger.WarnContext(ctx, pass, "customer", slug, "err", err)
+		}
+		return err == nil
+	}
+	var transformationsOK, workflowsOK bool
+	var moved map[WorkflowID]bool
 	if s.Mirror != nil {
-		passes = append(passes, pass{"adopt sweep", s.Mirror.AdoptCustomer})
+		pipelinesOK = warn("adopt sweep", s.Mirror.adoptChanges(ctx, slug))
 	}
 	if s.Transformations != nil {
-		passes = append(passes, pass{"transformation adopt sweep", s.Transformations.AdoptCustomer})
+		changed, err := s.Transformations.adoptChanges(ctx, slug)
+		transformationsOK = warn("transformation adopt sweep", err)
+		schemasChanged = changed
 	}
 	if s.Workflows != nil {
-		passes = append(passes, pass{"workflow adopt sweep", s.Workflows.AdoptCustomer})
+		var err error
+		moved, err = s.Workflows.adoptChanges(ctx, slug)
+		workflowsOK = warn("workflow adopt sweep", err)
 	}
-	pipelinesAdopted := false
-	for i, p := range passes {
-		err := p.adopt(ctx, slug)
-		if err != nil {
-			s.Logger.WarnContext(ctx, p.name, "customer", slug, "err", err)
-		}
-		if i == 0 && s.Mirror != nil {
-			pipelinesAdopted = err == nil
-		}
+
+	if workflowsOK {
+		warn("workflow adopt sweep: deletions", s.Workflows.adoptDeletions(ctx, slug, moved))
 	}
-	return pipelinesAdopted
+	if transformationsOK {
+		deleted, err := s.Transformations.adoptDeletions(ctx, slug)
+		warn("transformation adopt sweep: deletions", err)
+		schemasChanged = schemasChanged || deleted
+	}
+	if pipelinesOK {
+		pipelinesOK = warn("adopt sweep: deletions", s.Mirror.adoptDeletions(ctx, slug))
+	}
+	return pipelinesOK, schemasChanged
+}
+
+// schemas is the saves lock the wired mirrors share.
+func (s *AdoptSweeper) schemas() *TransformationSchemas {
+	switch {
+	case s.Mirror != nil && s.Mirror.Schemas != nil:
+		return s.Mirror.Schemas
+	case s.Transformations != nil && s.Transformations.Schemas != nil:
+		return s.Transformations.Schemas
+	case s.Workflows != nil:
+		return s.Workflows.Schemas
+	}
+	return nil
 }

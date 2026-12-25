@@ -471,8 +471,8 @@ message ReportPipelineRunRequest {
   // Warnings of the run (see PipelineRun.warnings). Replaces any stored
   // for the run; a worker that sends none leaves an empty list.
   repeated RunWarning warnings = 8;
-  // The pipeline's slug, for logs. It never names the pipeline: a slug passes
-  // to another pipeline when its pipeline is deleted, so a late report would
+  // The pipeline's slug. Ignored, kept for older workers: a slug passes to
+  // another pipeline when its pipeline is deleted, so a late report would
   // land on the wrong one. A report with neither pipeline_id nor dlt_name is
   // INVALID_ARGUMENT.
   string pipeline_slug = 9;
@@ -481,7 +481,11 @@ message ReportPipelineRunRequest {
   // pipeline of the workspace has it while the deleted one's history is kept,
   // so a run of a pipeline deleted while it ran is recorded in that
   // pipeline's history. NOT_FOUND when no pipeline has it. With a
-  // pipeline_id too, both must name the same pipeline (NOT_FOUND otherwise).
+  // pipeline_id too, both must name the same pipeline, and NOT_FOUND
+  // otherwise: a run under another dlt_name used another load state, so it
+  // ran from a file that is not that pipeline's (a refused edit of its
+  // dlt_name line, or an id looked up by slug), and is no run of it. The
+  // worker keeps such a run in its own record only.
   string dlt_name = 10;
 }
 

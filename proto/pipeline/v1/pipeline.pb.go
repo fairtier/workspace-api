@@ -2091,8 +2091,8 @@ type ReportPipelineRunRequest struct {
 	// Warnings of the run (see PipelineRun.warnings). Replaces any stored
 	// for the run; a worker that sends none leaves an empty list.
 	Warnings []*RunWarning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// The pipeline's slug, for logs. It never names the pipeline: a slug passes
-	// to another pipeline when its pipeline is deleted, so a late report would
+	// The pipeline's slug. Ignored, kept for older workers: a slug passes to
+	// another pipeline when its pipeline is deleted, so a late report would
 	// land on the wrong one. A report with neither pipeline_id nor dlt_name is
 	// INVALID_ARGUMENT.
 	PipelineSlug string `protobuf:"bytes,9,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
@@ -2101,7 +2101,11 @@ type ReportPipelineRunRequest struct {
 	// pipeline of the workspace has it while the deleted one's history is kept,
 	// so a run of a pipeline deleted while it ran is recorded in that
 	// pipeline's history. NOT_FOUND when no pipeline has it. With a
-	// pipeline_id too, both must name the same pipeline (NOT_FOUND otherwise).
+	// pipeline_id too, both must name the same pipeline, and NOT_FOUND
+	// otherwise: a run under another dlt_name used another load state, so it
+	// ran from a file that is not that pipeline's (a refused edit of its
+	// dlt_name line, or an id looked up by slug), and is no run of it. The
+	// worker keeps such a run in its own record only.
 	DltName       string `protobuf:"bytes,10,opt,name=dlt_name,json=dltName,proto3" json:"dlt_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

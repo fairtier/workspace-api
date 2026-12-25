@@ -1273,7 +1273,7 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 		run.PipelineID = pipeline.ID
 		return nil
 	}
-	if callerSlug == "" {
+	if callerSlug == "" && run.PipelineDltName == "" {
 		return nil
 	}
 	// An archived pipeline's run still reports: one that was running when
@@ -1282,11 +1282,14 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 	if err != nil {
 		return fmt.Errorf("get pipeline: %w", err)
 	}
-	if pipeline.CustomerSlug != callerSlug {
-		return ErrPipelineNotFound
-	}
+	// A run under another dlt_name used another load state: it ran from a
+	// file that is not this pipeline's (an id taken by name, or a refused
+	// edit of the dlt_name line), and is not this pipeline's run.
 	if run.PipelineDltName != "" && run.PipelineDltName != pipeline.DltName {
 		return fmt.Errorf("%w: the run's dlt_name %s is not that pipeline's", ErrPipelineNotFound, run.PipelineDltName)
+	}
+	if callerSlug != "" && pipeline.CustomerSlug != callerSlug {
+		return ErrPipelineNotFound
 	}
 	return nil
 }

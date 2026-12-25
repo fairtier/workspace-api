@@ -246,7 +246,9 @@ it in the Console; the worker then runs it only with a credential file that
 carries its own binding. Rows that existed before 0.50.0 count as verified.
 On startup, after its first adopt pass, the service renders the pipelines
 repository once, so a credential file it rendered before 0.50.0 gets its
-binding without waiting for a save. The shapes are pinned by a fixture both
+binding without waiting for a save. It skips a workspace whose adopt pass
+failed, so edits not yet taken in are not overwritten; a repo edit the pass
+refused is overwritten by the restart, as by the next save. The shapes are pinned by a fixture both
 sides test against: `workspace/testdata/credential_binding/cases.json` (the
 rendered file and the binding per case; regenerate with
 `UPDATE_BINDING_FIXTURE=1 go test ./workspace/ -run TestCredentialBindingFixture`),

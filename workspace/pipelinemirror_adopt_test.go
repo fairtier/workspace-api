@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -345,45 +346,56 @@ func testRecipient(t *testing.T) string {
 	return identity.Recipient().String()
 }
 
-type slugLister struct {
-	calls  int
-	cancel func()
-	after  int
-}
+type slugLister struct{ cancel func() }
 
 func (l *slugLister) ListVMWorkspaceSlugs(context.Context) ([]string, error) {
-	l.calls++
-	if l.calls >= l.after {
-		l.cancel()
-	}
+	l.cancel() // one sweep, then Run returns
 	return []string{"acme"}, nil
 }
 
 // ConvergeOnStart renders the repo once after the first adopt pass, so files
 // an older process rendered (without a credential binding) are rendered
-// again without waiting for a save.
+// again without waiting for a save; but not for a workspace whose adopt pass
+// failed, whose repo edits the database rows would overwrite.
 func TestAdoptSweeperConvergesOnStart(t *testing.T) {
-	for _, converge := range []bool{true, false} {
-		ctx, cancel := context.WithCancel(context.Background())
-		repo := newFakeMirrorRepo(nil)
-		m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{{
-			ID: "11111111-aaaa", Name: "Orders", SourceType: "rest_api",
-			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
-			DatasetName:  "raw", Enabled: true,
-		}})
-		lister := &slugLister{cancel: cancel, after: 1}
-		if converge {
-			lister.after = 2 // the sweep's list, then the converge's
-		}
-		s := &workspace.AdoptSweeper{
-			Workspaces: lister, Mirror: m, ConvergeOnStart: converge,
-			Logger: slog.New(slog.DiscardHandler),
-		}
-		s.Run(ctx, time.Hour)
-		cancel()
-		_, rendered := repo.files["pipelines/orders.yaml"]
-		if rendered != converge {
-			t.Errorf("ConvergeOnStart=%v: rendered = %v", converge, rendered)
-		}
+	pipe := workspace.Pipeline{
+		ID: "11111111-aaaa", Name: "Orders", SourceType: "rest_api",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+		DatasetName:  "raw", Enabled: true,
+	}
+	for _, tc := range []struct {
+		name               string
+		converge, failList bool
+		wantRendered       bool
+	}{
+		{"converges", true, false, true},
+		{"off", false, false, false},
+		{"adopt pass failed", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			repo := newFakeMirrorRepo(nil)
+			m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{pipe})
+			m.DefinitionRenders = newFakeDefRenderStore()
+			failNext := tc.failList
+			m.Pipelines = &mockPipelineRepo{
+				listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+					if failNext {
+						failNext = false
+						return nil, errors.New("database unavailable")
+					}
+					return []workspace.Pipeline{pipe}, nil
+				},
+			}
+			s := &workspace.AdoptSweeper{
+				Workspaces: &slugLister{cancel: cancel}, Mirror: m, ConvergeOnStart: tc.converge,
+				Logger: slog.New(slog.DiscardHandler),
+			}
+			s.Run(ctx, time.Hour)
+			if _, rendered := repo.files["pipelines/orders.yaml"]; rendered != tc.wantRendered {
+				t.Errorf("rendered = %v, want %v", rendered, tc.wantRendered)
+			}
+		})
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -1021,21 +1023,26 @@ func renderPipelineFile(p *Pipeline) (string, error) {
 //     a block scalar with an indentation indicator (`|4-`) that PyYAML
 //     rejects inside a sequence;
 //   - "=" and "<<", plain scalars that mean something else to YAML 1.1 (the
-//     value and merge keys).
+//     value and merge keys), as values and as keys: a plain `<<:` key is a
+//     merge to PyYAML, which drops the key.
 //
 // The shared binding fixture (credential_binding_fixture_test.go) is parsed
 // by the worker's own PyYAML in dlt-worker's tests.
 func quoteForPyYAML(v any) any {
 	switch t := v.(type) {
 	case string:
-		multiLineIndented := strings.Contains(t, "\n") && strings.ContainsRune(" \t\n\r", rune(t[0]))
-		if multiLineIndented || t == "=" || t == "<<" {
+		if needsDoubleQuotes(t) {
 			return doubleQuoted(t)
 		}
 		return t
 	case map[string]any:
+		special := false
 		for k, e := range t {
 			t[k] = quoteForPyYAML(e)
+			special = special || yaml11Special(k)
+		}
+		if special {
+			return quotedKeysMap(t)
 		}
 		return t
 	case []any:
@@ -1046,6 +1053,38 @@ func quoteForPyYAML(v any) any {
 	default:
 		return v
 	}
+}
+
+func yaml11Special(s string) bool { return s == "=" || s == "<<" }
+
+func needsDoubleQuotes(s string) bool {
+	first, _ := utf8.DecodeRuneInString(s)
+	return yaml11Special(s) || strings.Contains(s, "\n") && unicode.IsSpace(first)
+}
+
+// quotedKeysMap is a map written with its YAML 1.1 special keys
+// double-quoted; keys in sorted order.
+type quotedKeysMap map[string]any
+
+func (m quotedKeysMap) MarshalYAML() (any, error) {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, k := range keys {
+		key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}
+		if yaml11Special(k) {
+			key.Style = yaml.DoubleQuotedStyle
+		}
+		var v yaml.Node
+		if err := v.Encode(m[k]); err != nil {
+			return nil, err
+		}
+		n.Content = append(n.Content, key, &v)
+	}
+	return n, nil
 }
 
 // doubleQuoted is a string yaml.v3 writes double-quoted.

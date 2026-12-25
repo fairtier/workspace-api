@@ -40,6 +40,8 @@ var bindingFixtureInputs = []struct{ name, sourceType, config string }{
 	{"duckdb queries YAML 1.1 reads as something else", "duckdb", `{"extension":"mysql","attach":"=","tables":[{"name":"a","query":"<<"},{"name":"b","query":"yes"},{"name":"c","query":"1:20"},{"name":"d","query":"0x1F"},{"name":"e","query":"~"}]}`},
 	{"duckdb CRLF, tabs and unicode", "duckdb", `{"extension":"mysql","attach":"host={host}\tport=3306","tables":[{"name":"a","query":"SELECT 'ž'\r\nFROM src.a  "}]}`},
 	{"duckdb null attach and query", "duckdb", `{"extension":"mysql","attach":null,"tables":[{"name":"a","query":null}]}`},
+	{"duckdb multi-line query starting with a line separator", "duckdb", `{"extension":"mysql","tables":[{"name":"a","query":"\u2028SELECT 1\nFROM src.a"}]}`},
+	{"rest_api: YAML 1.1 special keys", "rest_api", `{"client":{"base_url":"https://example.com","headers":{"<<":"a","=":"b","x":{"<<":"c"}}},"resources":[{"name":"r","endpoint":{"path":"r"}}]}`},
 	{"sql_database: no binding", "sql_database", `{"tables":["orders"]}`},
 }
 

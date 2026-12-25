@@ -15,7 +15,16 @@ option go_package = "github.com/fairtier/workspace-api/proto/access_token/v1;acc
 // successor nor revoke the owner's other tokens.
 //
 // All RPCs are tenant-scoped from the caller's sign-in token; there is no slug
-// parameter. List and Revoke see only the caller's own tokens.
+// parameter. List and Revoke see only the caller's own tokens; the
+// ListWorkspaceAccessTokens and RevokeWorkspaceAccessToken pair sees every
+// token of the workspace and is for its administrators only.
+//
+// A token works only while its owner is an active member of the workspace:
+// every use asks the workspace's own identity provider (its Casdoor), which
+// may answer from a cache of up to about 30 seconds. A person removed,
+// disabled or deleted there loses every token at once; their tokens are then
+// marked revoked with REVOKE_REASON_OWNER_REMOVED when the workspace next
+// sees them (at their next use or the next administrator listing).
 service AccessTokenService {
   // CreateAccessToken mints a token. The plaintext secret is returned exactly
   // once, in this response; only its hash is stored, so it cannot be shown
@@ -30,6 +39,18 @@ service AccessTokenService {
   // RevokeAccessToken revokes one of the caller's tokens. Takes effect on the
   // token's next use. Revoking an already-revoked token succeeds.
   rpc RevokeAccessToken(RevokeAccessTokenRequest) returns (RevokeAccessTokenResponse) {}
+
+  // ListWorkspaceAccessTokens returns every token of the workspace, whoever
+  // owns it, newest first, with its owner — for a workspace administrator
+  // (ListAccessTokensResponse.can_administer). Anyone else gets
+  // PERMISSION_DENIED. Never returns a secret or a hash.
+  rpc ListWorkspaceAccessTokens(ListWorkspaceAccessTokensRequest) returns (ListWorkspaceAccessTokensResponse) {}
+
+  // RevokeWorkspaceAccessToken revokes any token of the workspace, for a
+  // workspace administrator; anyone else gets PERMISSION_DENIED. Takes effect
+  // on the token's next use. Revoking an already-revoked token succeeds and
+  // keeps the first revocation's time and reason.
+  rpc RevokeWorkspaceAccessToken(RevokeWorkspaceAccessTokenRequest) returns (RevokeWorkspaceAccessTokenResponse) {}
 }
 
 message CreateAccessTokenRequest {
@@ -55,6 +76,11 @@ message ListAccessTokensRequest {}
 
 message ListAccessTokensResponse {
   repeated AccessToken tokens = 1;
+  // Whether the caller is a workspace administrator, i.e. may call
+  // ListWorkspaceAccessTokens and RevokeWorkspaceAccessToken. An
+  // administrator is a person whom the workspace's Casdoor marks as an
+  // administrator of the workspace's organization (isAdmin).
+  bool can_administer = 2;
 }
 
 message RevokeAccessTokenRequest {
@@ -63,6 +89,31 @@ message RevokeAccessTokenRequest {
 }
 
 message RevokeAccessTokenResponse {}
+
+message ListWorkspaceAccessTokensRequest {}
+
+message ListWorkspaceAccessTokensResponse {
+  repeated AccessToken tokens = 1;
+}
+
+message RevokeWorkspaceAccessTokenRequest {
+  // The token's id (AccessToken.id), not its secret.
+  string id = 1;
+}
+
+message RevokeWorkspaceAccessTokenResponse {}
+
+// RevokeReason says why a token was revoked.
+enum RevokeReason {
+  // Not revoked.
+  REVOKE_REASON_UNSPECIFIED = 0;
+  // Its owner revoked it.
+  REVOKE_REASON_OWNER = 1;
+  // A workspace administrator revoked it.
+  REVOKE_REASON_ADMIN = 2;
+  // Its owner is no longer an active member of the workspace.
+  REVOKE_REASON_OWNER_REMOVED = 3;
+}
 
 // AccessToken is a token's metadata. It never carries the secret.
 message AccessToken {
@@ -79,4 +130,13 @@ message AccessToken {
   string expires_at = 6;
   string last_used_at = 7;
   string revoked_at = 8;
+  // Set together with revoked_at.
+  RevokeReason revoked_reason = 9;
+  // Who minted the token, as their sign-in subject. Filled in by
+  // ListWorkspaceAccessTokens only.
+  string owner = 10;
+  // The owner's display name, else email, else user name, from the
+  // workspace's identity provider. Filled in by ListWorkspaceAccessTokens
+  // only, and empty when the owner is no longer a member.
+  string owner_name = 11;
 }

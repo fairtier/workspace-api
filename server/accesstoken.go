@@ -73,11 +73,47 @@ func (s *AccessTokenServer) ListAccessTokens(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, domainError(err)
 	}
+	admin, err := s.Service.IsWorkspaceAdmin(ctx, callerID)
+	if err != nil {
+		return nil, domainError(err)
+	}
 	out := make([]*accesstokenv1.AccessToken, 0, len(tokens))
 	for i := range tokens {
 		out = append(out, accessTokenToPB(&tokens[i]))
 	}
-	return connect.NewResponse(&accesstokenv1.ListAccessTokensResponse{Tokens: out}), nil
+	return connect.NewResponse(&accesstokenv1.ListAccessTokensResponse{Tokens: out, CanAdminister: admin}), nil
+}
+
+func (s *AccessTokenServer) ListWorkspaceAccessTokens(ctx context.Context, req *connect.Request[accesstokenv1.ListWorkspaceAccessTokensRequest]) (*connect.Response[accesstokenv1.ListWorkspaceAccessTokensResponse], error) {
+	callerID, err := s.caller(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := s.Service.ListWorkspaceAccessTokens(ctx, callerID)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	out := make([]*accesstokenv1.AccessToken, 0, len(tokens))
+	for i := range tokens {
+		pb := accessTokenToPB(&tokens[i].AccessToken)
+		pb.Owner = string(tokens[i].UserSub)
+		if o := tokens[i].Owner; o != nil {
+			pb.OwnerName = o.Label()
+		}
+		out = append(out, pb)
+	}
+	return connect.NewResponse(&accesstokenv1.ListWorkspaceAccessTokensResponse{Tokens: out}), nil
+}
+
+func (s *AccessTokenServer) RevokeWorkspaceAccessToken(ctx context.Context, req *connect.Request[accesstokenv1.RevokeWorkspaceAccessTokenRequest]) (*connect.Response[accesstokenv1.RevokeWorkspaceAccessTokenResponse], error) {
+	callerID, err := s.caller(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.RevokeWorkspaceAccessToken(ctx, callerID, req.Msg.Id); err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&accesstokenv1.RevokeWorkspaceAccessTokenResponse{}), nil
 }
 
 func (s *AccessTokenServer) RevokeAccessToken(ctx context.Context, req *connect.Request[accesstokenv1.RevokeAccessTokenRequest]) (*connect.Response[accesstokenv1.RevokeAccessTokenResponse], error) {
@@ -107,6 +143,18 @@ func accessTokenToPB(t *workspace.AccessToken) *accesstokenv1.AccessToken {
 	}
 	if t.RevokedAt != nil {
 		pb.RevokedAt = t.RevokedAt.UTC().Format(time.RFC3339)
+		pb.RevokedReason = revokeReasonToPB(t.RevokedReason)
 	}
 	return pb
+}
+
+func revokeReasonToPB(r workspace.RevokeReason) accesstokenv1.RevokeReason {
+	switch r {
+	case workspace.RevokedByAdmin:
+		return accesstokenv1.RevokeReason_REVOKE_REASON_ADMIN
+	case workspace.RevokedOwnerRemoved:
+		return accesstokenv1.RevokeReason_REVOKE_REASON_OWNER_REMOVED
+	default:
+		return accesstokenv1.RevokeReason_REVOKE_REASON_OWNER
+	}
 }

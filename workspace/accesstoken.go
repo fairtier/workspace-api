@@ -58,6 +58,27 @@ var (
 	// verification — unknown, malformed, revoked, expired or foreign — so a
 	// caller probing tokens learns nothing about which it hit.
 	ErrInvalidAccessToken = errors.New("invalid access token")
+	// ErrNotWorkspaceAdmin refuses the workspace-wide token RPCs to a member
+	// who is not an administrator of the workspace.
+	ErrNotWorkspaceAdmin = errors.New("only a workspace administrator can manage other people's access tokens")
+)
+
+// RevokeReason says why a token was revoked.
+type RevokeReason string
+
+const (
+	// RevokedByOwner: the person who minted it revoked it. Also what a
+	// revocation recorded before reasons were (migration 000012) reads as:
+	// until then only the owner could revoke.
+	RevokedByOwner RevokeReason = "owner"
+	// RevokedByAdmin: a workspace administrator revoked it.
+	RevokedByAdmin RevokeReason = "admin"
+	// RevokedOwnerRemoved: its owner is no longer an active member of the
+	// workspace (removed, disabled or deleted in the workspace's Casdoor).
+	// Recorded when the workspace notices — at the token's next use or the
+	// next administrator listing — but the token stops working the moment
+	// the directory says so, recorded or not.
+	RevokedOwnerRemoved RevokeReason = "owner_removed"
 )
 
 // AccessToken is a stored token's metadata. The secret itself is never held
@@ -74,6 +95,8 @@ type AccessToken struct {
 	ExpiresAt    time.Time
 	LastUsedAt   *time.Time
 	RevokedAt    *time.Time
+	// RevokedReason is set together with RevokedAt.
+	RevokedReason RevokeReason
 }
 
 // HasScope reports whether the token grants scope, write implying read.
@@ -99,9 +122,19 @@ type AccessTokenStore interface {
 	// ErrAccessTokenNotFound. It does not filter on revocation or expiry;
 	// the service decides.
 	GetAccessTokenByHash(ctx context.Context, hash []byte) (*AccessToken, error)
-	// RevokeAccessToken sets revoked_at on one of the person's tokens (a
-	// no-op when already revoked), or returns ErrAccessTokenNotFound.
+	// ListWorkspaceAccessTokens returns every token of the workspace,
+	// whoever owns it, newest first.
+	ListWorkspaceAccessTokens(ctx context.Context, customerSlug string) ([]AccessToken, error)
+	// RevokeAccessToken sets revoked_at and the reason on one of the
+	// person's tokens (a no-op when already revoked: the first revocation's
+	// time and reason stay), or returns ErrAccessTokenNotFound.
 	RevokeAccessToken(ctx context.Context, customerSlug string, userSub core.UserID, id string, at time.Time) error
+	// RevokeWorkspaceAccessToken revokes any token of the workspace, with
+	// the same first-revocation-wins rule, or returns ErrAccessTokenNotFound.
+	RevokeWorkspaceAccessToken(ctx context.Context, customerSlug, id string, at time.Time, reason RevokeReason) error
+	// RevokeOwnerAccessTokens revokes every not-yet-revoked token one person
+	// owns in the workspace and reports how many it revoked.
+	RevokeOwnerAccessTokens(ctx context.Context, customerSlug string, userSub core.UserID, at time.Time, reason RevokeReason) (int, error)
 	// TouchAccessToken records a use.
 	TouchAccessToken(ctx context.Context, id string, at time.Time) error
 }
@@ -110,7 +143,11 @@ type AccessTokenStore interface {
 type AccessTokenService struct {
 	Workspaces Resolver
 	Tokens     AccessTokenStore
-	Logger     *slog.Logger
+	// Members is the workspace's own member list. Required: a token is
+	// refused unless its owner is an active member at the moment of use,
+	// and with no directory nobody is.
+	Members MemberDirectory
+	Logger  *slog.Logger
 	// Now and Random are seams for tests; nil uses time.Now and crypto/rand.
 	Now    func() time.Time
 	Random func([]byte) error
@@ -137,6 +174,11 @@ func (s *AccessTokenService) CreateAccessToken(ctx context.Context, callerID cor
 	}
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
+		return nil, "", err
+	}
+	// A sign-in token outlives its person's removal by up to its own expiry;
+	// it must not be able to turn that into a token that lives 365 days.
+	if _, err := s.member(ctx, callerID); err != nil {
 		return nil, "", err
 	}
 	secret, err := s.newSecret()
@@ -179,6 +221,152 @@ func (s *AccessTokenService) RevokeAccessToken(ctx context.Context, callerID cor
 	return s.Tokens.RevokeAccessToken(ctx, ws.Slug, callerID, id, s.now().UTC())
 }
 
+// IsWorkspaceAdmin reports whether the caller administers the workspace's
+// access tokens: an active member whom the workspace's own directory marks
+// as an administrator. A directory outage is an error, not a "no".
+func (s *AccessTokenService) IsWorkspaceAdmin(ctx context.Context, callerID core.UserID) (bool, error) {
+	if _, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID); err != nil {
+		return false, err
+	}
+	m, err := s.member(ctx, callerID)
+	if errors.Is(err, ErrNotMember) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return m.Admin, nil
+}
+
+// WorkspaceAccessToken is a token as an administrator sees it: with its
+// owner. Owner is nil when the owner is no longer a member.
+type WorkspaceAccessToken struct {
+	AccessToken
+	Owner *Member
+}
+
+// ListWorkspaceAccessTokens returns every token of the workspace with its
+// owner, for an administrator. Tokens whose owner is no longer a member are
+// revoked on the way (RevokedOwnerRemoved), so the list shows why they no
+// longer work.
+func (s *AccessTokenService) ListWorkspaceAccessTokens(ctx context.Context, callerID core.UserID) ([]WorkspaceAccessToken, error) {
+	ws, err := s.requireAdmin(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := s.Tokens.ListWorkspaceAccessTokens(ctx, ws.Slug)
+	if err != nil {
+		return nil, err
+	}
+	owners, removed, err := s.tokenOwners(ctx, tokens)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().UTC()
+	out := make([]WorkspaceAccessToken, 0, len(tokens))
+	marked := map[core.UserID]bool{}
+	for _, t := range tokens {
+		if removed[t.UserSub] && t.RevokedAt == nil {
+			if !marked[t.UserSub] {
+				s.revokeRemovedOwner(ctx, ws.Slug, t.UserSub)
+				marked[t.UserSub] = true
+			}
+			t.RevokedAt, t.RevokedReason = &now, RevokedOwnerRemoved
+		}
+		out = append(out, WorkspaceAccessToken{AccessToken: t, Owner: owners[t.UserSub]})
+	}
+	return out, nil
+}
+
+// tokenOwners looks up each distinct owner once: the members among them, and
+// those the directory says are gone. A directory outage fails the whole
+// lookup, so nobody is taken for removed because Casdoor was down.
+func (s *AccessTokenService) tokenOwners(ctx context.Context, tokens []AccessToken) (map[core.UserID]*Member, map[core.UserID]bool, error) {
+	owners := map[core.UserID]*Member{}
+	removed := map[core.UserID]bool{}
+	for _, t := range tokens {
+		if _, seen := owners[t.UserSub]; seen || removed[t.UserSub] {
+			continue
+		}
+		m, err := s.member(ctx, t.UserSub)
+		switch {
+		case errors.Is(err, ErrNotMember):
+			removed[t.UserSub] = true
+		case err != nil:
+			return nil, nil, err
+		default:
+			owners[t.UserSub] = m
+		}
+	}
+	return owners, removed, nil
+}
+
+// RevokeWorkspaceAccessToken revokes any token of the workspace, for an
+// administrator.
+func (s *AccessTokenService) RevokeWorkspaceAccessToken(ctx context.Context, callerID core.UserID, id string) error {
+	if id == "" {
+		return &ErrInvalidSourceConfig{Field: "id", Msg: "id is required"}
+	}
+	ws, err := s.requireAdmin(ctx, callerID)
+	if err != nil {
+		return err
+	}
+	if err := s.Tokens.RevokeWorkspaceAccessToken(ctx, ws.Slug, id, s.now().UTC(), RevokedByAdmin); err != nil {
+		return err
+	}
+	if s.Logger != nil {
+		s.Logger.Info("access token revoked by an administrator", "token_id", id, "admin", string(callerID))
+	}
+	return nil
+}
+
+func (s *AccessTokenService) requireAdmin(ctx context.Context, callerID core.UserID) (*Workspace, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.member(ctx, callerID)
+	if errors.Is(err, ErrNotMember) {
+		return nil, ErrNotWorkspaceAdmin
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !m.Admin {
+		return nil, ErrNotWorkspaceAdmin
+	}
+	return ws, nil
+}
+
+// member asks the directory, refusing everyone when there is none.
+func (s *AccessTokenService) member(ctx context.Context, subject core.UserID) (*Member, error) {
+	if s.Members == nil {
+		return nil, ErrNotMember
+	}
+	m, err := s.Members.GetMember(ctx, subject)
+	if err != nil && !errors.Is(err, ErrNotMember) {
+		return nil, fmt.Errorf("%w: %w", ErrMembersUnavailable, err)
+	}
+	return m, err
+}
+
+// revokeRemovedOwner records that a removed owner's tokens are revoked. Best
+// effort: the tokens are refused whether or not this write lands, because
+// every use asks the directory again.
+func (s *AccessTokenService) revokeRemovedOwner(ctx context.Context, slug string, owner core.UserID) {
+	n, err := s.Tokens.RevokeOwnerAccessTokens(ctx, slug, owner, s.now().UTC(), RevokedOwnerRemoved)
+	if s.Logger == nil {
+		return
+	}
+	if err != nil {
+		s.Logger.Warn("record revocation of a removed member's access tokens", "owner", string(owner), "err", err)
+		return
+	}
+	if n > 0 {
+		s.Logger.Info("revoked the access tokens of a person no longer in the workspace", "owner", string(owner), "tokens", n)
+	}
+}
+
 // AuthenticateAccessToken verifies a plaintext bearer secret and returns the
 // token it names. Every failure is ErrInvalidAccessToken except a store
 // outage, which is returned as is so it surfaces as a server error rather
@@ -212,6 +400,16 @@ func (s *AccessTokenService) checkUsable(ctx context.Context, t *AccessToken) er
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, t.UserSub)
 	if err != nil || ws.Slug != t.CustomerSlug {
 		return ErrInvalidAccessToken
+	}
+	// The row says who minted the token, not whether they are still here:
+	// ask the workspace's own directory, every time (it may cache briefly).
+	_, err = s.member(ctx, t.UserSub)
+	if errors.Is(err, ErrNotMember) {
+		s.revokeRemovedOwner(ctx, t.CustomerSlug, t.UserSub)
+		return ErrInvalidAccessToken
+	}
+	if err != nil {
+		return fmt.Errorf("check access token owner: %w", err)
 	}
 	return nil
 }

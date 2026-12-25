@@ -198,6 +198,7 @@ not evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 | `MCP_OAUTH_ALLOWED_CLIENTS` | The OAuth clients whose tokens `/mcp` accepts, by client ID (the token's `azp`), separated by commas or spaces: the clients you registered on Casdoor for `/mcp`, for claude.ai `https://claude.ai/oauth/mcp-oauth-client-metadata`. Required for [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) together with the next two; see there why. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET` | Optional. A client pair of the workspace's Casdoor with which `/mcp` confirms OAuth access tokens (token introspection). Both set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients); unset, `/mcp` accepts access tokens (`ftw_…`) only and its metadata names no authorization server. Tag that Casdoor application `dcr`: introspection is all it needs, and an untagged one administers the organization's users. Give it the **same cert as the clients in `MCP_OAUTH_ALLOWED_CLIENTS`**: Casdoor checks a token's signature with the introspecting client's cert, so with another cert every token reads as inactive (logged as "not active at the authorization server" for every sign-in). |
 | `MCP_OAUTH_INTROSPECTION_URL` | Casdoor's introspection endpoint. Defaults to `<WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect`; where the API reaches Casdoor by another address (an in-cluster one, as `AUTH_JWKS_URL`), set it here. |
+| `WORKSPACE_CASDOOR_DIAL_URL` | The Casdoor base URL the API dials to read the workspace's members, against which every access token's owner is checked ([who may use a token](#who-may-use-a-token)). Defaults to `WORKSPACE_CASDOOR_ISSUER`; where the API reaches Casdoor by another address (as `AUTH_JWKS_URL`), set it here. The credential is `WORKSPACE_OIDC_CLIENT_ID`/`_SECRET`, an **untagged** application of the workspace's Casdoor (one tagged `dcr` may not read users); without it every access token is refused. |
 
 The endpoint lives on the public port (`:8080`) at `/mcp`, beside the ConnectRPC
 services, so whatever already publishes the API publishes it too. It needs no
@@ -260,6 +261,9 @@ issues **access tokens**: `ftw_` followed by 64 hex characters.
 - It is accepted by `/mcp` **only**. Every other API — including the one that
   creates tokens — keeps requiring a normal sign-in, so a leaked token cannot
   create a successor or revoke anything.
+- It works only while the person who created it is still in the workspace
+  ([below](#who-may-use-a-token)), and a workspace administrator can see and
+  revoke anyone's ([below](#administering-access-tokens)).
 
 The workspace [Console](https://github.com/fairtier/console) (0.15.0 and later)
 creates, lists and revokes them on its **AI agents** page (`/agents`), with the
@@ -294,6 +298,54 @@ buf curl --schema proto \
   -H "Authorization: Bearer $SIGN_IN_TOKEN" \
   -d '{"name": "laptop claude code", "scopes": ["workspace:write"]}' \
   https://<your-workspace-api-host>/access_token.v1.AccessTokenService/CreateAccessToken
+```
+
+### Who may use a token
+
+The token row says who created the token, not whether they are still here, so
+every use also asks the workspace's own Casdoor: the token's owner must be a
+user of the workspace's organization (`WORKSPACE_CASDOOR_ORG`) who is neither
+disabled ("forbidden") nor deleted. The API reads the organization's user list
+in one request and keeps it for at most 30 seconds, so a person removed or
+disabled in Casdoor loses every token within that time. No FairTier service is
+asked; the workspace's Casdoor is the member list, whoever administers it.
+
+- When Casdoor cannot be asked (down, wrong credential, an empty answer), the
+  call fails as a server error and nothing is revoked: an outage is not a
+  removal, and the client keeps a token that may be good.
+- When Casdoor says the owner is gone, the call is refused and the owner's
+  tokens are marked revoked with reason `REVOKE_REASON_OWNER_REMOVED`. That
+  record is written when the workspace notices — at a token's next use, or the
+  next time an administrator lists the workspace's tokens — but the tokens stop
+  working at once, written or not.
+- A revoked token stays revoked. A person who comes back creates new tokens.
+- Creating a token also requires being a member, so a sign-in that outlives a
+  removal cannot become a token that does.
+
+### Administering access tokens
+
+A workspace administrator sees every token of the workspace — owner, name,
+scopes, created, expires, last used, revoked and why; never a secret or a hash —
+and can revoke any of them: `ListWorkspaceAccessTokens` and
+`RevokeWorkspaceAccessToken`, which the Console's AI agents page shows to
+administrators. `ListAccessTokens` answers `can_administer` so a client knows
+whether to offer them. Everyone else is refused with `PERMISSION_DENIED`.
+
+**Who is an administrator.** A workspace defines no roles of its own; the only
+administrative mark it has is Casdoor's: a user of the workspace's
+organization whose `isAdmin` is set (Casdoor's "Is admin", an administrator of
+that organization). That is who administers tokens. On a FairTier box that is
+the organization's seeded `admin` user, and nobody else until someone sets the
+flag in the workspace's Casdoor; members FairTier adds are not administrators.
+The flag is read from Casdoor on each call, like membership, not from the
+sign-in token's claims.
+
+```bash
+curl -sS https://<your-workspace-api-host>/access_token.v1.AccessTokenService/ListWorkspaceAccessTokens \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $SIGN_IN_TOKEN" -d '{}'
+
+curl -sS https://<your-workspace-api-host>/access_token.v1.AccessTokenService/RevokeWorkspaceAccessToken \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $SIGN_IN_TOKEN" -d '{"id": "<token id>"}'
 ```
 
 The sign-in token itself is **not** accepted by `/mcp`: it was issued for the

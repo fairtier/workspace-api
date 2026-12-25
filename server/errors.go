@@ -51,6 +51,9 @@ var domainErrorCodes = []struct {
 	{workspace.ErrSourceTestNotFound, connect.CodeNotFound},
 	{workspace.ErrSourceTestUnsupported, connect.CodeFailedPrecondition},
 	{workspace.ErrAccessTokenNotFound, connect.CodeNotFound},
+	{workspace.ErrNotWorkspaceAdmin, connect.CodePermissionDenied},
+	{workspace.ErrNotMember, connect.CodePermissionDenied},
+	{workspace.ErrMembersUnavailable, connect.CodeUnavailable},
 }
 
 func domainError(err error) error {

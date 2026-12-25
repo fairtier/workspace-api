@@ -338,6 +338,30 @@ func TestPipelineMirror_RestoreByDltName(t *testing.T) {
 		}
 	})
 
+	t.Run("of two files with one dlt_name, one brings the row back", func(t *testing.T) {
+		for _, archived := range []bool{true, false} {
+			orders := archivedOrders()
+			renders := newFakeDefRenderStore()
+			if !archived {
+				orders.ArchivedAt = nil
+				renders.rows[orders.ID] = workspace.PipelineDefinitionRender{PipelineID: orders.ID, Path: "pipelines/orders.yaml", BlobSHA: "old"}
+			}
+			store := newArchiveStore(renders, orders)
+			m, _, _, _ := restoreMirror(t, store, map[string]workspace.Pipeline{
+				"pipelines/eu.yaml": orders, "pipelines/us.yaml": orders,
+			})
+			if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(store.moves) + len(store.unarch); n != 1 {
+				t.Fatalf("archived=%v: the row was brought back %d times", archived, n)
+			}
+			if got := store.rows[orders.ID]; got.ArchivedAt != nil || renders.rows[orders.ID].Path != "pipelines/"+got.Name+".yaml" {
+				t.Fatalf("archived=%v: row %+v, render %+v", archived, got, renders.rows[orders.ID])
+			}
+		}
+	})
+
 	t.Run("a name a live pipeline has is refused, and nothing is imported", func(t *testing.T) {
 		orders := archivedOrders()
 		reports := workspace.Pipeline{ID: "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", CustomerSlug: "acme", Name: "reports", DisplayName: "Reports", DltName: "reports_state", SourceType: "rest_api"}

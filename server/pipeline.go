@@ -227,7 +227,12 @@ func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&pipelinev1.DeletePipelineResponse{}), nil
 }
 
+// PurgePipeline is a person's act: an access token is refused here as well
+// as by the interceptor (accessTokenRefused).
 func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request[pipelinev1.PurgePipelineRequest]) (*connect.Response[pipelinev1.PurgePipelineResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))

@@ -14,6 +14,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
+	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -34,7 +35,9 @@ import (
 //     secrets), SetPushMirror (forwards a whole repository, and everything
 //     later committed to it, to an address of the caller's choosing, with no
 //     further write) and SetOAuthClient (replaces the OAuth application
-//     every Google pipeline signs in through). The assist services are off it
+//     every Google pipeline signs in through), and PurgePipeline (destroys the
+//     run history a delete keeps, and is a person's administrator act). The
+//     assist services are off it
 //     too: they spend inference the workspace's host may be paying for, and
 //     a machine has no use for a draft.
 //
@@ -119,6 +122,7 @@ var accessTokenRefused = []string{
 	"/" + pipelineassistv1connect.PipelineAssistServiceName + "/",
 	boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
 	oauthclientv1connect.OAuthClientServiceSetOAuthClientProcedure,
+	pipelinev1connect.PipelineServicePurgePipelineProcedure,
 	// The worker's RPCs: they hand out source and git credentials, and the
 	// public mux refuses every caller of them anyway (workerAuth).
 	"/pipeline.v1.PipelineService/GetPendingSourceTests",

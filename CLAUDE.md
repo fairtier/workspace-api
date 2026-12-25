@@ -35,8 +35,8 @@ user-facing handlers as tools to a person's own agent; see
 (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
 **allowlist of single procedures** (`server.accessTokenRPCs`), and it must never hold
 `AccessTokenService`, `LakekeeperUserService` (or anything else that manages
-users, roles or credentials), `SetPushMirror`, `SetOAuthClient`, the assist
-services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
+users, roles or credentials), `SetPushMirror`, `SetOAuthClient`,
+`PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
 workspace elsewhere. The handlers behind those refuse a token themselves too
 (`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a
 new RPC until it is put on one side. A token row is never

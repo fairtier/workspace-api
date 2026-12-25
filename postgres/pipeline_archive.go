@@ -71,8 +71,7 @@ func (r *Repository) UnarchivePipeline(ctx context.Context, p *workspace.Pipelin
 // MovePipeline gives a live pipeline the name (and definition) of the file it
 // moved to: an archive and an un-archive in one transaction, so its id,
 // history and load state go with it and nothing that refers to it is
-// touched. Render bookkeeping stays at the old path until the next converge,
-// which reads it to carry a box-managed credential file along.
+// touched. Render bookkeeping is the caller's.
 func (r *Repository) MovePipeline(ctx context.Context, p *workspace.Pipeline) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,

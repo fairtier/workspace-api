@@ -915,6 +915,10 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	// Under the lock a delete holds, so a run can't be queued for a
+	// pipeline archived between this read and the insert: it would stay
+	// pending for good.
+	defer s.Schemas.LockSaves()()
 	existing, err := s.Pipelines.GetPipeline(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)

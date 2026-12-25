@@ -150,7 +150,14 @@ func (m *PipelineMirror) restoreFile(ctx context.Context, client RepoFileClient,
 		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
 		return true, nil
 	}
-	return m.storeRestored(ctx, restored, current, filePath, blobSHA, t.moved, taken)
+	handled, err = m.storeRestored(ctx, restored, current, filePath, blobSHA, t.moved, taken)
+	if err == nil {
+		// One file brings a row back: a second carrying the same dlt_name
+		// is a copy, the import pass's to refuse.
+		delete(c.moved, restored.DltName)
+		delete(c.archived, restored.DltName)
+	}
+	return handled, err
 }
 
 // restoreNameRefusal is why the file's name can't be the restored row's, or "".
@@ -240,9 +247,8 @@ func (m *PipelineMirror) restoredDefinitionRefusal(ctx context.Context, p, curre
 	if err := validateNewDatasetName(p.DatasetName, current.DatasetName); err != nil {
 		return err.Error(), nil
 	}
-	if dltDatasetFolder(p.DatasetName) == dltDatasetFolder(current.DatasetName) {
-		return "", nil
-	}
+	// Also an unchanged dataset: while the pipeline was archived, a
+	// transformation may have taken it as a schema.
 	return m.datasetTaken(ctx, current.CustomerSlug, p.DatasetName)
 }
 

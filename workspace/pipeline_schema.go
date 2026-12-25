@@ -169,7 +169,9 @@ func keepStoredSQLDatabaseBackend(p, existing *Pipeline) error {
 // re-sending the config without it must not switch the reader; an explicit
 // value, "sqlalchemy" included, still does. A stored config without a backend
 // stays without one. incoming must already have passed
-// validateSQLDatabaseConfig; an unreadable stored config is left alone.
+// validateSQLDatabaseConfig; an unreadable stored config is left alone. When
+// the backend is added, the config comes back compacted, its top-level keys in
+// sorted order, as in defaultSQLDatabaseBackend.
 func keepSQLDatabaseBackend(stored, incoming json.RawMessage) (json.RawMessage, error) {
 	if isEmptyJSON(stored) {
 		return incoming, nil
@@ -179,7 +181,9 @@ func keepSQLDatabaseBackend(stored, incoming json.RawMessage) (json.RawMessage, 
 		return incoming, nil
 	}
 	backend, ok := old["backend"]
-	if !ok || strings.TrimSpace(string(backend)) == "null" {
+	if !ok || strings.TrimSpace(string(backend)) == "null" || validateSQLDatabaseBackend(backend) != nil {
+		// Nothing to keep, or a value saved before backends were checked
+		// that an explicit save would refuse: not carried over.
 		return incoming, nil
 	}
 	cfg := map[string]json.RawMessage{}

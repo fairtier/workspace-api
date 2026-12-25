@@ -628,6 +628,8 @@ func (s *PipelineService) ListPipelineVersions(ctx context.Context, callerID cor
 // normal update path — validation, Postgres save (the editor truth), mirror
 // re-render as a new forward commit authored by the caller. Never a git
 // revert, and credentials are untouched (never part of the rendered file).
+// One field is not restored as recorded: a sql_database version without a
+// backend keeps the current backend, as every update does.
 func (s *PipelineService) RestorePipelineVersion(ctx context.Context, callerID core.UserID, id PipelineID, sha string) (*Pipeline, error) {
 	if s.Versions == nil {
 		return nil, ErrBoxRepoUnavailable

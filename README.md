@@ -219,8 +219,8 @@ its first backend gave it, so what "absent" means can never move under an
 existing pipeline. A pipeline **created** through this API (the Console, the
 MCP `create_pipeline` tool, a drafted pipeline) without a backend is stored
 with `pyarrow`. An update whose `source_config` names no backend (absent or
-`null`) keeps the stored one: the server chose it, so re-sending a config
-without it does not switch the reader. This is the one exception to an update
+`null`) keeps the stored one: the server usually chose it rather than the
+person, so re-sending a config without it must not switch the reader. This is the one exception to an update
 replacing the whole configuration. An explicit value, `sqlalchemy` included,
 switches it; a pipeline stored without a backend stays without one, and a
 version restored from history without one keeps the current one. A pipeline

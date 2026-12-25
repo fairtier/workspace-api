@@ -356,6 +356,9 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			{"explicit pyarrow switches", `{"tables":["a"]}`, `{"tables":["a"],"backend":"pyarrow"}`, `{"tables":["a"],"backend":"pyarrow"}`},
 			{"stored without backend stays without", `{"tables":["a"]}`, `{"tables":["b"]}`, `{"tables":["b"]}`},
 			{"stored null backend stays without", `{"backend":null}`, `{"tables":["b"]}`, `{"tables":["b"]}`},
+			{"stored invalid backend is not carried", `{"backend":"pandas"}`, `{"tables":["b"]}`, `{"tables":["b"]}`},
+			{"stored empty backend is not carried", `{"backend":""}`, `{"tables":["b"]}`, `{"tables":["b"]}`},
+			{"unreadable stored config is left alone", `["not","an","object"]`, `{"tables":["b"]}`, `{"tables":["b"]}`},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -386,6 +389,62 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 					t.Errorf("SourceConfig = %s, want %s", got, tt.want)
 				}
 			})
+		}
+	})
+
+	t.Run("another source type is never given a backend", func(t *testing.T) {
+		var updated *workspace.Pipeline
+		stored := &workspace.Pipeline{
+			ID: "pipe-1", CustomerSlug: "acme", SourceType: "filesystem",
+			SourceConfig:      json.RawMessage(`{"bucket_url":"s3://my-bucket","backend":"pyarrow"}`),
+			SourceCredentials: json.RawMessage(`{"access_key_id":"k","secret_access_key":"s"}`),
+		}
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return stored, nil
+				},
+				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					updated = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		cfg := `{"bucket_url":"s3://my-bucket"}`
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "filesystem", SourceConfig: json.RawMessage(cfg)}
+		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p); err != nil {
+			t.Fatalf("UpdatePipeline() error = %v", err)
+		}
+		if got := string(updated.SourceConfig); got != cfg {
+			t.Errorf("SourceConfig = %s, want %s", got, cfg)
+		}
+	})
+
+	t.Run("restoring a version without a backend keeps the current one", func(t *testing.T) {
+		var updated *workspace.Pipeline
+		stored := *existing
+		stored.SourceConfig = json.RawMessage(`{"backend":"pyarrow","tables":["a"]}`)
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return &stored, nil
+				},
+				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					updated = p
+					return nil
+				},
+			},
+			Versions: fixedVersion{&workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(`{"tables":["old"]}`)}},
+			Logger:   slog.Default(),
+		}
+		if _, err := svc.RestorePipelineVersion(context.Background(), "user-1", "pipe-1", "c0ffee1"); err != nil {
+			t.Fatalf("RestorePipelineVersion() error = %v", err)
+		}
+		if got, want := string(updated.SourceConfig), `{"backend":"pyarrow","tables":["old"]}`; got != want {
+			t.Errorf("SourceConfig = %s, want %s", got, want)
 		}
 	})
 
@@ -1297,4 +1356,16 @@ func TestPipelineService_ReservedDataset(t *testing.T) {
 			t.Fatalf("saved = %+v, want the paused pipeline", *saved)
 		}
 	})
+}
+
+// fixedVersion is a PipelineVersioner whose every version is one pipeline.
+type fixedVersion struct{ p *workspace.Pipeline }
+
+func (fixedVersion) ListVersions(context.Context, string, workspace.PipelineID) ([]workspace.PipelineVersion, error) {
+	return nil, nil
+}
+
+func (f fixedVersion) VersionAt(context.Context, string, workspace.PipelineID, string) (*workspace.Pipeline, error) {
+	c := *f.p
+	return &c, nil
 }

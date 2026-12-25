@@ -99,9 +99,9 @@ type PipelineRun struct {
 	// Warnings are what the run noticed without failing: a result that may
 	// be incomplete. Never nil once read back; empty for a clean run.
 	Warnings []RunWarning
-	// PipelineName and PipelineDltName are transient: what a worker's report
-	// named the pipeline by, resolved into PipelineID by ReportPipelineRun.
-	PipelineName    string
+	// PipelineDltName is transient: the dlt_name a worker's report named the
+	// pipeline by, resolved into PipelineID (or checked against it) by
+	// ReportPipelineRun.
 	PipelineDltName string
 }
 
@@ -1253,27 +1253,22 @@ func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug stri
 
 // resolveReportedPipeline sets run.PipelineID and checks it is the caller's.
 //
-// A report names its pipeline by, in this order:
-//
-//   - its id, which decides: a file at a stem the name does not match yet
-//     (migration 000015 renamed it, the converge has not moved it) must not
-//     lose the report;
-//   - its dlt_name, the name dlt ran it under, which no other pipeline of the
-//     workspace has had while the row exists: archived rows keep theirs. A
-//     run of a pipeline deleted while it ran lands in the deleted pipeline's
-//     history, never on a new pipeline that took its name;
-//   - its name alone, from a worker older than dlt_name in reports. A name
-//     passes to a new pipeline when the old one is deleted, so such a report
-//     is taken only when it says when the run started and the live pipeline
-//     of that name existed by then.
+// A report names its pipeline by its id or by its dlt_name, the name dlt ran
+// it under, which no other pipeline of the workspace has while the row
+// exists: archived rows keep theirs. So a run of a pipeline deleted while it
+// ran lands in that pipeline's history. Never by name: a name passes to
+// another pipeline when its pipeline is deleted, and a move or an un-archive
+// gives it to a row that is older than the run. With both an id and a
+// dlt_name, they must be the same pipeline's: a worker that took the id from
+// the API by name can hold another pipeline's.
 func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlug string, run *PipelineRun) error {
 	if run.PipelineID == "" {
-		if callerSlug == "" {
+		if callerSlug == "" || run.PipelineDltName == "" {
 			return ErrPipelineNotFound
 		}
-		pipeline, err := s.reportedPipelineByName(ctx, callerSlug, run)
+		pipeline, err := s.Pipelines.GetPipelineByDltName(ctx, callerSlug, run.PipelineDltName)
 		if err != nil {
-			return err
+			return fmt.Errorf("get pipeline: %w", err)
 		}
 		run.PipelineID = pipeline.ID
 		return nil
@@ -1290,29 +1285,10 @@ func (s *PipelineService) resolveReportedPipeline(ctx context.Context, callerSlu
 	if pipeline.CustomerSlug != callerSlug {
 		return ErrPipelineNotFound
 	}
+	if run.PipelineDltName != "" && run.PipelineDltName != pipeline.DltName {
+		return fmt.Errorf("%w: the run's dlt_name %s is not that pipeline's", ErrPipelineNotFound, run.PipelineDltName)
+	}
 	return nil
-}
-
-// reportedPipelineByName finds the pipeline a report without an id names.
-func (s *PipelineService) reportedPipelineByName(ctx context.Context, callerSlug string, run *PipelineRun) (*Pipeline, error) {
-	if run.PipelineDltName != "" {
-		pipeline, err := s.Pipelines.GetPipelineByDltName(ctx, callerSlug, run.PipelineDltName)
-		if err != nil {
-			return nil, fmt.Errorf("get pipeline: %w", err)
-		}
-		return pipeline, nil
-	}
-	if run.PipelineName == "" {
-		return nil, ErrPipelineNotFound
-	}
-	pipeline, err := s.Pipelines.GetPipelineByName(ctx, callerSlug, run.PipelineName)
-	if err != nil {
-		return nil, fmt.Errorf("get pipeline: %w", err)
-	}
-	if run.StartedAt == nil || run.StartedAt.Before(pipeline.CreatedAt) {
-		return nil, fmt.Errorf("%w: the run of %s started before the pipeline of that name was created, or did not say when; it may be a deleted pipeline's", ErrPipelineNotFound, run.PipelineName)
-	}
-	return pipeline, nil
 }
 
 // recordRun writes the report: an update of the run it names, or a new row.

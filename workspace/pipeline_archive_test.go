@@ -587,8 +587,8 @@ func TestPipelineService_Archive(t *testing.T) {
 		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineID: importPipelineID, Status: "success"}); err != nil {
 			t.Fatalf("report by id: %v", err)
 		}
-		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", Status: "success"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
-			t.Fatalf("report by the freed name: err = %v", err)
+		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{Status: "success"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
+			t.Fatalf("report by nothing: err = %v", err)
 		}
 		if len(recorded) != 1 {
 			t.Fatalf("recorded %d runs", len(recorded))
@@ -615,23 +615,21 @@ func TestPipelineService_Archive(t *testing.T) {
 		store.rows[again.ID].DltName = "orders_fresh" // the fake's ids are no UUIDs
 
 		// By dlt_name: the deleted pipeline's history.
-		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", PipelineDltName: "orders_state", Status: "success", StartedAt: &started}); err != nil {
+		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineDltName: "orders_state", Status: "success", StartedAt: &started}); err != nil {
 			t.Fatalf("report by dlt_name: %v", err)
 		}
 		if len(recorded) != 1 || recorded[0].PipelineID != importPipelineID {
 			t.Fatalf("recorded %+v, want the run on the archived pipeline", recorded)
 		}
-		// By name alone: refused, since the run started before the new
-		// orders existed.
-		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", Status: "success", StartedAt: &started}); !errors.Is(err, workspace.ErrPipelineNotFound) {
-			t.Fatalf("report by the name alone: err = %v", err)
+		// The new orders' id with the deleted one's dlt_name (a worker that
+		// asked the API for the id by name) is refused.
+		if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineID: again.ID, PipelineDltName: "orders_state", Status: "success"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
+			t.Fatalf("id and dlt_name of two pipelines: err = %v", err)
 		}
-		// A run of the new orders, by its dlt_name or by name after it was
-		// created, is its own.
-		later := time.Now()
+		// A run of the new orders, by its dlt_name or its id, is its own.
 		for _, run := range []workspace.PipelineRun{
 			{PipelineDltName: "orders_fresh", Status: "success"},
-			{PipelineName: "orders", Status: "success", StartedAt: &later},
+			{PipelineID: again.ID, Status: "success"},
 		} {
 			if err := svc.ReportPipelineRun(ctx, "acme", &run); err != nil {
 				t.Fatalf("report %+v: %v", run, err)

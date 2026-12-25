@@ -2091,17 +2091,17 @@ type ReportPipelineRunRequest struct {
 	// Warnings of the run (see PipelineRun.warnings). Replaces any stored
 	// for the run; a worker that sends none leaves an empty list.
 	Warnings []*RunWarning `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// The pipeline's slug. With neither pipeline_id nor dlt_name, it names the
-	// pipeline only when started_at is set and the live pipeline of that slug
-	// was created by then (NOT_FOUND otherwise): a slug passes to a new
-	// pipeline when the old one is deleted, so a late report could name the
-	// wrong one. Send dlt_name instead.
+	// The pipeline's slug, for logs. It never names the pipeline: a slug passes
+	// to another pipeline when its pipeline is deleted, so a late report would
+	// land on the wrong one. A report with neither pipeline_id nor dlt_name is
+	// INVALID_ARGUMENT.
 	PipelineSlug string `protobuf:"bytes,9,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
-	// The name dlt ran the pipeline under (the file's dlt_name). Names the
-	// pipeline when pipeline_id is empty, live or deleted: no other pipeline of
-	// the workspace has it while the deleted one's history is kept, so a run of
-	// a pipeline deleted while it ran is recorded in that pipeline's history.
-	// NOT_FOUND when no pipeline has it. With a pipeline_id, the id decides.
+	// The dlt_name line of the pipeline's file; empty when the file has none.
+	// Names the pipeline when pipeline_id is empty, live or deleted: no other
+	// pipeline of the workspace has it while the deleted one's history is kept,
+	// so a run of a pipeline deleted while it ran is recorded in that
+	// pipeline's history. NOT_FOUND when no pipeline has it. With a
+	// pipeline_id too, both must name the same pipeline (NOT_FOUND otherwise).
 	DltName       string `protobuf:"bytes,10,opt,name=dlt_name,json=dltName,proto3" json:"dlt_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

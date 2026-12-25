@@ -13,9 +13,8 @@ import (
 
 // A worker's late report of a pipeline deleted while it ran: orders is
 // deleted (archived) and a new orders is created before the report arrives.
-// By dlt_name the report lands in the deleted pipeline's history; by the
-// name alone it is refused, because the run started before the new orders
-// existed.
+// By dlt_name the report lands in the deleted pipeline's history, and the new
+// orders' id with the old dlt_name is refused.
 func TestReportPipelineRunAfterDeleteAndRecreate(t *testing.T) {
 	db := testDB(t)
 	if err := Migrate(db); err != nil {
@@ -49,7 +48,6 @@ func TestReportPipelineRunAfterDeleteAndRecreate(t *testing.T) {
 	if err := r.ArchivePipeline(ctx, old.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond) // the new orders is created after the run started
 	fresh := create(t)
 	if fresh.DltName == old.DltName {
 		t.Fatalf("the new orders took the archived one's dlt_name %s", old.DltName)
@@ -68,11 +66,11 @@ func TestReportPipelineRunAfterDeleteAndRecreate(t *testing.T) {
 		run.StartedAt = &started
 		return svc.ReportPipelineRun(ctx, slug, &run)
 	}
-	if err := report(workspace.PipelineRun{PipelineName: "orders", PipelineDltName: old.DltName}); err != nil {
+	if err := report(workspace.PipelineRun{PipelineDltName: old.DltName}); err != nil {
 		t.Fatalf("report by dlt_name: %v", err)
 	}
-	if err := report(workspace.PipelineRun{PipelineName: "orders"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
-		t.Fatalf("report by the name alone: err = %v", err)
+	if err := report(workspace.PipelineRun{PipelineID: fresh.ID, PipelineDltName: old.DltName}); !errors.Is(err, workspace.ErrPipelineNotFound) {
+		t.Fatalf("the new id with the old dlt_name: err = %v", err)
 	}
 	if n := runs(t, old.ID); n != 1 {
 		t.Fatalf("the deleted orders has %d runs, want 1", n)

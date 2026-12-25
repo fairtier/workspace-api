@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/workspace"
@@ -213,57 +212,48 @@ func TestPipelineService_Names(t *testing.T) {
 	})
 }
 
-// A worker that knows a pipeline only by its file reports it by name; one
-// that also sends the id goes by the id.
-func TestPipelineService_ReportPipelineRunByName(t *testing.T) {
+// A worker that knows a pipeline only by its file reports it by dlt_name;
+// with an id, the id decides and the dlt_name must agree.
+func TestPipelineService_ReportPipelineRunByDltName(t *testing.T) {
 	ctx := context.Background()
 	rows := []workspace.Pipeline{
-		{ID: "11111111-1111-4111-8111-111111111111", CustomerSlug: "acme", Name: "orders", DisplayName: "Orders"},
-		{ID: "22222222-2222-4222-8222-222222222222", CustomerSlug: "evil", Name: "theirs", DisplayName: "Theirs"},
+		{ID: "11111111-1111-4111-8111-111111111111", CustomerSlug: "acme", Name: "orders", DisplayName: "Orders", DltName: "orders_state"},
+		{ID: "22222222-2222-4222-8222-222222222222", CustomerSlug: "evil", Name: "theirs", DisplayName: "Theirs", DltName: "theirs_state"},
 	}
 	var created []workspace.PipelineRun
 	svc := nameSvc(&rows)
 	repo := svc.Pipelines.(*mockPipelineRepo)
+	repo.getPipelineFn = func(_ context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+		for i := range rows {
+			if rows[i].ID == id {
+				return &rows[i], nil
+			}
+		}
+		return nil, workspace.ErrPipelineNotFound
+	}
 	repo.createPipelineRunFn = func(_ context.Context, run *workspace.PipelineRun) error {
 		created = append(created, *run)
 		return nil
 	}
 
-	started := time.Now()
-	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: "orders", Status: "success", StartedAt: &started}); err != nil {
+	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineDltName: "orders_state", Status: "success"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 1 || created[0].PipelineID != rows[0].ID {
 		t.Fatalf("created = %+v, want the run on orders", created)
 	}
-	for _, name := range []string{"theirs", "nope"} {
-		err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineName: name, Status: "success", StartedAt: &started})
-		if !errors.Is(err, workspace.ErrPipelineNotFound) {
-			t.Errorf("report for %q: err = %v, want not found", name, err)
-		}
-	}
-	// With an id, the id decides: a stem that is not the name yet (a file
-	// the converge has not moved) keeps its report.
-	err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineID: rows[0].ID, PipelineName: "Orders_old", Status: "success"})
-	if err != nil || len(created) != 2 || created[1].PipelineID != rows[0].ID {
-		t.Fatalf("err = %v, created = %+v", err, created)
-	}
-	if err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{Status: "success"}); !errors.Is(err, workspace.ErrPipelineNotFound) {
-		t.Fatalf("no id, no name: err = %v", err)
-	}
-	// A name alone passes to a new pipeline when the old one is deleted:
-	// without a start time, or with one before the pipeline existed, the
-	// report may be the deleted pipeline's.
-	before := rows[0].CreatedAt.Add(-time.Minute)
 	for _, run := range []workspace.PipelineRun{
-		{PipelineName: "orders", Status: "success"},
-		{PipelineName: "orders", Status: "success", StartedAt: &before},
+		{PipelineDltName: "theirs_state", Status: "success"}, // another workspace's
+		{PipelineDltName: "nope", Status: "success"},         // nobody's
+		{Status: "success"}, // nothing to go by
+		{PipelineID: rows[0].ID, PipelineDltName: "theirs_state", Status: "success"}, // id and dlt_name disagree
 	} {
 		if err := svc.ReportPipelineRun(ctx, "acme", &run); !errors.Is(err, workspace.ErrPipelineNotFound) {
 			t.Errorf("report %+v: err = %v, want not found", run, err)
 		}
 	}
-	if len(created) != 2 {
-		t.Fatalf("created = %+v", created)
+	err := svc.ReportPipelineRun(ctx, "acme", &workspace.PipelineRun{PipelineID: rows[0].ID, PipelineDltName: "orders_state", Status: "success"})
+	if err != nil || len(created) != 2 || created[1].PipelineID != rows[0].ID {
+		t.Fatalf("err = %v, created = %+v", err, created)
 	}
 }

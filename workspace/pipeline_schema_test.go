@@ -79,6 +79,53 @@ func TestValidateSourceConfig(t *testing.T) {
 			wantCfgErr: true,
 			errSubstr:  "cursor_path is required",
 		},
+		{
+			name:       "sql_database backend pyarrow",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":"pyarrow","tables":["users"]}`),
+		},
+		{
+			name:       "sql_database backend sqlalchemy",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":"sqlalchemy"}`),
+		},
+		{
+			name:       "sql_database backend null means absent",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":null}`),
+		},
+		{
+			name:       "sql_database backend unknown",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":"pandas"}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  `backend must be "sqlalchemy" or "pyarrow"`,
+		},
+		{
+			name:       "sql_database backend empty string",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":""}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  `backend must be`,
+		},
+		{
+			name:       "sql_database backend wrong case",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":"PyArrow"}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  `backend must be`,
+		},
+		{
+			name:       "sql_database backend not a string",
+			sourceType: "sql_database",
+			raw:        json.RawMessage(`{"backend":1}`),
+			wantErr:    true,
+			wantCfgErr: true,
+			errSubstr:  `backend must be`,
+		},
 
 		// --- filesystem ---
 		{

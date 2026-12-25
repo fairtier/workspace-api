@@ -209,6 +209,20 @@ empty (the workspace's own transformations repository) or `https://`. These
 are save-time checks on the text; a public name that resolves to a private
 address is for the worker's egress policy to stop.
 
+### The sql_database backend
+
+A `sql_database` pipeline's `source_config.backend` says how the pipeline
+worker reads rows: `pyarrow` (as Arrow, several times faster) or `sqlalchemy`.
+Anything else, an empty string included, is refused on save. An absent or
+`null` backend means `sqlalchemy`, permanently: a table keeps the column types
+its first backend gave it, so what "absent" means can never move under an
+existing pipeline. A pipeline **created** through this API (the Console, the
+MCP `create_pipeline` tool, a drafted pipeline) without a backend is stored
+with `pyarrow`; an update never adds one, and a pipeline adopted from a file
+in the `pipelines` repository keeps what the file says. The worker reads the
+field from dlt-worker 0.27.0, which also loads a table across a switch in
+either direction; an older worker ignores it and reads with `sqlalchemy`.
+
 ### The duckdb source's query
 
 A `duckdb` pipeline runs SQL the pipeline's author wrote, in the pipeline

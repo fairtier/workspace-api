@@ -164,6 +164,92 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		}
 	})
 
+	t.Run("sql_database backend", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			sourceType string
+			config     string
+			want       string
+		}{
+			{"no config gets pyarrow", "sql_database", ``, `{"backend":"pyarrow"}`},
+			{"empty object gets pyarrow", "sql_database", `{}`, `{"backend":"pyarrow"}`},
+			{"null config gets pyarrow", "sql_database", `null`, `{"backend":"pyarrow"}`},
+			{"null backend gets pyarrow", "sql_database", `{"backend":null}`, `{"backend":"pyarrow"}`},
+			{
+				"other keys are kept", "sql_database", `{"tables":["orders", "users"],"tables_config":[{"name":"orders","incremental":{"cursor_path":"updated_at"}}]}`,
+				`{"backend":"pyarrow","tables":["orders","users"],"tables_config":[{"name":"orders","incremental":{"cursor_path":"updated_at"}}]}`,
+			},
+			{"explicit sqlalchemy is kept", "sql_database", `{"backend":"sqlalchemy","tables":["t"]}`, `{"backend":"sqlalchemy","tables":["t"]}`},
+			{"explicit pyarrow is kept as sent", "sql_database", `{"tables":["t"],"backend":"pyarrow"}`, `{"tables":["t"],"backend":"pyarrow"}`},
+			{"other source types are untouched", "filesystem", `{"bucket_url":"s3://my-bucket"}`, `{"bucket_url":"s3://my-bucket"}`},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var created *workspace.Pipeline
+				svc := &workspace.PipelineService{
+					Workspaces: &mockCustomerReader{
+						getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+							return &workspace.Workspace{Slug: "acme"}, nil
+						},
+					},
+					Pipelines: &mockPipelineRepo{
+						createPipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+							created = p
+							return nil
+						},
+					},
+					Logger: slog.Default(),
+				}
+				creds := `{"connection_string":"postgres://u:p@localhost/db"}`
+				if tt.sourceType == "filesystem" {
+					creds = `{"access_key_id":"k","secret_access_key":"s"}`
+				}
+				p := &workspace.Pipeline{
+					Name:              "test",
+					SourceType:        tt.sourceType,
+					SourceConfig:      json.RawMessage(tt.config),
+					SourceCredentials: json.RawMessage(creds),
+				}
+				if tt.config == "" {
+					p.SourceConfig = nil
+				}
+				if _, err := svc.CreatePipeline(context.Background(), "user-1", p); err != nil {
+					t.Fatalf("CreatePipeline() error = %v", err)
+				}
+				if got := string(created.SourceConfig); got != tt.want {
+					t.Errorf("SourceConfig = %s, want %s", got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("sql_database unknown backend is refused", func(t *testing.T) {
+		svc := &workspace.PipelineService{
+			Workspaces: &mockCustomerReader{
+				getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+					return &workspace.Workspace{Slug: "acme"}, nil
+				},
+			},
+			Pipelines: &mockPipelineRepo{
+				createPipelineFn: func(context.Context, *workspace.Pipeline) error {
+					t.Fatal("an invalid pipeline was stored")
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		_, err := svc.CreatePipeline(context.Background(), "user-1", &workspace.Pipeline{
+			Name:              "test",
+			SourceType:        "sql_database",
+			SourceConfig:      json.RawMessage(`{"backend":"connectorx"}`),
+			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+		})
+		var cfgErr *workspace.ErrInvalidSourceConfig
+		if !errors.As(err, &cfgErr) || cfgErr.Field != "backend" {
+			t.Fatalf("CreatePipeline() error = %v, want an ErrInvalidSourceConfig on backend", err)
+		}
+	})
+
 	t.Run("customer not found", func(t *testing.T) {
 		errNotFound := errors.New("customer not found")
 		svc := &workspace.PipelineService{
@@ -225,6 +311,33 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		}
 		if string(updated.SourceCredentials) != string(existingCreds) {
 			t.Errorf("SourceCredentials = %s, want %s", updated.SourceCredentials, existingCreds)
+		}
+	})
+
+	t.Run("sql_database config without backend stays without one", func(t *testing.T) {
+		var updated *workspace.Pipeline
+
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return existing, nil
+				},
+				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					updated = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+
+		cfg := `{"tables":["orders"]}`
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(cfg)}
+		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p); err != nil {
+			t.Fatalf("UpdatePipeline() error = %v", err)
+		}
+		if string(updated.SourceConfig) != cfg {
+			t.Errorf("SourceConfig = %s, want %s: an update must never add a backend", updated.SourceConfig, cfg)
 		}
 	})
 

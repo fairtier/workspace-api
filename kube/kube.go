@@ -145,6 +145,9 @@ type applicationList struct {
 			Sync struct {
 				Status   string `json:"status"`
 				Revision string `json:"revision"`
+				// A multi-source Application (spec.sources) reports one
+				// revision per source here and leaves revision empty.
+				Revisions []string `json:"revisions"`
 			} `json:"sync"`
 			Health struct {
 				Status string `json:"status"`
@@ -188,6 +191,9 @@ func appendApplications(out []workspace.ArgoApplication, page applicationList) [
 			SyncStatus:   it.Status.Sync.Status,
 			HealthStatus: it.Status.Health.Status,
 			Revision:     it.Status.Sync.Revision,
+		}
+		if a.Revision == "" {
+			a.Revision = strings.Join(it.Status.Sync.Revisions, ",")
 		}
 		if it.Spec.Source != nil {
 			a.TargetRevision = it.Spec.Source.TargetRevision
@@ -251,22 +257,24 @@ func (c *Client) token() (string, error) {
 	return t, nil
 }
 
+// decodeLimited decodes the answer as it streams, into the few fields the
+// target declares, so what is ignored (an Application's resource tree and
+// history) is never held whole. An answer longer than limit is an error.
 func decodeLimited(r io.Reader, limit int64, v any) error {
-	body, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil {
-		return fmt.Errorf("kubernetes api: read: %w", err)
-	}
-	if int64(len(body)) > limit {
-		return fmt.Errorf("kubernetes api: answer larger than %d bytes", limit)
-	}
-	if err := json.Unmarshal(body, v); err != nil {
+	lr := &io.LimitedReader{R: r, N: limit + 1}
+	if err := json.NewDecoder(lr).Decode(v); err != nil {
+		if lr.N <= 0 {
+			return fmt.Errorf("kubernetes api: answer larger than %d bytes", limit)
+		}
 		return fmt.Errorf("kubernetes api: decode: %w", err)
 	}
 	return nil
 }
 
 // httpClient is c.HTTP, or a client trusting the cluster's CA, built once
-// it can be. A missing CA file is the same as a missing token.
+// it can be. A missing CA file is the same as a missing token. Unlike the
+// token, the CA is kept for the life of the process: a rotated cluster CA
+// takes a restart of the pod (which a CA rotation restarts anyway).
 func (c *Client) httpClient() (*http.Client, error) {
 	if c.HTTP != nil {
 		return c.HTTP, nil

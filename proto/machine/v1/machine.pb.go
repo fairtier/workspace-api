@@ -148,10 +148,11 @@ func (x *GetMachineStatusResponse) GetPressure() *PressureStatus {
 	return nil
 }
 
-// BackupStatus describes the machine's own backups in the workspace's
-// bucket: the files the nightly backup writes under backups/ (Postgres
-// dumps and Gitea archives), recognised by their exact names, so that a
-// dataset whose tables happen to live under backups/ is not counted.
+// BackupStatus describes the backups in the workspace's bucket: the files
+// the nightly backup writes under backups/ (Postgres dumps and Gitea
+// archives), recognised by their exact names, so that a dataset whose tables
+// happen to live under backups/ is not counted. The backups of an earlier
+// machine of the workspace, which the backup keeps for a while, count too.
 type BackupStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty when the bucket was read; otherwise why it was not.

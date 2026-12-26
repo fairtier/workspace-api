@@ -472,7 +472,14 @@ with an `unknown` reason instead of failing the call:
 The backups are recognised by their full names, as the backup's own clean-up
 recognises them: a dataset called `backups` keeps its tables under `backups/`
 too, and its files are never counted. A backup is the set of files sharing
-one time; `newest_at` is the time in its names. A job's last run counts as
+one time; `newest_at` is the time in its names. An earlier machine's backups,
+which the backup keeps for a while on the same bucket, count too. A
+multi-source application's `revision` is its sources' revisions, joined by
+commas.
+
+One read answers every caller for 30 seconds, and concurrent callers wait for
+that one read, so `workspace_status` (which asks on every call) and a polling
+Console cost one bucket listing and a few cluster reads per half minute. A job's last run counts as
 failed when it started after the last success and nothing is running.
 
 The cluster grants come from the workspace-gitops chart

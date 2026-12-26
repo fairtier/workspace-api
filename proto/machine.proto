@@ -15,7 +15,8 @@ option go_package = "github.com/fairtier/workspace-api/proto/machine/v1;machinev
 // part with an unknown_reason ("not permitted", "not found", "not on
 // Kubernetes", "unavailable") instead of failing the call.
 //
-// Requires JWT auth (available on the public port only).
+// Requires a person's sign-in or a workspace:manage access token (public
+// port only).
 service MachineService {
   // GetMachineStatus reads every part now. It takes up to a few seconds
   // (one bucket listing and a few calls to the cluster's API), each part
@@ -41,10 +42,11 @@ message GetMachineStatusResponse {
   PressureStatus pressure = 6;
 }
 
-// BackupStatus describes the machine's own backups in the workspace's
-// bucket: the files the nightly backup writes under backups/ (Postgres
-// dumps and Gitea archives), recognised by their exact names, so that a
-// dataset whose tables happen to live under backups/ is not counted.
+// BackupStatus describes the backups in the workspace's bucket: the files
+// the nightly backup writes under backups/ (Postgres dumps and Gitea
+// archives), recognised by their exact names, so that a dataset whose tables
+// happen to live under backups/ is not counted. The backups of an earlier
+// machine of the workspace, which the backup keeps for a while, count too.
 message BackupStatus {
   // Empty when the bucket was read; otherwise why it was not.
   string unknown_reason = 1;

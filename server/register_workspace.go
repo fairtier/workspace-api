@@ -99,8 +99,8 @@ type WorkspacePlaneServers struct {
 	Audit *AuditServer
 	// Machine reports the state of the machine the workspace runs on
 	// (backups, nightly jobs, Argo CD, memory and disk). Optional: nil does
-	// not mount the service — a deployment that is not one workspace on its
-	// own machine has nothing to report.
+	// not mount the service (the central plane, which serves many
+	// workspaces, leaves it out; the box binary always mounts it).
 	Machine *MachineServer
 }
 

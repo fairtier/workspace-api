@@ -220,15 +220,58 @@ type MachineStatusService struct {
 	Logger     *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// CacheFor is how long a read is answered again (zero is
+	// machineStatusCacheFor). The status is the machine's, the same for
+	// every caller, and workspace_status reads it on every call.
+	CacheFor time.Duration
+
+	// mu makes concurrent callers wait for one read instead of starting
+	// their own (bucket listings, Applications pages in a 128 MiB process).
+	mu       sync.Mutex
+	cached   *MachineStatus
+	cachedAt time.Time
 }
 
-// GetMachineStatus reads every part concurrently, each bounded on its own.
-// Its only error is not finding the caller's workspace.
+// machineStatusCacheFor: nothing it reports changes faster than this
+// matters (a nightly job, a backup, a sync).
+const machineStatusCacheFor = 30 * time.Second
+
+// GetMachineStatus reads every part concurrently, each bounded on its own,
+// or answers the last read when it is younger than CacheFor. Its only error
+// is not finding the caller's workspace.
 func (s *MachineStatusService) GetMachineStatus(ctx context.Context, callerID core.UserID) (*MachineStatus, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("get workspace: %w", err)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cacheFor := s.CacheFor
+	if cacheFor <= 0 {
+		cacheFor = machineStatusCacheFor
+	}
+	if s.cached != nil && s.now().Sub(s.cachedAt) < cacheFor {
+		return s.cached.clone(), nil
+	}
+	st := s.read(ctx, ws)
+	s.cached, s.cachedAt = st, s.now()
+	return st.clone(), nil
+}
+
+// clone copies the slices a caller might change.
+func (st *MachineStatus) clone() *MachineStatus {
+	c := *st
+	c.Attention = append([]string{}, st.Attention...)
+	c.Jobs = append([]JobStatus{}, st.Jobs...)
+	c.Applications.Applications = append([]ApplicationStatus{}, st.Applications.Applications...)
+	return &c
+}
+
+// read reads every part now. Parts use a context of their own, detached
+// from the caller's cancellation, since the result is shared by whoever
+// waits for it; each is bounded by machinePartTimeout.
+func (s *MachineStatusService) read(ctx context.Context, ws *Workspace) *MachineStatus {
+	ctx = context.WithoutCancel(ctx)
 	st := &MachineStatus{Now: s.now().UTC()}
 	var wg sync.WaitGroup
 	run := func(f func(context.Context)) {
@@ -244,7 +287,7 @@ func (s *MachineStatusService) GetMachineStatus(ctx context.Context, callerID co
 	s.host(st) // local reads, no network
 	wg.Wait()
 	st.Attention = st.attention()
-	return st, nil
+	return st
 }
 
 func (s *MachineStatusService) now() time.Time {
@@ -408,8 +451,10 @@ func (st *MachineStatus) backupAttention() string {
 	switch {
 	case b.UnknownReason != "":
 		return ""
+	case b.Count == 0 && b.Truncated:
+		return "backups: the bucket listing stopped at its limit before finding a backup; check backups/ by hand"
 	case b.Count == 0:
-		return "backups: no backup of this machine found in the bucket"
+		return "backups: no backup found in the bucket"
 	case st.Now.Sub(b.NewestAt) > backupMaxAge:
 		return fmt.Sprintf("backups: the newest backup was taken %s, more than 36h ago", b.NewestAt.Format(time.RFC3339))
 	}

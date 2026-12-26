@@ -370,3 +370,40 @@ func TestMachineStatus_UnknownCallerIsAnError(t *testing.T) {
 		t.Errorf("err = %v for a caller of another organization", err)
 	}
 }
+
+// One read serves every caller for CacheFor; concurrent callers wait for it
+// rather than starting their own.
+func TestMachineStatus_ReadOnceThenCached(t *testing.T) {
+	bucket := &fakeBucket{keys: map[string]int64{"backups/gitea/gitea_data_20261226_024100.tar.gz": 1}}
+	now := machineNow
+	s := machineService(bucket, healthyCluster(), healthyHost())
+	s.Now = func() time.Time { return now }
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := s.GetMachineStatus(context.Background(), "alice"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	reads := len(bucket.calls)
+	if reads != 2 { // postgres/, then gitea_ (no databases)
+		t.Fatalf("%d listings for 8 concurrent callers", reads)
+	}
+	st, _ := s.GetMachineStatus(context.Background(), "alice")
+	st.Attention = append(st.Attention, "changed by a caller")
+	now = now.Add(machineStatusCacheFor + time.Second)
+	again, _ := s.GetMachineStatus(context.Background(), "alice")
+	if len(bucket.calls) != reads*2 || len(again.Attention) != 0 {
+		t.Errorf("after the cache: %d listings, attention %q", len(bucket.calls), again.Attention)
+	}
+}
+
+// A listing that stopped at its limit before any backup is not "no backup".
+func TestMachineStatus_TruncatedWithoutBackupSaysSo(t *testing.T) {
+	st := &MachineStatus{Now: machineNow, Backups: BackupStatus{Truncated: true}}
+	if got := st.backupAttention(); !strings.Contains(got, "stopped at its limit") {
+		t.Errorf("attention = %q", got)
+	}
+}

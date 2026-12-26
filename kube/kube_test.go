@@ -176,6 +176,15 @@ func TestListApplicationsPages(t *testing.T) {
 		map[string]any{"type": "SyncError", "message": "failed"},
 		map[string]any{"type": "ComparisonError", "message": "boom"},
 	}
+	// A multi-source Application: one revision per source, none on its own.
+	f.apps[7] = map[string]any{
+		"metadata": map[string]any{"name": "duckflight"},
+		"spec":     map[string]any{"sources": []any{map[string]any{"targetRevision": "1.2.3"}, map[string]any{"targetRevision": "abc"}}},
+		"status": map[string]any{
+			"sync":   map[string]any{"status": "Synced", "revisions": []any{"1.2.3", "abc"}},
+			"health": map[string]any{"status": "Healthy"},
+		},
+	}
 	c := newClient(t, f, "granted")
 	apps, err := c.ListApplications(context.Background())
 	if err != nil {
@@ -189,6 +198,9 @@ func TestListApplicationsPages(t *testing.T) {
 		root.HealthStatus != "Progressing" || root.Revision != "abc" ||
 		strings.Join(root.Conditions, "|") != "SyncError: failed|ComparisonError: boom" {
 		t.Errorf("box-root = %+v", root)
+	}
+	if df := apps[7]; df.Revision != "1.2.3,abc" || df.TargetRevision != "" {
+		t.Errorf("multi-source = %+v", df)
 	}
 }
 

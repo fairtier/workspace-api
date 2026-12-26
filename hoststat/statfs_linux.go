@@ -19,10 +19,15 @@ func statfs(path string) (workspace.DiskInfo, error) {
 	if err := syscall.Statfs(path, &st); err != nil {
 		return workspace.DiskInfo{}, fmt.Errorf("statfs %s: %w", path, err)
 	}
-	if st.Bsize <= 0 {
+	// Linux counts blocks in f_frsize units, as df does; f_bsize is the
+	// preferred I/O size. Both are int32 on 32-bit platforms.
+	bs := int64(st.Frsize)
+	if bs <= 0 {
+		bs = int64(st.Bsize)
+	}
+	if bs <= 0 {
 		return workspace.DiskInfo{}, errors.New("statfs: no block size")
 	}
-	bs := int64(st.Bsize) // int32 on 32-bit platforms
 	return workspace.DiskInfo{
 		TotalBytes:     int64(st.Blocks) * bs,
 		AvailableBytes: int64(st.Bavail) * bs,

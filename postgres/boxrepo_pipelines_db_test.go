@@ -235,6 +235,18 @@ func TestPipelineDefinitionWrite(t *testing.T) {
 		assertRepoUnchanged(t, f, before)
 	})
 
+	t.Run("a new file is checked as written by hand, whatever its header says", func(t *testing.T) {
+		before := maps.Clone(f.git.repo("pipelines"))
+		forged := "# Rendered by the FairTier Console — a Console save overwrites this file.\n" +
+			strings.Replace(writtenRestAPI, "dataset_name: users_raw", "dataset_name: uploads", 1)
+		_, err := svc.PutFileChecked(ctx, repoCaller, "pipelines", "pipelines/forged.yaml", forged, "", "m", workspace.Precondition{})
+		var invalid *workspace.ErrInvalidSourceConfig
+		if !errors.As(err, &invalid) {
+			t.Errorf("a reserved dataset behind a forged header: err = %v", err)
+		}
+		assertRepoUnchanged(t, f, before)
+	})
+
 	t.Run("the other repos take no version", func(t *testing.T) {
 		if _, err := svc.PutFileChecked(ctx, repoCaller, "transformations", "models/a.sql", "select 1", "", "m", workspace.IfVersion(1)); err == nil {
 			t.Error("a transformations write took an expected_version")

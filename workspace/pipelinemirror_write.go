@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // A definition file written through BoxRepoService (boxrepo_pipelines.go) is
@@ -83,14 +84,24 @@ func (m *PipelineMirror) WritePipelineDefinition(ctx context.Context, customerSl
 		return PipelineDefinitionWriteResult{}, err
 	}
 	res := PipelineDefinitionWriteResult{RepoPutResult: put}
+	// Committed: from here on nothing fails the write. What the pass did not
+	// finish, the sweep does, as it would for a push; the pass may still
+	// have taken the file in before it failed, so the result is read anyway.
 	if err := m.AdoptCustomer(ctx, customerSlug); err != nil {
-		// Committed: the sweep takes it in, as it would a push.
-		if m.Logger != nil {
-			m.Logger.WarnContext(ctx, "adopt a written pipeline file", "path", w.Path, "err", err)
-		}
+		m.warn(ctx, "adopt a written pipeline file", w.Path, err)
+	}
+	out, err := m.adoptedWrite(ctx, customerSlug, w.Path, before, res)
+	if err != nil {
+		m.warn(ctx, "read back a written pipeline file", w.Path, err)
 		return res, nil
 	}
-	return m.adoptedWrite(ctx, customerSlug, w.Path, before, res)
+	return out, nil
+}
+
+func (m *PipelineMirror) warn(ctx context.Context, msg, filePath string, err error) {
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, msg, "path", filePath, "err", err)
+	}
 }
 
 // renderAt is the render row of the file at filePath, if any.
@@ -160,6 +171,11 @@ func (m *PipelineMirror) checkNewFileWrite(ctx context.Context, customerSlug str
 	if m.Importer == nil {
 		return "this workspace does not create pipelines from new files; create the pipeline first", nil
 	}
+	// The header marks a file the Console rendered, which the import pass
+	// lets keep a reserved dataset and its uploads id (checkImportedDataset,
+	// importedUploadID). It is only text: a file written here is checked as
+	// written by hand, which is stricter than the pass, never looser.
+	w.Content = strings.TrimPrefix(w.Content, pipelineFileHeader)
 	taken := liveImportedSet(st.pipelines)
 	// importUnrendered's order: a file carrying the dlt_name of an archived
 	// pipeline (or of a live one whose file is gone) brings that row back.

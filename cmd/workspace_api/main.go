@@ -427,7 +427,7 @@ func run() error {
 	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
 	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver, repo)}
-	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
+	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, pipelineSvc.Members, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
 			Pipelines:       pipelineServer,
@@ -485,6 +485,9 @@ func run() error {
 		Dashboards:   dashboardServer,
 		Audit:        auditServer,
 		Machine:      machineServer,
+		// The same directory PurgePipeline asks, so the Console offers an
+		// administrator action exactly to the people allowed it.
+		Members: &server.MemberServer{Service: &workspace.MemberService{Workspaces: resolver, Members: pipelineSvc.Members, Logger: logger}},
 	}, authOpts)
 	mountMCP(mux)
 	// With googleOAuth nil the OAuth pair below answers 501 before touching

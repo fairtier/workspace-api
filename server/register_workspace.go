@@ -19,6 +19,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/demo/v1/demov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
 	"github.com/fairtier/workspace-api/proto/machine/v1/machinev1connect"
+	"github.com/fairtier/workspace-api/proto/member/v1/memberv1connect"
 	"github.com/fairtier/workspace-api/proto/notification/v1/notificationv1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
@@ -102,6 +103,10 @@ type WorkspacePlaneServers struct {
 	// not mount the service (the central plane, which serves many
 	// workspaces, leaves it out; the box binary always mounts it).
 	Machine *MachineServer
+	// Members says who the signed-in person is and whether they administer
+	// the workspace. Optional: nil does not mount the service (the central
+	// plane leaves it out; the box binary always mounts it, MCP or not).
+	Members *MemberServer
 }
 
 // RegisterWorkspacePlane mounts the workspace plane's Connect services on the
@@ -151,6 +156,9 @@ func RegisterWorkspacePlane(mux Router, s WorkspacePlaneServers, opts connect.Ha
 	}
 	if s.Machine != nil {
 		mux.Handle(machinev1connect.NewMachineServiceHandler(s.Machine, opts))
+	}
+	if s.Members != nil {
+		mux.Handle(memberv1connect.NewMemberServiceHandler(s.Members, opts))
 	}
 }
 
@@ -302,4 +310,5 @@ var WorkspaceServiceNames = []string{
 	workflowv1connect.WorkflowServiceName,
 	auditv1connect.AuditServiceName,
 	machinev1connect.MachineServiceName,
+	memberv1connect.MemberServiceName,
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
 	"github.com/fairtier/workspace-api/proto/machine/v1/machinev1connect"
+	"github.com/fairtier/workspace-api/proto/member/v1/memberv1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
@@ -32,6 +33,7 @@ import (
 //     (accessTokenRPCs), so an RPC added later is refused until someone
 //     decides otherwise.
 //   - Never on the list: AccessTokenService (mint, list, revoke tokens),
+//     MemberService (a person's role, which no token acts with),
 //     LakekeeperUserService (creates catalog users and hands out their client
 //     secrets), SetPushMirror (forwards a whole repository, and everything
 //     later committed to it, to an address of the caller's choosing, with no
@@ -154,6 +156,10 @@ var accessTokenRefused = []string{
 	"/workflow.v1.WorkflowService/ReportWorkflowRun",
 	// The maintenance job's: mounted on the internal mux only.
 	"/" + machinev1connect.MaintenanceReportServiceName + "/",
+	// Who a sign-in is and whether they administer the workspace: no
+	// administrator-only RPC accepts a token, so a token has no role to ask
+	// about, and the service may grow to list or manage members.
+	"/" + memberv1connect.MemberServiceName + "/",
 }
 
 // procedureMatches reports whether a refusal entry covers the procedure: a

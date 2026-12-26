@@ -153,6 +153,8 @@ var auditRPCs = map[string]auditSpec{
 	// The maintenance job's run report: served on the internal mux only, and
 	// the report itself is the record.
 	"/machine.v1.MaintenanceReportService/ReportMaintenanceRun": none,
+	// Who the caller is: read only.
+	"/member.v1.MemberService/WhoAmI": none,
 	// A person's own read marks.
 	"/notification.v1.NotificationService/GetUnreadCount":      none,
 	"/notification.v1.NotificationService/ListNotifications":   none,

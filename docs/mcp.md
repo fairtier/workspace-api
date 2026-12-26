@@ -745,8 +745,12 @@ A workspace administrator sees every token of the workspace — owner, name,
 scopes, created, expires, last used, revoked and why; never a secret or a hash —
 and can revoke any of them: `ListWorkspaceAccessTokens` and
 `RevokeWorkspaceAccessToken`, which the Console's AI agents page shows to
-administrators. `ListAccessTokens` answers `can_administer` so a client knows
-whether to offer them. Everyone else is refused with `PERMISSION_DENIED`.
+administrators. `member.v1.MemberService/WhoAmI` answers whether the caller is
+one (`ROLE_ADMIN`, `ROLE_MEMBER`, `ROLE_NONE`, or `ROLE_UNKNOWN` while Casdoor
+cannot be asked), from the same lookup these RPCs make, and is served with or
+without MCP (README § "Workspace administrators: who sees an administrator
+action"); `ListAccessTokens` still answers `can_administer` too, `false`
+during an outage. Everyone else is refused with `PERMISSION_DENIED`.
 
 **Who is an administrator.** A workspace defines no roles of its own; the only
 administrative mark it has is Casdoor's: a user of the workspace's

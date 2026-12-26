@@ -77,6 +77,15 @@ fingerprint (`workspace.SecretFingerprints`, never an unkeyed hash) — README
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.
 
+Who is a workspace administrator is one lookup, `workspace.LookupRole`
+(`workspace/member_role.go`), against one directory instance (and cache):
+every administrator-only check and the audit trail's administrator view go
+through it,
+and `member.v1.MemberService/WhoAmI` (always served, sign-ins only) returns
+its answer so the Console offers an action exactly to those allowed it —
+never add an administrator check that asks the directory another way
+(README § "Workspace administrators: who sees an administrator action").
+
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same
 user-facing handlers as tools to a person's own agent; see
 [docs/mcp.md](./docs/mcp.md). Workspace access tokens (`ftw_…`) carry
@@ -84,8 +93,8 @@ user-facing handlers as tools to a person's own agent; see
 `workspace:manage` alone, accepted by the ConnectRPC services only
 (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
 **allowlist of single procedures** (`server.accessTokenRPCs`), and it must never hold
-`AccessTokenService`, `LakekeeperUserService` (or anything else that manages
-users, roles or credentials), `SetPushMirror`, `SetOAuthClient`,
+`AccessTokenService`, `LakekeeperUserService`, `MemberService` (or anything
+else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOAuthClient`,
 `PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
 workspace elsewhere. The handlers behind those refuse a token themselves too
 (`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a

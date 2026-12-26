@@ -272,6 +272,9 @@ func (m *PipelineMirror) restoredDefinitionRefusal(ctx context.Context, p, curre
 	if p.SourceType != current.SourceType {
 		return "it changes the source type of the pipeline it brings back (" + current.SourceType + ")", nil
 	}
+	if err := validatePipelineSchedule(p.Schedule); err != nil {
+		return "its schedule is not valid: " + refusalReason(p.SourceType, err), nil
+	}
 	if err := validatePipelineSourceConfig(p); err != nil {
 		return "its source_config is not valid: " + refusalReason(p.SourceType, err), nil
 	}

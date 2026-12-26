@@ -334,7 +334,7 @@ func pipelineFileSchema() *jsonschema.Schema {
 		Type: "string", MinLength: ptr(1),
 		Description: "The namespace the tables are written to.",
 	}
-	describe(prop(s, "schedule"), "A cron expression the worker runs the pipeline on; absent: manual only.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: manual only.")
 	s.Properties["write_disposition"] = &jsonschema.Schema{
 		Type: "string", Enum: enumOf("append", "replace", "merge"),
 		Description: "How a run writes its rows; absent means append.",
@@ -548,7 +548,7 @@ func transformationFileSchema() *jsonschema.Schema {
 		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
 	}
 	describe(prop(s, "repo_ref"), "The branch, tag or commit to run; main when empty.")
-	describe(prop(s, "schedule"), "A cron expression the worker runs the transformation on; absent: on its trigger or manually.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: on its trigger or manually.")
 	s.Properties["trigger_after_pipeline"] = &jsonschema.Schema{
 		Type: "string", Pattern: `^$|` + labelPattern,
 		Description: "The name of the pipeline whose successful run starts this transformation.",

@@ -696,10 +696,25 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
 		return err
 	}
+	if err := validatePipelineSchedule(p.Schedule); err != nil {
+		return err
+	}
 	if err := validatePipelineSourceConfig(p); err != nil {
 		return err
 	}
 	return checkPipelineDocument(p)
+}
+
+// validatePipelineSchedule holds a pipeline's schedule to the rule a
+// workflow's has (ValidateCronSchedule): empty, or five cron fields of "*",
+// values, ranges, lists and steps. The published schema carries it as a
+// pattern, all but a range that runs backwards; every write path runs this
+// too, the API's saves and the adopt, import and move of a file.
+func validatePipelineSchedule(schedule string) error {
+	if err := ValidateCronSchedule(schedule); err != nil {
+		return &ErrInvalidSourceConfig{Field: "schedule", Msg: err.Error()}
+	}
+	return nil
 }
 
 // validateUpdate is validateSave for an update, which then carries over the
@@ -773,7 +788,7 @@ func (s *PipelineService) attachAndValidateUpdate(ctx context.Context, slug stri
 }
 
 // existingForUpdate reads the row an update replaces, the caller's own, and
-// holds the update to its name.
+// holds the update to its name and source type.
 func (s *PipelineService) existingForUpdate(ctx context.Context, customerSlug string, p *Pipeline) (*Pipeline, error) {
 	existing, err := s.Pipelines.GetPipeline(ctx, p.ID)
 	if err != nil {
@@ -785,7 +800,26 @@ func (s *PipelineService) existingForUpdate(ctx context.Context, customerSlug st
 	if err := keepPipelineName(p, existing); err != nil {
 		return nil, err
 	}
+	if err := keepPipelineSourceType(p, existing); err != nil {
+		return nil, err
+	}
 	return existing, nil
+}
+
+// keepPipelineSourceType holds an update to the pipeline's source type, an
+// immutable field: one given must be the pipeline's, and an empty one keeps
+// it. It is fixed at create, as a pipeline file's adopt pass already holds
+// it (an infrastructure-as-code provider marks the field RequiresReplace):
+// what a pipeline loaded, its tables, load state and credentials, belong to
+// the source it was created for, and another source is a new pipeline.
+func keepPipelineSourceType(p, existing *Pipeline) error {
+	if p.SourceType == "" {
+		p.SourceType = existing.SourceType
+	}
+	if p.SourceType == existing.SourceType {
+		return nil
+	}
+	return &ErrInvalidSourceConfig{Field: "source_type", Msg: fmt.Sprintf("a pipeline's source type cannot change (it is %q): create a new pipeline for the other source", existing.SourceType)}
 }
 
 // keepPipelineName holds an update to the pipeline's name, which is fixed at

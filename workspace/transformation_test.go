@@ -196,6 +196,33 @@ func TestTransformationService_CreateTransformation(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses a schedule that is not five cron fields", func(t *testing.T) {
+		svc := &workspace.TransformationService{
+			Workspaces: acmeCustomerReader(),
+			Transformations: &mockTransformationRepo{
+				createTransformationFn: func(context.Context, *workspace.Transformation) error {
+					t.Fatal("a transformation with a bad schedule was created")
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		for _, sched := range []string{"@hourly", "*/5 * * *", "0 6-2 * * *"} {
+			_, err := svc.CreateTransformation(context.Background(), "user-1", &workspace.Transformation{Name: "nightly", Schedule: sched})
+			var invalid *workspace.ErrInvalidTransformation
+			if !errors.As(err, &invalid) || invalid.Field != "schedule" {
+				t.Errorf("schedule %q: err = %v, want a schedule refusal", sched, err)
+			}
+		}
+		if _, err := (&workspace.TransformationService{
+			Workspaces:      acmeCustomerReader(),
+			Transformations: &mockTransformationRepo{createTransformationFn: func(context.Context, *workspace.Transformation) error { return nil }},
+			Logger:          slog.Default(),
+		}).CreateTransformation(context.Background(), "user-1", &workspace.Transformation{Name: "nightly", Schedule: "30 2 * * sun"}); err != nil {
+			t.Fatalf("a valid schedule: %v", err)
+		}
+	})
+
 	t.Run("rejects cross-tenant trigger pipeline", func(t *testing.T) {
 		svc := &workspace.TransformationService{
 			Workspaces:      acmeCustomerReader(),

@@ -36,7 +36,8 @@ type Pipeline struct {
 	// JSON string: non-sensitive pipeline configuration.
 	SourceConfig string `protobuf:"bytes,5,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
 	DatasetName  string `protobuf:"bytes,6,opt,name=dataset_name,json=datasetName,proto3" json:"dataset_name,omitempty"`
-	// Cron expression, or empty for manual-only.
+	// Five-field cron expression (UTC), or empty for no schedule. @macros such
+	// as "@daily" are rejected, as for a workflow.
 	Schedule string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// "append", "replace", or "merge".
 	WriteDisposition string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
@@ -78,12 +79,13 @@ type Pipeline struct {
 	// archived, as soon as nothing does).
 	// Restoring the file clears it.
 	DeletionPending bool `protobuf:"varint,19,opt,name=deletion_pending,json=deletionPending,proto3" json:"deletion_pending,omitempty"`
-	// True when deletion_pending waits on a reference: the deletion was
-	// refused because a workflow step or a transformation trigger still names
-	// the pipeline (ListPipelineDependants says which), and it goes through on
-	// the next check of the repository once nothing does. False while
-	// deletion_pending means the several-files-at-once guard holds it, even if
-	// something also names it.
+	// True when deletion_pending waits on something that names the pipeline: a
+	// workflow step or a transformation trigger (ListPipelineDependants says
+	// which), or a file the pipeline's own was moved to and the workspace
+	// refused (a notification says why; fixing that file completes the move).
+	// The deletion goes through on the next check of the repository once
+	// neither holds. False while deletion_pending means the
+	// several-files-at-once guard holds it, even if something also names it.
 	DeletionRefused bool `protobuf:"varint,20,opt,name=deletion_refused,json=deletionRefused,proto3" json:"deletion_refused,omitempty"`
 	// "Needs connection": the name of the connection the pipeline's file names
 	// (connection: <name>) when this workspace has no connection of that name.
@@ -1251,16 +1253,21 @@ type UpdatePipelineRequest struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The display name, for clients that know no display_name: ignored when
 	// display_name is set, and empty keeps the current one.
-	Name       string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Fixed at create: empty keeps the pipeline's own, another one is refused
+	// (INVALID_ARGUMENT, field source_type). A pipeline that reads another
+	// source is a new pipeline.
 	SourceType string `protobuf:"bytes,3,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
 	// JSON string: non-sensitive source configuration.
 	SourceConfig string `protobuf:"bytes,4,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
 	// JSON string: sensitive credentials. Empty string = keep existing.
 	SourceCredentials string `protobuf:"bytes,5,opt,name=source_credentials,json=sourceCredentials,proto3" json:"source_credentials,omitempty"`
 	DatasetName       string `protobuf:"bytes,6,opt,name=dataset_name,json=datasetName,proto3" json:"dataset_name,omitempty"`
-	Schedule          string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	WriteDisposition  string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
-	Enabled           bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Five-field cron expression (UTC), or empty for no schedule. @macros such
+	// as "@daily" are rejected, as for a workflow.
+	Schedule         string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	WriteDisposition string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
+	Enabled          bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// "upsert" or "" (empty = delete-insert default).
 	MergeStrategy string `protobuf:"bytes,10,opt,name=merge_strategy,json=mergeStrategy,proto3" json:"merge_strategy,omitempty"`
 	// Drop the stored source credentials instead of keeping them. Needed

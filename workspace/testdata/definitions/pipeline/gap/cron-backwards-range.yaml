@@ -1,0 +1,5 @@
+display_name: Orders
+source_type: sql_database
+dataset_name: orders
+schedule: '0 6-2 * * *'
+enabled: true

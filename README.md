@@ -232,6 +232,15 @@ render. What the schema says:
   them (`repo_ref: "1.0"`). `null` is the same as leaving out an optional
   list or map (not a required one, and not `incremental`, which the worker
   reads as a mapping when it is there). A schedule holds plain spaces and tabs only.
+- **Schedules are five-field cron expressions** (UTC) in all three kinds:
+  `*`, values, ranges, lists and steps, month and weekday names in any case,
+  no `@daily` shortcuts and no seconds field (`ValidateCronSchedule`, the
+  rule the Console's cron editor keeps). The schema carries it as a pattern;
+  a range that runs backwards (`6-2`) is refused by the validator alone. An
+  API save, an adopted edit, an import and a move are held to it alike.
+  Pipelines' and transformations' schedules were not checked before
+  (workflows' always were): a row saved then with a schedule only the
+  worker's croniter reads keeps running, and its next save must fix it.
 - Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
   step name the resource by its name (a lowercase DNS label), never an id or
   a display name. `id:` and `name:` are gone (release B stopped writing them,
@@ -504,8 +513,8 @@ the same list beforehand, read by the very query the delete refuses on
 (`postgres.pipelineDependants` / `transformationDependants`), so a client
 never keeps its own copy of the reference rules. Why a `deletion_pending`
 resource waits is `deletion_refused`: true, the deletion from git was
-refused for its dependants and goes through once they no longer name it;
-false, the mass-deletion guard holds it. A held file is never
+refused for its dependants, or (a pipeline) for a refused move, below, and
+goes through once neither holds; false, the mass-deletion guard holds it. A held file is never
 reference-checked, so a held resource may have dependants too — they do not
 explain the hold, and removing them does not release it.
 An archived pipeline is listed apart (`ListPipelines` with
@@ -539,6 +548,16 @@ a late report by `dlt_name` then reaches.
   history and load state. A box-managed `.credentials.age` has to be moved
   beside it too; the old one is kept until it is. A copy, with the old file
   still there, is neither and is not imported.
+- **A refused move keeps its pipeline.** When the moved file is refused
+  (its schema, a changed `source_type`, a name another pipeline has, …: the
+  import or the move says why in its own notification), the deletion of the
+  path it left is refused too, rather than archiving the pipeline: it stays
+  live under its old name with its history, and the user is told once. It
+  reads `deletion_pending` and `deletion_refused`, and no converge writes the
+  old file back over the commit that moved it. Fixing the moved file
+  completes the move; removing it as well lets the deletion through on the
+  next pass. A file is taken for the move when it carries the pipeline's
+  `dlt_name`, read from any YAML mapping, valid or not.
 - Both run before the import pass, which would refuse such a file because
   the `dlt_name` is taken, and before deletions.
 - **A file deleted in git archives its pipeline** (box only), as
@@ -733,8 +752,11 @@ whole-state update safe:
 - A field added after its message was first released has presence, and
   leaving it unset keeps the stored value, so an older client's update
   never clears it.
-- An **immutable** field (a slug, a warehouse's storage) must equal the
-  stored value or be left empty; a change is refused, never applied.
+- An **immutable** field (a slug, a pipeline's `source_type`, a warehouse's
+  storage) must equal the stored value or be left empty; a change is
+  refused, never applied. A pipeline that reads another source is a new
+  pipeline, with its own tables and load state, as from a file (whose
+  adopt pass refuses the change too).
 
 The MCP update tools do the same on the agent's behalf: they read the
 resource, merge the agent's fields in, and write with the version they

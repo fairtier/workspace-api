@@ -97,21 +97,24 @@ func decodeDefinition(content string) (doc any, reason string) {
 	return doc, ""
 }
 
-// checkMappingKeys is why a key in n is not a plain string, or "". Go's YAML
-// decoder turns a key such as `!!binary ZW5hYmxlZA==` into the string it
-// encodes ("enabled"), while the worker's PyYAML keeps it as bytes, which
-// match no key: the two would read different files from the same bytes (the
-// workspace a disabled pipeline, the worker an enabled one). Only !!str keys
-// (and the merge key) read the same in both. This holds for every definition
-// file, pushed or written through the API.
+// checkMappingKeys is why n is not plain YAML the worker reads the same way,
+// or "". Go's YAML decoder and the worker's PyYAML disagree on some forms:
+// a key such as `!!binary ZW5hYmxlZA==` is the string "enabled" here and
+// bytes there, and of two merged mappings (`<<: [*a, *b]`) that both set a
+// key, yaml.v3 takes the first and PyYAML the last. Either would let a file
+// this service reads as disabled run as enabled on the worker. So every key
+// is a plain string, and anchors, aliases and merge keys are refused; the
+// workspace renders none of them. This holds for every definition file,
+// pushed or written through the API.
 func checkMappingKeys(n *yaml.Node) string {
+	if n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return fmt.Sprintf("line %d uses a YAML anchor or alias (&, *), which definition files do not take: write the values out", n.Line)
+	}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
-			// A merge key (<<) merges a mapping whose keys are checked
-			// where it is defined; both parsers let an explicit key win.
-			if k.Kind != yaml.ScalarNode || (k.ShortTag() != "!!str" && k.ShortTag() != "!!merge") {
-				return fmt.Sprintf("the file is not valid YAML here: line %d has a key that is not a plain string", k.Line)
+			if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
+				return fmt.Sprintf("line %d has a key that is not a plain string (a tag such as !!binary, or a merge key <<): write the key out as text", k.Line)
 			}
 		}
 	}
@@ -120,7 +123,6 @@ func checkMappingKeys(n *yaml.Node) string {
 			return reason
 		}
 	}
-	// An alias's target is checked where its anchor is.
 	return ""
 }
 

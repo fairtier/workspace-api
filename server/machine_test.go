@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,8 +133,8 @@ func TestMaintenanceReportServer(t *testing.T) {
 
 func TestRegisterWorkspaceInternalRejectsAPublicMaintenanceServer(t *testing.T) {
 	defer func() {
-		if recover() == nil {
-			t.Fatal("RegisterWorkspaceInternal accepted a MaintenanceReportServer not built for it")
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "MaintenanceReports must come from") {
+			t.Fatalf("panic = %v, want the MaintenanceReports wiring panic", r)
 		}
 	}()
 	RegisterWorkspaceInternal(http.NewServeMux(), WorkspaceInternalServers{

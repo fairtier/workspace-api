@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ func TestNormalizeMaintenanceRun_RefusesWhatIsNotAReport(t *testing.T) {
 		"unknown mode":        func(r *MaintenanceRun) { r.OrphanSweepMode = "armed" },
 		"negative count":      func(r *MaintenanceRun) { r.OrphanBytesFound = -1 },
 		"negative in a table": func(r *MaintenanceRun) { r.Tables[0].FilesIn = -3 },
+		"started tomorrow":    func(r *MaintenanceRun) { r.StartedAt = time.Now().Add(24 * time.Hour) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := validRun()
@@ -159,7 +161,7 @@ func TestMaintenanceReportService_StoresUnderTheCallersWorkspace(t *testing.T) {
 func runAt(hoursAgo int, status string, orphanMiB int64) MaintenanceRun {
 	started := machineNow.Add(-time.Duration(hoursAgo) * time.Hour)
 	return MaintenanceRun{
-		ID: "0193f7a0-0000-7000-8000-0000000000" + string(rune('a'+hoursAgo%26)) + "0", Status: status,
+		ID: fmt.Sprintf("0193f7a0-0000-7000-8000-%012d", hoursAgo), Status: status,
 		StartedAt: started, CompletedAt: started.Add(time.Hour),
 		OrphanSweepMode: "dry-run", OrphanBytesFound: orphanMiB << 20,
 	}
@@ -219,6 +221,12 @@ func TestMachineStatus_MaintenanceAttention(t *testing.T) {
 	refused.OrphanSweepRefused = 1
 	if got := (MaintenanceStatus{Runs: []MaintenanceRun{runAt(10, MaintenanceRunSuccess, 900), refused, runAt(58, MaintenanceRunSuccess, 500)}}).orphanGrowth(); got != "" {
 		t.Errorf("growth across a refused sweep: %q", got)
+	}
+	// Nor does a run whose sweep failed on a table.
+	missed := runAt(34, MaintenanceRunPartial, 700)
+	missed.Tables = []MaintenanceTable{{Name: "raw.big", OrphanSweep: "failed"}}
+	if got := (MaintenanceStatus{Runs: []MaintenanceRun{runAt(10, MaintenanceRunSuccess, 900), missed, runAt(58, MaintenanceRunSuccess, 500)}}).orphanGrowth(); got != "" {
+		t.Errorf("growth across a failed sweep: %q", got)
 	}
 	// Armed and still growing says so.
 	armed := []MaintenanceRun{runAt(10, MaintenanceRunSuccess, 900), runAt(34, MaintenanceRunSuccess, 700), runAt(58, MaintenanceRunSuccess, 500)}

@@ -31,8 +31,13 @@ const (
 	MaintenanceRunsKept = 100
 	// maintenanceMaxTables is how many tables one stored report lists; the
 	// rest are counted in TablesOmitted.
-	maintenanceMaxTables     = 1000
-	maintenanceErrorMaxLen   = 500
+	maintenanceMaxTables   = 1000
+	maintenanceErrorMaxLen = 500
+	// maintenanceTableErrorMaxLen is shorter: a report has up to 1000 tables.
+	maintenanceTableErrorMaxLen = 200
+	// maintenanceMaxClockSkew: a run "started" later than this from now is
+	// a wrong clock, and would stay "the last run" for as long as it lasts.
+	maintenanceMaxClockSkew  = time.Hour
 	maintenanceNameMaxLen    = 300
 	maintenanceKindMaxLen    = 32
 	maintenanceVersionMaxLen = 64
@@ -165,7 +170,7 @@ func NormalizeMaintenanceRun(run *MaintenanceRun) error {
 		t.Compaction = cutRunes(oneLine(t.Compaction), maintenanceKindMaxLen)
 		t.Expiry = cutRunes(oneLine(t.Expiry), maintenanceKindMaxLen)
 		t.OrphanSweep = cutRunes(oneLine(t.OrphanSweep), maintenanceKindMaxLen)
-		t.ErrorMessage = maintenanceError(t.ErrorMessage)
+		t.ErrorMessage = cutRunes(maintenanceError(t.ErrorMessage), maintenanceTableErrorMaxLen)
 	}
 	return nil
 }
@@ -185,6 +190,9 @@ func checkMaintenanceRun(run *MaintenanceRun) error {
 	}
 	if run.StartedAt.IsZero() {
 		return errors.New("started_at is required")
+	}
+	if run.StartedAt.After(time.Now().Add(maintenanceMaxClockSkew)) {
+		return errors.New("started_at is in the future")
 	}
 	if !run.CompletedAt.IsZero() && run.CompletedAt.Before(run.StartedAt) {
 		return errors.New("completed_at is before started_at")
@@ -313,6 +321,17 @@ func (m MaintenanceStatus) orphanGrowth() string {
 	return line + " (the orphan sweep deletes them, but not as fast as they appear)"
 }
 
+// sweepMissedATable: a table the sweep did not count (its load or its sweep
+// failed), so the run's orphan bytes are low by whatever that table holds.
+func (r MaintenanceRun) sweepMissedATable() bool {
+	for _, t := range r.Tables {
+		if t.OrphanSweep == "failed" || (t.OrphanSweep == "" && t.ErrorMessage != "") {
+			return true
+		}
+	}
+	return false
+}
+
 // orphanCountingRuns is the newest orphanGrowthRuns runs that counted
 // orphans (sweep not off, run not failed), newest first. A run whose sweep
 // refused a table reports that table as zero, so it is no evidence either
@@ -323,7 +342,7 @@ func (m MaintenanceStatus) orphanCountingRuns() []MaintenanceRun {
 		if r.Status == MaintenanceRunFailed || r.OrphanSweepMode == "" || r.OrphanSweepMode == "off" {
 			continue
 		}
-		if r.OrphanSweepRefused > 0 || len(counted) == orphanGrowthRuns {
+		if r.OrphanSweepRefused > 0 || r.sweepMissedATable() || len(counted) == orphanGrowthRuns {
 			break
 		}
 		counted = append(counted, r)

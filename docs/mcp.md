@@ -491,8 +491,8 @@ tables that have a problem (an operation failed, compaction cannot run on
 the table, or the orphan sweep refused it; at most 20). They add attention
 lines when the newest run failed or was partial, and when the orphan bytes
 the sweep found rose in each of the last three runs that counted them, by at
-least 100 MiB and 10% in all (a run whose sweep refused a table counts that
-table as zero, so it ends the comparison). Writing a report is not an action
+least 100 MiB and 10% in all (a run whose sweep refused a table, or failed on one,
+counts that table as zero, so it ends the comparison). Writing a report is not an action
 on the machine: it is the job telling the API what it already did.
 
 One read answers every caller for 30 seconds, and concurrent callers wait for

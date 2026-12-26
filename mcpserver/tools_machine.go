@@ -49,6 +49,7 @@ type machineMaintRunOut struct {
 	OrphanFilesUnexamined int64                  `json:"orphan_files_unexamined,omitempty"`
 	OrphanSweepRefused    int32                  `json:"orphan_sweep_refused,omitempty"`
 	Error                 string                 `json:"error,omitempty"`
+	TablesOmitted         int32                  `json:"tables_omitted,omitempty"`
 	ProblemTables         []machineMaintTableOut `json:"problem_tables"`
 	ProblemTablesOmitted  int32                  `json:"problem_tables_omitted,omitempty"`
 }
@@ -187,6 +188,7 @@ func maintenanceFromPB(m *machinev1.MaintenanceStatus) machineMaintOut {
 			FilesCompactedIn: s.GetFilesCompactedIn(), FilesCompactedOut: s.GetFilesCompactedOut(), SnapshotsExpired: s.GetSnapshotsExpired(),
 			OrphanFilesFound: s.GetOrphanFilesFound(), OrphanBytesFound: s.GetOrphanBytesFound(), OrphanFilesDeleted: s.GetOrphanFilesDeleted(),
 			OrphanFilesUnexamined: s.GetOrphanFilesUnexamined(), OrphanSweepRefused: s.GetOrphanSweepRefused(),
+			TablesOmitted: s.GetTablesOmitted(),
 			// Redacted on the server and by the job already; once more here.
 			Error:                redactCutURL(redactString(s.GetErrorMessage())),
 			ProblemTables:        []machineMaintTableOut{},

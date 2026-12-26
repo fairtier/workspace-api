@@ -129,7 +129,39 @@ func (m *PipelineMirror) checkDefinitionWrite(ctx context.Context, customerSlug 
 	if err != nil {
 		return err
 	}
-	return refuseDefinitionWrite(w, owner, reason)
+	if err := refuseDefinitionWrite(w, owner, reason); err != nil {
+		return err
+	}
+	return refuseEnabling(w.Content, owner)
+}
+
+// Messages of refuseEnabling.
+const (
+	msgNewFileEnabled = "a pipeline an agent creates starts disabled; a person enables it: write enabled: false in the file"
+	msgEditEnables    = "this edit enables a disabled pipeline; enabling stays a person's act: keep enabled: false in the file, and enable the pipeline in the Console or with update_pipeline"
+)
+
+// refuseEnabling holds the one rule this write path adds to a push's: it
+// starts no data flow. A file written here and not on record yet (owner nil:
+// an import or a restore) must say enabled: false, and an edit may not turn
+// a disabled pipeline on. Everything else, a secret not entered yet or an
+// existing connection named, stays as git allows it. Why: an agent acting on
+// data that carries instructions must not set a new load running on its own
+// (docs/mcp.md § "A pipeline as a file"). Runs on a file the checks passed,
+// so it parses.
+func refuseEnabling(content string, owner *Pipeline) error {
+	doc, reason := decodeDefinition(content)
+	if reason != "" {
+		return &ErrInvalidSourceConfig{Field: "content", Msg: reason}
+	}
+	enabled, set := doc.(map[string]any)["enabled"]
+	switch {
+	case owner == nil && (!set || enabled != false):
+		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgNewFileEnabled}
+	case owner != nil && !owner.Enabled && set && enabled == true:
+		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgEditEnables}
+	}
+	return nil
 }
 
 // refuseDefinitionWrite is the refusal of a checked write: a stale version

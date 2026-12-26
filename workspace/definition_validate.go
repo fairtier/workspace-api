@@ -70,11 +70,18 @@ func checkSchema(key string, doc any) (field, msg string, err error) {
 // checks: YAML, then through JSON, as the stored row will hold it. reason
 // says why it cannot be read.
 func decodeDefinition(content string) (doc any, reason string) {
-	var v any
-	if err := yaml.NewDecoder(strings.NewReader(content)).Decode(&v); err != nil {
+	var node yaml.Node
+	if err := yaml.NewDecoder(strings.NewReader(content)).Decode(&node); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil, "the file is empty"
 		}
+		return nil, "the file is not valid YAML"
+	}
+	if reason := checkMappingKeys(&node); reason != "" {
+		return nil, reason
+	}
+	var v any
+	if err := node.Decode(&v); err != nil {
 		return nil, "the file is not valid YAML"
 	}
 	raw, err := json.Marshal(v)
@@ -88,6 +95,35 @@ func decodeDefinition(content string) (doc any, reason string) {
 		return nil, "the file is not a mapping of keys to values"
 	}
 	return doc, ""
+}
+
+// checkMappingKeys is why n is not plain YAML the worker reads the same way,
+// or "". Go's YAML decoder and the worker's PyYAML disagree on some forms:
+// a key such as `!!binary ZW5hYmxlZA==` is the string "enabled" here and
+// bytes there, and of two merged mappings (`<<: [*a, *b]`) that both set a
+// key, yaml.v3 takes the first and PyYAML the last. Either would let a file
+// this service reads as disabled run as enabled on the worker. So every key
+// is a plain string, and anchors, aliases and merge keys are refused; the
+// workspace renders none of them. This holds for every definition file,
+// pushed or written through the API.
+func checkMappingKeys(n *yaml.Node) string {
+	if n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return fmt.Sprintf("line %d uses a YAML anchor or alias (&, *), which definition files do not take: write the values out", n.Line)
+	}
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
+				return fmt.Sprintf("line %d has a key that is not a plain string (a tag such as !!binary, or a merge key <<): write the key out as text", k.Line)
+			}
+		}
+	}
+	for _, c := range n.Content {
+		if reason := checkMappingKeys(c); reason != "" {
+			return reason
+		}
+	}
+	return ""
 }
 
 // retiredKeys are the keys files before release B of workspace as code

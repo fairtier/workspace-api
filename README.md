@@ -1091,6 +1091,13 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.68.1 and 0.68.0 add no migration: rolling back to 0.67.x is the older
+binary alone (the MCP repo tools lose the `pipelines` repo again; files
+written through them stay ordinary definition files). 0.68.0 was never
+deployed anywhere: 0.68.1 replaces it, adding that a pipeline file written
+through the repo tools starts no data flow (docs/mcp.md § "A pipeline as a
+file"), so do not roll back to 0.68.0.
+
 0.67.0 (no `oauth.connection_id` copy in the credentials) adds no
 migration, but **roll back to 0.66.x only, never straight to 0.65.x or
 earlier.** A pipeline 0.67.0 created or saved has its connection in

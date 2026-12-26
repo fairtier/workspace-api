@@ -428,6 +428,8 @@ func TestMCP_WorkspaceStatusReportsSQLSafety(t *testing.T) {
 		EnforcedBy: "guard_only",
 		Mode:       "guard_only",
 		Detail:     "the query engine has no read-only session: dial postgres://agent:hunter2@engine:5432\nsecond line",
+
+		StatementTimeoutSeconds: 30,
 	}
 	readPAT, _ := env.mintPAT(t, workspace.ScopeWorkspaceRead)
 	res := call(t, env.connect(t, readPAT), "workspace_status", map[string]any{})
@@ -435,7 +437,7 @@ func TestMCP_WorkspaceStatusReportsSQLSafety(t *testing.T) {
 		t.Fatalf("workspace_status: %s", text(res))
 	}
 	got := structured[workspaceStatusOut](t, res).AgentSQL
-	if got.EnforcedBy != "guard_only" || !strings.Contains(got.Detail, "no read-only session") {
+	if got.EnforcedBy != "guard_only" || !strings.Contains(got.Detail, "no read-only session") || got.StatementTimeoutSeconds != 30 {
 		t.Errorf("agent_sql = %+v", got)
 	}
 	if strings.Contains(text(res), "hunter2") {

@@ -3,9 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/fairtier/workspace-api/casdoor"
@@ -29,6 +31,10 @@ import (
 //	                   read-only session. Unset (or any other value), agent
 //	                   SQL is refused then: the guard is defence in depth,
 //	                   not a boundary.
+//	MCP_QUERY_TIMEOUT  how long one agent statement may run (a Go duration,
+//	                   default 30s, at most server.MaxStatementTimeout, the
+//	                   Console's own bound); DuckFlight cancels the query on
+//	                   it. An invalid value is logged and the default used.
 //	MCP_OAUTH_INTROSPECTION_CLIENT_ID / _SECRET
 //	                   a Casdoor client pair (tag it "dcr": introspection
 //	                   is all it needs) with which /mcp asks Casdoor whether
@@ -63,6 +69,10 @@ type mcpConfig struct {
 	Enabled               bool
 	APIURL                string
 	RequireReadOnlyEngine bool
+	// QueryTimeout bounds each agent statement; queryTimeoutProblem says why
+	// MCP_QUERY_TIMEOUT was not taken, for buildMCPQuery to log.
+	QueryTimeout        time.Duration
+	queryTimeoutProblem string
 
 	CasdoorDialURL string
 
@@ -72,8 +82,33 @@ type mcpConfig struct {
 	AllowedClients            []string
 }
 
+// defaultMCPQueryTimeout is the agent's statement limit without
+// MCP_QUERY_TIMEOUT: half the Console's, enough for an aggregate over a
+// workspace-sized table, short enough that an agent's runaway scan (or a loop
+// of them) gives the engine back to people quickly.
+const defaultMCPQueryTimeout = 30 * time.Second
+
+// loadQueryTimeout reads MCP_QUERY_TIMEOUT, and why it was not taken.
+func loadQueryTimeout(v string) (time.Duration, string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return defaultMCPQueryTimeout, ""
+	}
+	d, err := time.ParseDuration(v)
+	switch {
+	case err != nil || d <= 0:
+		return defaultMCPQueryTimeout, fmt.Sprintf("MCP_QUERY_TIMEOUT=%q is not a positive duration (e.g. 30s); using %s", v, defaultMCPQueryTimeout)
+	case d > server.MaxStatementTimeout:
+		return server.MaxStatementTimeout, fmt.Sprintf("MCP_QUERY_TIMEOUT=%q is longer than the Console's own %s; using that", v, server.MaxStatementTimeout)
+	}
+	return d, ""
+}
+
 func loadMCPConfig(getenv func(string) string, ws *workspace.Workspace) mcpConfig {
+	queryTimeout, queryTimeoutProblem := loadQueryTimeout(getenv("MCP_QUERY_TIMEOUT"))
 	return mcpConfig{
+		QueryTimeout:          queryTimeout,
+		queryTimeoutProblem:   queryTimeoutProblem,
 		Enabled:               getenv("MCP_ENABLED") == "true",
 		APIURL:                strings.TrimSuffix(cmp.Or(getenv("WORKSPACE_API_URL"), "https://api."+ws.CustomerDomain), "/"),
 		RequireReadOnlyEngine: getenv("MCP_REQUIRE_READONLY_ENGINE") != "false",
@@ -139,17 +174,23 @@ func (c mcpConfig) advertise(doc *server.WorkspaceBootstrap, ws *workspace.Works
 // handlers, but every statement in a DuckFlight read-only session (see
 // server.ReadOnlySessions). The Console keeps its own read-write instance.
 func buildMCPQuery(cfg mcpConfig, logger *slog.Logger, resolver workspace.Resolver, client *duckflight.Client) *server.QueryServer {
+	if cfg.Enabled && cfg.queryTimeoutProblem != "" {
+		logger.Warn("invalid MCP_QUERY_TIMEOUT: " + cfg.queryTimeoutProblem)
+	}
 	return &server.QueryServer{
-		Workspaces: resolver,
-		Executor:   client,
-		ReadOnly:   &server.ReadOnlySessions{Strict: cfg.RequireReadOnlyEngine, Prober: client, Logger: logger},
+		Workspaces:       resolver,
+		Executor:         client,
+		ReadOnly:         &server.ReadOnlySessions{Strict: cfg.RequireReadOnlyEngine, Prober: client, Logger: logger},
+		StatementTimeout: cmp.Or(cfg.QueryTimeout, defaultMCPQueryTimeout),
 	}
 }
 
 // sqlSafety reports q's mode in the shape workspace_status serves.
 func sqlSafety(q *server.QueryServer) func(context.Context) mcpserver.SQLSafety {
 	return func(ctx context.Context) mcpserver.SQLSafety {
-		return toSQLSafety(q.AgentSQLMode(ctx))
+		s := toSQLSafety(q.AgentSQLMode(ctx))
+		s.StatementTimeoutSeconds = q.Timeout().Seconds()
+		return s
 	}
 }
 
@@ -174,7 +215,7 @@ func logAgentSQLMode(ctx context.Context, cfg mcpConfig, logger *slog.Logger, q 
 	mode, detail := q.ProbeAgentSQLMode(ctx, ws)
 	switch {
 	case mode.EngineEnforced():
-		logger.Info("MCP agent SQL is engine-enforced read-only (DuckFlight read-only session, behind the lexical guard)", "mode", string(mode))
+		logger.Info("MCP agent SQL is engine-enforced read-only (DuckFlight read-only session, behind the lexical guard)", "mode", string(mode), "statement_timeout", q.Timeout().String())
 	case mode == server.AgentSQLUnknown:
 		logger.Warn("MCP agent SQL mode unknown at startup; it is decided per statement once the query engine answers", "detail", detail, "require_readonly_engine", strict)
 	default:

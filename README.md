@@ -88,7 +88,10 @@ for the local pipeline worker (and the nightly maintenance job's run reports,
 `machine.v1.MaintenanceReportService`). **Only `:8080` is meant to be reachable from
 outside the host.** The internal port authenticates its callers, but it exists
 for co-located workers and should not be published. Its requests must carry a
-token of the worker's own Casdoor application (`INTERNAL_WORKER_APP`). Both
+token of the worker's own Casdoor application (`INTERNAL_WORKER_APP`), which may
+call every procedure there, or of the maintenance job's
+(`INTERNAL_MAINTENANCE_APP`), which may send its run report and nothing else;
+any other application is refused (`PERMISSION_DENIED`). Both
 ports read at most 8 MiB per ConnectRPC request; file uploads stream over plain
 HTTP under their own `FILEDROP_MAX_BYTES`.
 
@@ -118,7 +121,8 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `BOX_AGE_PUBLIC_KEY` | | age recipient that pipeline credential files are encrypted to. |
 | `BOX_SNAPSHOT_TOKEN` | | Token for the snapshot sidecar. |
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
-| `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts. Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
+| `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts on every procedure (the maintenance job's, below, gets its run report alone). Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
+| `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. The worker's application may send the report too, so a job still using the worker's client keeps reporting while it moves to its own. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with, and lets the ConnectRPC API accept `workspace:manage` access tokens ([docs/mcp.md](./docs/mcp.md#tokens-for-the-api-workspacemanage)). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
@@ -1099,6 +1103,13 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.73.0 (the internal port admits the maintenance job's own Casdoor
+application to its run report alone) adds no migration: rolling back to
+0.72.0 is the older binary alone. An older binary takes the worker's
+application only, so a job already reporting with a client of its own gets
+`PERMISSION_DENIED` from it and keeps its reports for a while (see the job's
+README); its catalog work is unaffected.
 
 0.72.0 (the maintenance job's run reports: `MaintenanceReportService` on the
 internal port, `maintenance_runs`, and the newest five runs in the machine

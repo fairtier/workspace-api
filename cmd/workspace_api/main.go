@@ -495,7 +495,8 @@ func run() error {
 	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
-	// Internal mux (:8081): the local dlt-worker's poll + run reporting.
+	// Internal mux (:8081): the local dlt-worker's poll + run reporting, and
+	// the maintenance job's run report.
 	// The worker authenticates with a token from the box's own Casdoor;
 	// BoxIssuerTrust binds the tenant from the issuer host exactly as
 	// central does, with the static checker pinning the one known slug.
@@ -971,12 +972,40 @@ func buildInternalOpts(_ context.Context, logger *slog.Logger, ws *workspace.Wor
 		return nil, fmt.Errorf("INTERNAL_AUTH_MODE %q is not supported: the internal API always enforces service auth; unset the variable", mode)
 	}
 
+	worker, others, err := internalApps(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
 	boxTrust := core.NewPinnedBoxTrust(ws.CasdoorIssuer, ws.Slug, jwks)
 	return connectHandlerOptions(
 		otelInterceptor,
 		core.NewInternalAuthInterceptor(jwks, boxTrust, logger),
-		core.RequireInternalApp(internalWorkerApp(os.Getenv)),
+		core.RequireInternalApps(worker, others),
 	), nil
+}
+
+// defaultInternalMaintenanceApp is the box Casdoor application of the
+// nightly iceberg-maintenance job, as the workspace's GitOps tree names it.
+const defaultInternalMaintenanceApp = "iceberg-maintenance"
+
+// internalApps is who may call the internal API, and what: the worker's
+// application every procedure, the maintenance job's (INTERNAL_MAINTENANCE_APP,
+// default "iceberg-maintenance") its run report and nothing else. The job
+// needs no more, and a token of it that reached the worker RPCs would read
+// every pipeline credential.
+//
+// The worker keeps the run report too: a job that still reports with the
+// worker's client (the GitOps tree before the job got its own) goes on
+// being taken while a machine moves over.
+func internalApps(getenv func(string) string) (string, map[string][]string, error) {
+	worker := internalWorkerApp(getenv)
+	maintenance := cmp.Or(strings.TrimSpace(getenv("INTERNAL_MAINTENANCE_APP")), defaultInternalMaintenanceApp)
+	if maintenance == worker {
+		return "", nil, fmt.Errorf("INTERNAL_MAINTENANCE_APP %q is also INTERNAL_WORKER_APP: the maintenance job needs a client of its own", maintenance)
+	}
+	return worker, map[string][]string{
+		maintenance: {machinev1connect.MaintenanceReportServiceReportMaintenanceRunProcedure},
+	}, nil
 }
 
 // defaultInternalWorkerApp is the box Casdoor application of the dlt-worker,

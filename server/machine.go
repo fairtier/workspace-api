@@ -36,7 +36,8 @@ func (s *MachineServer) GetMachineStatus(ctx context.Context, _ *connect.Request
 // MaintenanceReportServer implements machine.v1.MaintenanceReportService:
 // the nightly maintenance job's run reports. Worker-facing: mounted on the
 // internal mux only (RegisterWorkspaceInternal), where the caller is the
-// machine's worker service token, and bound to the workspace that token is
+// maintenance job's own service token (or the worker's, which may call every
+// internal procedure; cmd/workspace_api internalApps), and bound to the workspace that token is
 // for (workerAuth), never to anything the request says.
 type MaintenanceReportServer struct {
 	Service *workspace.MaintenanceReportService

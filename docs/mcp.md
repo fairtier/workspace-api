@@ -482,7 +482,8 @@ The maintenance reports are the job's own account of each run: at the end
 of every run, whether it succeeded, finished with failed operations
 (`partial`) or stopped early (`failed`), the job sends
 `machine.v1.MaintenanceReportService/ReportMaintenanceRun` to the internal
-port with the worker's service token, and keeps a report it could not
+port with a token of its own Casdoor client (`INTERNAL_MAINTENANCE_APP`,
+admitted there to this one RPC; the worker's is also taken), and keeps a report it could not
 deliver to send with the next run. The API binds the report to the
 workspace of that token, checks its shape, cuts and redacts its error
 messages, stores it by its run id (a resend replaces it) and keeps the

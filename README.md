@@ -64,7 +64,7 @@ Iceberg catalog, and it keeps working with no vendor service behind it.
 | `postgres/` | The stores and the schema migrations. |
 | `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md), [pipeline sources](./docs/pipeline-sources.md)). |
 | `telemetry/` | OpenTelemetry providers and the helpers adapters use to instrument outbound calls. |
-| `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/` | Adapters implementing the ports. |
+| `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/`, `kube/`, `hoststat/` | Adapters implementing the ports (`kube/` and `hoststat/` read the machine for its status: [docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). |
 
 ## Running it
 
@@ -109,7 +109,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | | Optional DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`. SQL written by an agent through MCP runs with it, in DuckFlight's locked-down read-only session; without it that SQL uses the token above plus the read-only request header. The Console's SQL editor never uses it. See [docs/mcp.md](./docs/mcp.md#read-only-sql). |
 | `WORKSPACE_RILL_URL`, `WORKSPACE_CUBE_URL` | | Browser-facing UI URLs of the Rill / Cube apps, published to the Console via the bootstrap document while the app is enabled. Default to `https://rill.<domain>` / `https://cube.<domain>`. |
 | `WORKSPACE_RILL_RUNTIME_URL` | | Address this process dials for the editing Rill instance's runtime API, e.g. `http://rill:9009` in-cluster. Dial-only: nothing advertises it. After a save to the `rill` repo, the dashboard status check asks Rill whether it loaded the file (see [docs/dashboards.md](./docs/dashboards.md)); unset, every answer is "unavailable" and saves are unaffected. |
-| `WORKSPACE_S3_*` | | Object storage for uploads and snapshots: `ENDPOINT`, `REGION`, `BUCKET`, `KEY_PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`. |
+| `WORKSPACE_S3_*` | | Object storage for uploads and snapshots: `ENDPOINT`, `REGION`, `BUCKET`, `KEY_PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`. The machine status also lists the machine's backups under `backups/` in this bucket with this key. |
 | `CREDENTIAL_ENCRYPTION_KEY` | | Base64 32-byte key used to encrypt stored source credentials at rest. Set it in any real deployment. Every process sharing the database must be given the same one. |
 | `CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS` | | Comma-separated base64 keys that are no longer written under but must still decrypt. Set only while [rotating](#rotating-the-credential-encryption-key). |
 | `CREDENTIAL_ENCRYPTION_REWRAP` | | `on` re-encrypts stored credentials under the current key at startup. Off by default. |
@@ -154,6 +154,12 @@ of those checks is what refuses one of them.
 
 Anything left unset simply disables the feature that needs it; the rest of the
 service starts normally.
+
+Running in Kubernetes, the machine status (`MachineService`, MCP
+`machine_status`) reads two CronJobs and the Argo CD Applications with the
+pod's own service account; it needs no setting, only the grants
+([docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). Without them
+those parts say "not permitted".
 
 ### Reserved dataset names
 
@@ -1090,6 +1096,12 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.71.0 (the machine status: `MachineService.GetMachineStatus` and MCP
+`machine_status`, read only, plus its lines in `workspace_status`) adds no
+migration: rolling back to 0.70.2 is the older binary alone. The chart's
+`workspace-api` ServiceAccount and its read grants can stay; an older binary
+does not use them.
 
 0.70.2 (an agent's updates that leave a pipeline, workflow or
 transformation enabled read its file on the default branch too, and an

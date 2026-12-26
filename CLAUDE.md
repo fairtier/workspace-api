@@ -130,6 +130,15 @@ ignores the read-only header); the Console's `QueryServer` stays read-write
 — do not share one instance between them. The lexical guard
 (`mcpserver/sqlguard.go`) stays the first layer in every mode.
 
+The machine status (`workspace/machine_status.go`, `MachineService`, MCP
+`machine_status`) only reads: the bucket's backup files by their full names,
+two CronJobs by name and the Argo CD Applications (`kube/`, the pod's service
+account, no client-go), and `/proc` + statfs (`hoststat/`). A refused read is
+an `unknown` reason, never an error of the call. Never add an action to it
+(run a backup or maintenance, restart, logs, exec): none of those can be
+granted by name in RBAC, so each would hand the API the whole namespace
+(docs/mcp.md § "Machine status: read, never act").
+
 Every statement gets its own DuckFlight session, closed when it is done —
 also after an error, a cancelled request or a timeout (`duckflight/client.go`).
 Do not pool or reuse sessions: one keeps the settings, temporary tables and

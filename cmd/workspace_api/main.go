@@ -43,6 +43,8 @@ import (
 	"github.com/fairtier/workspace-api/crypto"
 	"github.com/fairtier/workspace-api/duckflight"
 	"github.com/fairtier/workspace-api/gitea"
+	"github.com/fairtier/workspace-api/hoststat"
+	"github.com/fairtier/workspace-api/kube"
 	"github.com/fairtier/workspace-api/lakekeeper"
 	"github.com/fairtier/workspace-api/llm"
 	"github.com/fairtier/workspace-api/mcpserver"
@@ -423,6 +425,7 @@ func run() error {
 	}
 	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
+	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver)}
 	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
@@ -435,6 +438,7 @@ func run() error {
 			SQLSafety:       sqlSafety(mcpQuery),
 			Audit:           auditRecorder,
 			Changes:         auditServer,
+			Machine:         machineServer,
 		}, corsAllowedOrigins())
 	go logAgentSQLMode(ctx, mcpCfg, logger, mcpQuery, ws)
 	// The public ConnectRPC services take a person's sign-in, or an access
@@ -479,6 +483,7 @@ func run() error {
 		AccessTokens: accessTokenServer,
 		Dashboards:   dashboardServer,
 		Audit:        auditServer,
+		Machine:      machineServer,
 	}, authOpts)
 	mountMCP(mux)
 	// With googleOAuth nil the OAuth pair below answers 501 before touching
@@ -1028,6 +1033,23 @@ func buildGoogleOAuth(logger *slog.Logger) *oauthgoogle.Client {
 		return nil
 	}
 	return client
+}
+
+// buildMachineStatus wires the machine status: the workspace's bucket with
+// the key the API already holds, the cluster's API with the pod's service
+// account (outside Kubernetes those parts are unknown), and the host's /proc
+// and root filesystem.
+func buildMachineStatus(logger *slog.Logger, resolver workspace.Resolver) *workspace.MachineStatusService {
+	svc := &workspace.MachineStatusService{
+		Workspaces: resolver,
+		Objects:    objstore.New(),
+		Host:       hoststat.Reader{},
+		Logger:     logger,
+	}
+	if c, ok := kube.InCluster(os.Getenv); ok {
+		svc.Cluster = c
+	}
+	return svc
 }
 
 // workspaceServiceNamesWithoutBoxCredential filters the central service-name

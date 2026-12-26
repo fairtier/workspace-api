@@ -13,7 +13,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, and — when that run failed — its error message (shortened). attention lists what most likely needs a look: failed last runs, and enabled schedules that have never run. Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions).`
+const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, and — when that run failed — its error message (shortened). attention lists what most likely needs a look: failed last runs, enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions).`
 
 // statusErrorLen caps each error message in workspace_status: enough to
 // recognise the failure, short enough that a workspace with many failing
@@ -60,7 +60,7 @@ func workspaceStatus(ctx context.Context, b Backends, _ struct{}) (workspaceStat
 	if out.Workflows, err = st.workflows(ctx, b.Workflows); err != nil {
 		return out, err
 	}
-	out.Attention = st.attention
+	out.Attention = append(st.attention, machineAttention(ctx, b)...)
 	out.AgentSQL = agentSQL(ctx, b)
 	return out, nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/dashboard/v1/dashboardv1connect"
 	"github.com/fairtier/workspace-api/proto/demo/v1/demov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
+	"github.com/fairtier/workspace-api/proto/machine/v1/machinev1connect"
 	"github.com/fairtier/workspace-api/proto/notification/v1/notificationv1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
@@ -96,6 +97,11 @@ type WorkspacePlaneServers struct {
 	// Audit reads the workspace's audit trail. Optional: nil does not mount
 	// the service.
 	Audit *AuditServer
+	// Machine reports the state of the machine the workspace runs on
+	// (backups, nightly jobs, Argo CD, memory and disk). Optional: nil does
+	// not mount the service — a deployment that is not one workspace on its
+	// own machine has nothing to report.
+	Machine *MachineServer
 }
 
 // RegisterWorkspacePlane mounts the workspace plane's Connect services on the
@@ -142,6 +148,9 @@ func RegisterWorkspacePlane(mux Router, s WorkspacePlaneServers, opts connect.Ha
 	}
 	if s.Audit != nil {
 		mux.Handle(auditv1connect.NewAuditServiceHandler(s.Audit, opts))
+	}
+	if s.Machine != nil {
+		mux.Handle(machinev1connect.NewMachineServiceHandler(s.Machine, opts))
 	}
 }
 
@@ -276,4 +285,5 @@ var WorkspaceServiceNames = []string{
 	transformationv1connect.TransformationServiceName,
 	workflowv1connect.WorkflowServiceName,
 	auditv1connect.AuditServiceName,
+	machinev1connect.MachineServiceName,
 }

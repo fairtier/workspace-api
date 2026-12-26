@@ -1,11 +1,11 @@
 // Package objstore is a minimal S3-compatible object client used by the
 // file-drop feature to write into a customer's own bucket (managed R2 or
 // BYOS) with the per-customer credentials Terraform resolved into
-// ActualConfig.EffectiveS3.
+// ActualConfig.EffectiveS3, and by the machine status to list the machine's
+// backups there.
 //
-// Deliberately tiny, same philosophy as kube.R2Cleaner's S3 path: two
-// operations (PutObject, DeleteObject), path-style addressing, hand-rolled
-// SigV4. PUT signs with UNSIGNED-PAYLOAD so the request body streams straight
+// Deliberately tiny: a few operations (PutObject, DeleteObject, HeadObject,
+// ListObjectsV2), path-style addressing, hand-rolled SigV4. PUT signs with UNSIGNED-PAYLOAD so the request body streams straight
 // from the caller without buffering or double-reading — accepted by R2,
 // MinIO, and AWS-over-HTTPS alike.
 package objstore
@@ -15,14 +15,17 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/telemetry"
+	"github.com/fairtier/workspace-api/workspace"
 )
 
 // Client implements workspace.ObjectStore against any S3-compatible endpoint.
@@ -52,7 +55,7 @@ func (c *Client) Put(ctx context.Context, cfg core.S3Config, key string, size in
 	req.Body = io.NopCloser(body)
 	req.ContentLength = size
 
-	signRequest(req, encodedPath, cfg, unsignedPayload, c.now().UTC())
+	signRequest(req, encodedPath, "", cfg, unsignedPayload, c.now().UTC())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("s3 put %q: %w", key, err)
@@ -72,7 +75,7 @@ func (c *Client) Delete(ctx context.Context, cfg core.S3Config, key string) erro
 	if err != nil {
 		return err
 	}
-	signRequest(req, encodedPath, cfg, emptyPayloadSHA256, c.now().UTC())
+	signRequest(req, encodedPath, "", cfg, emptyPayloadSHA256, c.now().UTC())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("s3 delete %q: %w", key, err)
@@ -93,7 +96,7 @@ func (c *Client) Head(ctx context.Context, cfg core.S3Config, key string) (bool,
 	if err != nil {
 		return false, err
 	}
-	signRequest(req, encodedPath, cfg, emptyPayloadSHA256, c.now().UTC())
+	signRequest(req, encodedPath, "", cfg, emptyPayloadSHA256, c.now().UTC())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return false, fmt.Errorf("s3 head %q: %w", key, err)
@@ -133,10 +136,11 @@ const (
 	unsignedPayload    = "UNSIGNED-PAYLOAD"
 )
 
-// signRequest adds AWS SigV4 headers for a request with no query string.
+// signRequest adds AWS SigV4 headers. canonicalQuery is the request's query
+// string in SigV4's canonical form (canonicalQueryString), empty for none.
 // payloadHash is either the empty-body constant or UNSIGNED-PAYLOAD for
 // streamed bodies. Region defaults to "auto" (R2's convention) when unset.
-func signRequest(req *http.Request, encodedPath string, cfg core.S3Config, payloadHash string, now time.Time) {
+func signRequest(req *http.Request, encodedPath, canonicalQuery string, cfg core.S3Config, payloadHash string, now time.Time) {
 	region := cfg.Region
 	if region == "" {
 		region = "auto"
@@ -160,7 +164,7 @@ func signRequest(req *http.Request, encodedPath string, cfg core.S3Config, paylo
 	canonicalRequest := strings.Join([]string{
 		req.Method,
 		encodedPath,
-		"", // query
+		canonicalQuery,
 		canonicalHeaders,
 		signedHeaders,
 		payloadHash,
@@ -213,4 +217,115 @@ func awsURIEncode(s string, encodeSlash bool) string {
 		}
 	}
 	return b.String()
+}
+
+// canonicalQueryString renders params in SigV4's canonical form, which is
+// also a valid query string: keys sorted, keys and values URI-encoded with
+// "/" encoded too.
+func canonicalQueryString(params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = awsURIEncode(k, true) + "=" + awsURIEncode(params[k], true)
+	}
+	return strings.Join(parts, "&")
+}
+
+// listBucketResult is the part of a ListObjectsV2 answer the lister reads.
+type listBucketResult struct {
+	Contents []struct {
+		Key          string `xml:"Key"`
+		Size         int64  `xml:"Size"`
+		LastModified string `xml:"LastModified"`
+	} `xml:"Contents"`
+	CommonPrefixes []struct {
+		Prefix string `xml:"Prefix"`
+	} `xml:"CommonPrefixes"`
+	IsTruncated           bool   `xml:"IsTruncated"`
+	NextContinuationToken string `xml:"NextContinuationToken"`
+}
+
+// maxListResponseBytes bounds one page's answer: 1000 keys of up to 1 KiB
+// each plus their metadata stay well under it.
+const maxListResponseBytes = 4 << 20
+
+// ListObjects returns one page (up to 1000 keys) of the bucket's keys under
+// prefix (ListObjectsV2), grouped at delimiter when it is not empty. token
+// continues an earlier page. A refusal (HTTP 401 or 403) is
+// workspace.ErrMachineNotPermitted.
+func (c *Client) ListObjects(ctx context.Context, cfg core.S3Config, prefix, delimiter, token string) (workspace.ObjectListing, error) {
+	if cfg.Endpoint == "" || cfg.Bucket == "" || cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
+		return workspace.ObjectListing{}, fmt.Errorf("s3 config missing endpoint, bucket or credentials")
+	}
+	query := listQuery(prefix, delimiter, token)
+	encodedPath := "/" + cfg.Bucket
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(cfg.Endpoint, "/")+encodedPath+"?"+query, nil)
+	if err != nil {
+		return workspace.ObjectListing{}, err
+	}
+	signRequest(req, encodedPath, query, cfg, emptyPayloadSHA256, c.now().UTC())
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return workspace.ObjectListing{}, fmt.Errorf("s3 list %q: %w", prefix, err)
+	}
+	defer resp.Body.Close()
+	if err := listStatus(resp, prefix); err != nil {
+		return workspace.ObjectListing{}, err
+	}
+	return decodeListing(io.LimitReader(resp.Body, maxListResponseBytes))
+}
+
+// listQuery is a ListObjectsV2 query string, in canonical form.
+func listQuery(prefix, delimiter, token string) string {
+	params := map[string]string{"list-type": "2", "prefix": prefix}
+	if delimiter != "" {
+		params["delimiter"] = delimiter
+	}
+	if token != "" {
+		params["continuation-token"] = token
+	}
+	return canonicalQueryString(params)
+}
+
+// listStatus maps a listing's HTTP status to its error: a refusal (401,
+// 403) is workspace.ErrMachineNotPermitted.
+func listStatus(resp *http.Response, prefix string) error {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("s3 list %q: HTTP %d: %w", prefix, resp.StatusCode, workspace.ErrMachineNotPermitted)
+	case resp.StatusCode >= 300:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("s3 list %q: HTTP %d: %s", prefix, resp.StatusCode, string(msg))
+	}
+	return nil
+}
+
+func decodeListing(r io.Reader) (workspace.ObjectListing, error) {
+	var res listBucketResult
+	if err := xml.NewDecoder(r).Decode(&res); err != nil {
+		return workspace.ObjectListing{}, fmt.Errorf("s3 list: decode: %w", err)
+	}
+	out := workspace.ObjectListing{
+		Objects:        make([]workspace.ObjectInfo, 0, len(res.Contents)),
+		CommonPrefixes: make([]string, 0, len(res.CommonPrefixes)),
+	}
+	for _, o := range res.Contents {
+		// An unparsable time is left zero: the backup's time is read from
+		// its name, not from here.
+		t, _ := time.Parse(time.RFC3339Nano, o.LastModified)
+		out.Objects = append(out.Objects, workspace.ObjectInfo{Key: o.Key, Size: o.Size, LastModified: t})
+	}
+	for _, p := range res.CommonPrefixes {
+		out.CommonPrefixes = append(out.CommonPrefixes, p.Prefix)
+	}
+	if res.IsTruncated {
+		// A truncated page without a token cannot be continued; stopping
+		// there is what the caller's limits do anyway.
+		out.NextToken = res.NextContinuationToken
+	}
+	return out, nil
 }

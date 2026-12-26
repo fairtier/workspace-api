@@ -125,6 +125,9 @@ var accessTokenRPCs = map[string]bool{
 	// Change and system events, plus the token's own (AuditServer).
 	"/audit.v1.AuditService/ListAuditEvents": true,
 	"/audit.v1.AuditService/GetAuditEvent":   true,
+	// The machine's status: backups, nightly jobs, Argo CD, memory and
+	// disk. Read only, and nothing in it is a credential.
+	"/machine.v1.MachineService/GetMachineStatus": true,
 }
 
 // accessTokenRefused names what a manage token is refused on purpose, for the

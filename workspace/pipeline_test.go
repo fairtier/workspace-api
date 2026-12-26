@@ -397,6 +397,77 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		}
 	}
 
+	t.Run("refuses another source type", func(t *testing.T) {
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return existing, nil
+				},
+				updatePipelineFn: func(context.Context, *workspace.Pipeline) error {
+					t.Fatal("an update to another source type was written")
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		for _, st := range []string{"filesystem", "rest_api"} {
+			p := &workspace.Pipeline{ID: "pipe-1", SourceType: st, DatasetName: "d", SourceConfig: json.RawMessage(`{"bucket_url":"s3://b/p/"}`)}
+			_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
+			var invalid *workspace.ErrInvalidSourceConfig
+			if !errors.As(err, &invalid) || invalid.Field != "source_type" || !strings.Contains(invalid.Msg, `cannot change (it is "sql_database")`) {
+				t.Fatalf("source type %q: err = %v, want a source_type refusal", st, err)
+			}
+		}
+	})
+
+	t.Run("an empty source type keeps the pipeline's", func(t *testing.T) {
+		var updated *workspace.Pipeline
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return existing, nil
+				},
+				updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					updated = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		if _, err := svc.UpdatePipeline(context.Background(), "user-1", &workspace.Pipeline{ID: "pipe-1", DatasetName: "d"}); err != nil {
+			t.Fatalf("UpdatePipeline() error = %v", err)
+		}
+		if updated.SourceType != "sql_database" {
+			t.Errorf("SourceType = %q, want the stored sql_database", updated.SourceType)
+		}
+	})
+
+	t.Run("refuses a schedule that is not five cron fields", func(t *testing.T) {
+		svc := &workspace.PipelineService{
+			Workspaces: newCustomerReader(),
+			Pipelines: &mockPipelineRepo{
+				getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+					return existing, nil
+				},
+				updatePipelineFn: func(context.Context, *workspace.Pipeline) error {
+					t.Fatal("an update with a bad schedule was written")
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		for _, sched := range []string{"@daily", "0 0 6 * * *", "0 25 * * *", "0 6-2 * * *"} {
+			p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", Schedule: sched}
+			_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
+			var invalid *workspace.ErrInvalidSourceConfig
+			if !errors.As(err, &invalid) || invalid.Field != "schedule" {
+				t.Errorf("schedule %q: err = %v, want a schedule refusal", sched, err)
+			}
+		}
+	})
+
 	t.Run("preserves creds when empty", func(t *testing.T) {
 		var updated *workspace.Pipeline
 

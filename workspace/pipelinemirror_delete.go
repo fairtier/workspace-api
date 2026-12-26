@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -18,7 +20,8 @@ const pipelinesDir = "pipelines/"
 // adoptDeletions archives the pipelines whose rendered file is gone from the
 // repo (box only; see mirror_deletions.go for what stops one). It runs after
 // adoptChanges, which has already taken in moves and returning files, so a
-// file still missing here was removed. The caller holds HoldSaves.
+// file still missing here was removed, or moved to a file that pass refused
+// (holdRefusedMove). The caller holds HoldSaves.
 func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string) error {
 	st, err := m.deletionState(ctx, customerSlug)
 	if err != nil || st == nil {
@@ -29,15 +32,157 @@ func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string
 	if err != nil {
 		return err
 	}
+	var movedTo map[string]string // read once a deletion is about to go through
 	for _, f := range missing {
 		if held[f.id] {
 			continue
 		}
-		if err := m.adoptDeletion(ctx, st.client, customerSlug, PipelineID(f.id), f.path, st.renders[PipelineID(f.id)]); err != nil {
+		if movedTo == nil {
+			if movedTo, err = m.untrackedDltNames(ctx, st); err != nil {
+				return err
+			}
+		}
+		if err := m.adoptDeletionOrMove(ctx, customerSlug, st, f, movedTo); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// adoptDeletionOrMove archives f's pipeline, unless an untracked file carries
+// its dlt_name (movedTo): then its file was moved there and the move refused,
+// and the deletion is held instead (holdRefusedMove).
+func (m *PipelineMirror) adoptDeletionOrMove(ctx context.Context, customerSlug string, st *pipelineAdoptState, f missingFile, movedTo map[string]string) error {
+	id := PipelineID(f.id)
+	if p := st.pipeline(id); p != nil {
+		if to, ok := movedTo[p.DltName]; ok {
+			m.holdRefusedMove(ctx, p, f.path, to, st.renders[id])
+			return nil
+		}
+	}
+	return m.adoptDeletion(ctx, st.client, customerSlug, id, f.path, st.renders[id])
+}
+
+// pipeline is the listed live row with id, or nil.
+func (st *pipelineAdoptState) pipeline(id PipelineID) *Pipeline {
+	for i := range st.pipelines {
+		if st.pipelines[i].ID == id {
+			return &st.pipelines[i]
+		}
+	}
+	return nil
+}
+
+// untrackedDltNames maps the dlt_name each definition file the database does
+// not track carries to that file's path. The restore pass has run by now, so
+// such a file carrying a live pipeline's dlt_name is a move of that
+// pipeline's file the pass refused (pipelinemirror_restore.go).
+func (m *PipelineMirror) untrackedDltNames(ctx context.Context, st *pipelineAdoptState) (map[string]string, error) {
+	tracked := trackedPaths(st.renders, func(r PipelineDefinitionRender) string { return r.Path })
+	out := map[string]string{}
+	keep := map[string]bool{}
+	for _, filePath := range sortedPaths(st.yamlTree) {
+		if tracked[filePath] {
+			continue
+		}
+		key := filePath + "@" + st.yamlTree[filePath]
+		keep[key] = true
+		name, ok := m.fileDltNames.get(key)
+		if !ok {
+			content, _, err := st.client.GetContents(ctx, pipelinesRepo, filePath)
+			if err != nil {
+				return nil, fmt.Errorf("get %s: %w", filePath, err)
+			}
+			name = fileDltName(content, filePath)
+			m.fileDltNames.put(key, name)
+		}
+		if _, dup := out[name]; name != "" && !dup {
+			out[name] = filePath
+		}
+	}
+	m.fileDltNames.retain(keep)
+	return out, nil
+}
+
+// blobCache maps a file at one blob ("<path>@<sha>") to what was read from
+// it; a blob never changes, so an entry is only ever dropped.
+type blobCache struct {
+	mu   sync.Mutex
+	vals map[string]string
+}
+
+func (c *blobCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.vals[key]
+	return v, ok
+}
+
+func (c *blobCache) put(key, val string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.vals == nil {
+		c.vals = map[string]string{}
+	}
+	c.vals[key] = val
+}
+
+// retain drops every entry not in keep: the files a pass no longer sees.
+func (c *blobCache) retain(keep map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.vals {
+		if !keep[k] {
+			delete(c.vals, k)
+		}
+	}
+}
+
+// fileDltName is the dlt_name a definition file carries, as the restore pass
+// reads it (importedDltName), from a file its schema may refuse: any readable
+// mapping will do, since the file is only matched against the rows, never
+// taken. "" when there is none to read.
+func fileDltName(content, filePath string) string {
+	doc, reason := decodeDefinition(content)
+	if reason != "" {
+		return ""
+	}
+	top, _ := doc.(map[string]any)
+	dltName, _ := top["dlt_name"].(string)
+	display, _ := top["display_name"].(string)
+	name, ok := importedDltName(dltName, &Pipeline{Name: strings.TrimSuffix(path.Base(filePath), ".yaml"), DisplayName: display})
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+// holdRefusedMove keeps a pipeline whose file was moved to one the workspace
+// refused (the import or restore said why, in its own notification) instead
+// of archiving it for the path it left. The fixed file completes the move
+// (pipelinemirror_restore.go); removing the moved file as well lets the
+// deletion through on the next pass. The deletion is marked refused, as one
+// a reference holds is, so that no converge writes the old file back over
+// the commit that moved it; the user is told once per target.
+func (m *PipelineMirror) holdRefusedMove(ctx context.Context, p *Pipeline, from, to string, row PipelineDefinitionRender) {
+	if !row.DeletionRefused {
+		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, p.ID, false, true); err != nil && m.Logger != nil {
+			m.Logger.WarnContext(ctx, "mark pipeline deletion refused", "pipeline", p.ID, "err", err)
+		}
+	}
+	if !m.deletionSkips.firstReport(from, "moved to "+to) {
+		return
+	}
+	recordGitRefusal(ctx, nil, p.CustomerSlug, gitDeleteHeld, pipelinesRepo, from, string(p.ID), "", "failed_precondition")
+	recordAdoption(ctx, planePipelines, outcomeRefused, attrRepoPath.String(from),
+		attrPipelineID.String(string(p.ID)), attrReason.String("refused move"))
+	m.notify(ctx, Notification{
+		CustomerSlug: p.CustomerSlug,
+		Type:         "info",
+		Title:        "Pipeline file moved, but the moved file was refused",
+		Body:         fmt.Sprintf("%s was moved to %s, which the workspace could not take (another notification says why). The pipeline %s has not been deleted: it keeps its name, run history and load state. Fix %s and the move goes through; remove it as well and the pipeline is deleted.", from, to, p.DisplayName, to),
+		Link:         "/pipelines?pipeline=" + string(p.ID),
+	})
 }
 
 // deletionState is the snapshot a deletion pass works from, or nil when it

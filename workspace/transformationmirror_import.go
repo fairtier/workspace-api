@@ -152,7 +152,7 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		DisplayName:              displayName,
 		RepoURL:                  f.RepoURL,
 		RepoRef:                  cmp.Or(f.RepoRef, "main"),
-		Schedule:                 f.Schedule,
+		Schedule:                 trimSchedule(f.Schedule),
 		TriggerAfterPipelineID:   trigger.id,
 		TriggerAfterPipelineName: trigger.name,
 		DBTSelector:              f.DBTSelector,
@@ -216,10 +216,14 @@ func (m *TransformationMirror) importSchemas(ctx context.Context, content string
 	return schemas, "", nil
 }
 
-// fileRepoAndTrigger checks the file's repo_url (validateRepoURL) and resolves
-// its trigger_after_pipeline, for the import and adopt paths alike: a file
-// edited in the repository is held to the rules a Console save is.
+// fileRepoAndTrigger checks the file's schedule (validateTransformationSchedule)
+// and repo_url (validateRepoURL) and resolves its trigger_after_pipeline, for
+// the import and adopt paths alike: a file edited in the repository is held
+// to the rules a Console save is.
 func (m *TransformationMirror) fileRepoAndTrigger(ctx context.Context, f transformationFile, customerSlug string) (triggerPipeline, string, error) {
+	if err := validateTransformationSchedule(f.Schedule); err != nil {
+		return triggerPipeline{}, "the file's schedule is not valid: " + strings.TrimRight(err.Error(), ". "), nil
+	}
 	if validateRepoURL(f.RepoURL) != nil {
 		return triggerPipeline{}, "the file's repo_url is not an https:// URL", nil
 	}

@@ -71,7 +71,8 @@ type PipelineDefinitionRender struct {
 	// the file is back or the pipeline is deleted in the Console.
 	DeletionHeld bool
 	// DeletionRefused marks a file deleted in git whose pipeline something
-	// still uses (a workflow step, a transformation's trigger): it is kept,
+	// still uses (a workflow step, a transformation's trigger), or whose file
+	// was moved to one the workspace refused (holdRefusedMove): it is kept,
 	// and the deletion is tried again on every pass.
 	DeletionRefused bool
 }

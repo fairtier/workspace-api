@@ -462,3 +462,86 @@ func (w testWriter) Write(p []byte) (int, error) {
 	w.t.Log(strings.TrimSpace(string(p)))
 	return len(p), nil
 }
+
+// A git mv to a file the workspace refuses is not a deletion: the pipeline
+// stays live under its old name, the old file is not written back over the
+// move, and fixing the moved file completes the move; removing it instead
+// lets the deletion through.
+func TestGitDeletion_RefusedMoveKeepsThePipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		broken func(rendered string) string
+	}{
+		// The schema refuses it, so no pass parses it.
+		{"schema", func(r string) string { return r + "primary_key: id\n" }},
+		// It parses, and the restore pass refuses it as the move.
+		{"restore", func(r string) string {
+			return strings.Replace(r, "source_type: sql_database", "source_type: filesystem", 1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newBoxFixture(t, "gitmv")
+			orders := f.pipeline(t, "orders")
+			f.render(t)
+			rendered := renderedOf(t, f, orders)
+			if !strings.Contains(rendered, "dlt_name: ") {
+				t.Fatalf("the rendered file carries no dlt_name:\n%s", rendered)
+			}
+
+			repo := f.git.repo("pipelines")
+			f.remove(t, "pipelines", "pipelines/orders.yaml")
+			repo["pipelines/sales.yaml"] = tc.broken(rendered)
+			f.sweep(t)
+			f.sweep(t)
+			if !f.live(t, orders.ID) {
+				t.Fatal("a move to a refused file archived the pipeline")
+			}
+			if row, _ := f.pipelineRender(t, orders.ID); !row.DeletionRefused || row.Path != "pipelines/orders.yaml" {
+				t.Errorf("render row = %+v, want the deletion refused at the old path", row)
+			}
+			if n := f.notes.titled("Pipeline file moved, but the moved file was refused"); n != 1 {
+				t.Errorf("the held move notified %d times, want once", n)
+			}
+			if n := f.notes.titled("Pipeline deleted from your repo"); n != 0 {
+				t.Errorf("deletion notified %d times, want none", n)
+			}
+			// A converge leaves the move in place: no old file written back.
+			if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, back := repo["pipelines/orders.yaml"]; back {
+				t.Fatal("a converge wrote the moved file back to its old path")
+			}
+
+			// The fixed file completes the move: same id, the new name.
+			repo["pipelines/sales.yaml"] = rendered
+			f.sweep(t)
+			got, err := f.r.GetPipeline(ctx, orders.ID)
+			if err != nil || got.Name != "sales" {
+				t.Fatalf("after the fix: %+v, %v; want the pipeline moved to sales", got, err)
+			}
+			if row, _ := f.pipelineRender(t, orders.ID); row.DeletionPending() || row.Path != "pipelines/sales.yaml" {
+				t.Errorf("render row after the move = %+v, want the new path and nothing pending", row)
+			}
+		})
+	}
+
+	t.Run("removing the moved file deletes the pipeline", func(t *testing.T) {
+		f := newBoxFixture(t, "gitmvdel")
+		orders := f.pipeline(t, "orders")
+		f.render(t)
+		repo := f.git.repo("pipelines")
+		f.remove(t, "pipelines", "pipelines/orders.yaml")
+		repo["pipelines/sales.yaml"] = renderedOf(t, f, orders) + "primary_key: id\n"
+		f.sweep(t)
+		if !f.live(t, orders.ID) {
+			t.Fatal("a move to a refused file archived the pipeline")
+		}
+		f.remove(t, "pipelines", "pipelines/sales.yaml")
+		f.sweep(t)
+		if f.live(t, orders.ID) {
+			t.Fatal("with the moved file removed too, the pipeline is still live")
+		}
+	})
+}

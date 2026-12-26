@@ -38,7 +38,7 @@ type Transformation struct {
 	RepoUrl string `protobuf:"bytes,4,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
 	// Branch or tag to run; resolved to a commit SHA at run time. Default "main".
 	RepoRef string `protobuf:"bytes,5,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
-	// Cron expression, or empty.
+	// Five-field cron expression (UTC), or empty for no schedule.
 	Schedule string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Run after this pipeline reports a successful run (UUID), or empty. The
 	// chaining happens inside the dlt-worker, which executes both.
@@ -474,7 +474,9 @@ type CreateTransformationRequest struct {
 	// JSON string: git deploy credentials for a connected repo, e.g.
 	// {"username": "...", "token": "..."}. Ignored (and unnecessary) for the
 	// hosted repo. Stored encrypted, only ever sent to the box worker.
-	GitCredentials         string `protobuf:"bytes,4,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	GitCredentials string `protobuf:"bytes,4,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	// Five-field cron expression (UTC), or empty for no schedule. @macros such
+	// as "@daily" are rejected, as for a workflow.
 	Schedule               string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	TriggerAfterPipelineId string `protobuf:"bytes,6,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,7,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`
@@ -843,7 +845,9 @@ type UpdateTransformationRequest struct {
 	RepoUrl string `protobuf:"bytes,3,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
 	RepoRef string `protobuf:"bytes,4,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
 	// JSON string: git deploy credentials. Empty string = keep existing.
-	GitCredentials         string `protobuf:"bytes,5,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	GitCredentials string `protobuf:"bytes,5,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	// Five-field cron expression (UTC), or empty for no schedule. @macros such
+	// as "@daily" are rejected, as for a workflow.
 	Schedule               string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	TriggerAfterPipelineId string `protobuf:"bytes,7,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,8,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`
@@ -1470,7 +1474,8 @@ type TransformationConfigItem struct {
 	RepoUrl string `protobuf:"bytes,3,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
 	RepoRef string `protobuf:"bytes,4,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
 	// JSON string: git deploy credentials for a connected repo.
-	GitCredentials         string `protobuf:"bytes,5,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	GitCredentials string `protobuf:"bytes,5,opt,name=git_credentials,json=gitCredentials,proto3" json:"git_credentials,omitempty"`
+	// Five-field cron expression (UTC), or empty for no schedule.
 	Schedule               string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	TriggerAfterPipelineId string `protobuf:"bytes,7,opt,name=trigger_after_pipeline_id,json=triggerAfterPipelineId,proto3" json:"trigger_after_pipeline_id,omitempty"`
 	DbtSelector            string `protobuf:"bytes,8,opt,name=dbt_selector,json=dbtSelector,proto3" json:"dbt_selector,omitempty"`

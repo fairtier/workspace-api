@@ -30,6 +30,8 @@ var definitionSchemaGaps = map[string]string{
 	"pipeline/gap/sql-credential-key.yaml":         "a credential-named key inside a free-form value",
 	"transformation/gap/repo-url-unparseable.yaml": "a repo_url net/url cannot read",
 	"workflow/gap/cron-backwards-range.yaml":       "a cron range whose start is after its end",
+	"pipeline/gap/cron-backwards-range.yaml":       "a cron range whose start is after its end",
+	"transformation/gap/cron-backwards-range.yaml": "a cron range whose start is after its end",
 	"workflow/gap/description-bytes.yaml":          "a description over the limit in bytes but not in characters",
 }
 
@@ -99,6 +101,9 @@ func validatorReason(t *testing.T, kind DefinitionKind, content string) string {
 		}
 		p, err := pipelineFromFile("p1", f)
 		if err != nil {
+			return err.Error()
+		}
+		if err := validatePipelineSchedule(p.Schedule); err != nil {
 			return err.Error()
 		}
 		if err := validatePipelineSourceConfig(p); err != nil {

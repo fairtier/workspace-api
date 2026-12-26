@@ -301,6 +301,16 @@ func (s *TransformationService) validateTrigger(ctx context.Context, customerSlu
 	return nil
 }
 
+// validateTransformationSchedule holds a transformation's schedule to the
+// rule a workflow's has (ValidateCronSchedule), as validatePipelineSchedule
+// does a pipeline's; the file's schema carries it as a pattern.
+func validateTransformationSchedule(schedule string) error {
+	if err := ValidateCronSchedule(trimSchedule(schedule)); err != nil {
+		return &ErrInvalidTransformation{Field: "schedule", Msg: err.Error()}
+	}
+	return nil
+}
+
 // validateRepoURL accepts an empty repo_url (the workspace's own
 // transformations repository, which the worker reaches by its own in-cluster
 // address) or an https:// URL with a host. The worker clones it with the
@@ -364,8 +374,12 @@ func repoOrigin(repoURL string) string {
 	return o
 }
 
-// validateRepoAndTrigger runs a save's repo_url and trigger checks.
+// validateRepoAndTrigger runs a save's schedule, repo_url and trigger checks.
 func (s *TransformationService) validateRepoAndTrigger(ctx context.Context, customerSlug string, t *Transformation) error {
+	t.Schedule = trimSchedule(t.Schedule)
+	if err := validateTransformationSchedule(t.Schedule); err != nil {
+		return err
+	}
 	if err := validateRepoURL(t.RepoURL); err != nil {
 		return err
 	}

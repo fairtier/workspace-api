@@ -1,0 +1,3 @@
+display_name: Marts
+schedule: '30 2 * * SUN'
+enabled: true

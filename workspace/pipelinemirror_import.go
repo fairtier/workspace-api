@@ -296,6 +296,10 @@ func parseImportablePipeline(content, customerSlug, filePath string, taken impor
 	if p.DisplayName == "" || taken.displayNames[p.DisplayName] {
 		p.DisplayName = name
 	}
+	p.Schedule = trimSchedule(p.Schedule)
+	if err := validatePipelineSchedule(p.Schedule); err != nil {
+		return nil, "the file's schedule is not valid: " + refusalReason(p.SourceType, err)
+	}
 	if err := validatePipelineSourceConfig(p); err != nil {
 		return nil, "the file's source_config is not valid: " + refusalReason(p.SourceType, err)
 	}

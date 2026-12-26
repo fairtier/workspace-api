@@ -38,11 +38,12 @@ message WhoAmIResponse {
   string display_name = 2;
   // Their email, from the same source as display_name. May be empty.
   string email = 3;
+  // What the directory says the caller is; see Role.
   Role role = 4;
   // Set only with ROLE_UNKNOWN: "not configured" (this deployment has no
-  // member directory) or "unavailable" (the directory did not answer; asking
-  // again later may). Administrator-only RPCs are refused with UNAVAILABLE
-  // while this is so.
+  // member directory; the workspace binary always has one) or "unavailable"
+  // (the directory did not answer; asking again later may).
+  // Administrator-only RPCs are refused with UNAVAILABLE while this is so.
   string unknown_reason = 5;
 }
 

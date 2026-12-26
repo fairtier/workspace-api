@@ -134,11 +134,12 @@ type WhoAmIResponse struct {
 	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// Their email, from the same source as display_name. May be empty.
 	Email string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
-	Role  Role   `protobuf:"varint,4,opt,name=role,proto3,enum=member.v1.Role" json:"role,omitempty"`
+	// What the directory says the caller is; see Role.
+	Role Role `protobuf:"varint,4,opt,name=role,proto3,enum=member.v1.Role" json:"role,omitempty"`
 	// Set only with ROLE_UNKNOWN: "not configured" (this deployment has no
-	// member directory) or "unavailable" (the directory did not answer; asking
-	// again later may). Administrator-only RPCs are refused with UNAVAILABLE
-	// while this is so.
+	// member directory; the workspace binary always has one) or "unavailable"
+	// (the directory did not answer; asking again later may).
+	// Administrator-only RPCs are refused with UNAVAILABLE while this is so.
 	UnknownReason string `protobuf:"bytes,5,opt,name=unknown_reason,json=unknownReason,proto3" json:"unknown_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

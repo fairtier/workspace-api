@@ -78,7 +78,9 @@ fingerprint (`workspace.SecretFingerprints`, never an unkeyed hash) — README
 self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 Who is a workspace administrator is one lookup, `workspace.LookupRole`
-(`workspace/member_role.go`): every administrator-only check goes through it,
+(`workspace/member_role.go`), against one directory instance (and cache):
+every administrator-only check and the audit trail's administrator view go
+through it,
 and `member.v1.MemberService/WhoAmI` (always served, sign-ins only) returns
 its answer so the Console offers an action exactly to those allowed it —
 never add an administrator check that asks the directory another way

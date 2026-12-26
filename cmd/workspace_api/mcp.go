@@ -197,7 +197,7 @@ func logAgentSQLMode(ctx context.Context, cfg mcpConfig, logger *slog.Logger, q 
 // token: besides its own access tokens it takes only OAuth access tokens the
 // workspace's Casdoor issued for the /mcp resource itself (when configured).
 func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver,
-	tokens workspace.AccessTokenStore, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,
+	tokens workspace.AccessTokenStore, members workspace.MemberDirectory, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,
 ) (*server.AccessTokenServer, func(*http.ServeMux)) {
 	if !cfg.Enabled {
 		logger.Info("MCP endpoint disabled (MCP_ENABLED is not true)")
@@ -209,13 +209,10 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	pats := &workspace.AccessTokenService{
 		Workspaces: resolver,
 		Tokens:     tokens,
-		Members: &casdoor.MemberDirectory{
-			Endpoint:     cfg.CasdoorDialURL,
-			ClientID:     ws.OIDCClientID,
-			ClientSecret: ws.OIDCClientSecret,
-			Org:          ws.CasdoorOrg,
-		},
-		Logger: logger,
+		// The one directory (and its cache) every administrator check and
+		// MemberService.WhoAmI ask, so they agree on who is one.
+		Members: members,
+		Logger:  logger,
 	}
 	opts := mcpserver.Options{
 		ResourceURL:    cfg.endpointURL(),

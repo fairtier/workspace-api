@@ -427,7 +427,7 @@ func run() error {
 	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
 	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver, repo)}
-	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
+	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, pipelineSvc.Members, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
 			Pipelines:       pipelineServer,

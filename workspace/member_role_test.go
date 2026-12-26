@@ -84,10 +84,10 @@ func TestMemberService_WhoAmI(t *testing.T) {
 	}
 }
 
-// WhoAmI and PurgePipeline ask the same lookup: in every state of the
-// directory, WhoAmI says admin exactly when the purge is allowed, unknown
-// exactly when it is refused as unavailable, and member or none exactly
-// when it is refused as not an administrator.
+// WhoAmI, PurgePipeline and the workspace-wide token RPCs ask the same lookup: in every state of the
+// directory, WhoAmI says admin exactly when they are allowed, unknown
+// exactly when they are refused as unavailable, and member or none exactly
+// when they are refused as not an administrator.
 func TestMemberService_AgreesWithPurge(t *testing.T) {
 	ctx := context.Background()
 	acme := &mockCustomerReader{
@@ -110,18 +110,22 @@ func TestMemberService_AgreesWithPurge(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s/%s: %v", name, who, err)
 			}
+			tokens := &workspace.AccessTokenService{Workspaces: acme, Tokens: &workspace.MemoryAccessTokenStore{}, Members: dir}
 			purge := pipelines.PurgePipeline(ctx, who, importPipelineID, workspace.Precondition{})
-			var agree bool
-			switch id.Role {
-			case workspace.RoleAdmin:
-				agree = purge == nil
-			case workspace.RoleUnknown:
-				agree = errors.Is(purge, workspace.ErrMembersUnavailable)
-			default:
-				agree = errors.Is(purge, workspace.ErrPurgeNotAdmin)
-			}
-			if !agree {
-				t.Errorf("%s/%s: WhoAmI says %v, purge answers %v", name, who, id.Role, purge)
+			_, list := tokens.ListWorkspaceAccessTokens(ctx, who)
+			for rpc, got := range map[string]error{"purge": purge, "workspace tokens": list} {
+				var agree bool
+				switch id.Role {
+				case workspace.RoleAdmin:
+					agree = got == nil
+				case workspace.RoleUnknown:
+					agree = errors.Is(got, workspace.ErrMembersUnavailable)
+				default:
+					agree = errors.Is(got, workspace.ErrPurgeNotAdmin) || errors.Is(got, workspace.ErrNotWorkspaceAdmin)
+				}
+				if !agree {
+					t.Errorf("%s/%s: WhoAmI says %v, %s answers %v", name, who, id.Role, rpc, got)
+				}
 			}
 		}
 	}

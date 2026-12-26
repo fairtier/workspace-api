@@ -65,14 +65,15 @@ func (s *AuditServer) viewer(ctx context.Context) (string, *workspace.AuditVisib
 // memberView is what a person sees: everything for an administrator, else
 // the change and system events and their own, including their tokens'.
 func (s *AuditServer) memberView(ctx context.Context, slug string, caller core.UserID) (*workspace.AuditVisibility, error) {
+	// No directory (an embedder that configures none): the member's view.
 	if s.Members != nil {
-		m, err := s.Members.GetMember(ctx, caller)
-		switch {
-		case errors.Is(err, workspace.ErrNotMember):
+		role, _, _ := workspace.LookupRole(ctx, s.Members, nil, caller)
+		switch role {
+		case workspace.RoleNone:
 			return nil, connect.NewError(connect.CodePermissionDenied, workspace.ErrNotMember)
-		case err != nil:
+		case workspace.RoleUnknown:
 			return nil, connect.NewError(connect.CodeUnavailable, workspace.ErrMembersUnavailable)
-		case m.Admin:
+		case workspace.RoleAdmin:
 			return nil, nil
 		}
 	}

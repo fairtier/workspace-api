@@ -608,8 +608,9 @@ read before they write), and since 0.67.0 on the last six too (`UpdateUser`,
 `DeletePushMirror`), which the Console sends since 0.31.0 and no MCP tool
 calls. A rollback of the Console below 0.30.0 needs workspace-api below
 0.65.0, and one below 0.31.0 needs it below 0.67.0: the older Console's
-saves of those six would be refused, never applied blindly. A delete of what is already gone stays
-a success (a pipeline already archived) or `NOT_FOUND`, never a conflict.
+saves of those six would be refused, never applied blindly. A delete of
+what is already gone stays a success (a pipeline already archived) or
+`NOT_FOUND`, never a conflict.
 Access tokens have no version: nothing about a token changes after it is
 minted, and a revoke is final.
 

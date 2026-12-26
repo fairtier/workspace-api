@@ -205,7 +205,8 @@ type SetOAuthClientRequest struct {
 	// against; "0" saves only when none is stored yet. When the pair has
 	// changed since, nothing is written and the call fails with ABORTED and a
 	// pipeline.v1.VersionConflict detail carrying the current version. Empty
-	// is not checked.
+	// is refused with INVALID_ARGUMENT (since workspace-api 0.67.0; before, it
+	// was not checked).
 	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

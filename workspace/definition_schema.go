@@ -87,6 +87,12 @@ func DefinitionSchemaJSON(k DefinitionKind) ([]byte, error) {
 	return doc, nil
 }
 
+var definitionSchemaTitles = map[DefinitionKind]string{
+	DefinitionPipeline:       "FairTier pipeline definition",
+	DefinitionTransformation: "FairTier transformation definition",
+	DefinitionWorkflow:       "FairTier workflow definition",
+}
+
 var definitionSchemaDocs = sync.OnceValues(func() (map[DefinitionKind][]byte, error) {
 	builders := map[DefinitionKind]func() (*jsonschema.Schema, error){
 		DefinitionPipeline:       publishedPipelineSchema,
@@ -100,6 +106,11 @@ var definitionSchemaDocs = sync.OnceValues(func() (map[DefinitionKind][]byte, er
 			return nil, fmt.Errorf("%s schema: %w", k, err)
 		}
 		s.Schema = "https://json-schema.org/draft/2020-12/schema"
+		s.Title = definitionSchemaTitles[k]
+		s.Description = "A FairTier workspace's " + string(k) + "s/<name>.yaml file. The file's path is its name " +
+			"(lower-case letters, digits and -), and the workspace refuses a file this schema accepts only for what a " +
+			"schema cannot check: names of things the workspace must have, reserved names, and the checks listed in " +
+			"the workspace-api README."
 		// No $id: an editor resolves the document where it fetched it from
 		// (the box, a checkout, the repository on GitHub), and nothing in it
 		// refers outside itself.

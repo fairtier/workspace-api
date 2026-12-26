@@ -238,6 +238,9 @@ func (m *TransformationMirror) converge(ctx context.Context, client RepoFileClie
 		return fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
 	existing := transformationTreeYAML(tree)
+	if err := convergeDefinitionSchema(ctx, client, transformationsRepo, tree, DefinitionTransformation); err != nil {
+		return err
+	}
 
 	for _, filePath := range sortedPaths(desired) {
 		if err := m.upsertFile(ctx, client, customerSlug, filePath, desired[filePath], existing, defRenders, author); err != nil {
@@ -421,7 +424,9 @@ func renderTransformationFile(t *Transformation) (string, error) {
 
 // triggerKey is how a file names the pipeline a transformation runs after:
 // its name, which every read fills in. The id is only a fallback for a row
-// read without it, and the readers take either.
+// read without it; the readers no longer take one (step 8), so such a render
+// would be refused if a person edited it before the next converge renders
+// the name.
 func triggerKey(t *Transformation) string {
 	if t.TriggerAfterPipelineID == "" {
 		return ""

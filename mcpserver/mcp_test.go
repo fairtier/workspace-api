@@ -201,7 +201,7 @@ var (
 	readTools = []string{
 		"workspace_status", "list_tables", "describe_table", "run_query", "list_pipelines", "get_pipeline",
 		"list_transformations", "get_transformation", "list_workflows", "get_workflow", "list_workflow_runs",
-		"list_repo_files", "read_repo_file", "get_repo_file_status", "list_notifications", "list_changes",
+		"list_repo_files", "read_repo_file", "get_repo_file_status", "get_file_schema", "list_notifications", "list_changes",
 	}
 	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
 )
@@ -219,8 +219,8 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 		t.Errorf("read token sees %v, want %v", got, want)
 	}
 
-	if len(got) != 16 {
-		t.Errorf("read token sees %d tools, want 16", len(got))
+	if len(got) != 17 {
+		t.Errorf("read token sees %d tools, want 17", len(got))
 	}
 	if slices.Contains(got, "delete_workflow") {
 		t.Error("a delete_workflow tool exists")
@@ -230,7 +230,7 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 	slices.Sort(got)
 	want = append(slices.Clone(readTools), writeTools...)
 	slices.Sort(want)
-	if !slices.Equal(got, want) || len(got) != 24 {
+	if !slices.Equal(got, want) || len(got) != 25 {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 
@@ -629,6 +629,7 @@ func TestMCP_AllReadToolsAnswer(t *testing.T) {
 		"list_workflows":       {},
 		"get_workflow":         {"id": "w1"},
 		"list_workflow_runs":   {"workflow_id": "w1"},
+		"get_file_schema":      {"kind": "workflow"},
 	} {
 		if res := call(t, s, name, args); res.IsError || res.StructuredContent == nil {
 			t.Errorf("%s: IsError=%v %s", name, res.IsError, text(res))
@@ -813,5 +814,22 @@ func TestMCP_WorkspaceOwnedTokenOutlivesItsCreator(t *testing.T) {
 	}
 	if c, ok := callerFromTokenInfo(ti); !ok || c.UserID != tok.Principal() {
 		t.Errorf("caller = %+v, want the token's principal %q", c, tok.Principal())
+	}
+}
+
+func TestMCP_GetFileSchema(t *testing.T) {
+	env := newTestEnv(t)
+	readPAT, _ := env.mintPAT(t, workspace.ScopeWorkspaceRead)
+	s := env.connect(t, readPAT)
+	for _, k := range workspace.DefinitionKinds {
+		res := call(t, s, "get_file_schema", map[string]any{"kind": string(k)})
+		out, _ := res.StructuredContent.(map[string]any)
+		schema, _ := out["schema"].(map[string]any)
+		if res.IsError || schema["$schema"] != "https://json-schema.org/draft/2020-12/schema" || schema["title"] == "" {
+			t.Errorf("%s: %s", k, text(res))
+		}
+	}
+	if res := call(t, s, "get_file_schema", map[string]any{"kind": "dashboard"}); !res.IsError || !strings.Contains(text(res), "not one of") {
+		t.Errorf("unknown kind: %s", text(res))
 	}
 }

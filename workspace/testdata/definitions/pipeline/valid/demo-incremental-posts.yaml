@@ -1,0 +1,20 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: incremental-posts
+dlt_name: incremental-posts
+source_type: rest_api
+source_config:
+    client:
+        base_url: https://api.example.com
+        paginator:
+            type: single_page
+    resources:
+        - endpoint:
+            incremental:
+                cursor_path: id
+                initial_value: 0
+            path: posts
+          name: posts
+          primary_key: id
+dataset_name: incremental_posts
+write_disposition: replace
+enabled: true

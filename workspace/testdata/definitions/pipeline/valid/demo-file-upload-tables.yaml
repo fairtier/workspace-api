@@ -1,0 +1,13 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: My File
+dlt_name: My File
+source_type: filesystem
+source_config:
+    bucket_url: s3://example-bucket/uploads/5f08cb90-0000-4000-8000-000000000001/
+    file_glob: ""
+    tables:
+        - file_glob: export.csv
+          name: export
+dataset_name: my_file
+write_disposition: append
+enabled: true

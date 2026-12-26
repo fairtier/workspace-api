@@ -1,0 +1,5 @@
+source_type: sql_database
+source_config:
+    backend: pandas
+dataset_name: raw
+enabled: true

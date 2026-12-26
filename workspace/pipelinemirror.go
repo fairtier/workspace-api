@@ -690,6 +690,9 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 		return fmt.Errorf("list %s tree: %w", pipelinesRepo, err)
 	}
 	existing, existingAge := partitionPipelineTree(tree)
+	if err := convergeDefinitionSchema(ctx, client, pipelinesRepo, tree, DefinitionPipeline); err != nil {
+		return err
+	}
 
 	// Box-managed credential files move first: once a definition is at its
 	// new path its render row says so, and a later pass would no longer know

@@ -1,0 +1,6 @@
+source_type: filesystem
+source_config:
+    bucket_url: s3://bucket/
+    file_glob: /etc/*
+dataset_name: raw
+enabled: true

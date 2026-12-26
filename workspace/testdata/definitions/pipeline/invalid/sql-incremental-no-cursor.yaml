@@ -1,0 +1,8 @@
+source_type: sql_database
+source_config:
+    tables_config:
+        - name: orders
+          incremental:
+            initial_value: 0
+dataset_name: raw
+enabled: true

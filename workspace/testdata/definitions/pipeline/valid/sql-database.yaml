@@ -1,0 +1,19 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+# yaml-language-server: $schema=../.fairtier/schemas/pipeline.schema.json
+display_name: Shop
+source_type: sql_database
+source_config:
+    tables:
+        - orders
+        - customers
+    tables_config:
+        - name: orders
+          incremental:
+            cursor_path: updated_at
+            initial_value: "2024-01-01"
+    chunk_size: 50000
+    backend: pyarrow
+dataset_name: shop
+write_disposition: merge
+merge_strategy: scd2
+enabled: true

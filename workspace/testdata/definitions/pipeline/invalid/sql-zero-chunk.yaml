@@ -1,0 +1,5 @@
+source_type: sql_database
+source_config:
+    chunk_size: 0
+dataset_name: raw
+enabled: true

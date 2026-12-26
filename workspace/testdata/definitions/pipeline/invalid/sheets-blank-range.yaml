@@ -1,0 +1,6 @@
+source_type: google_sheets
+source_config:
+    spreadsheet_url_or_id: x
+    range_names: ['  ']
+dataset_name: raw
+enabled: true

@@ -1,0 +1,6 @@
+description: orders first, then the marts
+schedule: 30 3 * * 1-5
+enabled: false
+steps:
+  - pipeline: customers
+  - transformation: nightly-marts

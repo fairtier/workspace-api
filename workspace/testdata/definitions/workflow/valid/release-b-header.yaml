@@ -1,0 +1,9 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+# yaml-language-server: $schema=../.fairtier/schemas/workflow.schema.json
+display_name: Nightly
+schedule: 0 2 * * *
+enabled: true
+steps:
+    - pipeline: orders
+    - pipeline: customers
+    - transformation: nightly-marts

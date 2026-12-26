@@ -1,0 +1,3 @@
+steps:
+  - pipeline: orders
+  - pipeline: orders

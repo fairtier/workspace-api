@@ -1,0 +1,7 @@
+source_type: filesystem
+source_config:
+    bucket_url: S3://bucket/prefix/
+    file_glob: '**/*.csv'
+dataset_name: raw
+write_disposition: replace
+enabled: true

@@ -1,0 +1,7 @@
+source_type: sql_database
+source_config:
+    tables_config:
+        - name: orders
+          primary_key: id
+dataset_name: raw
+enabled: true

@@ -233,6 +233,7 @@ func RegisterWorkspacePlainHTTP(mux Router, logger *slog.Logger, auth core.UserA
 	mux.HandleFunc(googleCallbackRoute, GoogleOAuthCallbackHandler(logger, googleOAuth, grants, oauthClients, consoleOrigin, audit))
 	mux.HandleFunc("/healthz", LivenessHandler())
 	mux.HandleFunc("/readyz", ReadinessHandler(logger, db))
+	mux.HandleFunc(definitionSchemaRoute, DefinitionSchemaHandler(logger))
 }
 
 // RegisterWorkspaceBootstrap mounts the pre-authentication discovery document.

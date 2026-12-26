@@ -1,0 +1,8 @@
+source_type: filesystem
+source_config:
+    bucket_url: s3://bucket/
+    tables:
+        - name: t
+          file_glob: ../other/*.csv
+dataset_name: raw
+enabled: true

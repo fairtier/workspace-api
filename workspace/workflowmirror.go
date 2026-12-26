@@ -250,6 +250,9 @@ func (m *WorkflowMirror) converge(ctx context.Context, client RepoFileClient, cu
 		return fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
 	existing := workflowTreeYAML(tree)
+	if err := convergeDefinitionSchema(ctx, client, transformationsRepo, tree, DefinitionWorkflow); err != nil {
+		return err
+	}
 	for _, filePath := range sortedPaths(desired) {
 		if err := m.upsertFile(ctx, client, customerSlug, filePath, desired[filePath], existing, defRenders, author); err != nil {
 			return err
@@ -433,7 +436,9 @@ func (m *WorkflowMirror) loadTargetKeys(ctx context.Context, customerSlug string
 
 // pipelineKey is the key a rendered file names a pipeline step by. A target
 // the listing did not include (created between the two reads) falls back to
-// its id, which resolve accepts too.
+// its id. resolve no longer accepts an id (step 8), so such a file would be
+// refused if adopted; it is a render of this converge, which the next one
+// rewrites by name before anything reads it back as an edit.
 func (k *workflowTargetKeys) pipelineKey(id PipelineID) string {
 	if slug, ok := k.pipelineSlug[id]; ok {
 		return slug

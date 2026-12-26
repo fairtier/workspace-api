@@ -1,0 +1,15 @@
+id: 5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f
+display_name: Orders
+source_type: rest_api
+source_config:
+    client:
+        base_url: https://api.example.com
+        paginator:
+            type: single_page
+    resources:
+        - endpoint:
+            path: posts
+          name: posts
+          primary_key: id
+dataset_name: raw
+enabled: true

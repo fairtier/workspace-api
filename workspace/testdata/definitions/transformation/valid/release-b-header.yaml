@@ -1,0 +1,9 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+# yaml-language-server: $schema=../.fairtier/schemas/transformation.schema.json
+display_name: Nightly Marts
+repo_url: https://github.com/example/dbt.git
+repo_ref: v1.2
+schedule: 0 2 * * *
+dbt_selector: marts+
+enabled: false
+schemas: [marts]

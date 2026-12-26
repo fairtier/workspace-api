@@ -65,6 +65,12 @@ func (r *Repository) restoreConnectionCopies(ctx context.Context, logger *slog.L
 			logger.WarnContext(ctx, "pipeline connection copy not restored: credentials do not decrypt", "pipeline", id, "error", err)
 			continue
 		}
+		if workspace.CredentialsOwnGoogleOAuth(sourceType, creds) {
+			// A column beside a credential of the pipeline's own: no
+			// release writes that, and rewriting it would drop the token.
+			logger.WarnContext(ctx, "pipeline connection copy not restored: its credentials carry their own Google sign-in", "pipeline", id)
+			continue
+		}
 		want := workspace.CredentialsWithConnection(sourceType, creds, conn)
 		if bytes.Equal(want, creds) {
 			continue

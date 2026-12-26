@@ -779,6 +779,19 @@ func CredentialsWithConnection(sourceType string, creds json.RawMessage, connect
 	return withOAuthMember(creds, ref)
 }
 
+// CredentialsOwnGoogleOAuth reports whether creds carry a Google OAuth
+// member of their own: one that is not a bare connection reference (an
+// embedded refresh token, a grant). CredentialsWithConnection would replace
+// it, so a writer that only means to restore the copy must leave such
+// credentials alone.
+func CredentialsOwnGoogleOAuth(sourceType string, creds json.RawMessage) bool {
+	if _, ok := parseGoogleOAuth(sourceType, creds); !ok {
+		return false
+	}
+	_, isRef := googleConnectionRef(sourceType, creds)
+	return !isRef
+}
+
 // withOAuthMember is creds with its oauth member replaced by member, or
 // dropped for nil, siblings kept; creds unchanged when they are not a JSON
 // object.

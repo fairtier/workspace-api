@@ -457,6 +457,17 @@ func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
 	if got, _ := f.r.GetPipeline(ctx, p.ID); !strings.Contains(string(got.SourceCredentials), `"refresh_token":"1//own"`) {
 		t.Fatalf("an embedded token was dropped: %s", got.SourceCredentials)
 	}
+
+	// Beside a column, the startup restore leaves it as stored too.
+	if _, err := f.r.DB.Exec(`UPDATE pipelines SET connection_id = $2 WHERE id = $1`, p.ID, id1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.storedCredentials(t, p.ID); !strings.Contains(c, `"refresh_token":"1//own"`) {
+		t.Fatalf("the restore dropped an embedded token: %s", c)
+	}
 }
 
 // An archive and an un-archive of a row without the copy, and a move, keep

@@ -57,6 +57,7 @@ import (
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/telemetry"
 	"github.com/fairtier/workspace-api/version"
+	"github.com/fairtier/workspace-api/webhook"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -227,11 +228,6 @@ func run() error {
 		RepoFiles:       repo,
 		Logger:          logger,
 	}
-
-	// Failure emails ride the FairTier API's alert relay on a hosted
-	// workspace; nil (unset) means the in-app notification is the only
-	// signal. See buildAlertRelay for the ladder.
-	pipelineSvc.Alerts = buildAlertRelay(os.Getenv, logger)
 
 	// "Test connection": the Console queues a probe, this box's own worker
 	// runs it. Same credential resolution as the worker poll, so a test of a
@@ -409,6 +405,23 @@ func run() error {
 		ClientSecret: ws.OIDCClientSecret,
 		Org:          ws.CasdoorOrg,
 	}
+	// Out-of-band failure alerts, beside the in-app notification: the
+	// workspace's own failure webhook (set in the Console by an
+	// administrator; nothing is sent while none is set) and, on a hosted
+	// workspace, the FairTier API's alert relay, which emails pipeline
+	// failures. Both at once; neither depends on the other.
+	alertWebhookSvc := &workspace.AlertWebhookService{
+		Workspaces: resolver,
+		Store:      repo,
+		Poster:     webhook.New(),
+		Members:    pipelineSvc.Members,
+		ConsoleURL: firstCORSOrigin(),
+		Logger:     logger,
+	}
+	alerts := workspace.FanOutAlerts(buildAlertRelay(os.Getenv, logger), alertWebhookSvc)
+	pipelineSvc.Alerts = alerts
+	transformationSvc.Alerts = alerts
+	workflowSvc.Alerts = alerts
 	// The audit trail: every change made through this API, by any client,
 	// and every MCP tool call, in this database (README § "The audit trail").
 	auditor := buildAuditor(logger, repo, resolver, pipelineSvc.Members)
@@ -473,6 +486,9 @@ func run() error {
 		// nil when the envs are unset, and GetOAuthClient then reports
 		// flow_available=false exactly as before.
 		OAuthClients: &server.OAuthClientServer{Workspaces: resolver, Clients: repo, OAuth: googleOAuth, Mirror: pipelineMirror, Fingerprints: readFingerprints, Logger: logger},
+		// The failure webhook: an administrator sets the address; failed
+		// runs are POSTed to it from here (alertWebhookSvc above).
+		AlertWebhooks: &server.AlertWebhookServer{Service: alertWebhookSvc, Fingerprints: readFingerprints},
 		// Connections are fully box-local: the consent popup below mints the
 		// grant into THIS database, so CreateConnection redeems it here too.
 		Connections: &server.ConnectionServer{
@@ -1172,12 +1188,12 @@ func relayIdentity(getenv func(string) string) (tokenURL, clientID, clientSecret
 
 // buildAlertRelay wires pipeline-failure emails through the FairTier API's
 // alert relay when FAIRTIER_ALERT_RELAY_URL is set (by the hosted chart, never
-// by hand). Nil keeps PipelineService.Alerts off: a failed run then raises
-// the in-app notification alone, which is what a self-hosted workspace gets
-// until it configures a sender of its own. A half-set configuration is a
-// warning, not a fatal — a workspace keeps serving whatever the alert wiring
-// says.
-func buildAlertRelay(getenv func(string) string, logger *slog.Logger) workspace.PipelineAlerter {
+// by hand). Nil leaves the relay out: a failed run then raises the in-app
+// notification and, when one is set, the workspace's own failure webhook
+// (workspace.AlertWebhookService), which runs beside the relay either way. A
+// half-set configuration is a warning, not a fatal — a workspace keeps
+// serving whatever the alert wiring says.
+func buildAlertRelay(getenv func(string) string, logger *slog.Logger) workspace.FailureAlerter {
 	baseURL := getenv("FAIRTIER_ALERT_RELAY_URL")
 	if baseURL == "" {
 		return nil

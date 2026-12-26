@@ -94,7 +94,7 @@ user-facing handlers as tools to a person's own agent; see
 (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
 **allowlist of single procedures** (`server.accessTokenRPCs`), and it must never hold
 `AccessTokenService`, `LakekeeperUserService`, `MemberService` (or anything
-else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOAuthClient`,
+else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOAuthClient`, `AlertWebhookService`,
 `PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
 workspace elsewhere. The handlers behind those refuse a token themselves too
 (`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a
@@ -158,6 +158,15 @@ an `unknown` reason, never an error of the call. Never add an action to it
 (run a backup or maintenance, restart, logs, exec): none of those can be
 granted by name in RBAC, so each would hand the API the whole namespace
 (docs/mcp.md § "Machine status: read, never act").
+
+Failed runs of all three kinds go out through one port,
+`workspace.FailureAlerter`, fanned out in `cmd/workspace_api` to the
+workspace's own failure webhook (`AlertWebhookService`, adapter `webhook/`)
+and, on a hosted workspace, the FairTier API's relay (`relay/`, pipelines
+only): never make one depend on the other, and keep the webhook's two SSRF
+checks (the save's `ValidateAlertWebhookURL`, the adapter's per-connection
+dial check) and its bounds (one retry, about 10s) — README § "Failure alerts:
+in the app, by email, to a webhook".
 
 Every statement gets its own DuckFlight session, closed when it is done —
 also after an error, a cancelled request or a timeout (`duckflight/client.go`).

@@ -312,6 +312,9 @@ type WorkflowService struct {
 	// Notifications, when set, raises an in-app notification when a run
 	// becomes failed. Optional (nil = no notifications).
 	Notifications Notifier
+	// Alerts, when set, sends a failed run's out-of-band alerts (the failure
+	// webhook). Optional (nil = none). See FailureAlerter.
+	Alerts FailureAlerter
 	// Mirror, when set, renders workflows into the box's transformations
 	// repo on the request path: create, update, enable/disable and delete
 	// converge the repo synchronously, and a failed commit hard-fails the
@@ -995,6 +998,7 @@ func (s *WorkflowService) ReportWorkflowRun(ctx context.Context, callerSlug stri
 // Successes are not announced: each step's own pipeline/transformation run
 // already notifies, and a workflow success would only repeat the last one.
 func (s *WorkflowService) notifyFailure(ctx context.Context, w *Workflow, run *WorkflowRun) {
+	s.alertFailure(ctx, w, run)
 	if s.Notifications == nil {
 		return
 	}
@@ -1003,10 +1007,39 @@ func (s *WorkflowService) notifyFailure(ctx context.Context, w *Workflow, run *W
 		Type:         "workflow_run",
 		Title:        fmt.Sprintf("Workflow %q failed", w.DisplayName),
 		Body:         workflowFailureBody(run),
-		Link:         "/workflows?workflow=" + string(w.ID),
+		Link:         workflowLink(w.ID),
 	}
 	if err := s.Notifications.Notify(ctx, n); err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "notify workflow run: publish", "workflow_id", w.ID, "err", err)
+	}
+}
+
+// alertFailure sends the best-effort out-of-band alerts for a failed run.
+func (s *WorkflowService) alertFailure(ctx context.Context, w *Workflow, run *WorkflowRun) {
+	if s.Alerts == nil {
+		return
+	}
+	f := RunFailure{
+		CustomerSlug: w.CustomerSlug,
+		Kind:         RunKindWorkflow,
+		ID:           string(w.ID),
+		Name:         w.Name,
+		DisplayName:  w.DisplayName,
+		RunID:        run.ID,
+		Error:        run.ErrorMessage,
+		Link:         workflowLink(w.ID),
+		FailedAt:     runEnd(run.CompletedAt),
+	}
+	for _, sr := range run.StepRuns {
+		if sr.Status != RunStatusFailed {
+			continue
+		}
+		f.FailedStep = fmt.Sprintf("step %d (%s %q)", sr.Position+1, sr.Kind, sr.Name)
+		f.Error = cmp.Or(sr.ErrorMessage, run.ErrorMessage)
+		break
+	}
+	if err := s.Alerts.AlertRunFailure(ctx, f); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "notify workflow run: failure alert", "workflow_id", w.ID, "err", err)
 	}
 }
 

@@ -182,6 +182,9 @@ type TransformationService struct {
 	// Notifications, when set, raises an in-app notification on each
 	// completed run reported by the worker. Optional (nil = no notifications).
 	Notifications Notifier
+	// Alerts, when set, sends a failed run's out-of-band alerts (the failure
+	// webhook). Optional (nil = none). See FailureAlerter.
+	Alerts FailureAlerter
 	// Mirror, when set, writes execution configs to the box's transformations
 	// repo on the request path: create/update/delete converge the repo
 	// synchronously, and a failed commit hard-fails the save with the row
@@ -836,7 +839,7 @@ func recordTransformationRun(ctx context.Context, run *TransformationRun) {
 // notifyRun raises a best-effort in-app notification for a completed run. It
 // never fails the report: notification problems are logged, not propagated.
 func (s *TransformationService) notifyRun(ctx context.Context, run *TransformationRun) {
-	if s.Notifications == nil {
+	if s.Notifications == nil && s.Alerts == nil {
 		return
 	}
 	if run.Status != "success" && run.Status != "failed" {
@@ -851,7 +854,17 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 	}
 
 	title, body := transformationRunNotificationText(t.DisplayName, run)
+	if run.Status == "failed" {
+		s.alertRunFailure(ctx, t, run, body)
+	}
+	s.publishRunNotification(ctx, t, run, title, body)
+}
 
+// publishRunNotification raises the in-app notification for a completed run.
+func (s *TransformationService) publishRunNotification(ctx context.Context, t *Transformation, run *TransformationRun, title, body string) {
+	if s.Notifications == nil {
+		return
+	}
 	n := Notification{
 		CustomerSlug: t.CustomerSlug,
 		Type:         "transformation_run",
@@ -863,6 +876,28 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 	}
 	if err := s.Notifications.Notify(ctx, n); err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "notify run: publish", "transformation_id", run.TransformationID, "err", err)
+	}
+}
+
+// alertRunFailure sends the best-effort out-of-band alerts for a failed run;
+// errText is the notification's body (the error, or the failed counts).
+func (s *TransformationService) alertRunFailure(ctx context.Context, t *Transformation, run *TransformationRun, errText string) {
+	if s.Alerts == nil {
+		return
+	}
+	f := RunFailure{
+		CustomerSlug: t.CustomerSlug,
+		Kind:         RunKindTransformation,
+		ID:           string(t.ID),
+		Name:         t.Name,
+		DisplayName:  t.DisplayName,
+		RunID:        run.ID,
+		Error:        errText,
+		Link:         transformationLink(t.ID),
+		FailedAt:     runEnd(run.CompletedAt),
+	}
+	if err := s.Alerts.AlertRunFailure(ctx, f); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "notify run: failure alert", "transformation_id", run.TransformationID, "err", err)
 	}
 }
 

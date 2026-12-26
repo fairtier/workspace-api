@@ -10,6 +10,7 @@ import (
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/oauthgoogle"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
+	"github.com/fairtier/workspace-api/proto/alertwebhook/v1/alertwebhookv1connect"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
 	"github.com/fairtier/workspace-api/proto/audit/v1/auditv1connect"
 	"github.com/fairtier/workspace-api/proto/boxcredential/v1/boxcredentialv1connect"
@@ -103,6 +104,9 @@ type WorkspacePlaneServers struct {
 	// not mount the service (the central plane, which serves many
 	// workspaces, leaves it out; the box binary always mounts it).
 	Machine *MachineServer
+	// AlertWebhooks manages the workspace's failure webhook. Optional: nil
+	// does not mount the service, and the Console hides the card.
+	AlertWebhooks *AlertWebhookServer
 	// Members says who the signed-in person is and whether they administer
 	// the workspace. Optional: nil does not mount the service (the central
 	// plane leaves it out; the box binary always mounts it, MCP or not).
@@ -136,6 +140,9 @@ func RegisterWorkspacePlane(mux Router, s WorkspacePlaneServers, opts connect.Ha
 	mux.Handle(demov1connect.NewDemoServiceHandler(s.Demo, opts))
 	mux.Handle(notificationv1connect.NewNotificationServiceHandler(s.Notifications, opts))
 	mux.Handle(queryv1connect.NewQueryServiceHandler(s.Query, opts))
+	if s.AlertWebhooks != nil {
+		mux.Handle(alertwebhookv1connect.NewAlertWebhookServiceHandler(s.AlertWebhooks, opts))
+	}
 	if s.OAuthClients != nil {
 		mux.Handle(oauthclientv1connect.NewOAuthClientServiceHandler(s.OAuthClients, opts))
 	}

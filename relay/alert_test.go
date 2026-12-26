@@ -12,7 +12,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-var _ workspace.PipelineAlerter = (*AlertClient)(nil)
+var _ workspace.FailureAlerter = (*AlertClient)(nil)
 
 type alertFixture struct {
 	srv        *httptest.Server
@@ -126,4 +126,25 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// The relay's RPC knows pipelines only: another kind's failure is not sent.
+func TestAlertRunFailure_PipelinesOnly(t *testing.T) {
+	f := newAlertFixture(t)
+	f.handler = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }
+	c := f.client()
+	for _, kind := range []workspace.RunKind{workspace.RunKindTransformation, workspace.RunKindWorkflow} {
+		if err := c.AlertRunFailure(context.Background(), workspace.RunFailure{Kind: kind, DisplayName: "x", Error: "boom"}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	if n := f.alertCalls.Load(); n != 0 {
+		t.Fatalf("relay calls = %d for non-pipeline failures, want 0", n)
+	}
+	if err := c.AlertRunFailure(context.Background(), workspace.RunFailure{Kind: workspace.RunKindPipeline, DisplayName: "nightly", Error: "boom"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.alertCalls.Load(); n != 1 {
+		t.Fatalf("relay calls = %d for a pipeline failure, want 1", n)
+	}
 }

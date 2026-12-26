@@ -613,7 +613,12 @@ var sharedAddressSpace = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRM
 // isInternalIP reports whether ip cannot be a public S3 endpoint address:
 // loopback, RFC 1918 / unique-local, shared (RFC 6598), link-local (which
 // covers the cloud metadata service), multicast, or unspecified.
-func isInternalIP(ip net.IP) bool {
+func isInternalIP(ip net.IP) bool { return IsInternalIP(ip) }
+
+// IsInternalIP is isInternalIP for an adapter that checks an address at
+// connection time (package webhook), so the rule a save checks and the rule
+// a connection checks are the same one.
+func IsInternalIP(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() ||
 		sharedAddressSpace.Contains(ip)

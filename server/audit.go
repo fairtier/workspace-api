@@ -112,6 +112,11 @@ var auditRPCs = map[string]auditSpec{
 	"/access_token.v1.AccessTokenService/RevokeWorkspaceAccessToken": credential("access_token.revoke_workspace", "access_token"),
 	"/access_token.v1.AccessTokenService/ListAccessTokens":           none,
 	"/access_token.v1.AccessTokenService/ListWorkspaceAccessTokens":  none,
+	// The failure webhook: where failed runs are sent, outside the workspace.
+	"/alertwebhook.v1.AlertWebhookService/SetAlertWebhook":    credential("alert_webhook.set", "alert_webhook"),
+	"/alertwebhook.v1.AlertWebhookService/DeleteAlertWebhook": credential("alert_webhook.delete", "alert_webhook"),
+	"/alertwebhook.v1.AlertWebhookService/TestAlertWebhook":   credential("alert_webhook.test", "alert_webhook"),
+	"/alertwebhook.v1.AlertWebhookService/GetAlertWebhook":    none,
 	// Drafts change nothing.
 	"/assist.v1.AssistService/DraftRillDashboard":             none,
 	"/assist.v1.AssistService/DraftSql":                       none,

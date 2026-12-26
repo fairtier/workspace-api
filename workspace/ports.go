@@ -51,17 +51,6 @@ type CasdoorAppManager interface {
 	ListApps(ctx context.Context, org string) ([]core.CasdoorApp, error)
 }
 
-// PipelineAlerter, when set on PipelineService, sends an out-of-band alert
-// (email) for a failed run. Optional (nil = no alerts). Best-effort: errors
-// are logged by the caller, never propagated to the worker's run report.
-// A hosted workspace satisfies it with relay.AlertClient, which pushes the
-// event to the FairTier API — the owner's address, preference, and sender
-// identity live there, not here. A self-hosted workspace's own sender is
-// another implementation of the same port.
-type PipelineAlerter interface {
-	AlertPipelineFailure(ctx context.Context, customerSlug, pipelineName, errorMessage string) error
-}
-
 // AudienceUpdater manages the Lakekeeper OIDC audience list in Kubernetes
 // (shared substrate only — VM boxes converge audiences with an on-box
 // CronJob).

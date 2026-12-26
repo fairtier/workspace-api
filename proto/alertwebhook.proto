@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package alertwebhook.v1;
+
+option go_package = "github.com/fairtier/workspace-api/proto/alertwebhook/v1;alertwebhookv1";
+
+// AlertWebhookService manages the workspace's failure webhook: one HTTP(S)
+// address this workspace POSTs to, from the workspace itself, whenever a
+// pipeline, transformation or workflow run fails. It works with no FairTier
+// service reachable, and on a hosted workspace it runs beside FairTier's own
+// failure email rather than instead of it.
+//
+// The body is Slack-compatible JSON: a `text` line that Slack, Mattermost,
+// Rocket.Chat and similar incoming webhooks show as the message, plus
+// structured fields (`event`, `kind`, `name`, `error`, ...) for a receiver
+// of one's own. The workspace-api README describes it field by field.
+//
+// The address is treated as a secret, since a chat webhook's path is its
+// credential: it is write-only, encrypted at rest, and a read returns only
+// its host and a keyed fingerprint. Only public http(s) addresses are
+// accepted. Saving, removing and testing it are a workspace
+// administrator's act; any member may read whether one is set. All RPCs are
+// tenant-scoped from the caller's sign-in, and none accepts an access token.
+service AlertWebhookService {
+  // GetAlertWebhook reports whether a webhook is set, without its address.
+  rpc GetAlertWebhook(GetAlertWebhookRequest) returns (GetAlertWebhookResponse) {}
+
+  // SetAlertWebhook stores or replaces the address. Administrators only.
+  rpc SetAlertWebhook(SetAlertWebhookRequest) returns (SetAlertWebhookResponse) {}
+
+  // DeleteAlertWebhook removes the address; failures are then announced in
+  // the app (and, on a hosted workspace, by email) only. Administrators only.
+  rpc DeleteAlertWebhook(DeleteAlertWebhookRequest) returns (DeleteAlertWebhookResponse) {}
+
+  // TestAlertWebhook sends one test message to the stored address now and
+  // reports what the receiver answered. FAILED_PRECONDITION when none is
+  // set. Administrators only.
+  rpc TestAlertWebhook(TestAlertWebhookRequest) returns (TestAlertWebhookResponse) {}
+}
+
+message GetAlertWebhookRequest {}
+
+message GetAlertWebhookResponse {
+  // Whether an address is stored.
+  bool configured = 1;
+  // The stored address's scheme and host ("https://hooks.example.com"), so a
+  // person can tell which receiver is set. Never the path or the query,
+  // which often carry the receiver's credential. Empty when none is set.
+  string url_origin = 2;
+  // A fingerprint of the full stored address, never the address: it changes
+  // whenever the address does. Keyed with the workspace's credential key;
+  // empty when none is stored or the workspace has no credential key.
+  string url_fingerprint = 3;
+  // RFC 3339 timestamp of the last save, empty when never saved.
+  string updated_at = 4;
+  // Subject of the person who last saved it, empty when never saved.
+  string updated_by = 5;
+  // The stored webhook's version: it changes on every save, through any
+  // client; "0" while none is stored. Opaque: compare it for equality only,
+  // and send it back as expected_version.
+  string version = 6;
+}
+
+message SetAlertWebhookRequest {
+  // The address to POST failures to: an absolute http or https URL whose
+  // host is a public name or address (not localhost, a private, loopback,
+  // link-local or shared range, or a single-label name). At most 2048
+  // characters. Write-only: never returned by any RPC.
+  string url = 1 [debug_redact = true];
+  // Required: the version (GetAlertWebhookResponse.version) this save was
+  // made against; "0" saves only while none is stored. When the webhook has
+  // changed since, nothing is written and the call fails with ABORTED and a
+  // pipeline.v1.VersionConflict detail carrying the current version. Empty
+  // is refused with INVALID_ARGUMENT.
+  string expected_version = 2;
+}
+
+message SetAlertWebhookResponse {
+  // The stored state after the save, same shape as GetAlertWebhook.
+  GetAlertWebhookResponse webhook = 1;
+}
+
+message DeleteAlertWebhookRequest {
+  // Required: the version this delete was made against (see
+  // SetAlertWebhookRequest.expected_version). Empty is refused with
+  // INVALID_ARGUMENT.
+  string expected_version = 1;
+}
+
+message DeleteAlertWebhookResponse {}
+
+message TestAlertWebhookRequest {}
+
+message TestAlertWebhookResponse {
+  // Whether the receiver accepted the message (an HTTP 2xx answer).
+  bool delivered = 1;
+  // The receiver's HTTP status, 0 when no answer arrived.
+  int32 http_status = 2;
+  // Why it was not delivered, in words fit to show: the status and the
+  // start of the receiver's answer, or what stopped the request (a
+  // timeout, an address that resolves to a private network). Never the
+  // stored address. Empty when delivered.
+  string error = 3;
+}

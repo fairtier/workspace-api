@@ -688,6 +688,12 @@ func (s *TransformationService) TransformationDependants(ctx context.Context, ca
 // TriggerTransformation creates a "pending" run entry, verifying ownership.
 // The worker picks it up on its next poll (same mechanism as pipelines).
 func (s *TransformationService) TriggerTransformation(ctx context.Context, callerID core.UserID, id TransformationID) (*TransformationRun, error) {
+	if IsAgentCall(ctx) {
+		// A disable a person is saving now is seen before the run is queued.
+		var unlock func()
+		ctx, unlock = s.Schemas.HoldSaves(ctx)
+		defer unlock()
+	}
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("get customer: %w", err)

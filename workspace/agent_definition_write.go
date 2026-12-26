@@ -81,8 +81,10 @@ const (
 // disabled), explicit when it is there. Anything but a boolean is refused.
 func fileEnabled(doc map[string]any, dflt bool) (enabled, explicit bool, err error) {
 	v, set := doc["enabled"]
-	if !set {
-		return dflt, false, nil
+	if !set || v == nil {
+		// enabled: with no value is the default, as the schemas and the
+		// adopt passes read it.
+		return dflt, set, nil
 	}
 	b, ok := v.(bool)
 	if !ok {
@@ -94,21 +96,25 @@ func fileEnabled(doc map[string]any, dflt bool) (enabled, explicit bool, err err
 var errEnabledNotBool = errors.New(msgEnabledNotBool)
 
 // currentFileEnabled is whether the file the write replaces leaves its
-// resource enabled: false when it says so, or when there is none although
-// the workspace rendered one (deleted in git, not taken in yet). A file
-// never rendered (rendered false: no render row at its path) and one that
-// does not decode change nothing, as they do not for the adopt pass: the
-// row decides.
+// resource enabled. A file the workspace never rendered (rendered false: no
+// render row at its path) is one the adopt pass does not read either, so
+// the row decides: true. Of a rendered file: false when it is gone (deleted
+// in git, not taken in yet) or says enabled: false, and false too when it
+// does not decode or its enabled is no boolean, since another reader (the
+// worker's PyYAML reads off as false) may take it as a disable.
 func currentFileEnabled(content string, found, rendered, dflt bool) bool {
+	if !rendered {
+		return true
+	}
 	if !found {
-		return !rendered
+		return false
 	}
 	doc, reason := decodeDefinition(content)
 	if reason != "" {
-		return true
+		return false
 	}
 	enabled, _, err := fileEnabled(doc.(map[string]any), dflt)
-	return err != nil || enabled
+	return err == nil && enabled
 }
 
 // agentEnablingRefusal is the rule's verdict on an agent's definition file:

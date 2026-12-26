@@ -104,9 +104,10 @@ every route an agent has the services hold it to one rule:
   those files without a proposal is refused.
 
 Refusals are `permission_denied` (for a pipeline file, `invalid_argument` on
-`enabled` in the pipelines repository; an `enabled` that is no boolean, such
-as YAML 1.1's `off`, is `invalid_argument` on `enabled` in every file), and
-nothing is written. Open to the agent: disabling, editing and running what a
+`enabled`; an `enabled` that is no boolean, such as YAML 1.1's `off`, is
+`invalid_argument`: on `enabled` in a workflow or transformation file, on
+`content` in a pipeline file, whose schema refuses it first), and nothing is
+written. `enabled:` with no value is the default (enabled for a workflow). Open to the agent: disabling, editing and running what a
 person has enabled (an edit of an enabled pipeline or transformation, its
 source or schedule included, is not held back: the person enabled it). A
 workflow step never runs a disabled pipeline or transformation either (the
@@ -117,13 +118,18 @@ branch is taken in by the adopt sweep minutes later, so for that long the row
 and the file can disagree: a person's push that disables a workflow (or
 deletes its file) is in git but not yet in the row. The guards count a
 resource as enabled only when both its row and the file the write replaces
-say so, so the agent's write cannot undo the push unseen; a write whose `sha`
+say so (a current file that does not decode, or whose `enabled` is no
+boolean, counts as a disable: the worker's YAML 1.1 reader takes `off` as
+false), so the agent's write cannot undo the push unseen; a file the
+workspace never rendered, which the adopt sweep does not read either, leaves
+the row to decide; a write whose `sha`
 is not that file's is refused (`aborted`) before anything is judged. An
 existing resource is found by its name (the file's path), so one the
 workspace has not rendered yet is an edit, not a new file. The checks and the
 commit run under the saves hold the API's saves and the adopt passes take,
-and so do an agent's `trigger_pipeline` and `trigger_workflow`: a disable a
-person is saving at that moment is seen, never run past.
+and so do an agent's `trigger_pipeline`, `trigger_workflow` and
+`trigger_transformation`: a disable a person is saving at that moment is
+seen, never run past.
 
 #### Code an agent writes is a proposal
 
@@ -145,8 +151,9 @@ reach the branch the engines run:
   with the same name add commits to it. The result names the `branch` and the
   `pull_request` (number and URL).
 - `read_repo_file` and `list_repo_files` take the same `proposal` to read the
-  branch; its sha is the one to pass next. A proposal's first write of a file
-  that exists takes the default branch's sha.
+  branch; its sha is the one to pass next. Before a proposal's first write
+  its branch does not exist: that write takes the sha read without a
+  proposal, from the default branch.
 - Nothing reads a proposal's branch: the worker runs a transformation's
   `repo_ref` (`main`), both Rill instances fast-forward the default branch,
   and the adopt sweep reads the default branch only. A proposal may therefore

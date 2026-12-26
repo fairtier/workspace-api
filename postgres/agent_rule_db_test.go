@@ -272,6 +272,31 @@ func TestAgentDefinitionFiles(t *testing.T) {
 		if err := write("workflows/fresh.yaml", "steps:\n  - pipeline: orders\n"); err != nil {
 			t.Errorf("edit of enabled %s without its render row: %v", w.Name, err)
 		}
+		// Still no render row, and the file in git says disabled: the adopt
+		// pass does not read it, so it does not make the workflow disabled.
+		files["workflows/fresh.yaml"] = "enabled: false\nsteps:\n  - pipeline: orders\n"
+		if err := write("workflows/fresh.yaml", "enabled: true\nsteps:\n  - pipeline: orders\n"); err != nil {
+			t.Errorf("an unread file is no disable: %v", err)
+		}
+	})
+
+	t.Run("enabled with no value is the default", func(t *testing.T) {
+		f.workflow(t, "dawn", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID})
+		f.render(t)
+		dawn := files["workflows/dawn.yaml"]
+		if err := write("workflows/dawn.yaml", strings.Replace(dawn, "enabled: true", "enabled:", 1)); err != nil {
+			t.Errorf("edit of an enabled workflow with enabled: null: %v", err)
+		}
+	})
+
+	t.Run("a pushed enabled: off counts as a disable", func(t *testing.T) {
+		f.workflow(t, "dusk", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID})
+		f.render(t)
+		dusk := files["workflows/dusk.yaml"]
+		f.edit(t, "transformations", "workflows/dusk.yaml", "enabled: true", "enabled: off")
+		if err := write("workflows/dusk.yaml", dusk); !errors.As(err, &refused) {
+			t.Errorf("re-enabling over enabled: off: err = %v", err)
+		}
 	})
 }
 

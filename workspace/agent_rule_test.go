@@ -236,6 +236,49 @@ func TestAgentTriggerWaitsForTheSavesHold(t *testing.T) {
 	}
 }
 
+func TestAgentTransformationTriggerWaitsForTheSavesHold(t *testing.T) {
+	schemas := &workspace.TransformationSchemas{}
+	var mu sync.Mutex
+	enabled := true
+	created := 0
+	svc := &workspace.TransformationService{
+		Workspaces: acmeCustomerReader(),
+		Transformations: &mockTransformationRepo{
+			getTransformationFn: func(context.Context, workspace.TransformationID) (*workspace.Transformation, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return &workspace.Transformation{ID: "tr-1", CustomerSlug: "acme", Enabled: enabled}, nil
+			},
+			createTransformationRunFn: func(context.Context, *workspace.TransformationRun) error {
+				created++
+				return nil
+			},
+		},
+		Schemas: schemas,
+		Logger:  slog.Default(),
+	}
+	agent := workspace.ContextWithAgentCall(context.Background())
+
+	_, unlock := schemas.HoldSaves(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.TriggerTransformation(agent, "user-1", "tr-1")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the agent's trigger ran during a held save: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	mu.Lock()
+	enabled = false
+	mu.Unlock()
+	unlock()
+	if err := <-done; !errors.Is(err, workspace.ErrTransformationDisabled) || created != 0 {
+		t.Errorf("after the disable: err = %v, runs created %d", err, created)
+	}
+}
+
 // No MCP tool creates or updates a transformation, but the service holds
 // an agent to the rule anyway: created disabled, never enabled by it, never
 // pointed at other code.

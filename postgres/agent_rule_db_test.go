@@ -294,7 +294,8 @@ func TestAgentDefinitionFiles(t *testing.T) {
 		f.render(t)
 		dusk := files["workflows/dusk.yaml"]
 		f.edit(t, "transformations", "workflows/dusk.yaml", "enabled: true", "enabled: off")
-		if err := write("workflows/dusk.yaml", dusk); !errors.As(err, &refused) {
+		err := write("workflows/dusk.yaml", dusk)
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "this workflow counts as disabled: its current file on the default branch is unreadable") {
 			t.Errorf("re-enabling over enabled: off: err = %v", err)
 		}
 	})
@@ -321,6 +322,120 @@ func TestPipelineFileWriteSeesAPendingDisable(t *testing.T) {
 	if got, _ := f.r.GetPipelineByName(ctx, f.slug, "orders"); got.Enabled {
 		t.Error("the person's disable was undone")
 	}
+}
+
+// An agent's trigger reads the file as well as the row: a person's push that
+// disables a pipeline, workflow or transformation, or deletes or garbles its
+// file, holds against an agent's run before the sweep takes it in. A
+// person's run still reads the row alone.
+func TestAgentTriggerSeesAPendingDisable(t *testing.T) {
+	ctx := context.Background()
+	agent := workspace.ContextWithAgentCall(ctx)
+	f := newBoxFixture(t, "agenttrigger")
+	p := f.pipeline(t, "orders")
+	tr := f.transformation(t, "marts", p.ID)
+	w := f.workflow(t, "nightly", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID})
+	f.render(t)
+	pipes := f.pipelineService()
+	pipes.FileStates = f.pipes
+	flows := &workspace.WorkflowService{
+		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
+		Schemas: f.schemas, FileStates: f.flows,
+	}
+	trans := &workspace.TransformationService{
+		Workspaces: f.pipes.Workspaces, Transformations: f.r, Pipelines: f.r,
+		Schemas: f.schemas, FileStates: f.trans,
+	}
+	trigger := map[string]func(context.Context) error{
+		"pipeline": func(ctx context.Context) error {
+			_, err := pipes.TriggerPipeline(ctx, repoCaller, p.ID)
+			return err
+		},
+		"workflow": func(ctx context.Context) error {
+			_, err := flows.TriggerWorkflow(ctx, repoCaller, w.ID)
+			return err
+		},
+		"transformation": func(ctx context.Context) error {
+			_, err := trans.TriggerTransformation(ctx, repoCaller, tr.ID)
+			return err
+		},
+	}
+	file := map[string][2]string{
+		"pipeline":       {"pipelines", "pipelines/orders.yaml"},
+		"workflow":       {"transformations", "workflows/nightly.yaml"},
+		"transformation": {"transformations", "transformations/marts.yaml"},
+	}
+	rendered := map[string]string{}
+	for kind, at := range file {
+		rendered[kind] = f.git.repo(at[0])[at[1]]
+		if !strings.Contains(rendered[kind], "enabled: true") {
+			t.Fatalf("%s file:\n%s", kind, rendered[kind])
+		}
+	}
+	restore := func() {
+		for kind, at := range file {
+			f.git.repo(at[0])[at[1]] = rendered[kind]
+		}
+	}
+	refusedWith := func(t *testing.T, kind, want string) {
+		t.Helper()
+		err := trigger[kind](agent)
+		var refused *workspace.ErrAgentMayNotStart
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "this "+kind+" counts as disabled: "+want) {
+			t.Errorf("agent's %s trigger: err = %v, want the refusal saying %q", kind, err, want)
+		}
+		if err := trigger[kind](ctx); err != nil {
+			t.Errorf("a person's %s trigger: %v", kind, err)
+		}
+	}
+
+	t.Run("row and file enabled: the agent's trigger runs", func(t *testing.T) {
+		for kind, run := range trigger {
+			if err := run(agent); err != nil {
+				t.Errorf("%s: %v", kind, err)
+			}
+		}
+	})
+	t.Run("a pushed enabled: false", func(t *testing.T) {
+		defer restore()
+		for kind, at := range file {
+			f.edit(t, at[0], at[1], "enabled: true", "enabled: false")
+			refusedWith(t, kind, "its file on the default branch says enabled: false")
+		}
+	})
+	t.Run("a pushed enabled: off is unreadable", func(t *testing.T) {
+		defer restore()
+		for kind, at := range file {
+			f.edit(t, at[0], at[1], "enabled: true", "enabled: off")
+			refusedWith(t, kind, "its current file on the default branch is unreadable")
+		}
+	})
+	t.Run("a deleted file", func(t *testing.T) {
+		defer restore()
+		for kind, at := range file {
+			f.remove(t, at[0], at[1])
+			refusedWith(t, kind, "its file was deleted from the default branch")
+		}
+	})
+	t.Run("no enabled line: a workflow runs, a pipeline or transformation does not", func(t *testing.T) {
+		defer restore()
+		for _, at := range file {
+			f.edit(t, at[0], at[1], "enabled: true\n", "")
+		}
+		if err := trigger["workflow"](agent); err != nil {
+			t.Errorf("workflow without enabled: %v", err)
+		}
+		refusedWith(t, "pipeline", "its current file on the default branch has no enabled value, which a pipeline reads as false")
+		refusedWith(t, "transformation", "its current file on the default branch has no enabled value, which a transformation reads as false")
+	})
+	t.Run("the sweep takes the disable in, and the row refuses as before", func(t *testing.T) {
+		f.edit(t, "transformations", "workflows/nightly.yaml", "enabled: true", "enabled: false")
+		f.sweep(t)
+		err := trigger["workflow"](agent)
+		if err == nil || !strings.Contains(err.Error(), "this workflow is disabled; enable it in the Console first") {
+			t.Errorf("after the sweep: err = %v", err)
+		}
+	})
 }
 
 // Code an engine runs reaches the default branch only through a person: an

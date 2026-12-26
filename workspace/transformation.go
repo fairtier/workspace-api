@@ -195,6 +195,9 @@ type TransformationService struct {
 	// the catalog's grants in step after each save. Optional: nil keeps the
 	// setting but grants nothing (a deployment without a catalog to manage).
 	Schemas *TransformationSchemas
+	// FileStates reads a transformation's file on the default branch for
+	// an agent's trigger (agent_run_files.go). Nil: the row decides alone.
+	FileStates TransformationFileStates
 	// RepoFiles fills the read surfaces' RepoFile from the render
 	// bookkeeping. Nil leaves it empty.
 	RepoFiles TransformationDefinitionRenderReader
@@ -685,6 +688,17 @@ func (s *TransformationService) TransformationDependants(ctx context.Context, ca
 	return s.Transformations.TransformationDependants(ctx, id)
 }
 
+// refuseAgentRunByFile refuses an agent's run of t, enabled on its row (a
+// disabled one is refused for everyone), when its file on the default
+// branch disables it (agent_run_files.go).
+func (s *TransformationService) refuseAgentRunByFile(ctx context.Context, customerSlug string, t *Transformation) error {
+	if !IsAgentCall(ctx) || s.FileStates == nil {
+		return nil
+	}
+	st, err := s.FileStates.TransformationFileState(ctx, customerSlug, t)
+	return agentRunVerdict("transformation", st, err)
+}
+
 // TriggerTransformation creates a "pending" run entry, verifying ownership.
 // The worker picks it up on its next poll (same mechanism as pipelines).
 func (s *TransformationService) TriggerTransformation(ctx context.Context, callerID core.UserID, id TransformationID) (*TransformationRun, error) {
@@ -711,6 +725,9 @@ func (s *TransformationService) TriggerTransformation(ctx context.Context, calle
 	// that disabled means never), so a run queued for it would wait forever.
 	if !existing.Enabled {
 		return nil, ErrTransformationDisabled
+	}
+	if err := s.refuseAgentRunByFile(ctx, ws.Slug, existing); err != nil {
+		return nil, err
 	}
 
 	// Idempotency, as for pipelines and workflows: a run already waiting to

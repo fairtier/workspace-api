@@ -278,6 +278,9 @@ type WorkflowService struct {
 	// Schemas serialises the saves with the adopt passes and the pipeline
 	// and transformation saves (HoldSaves). Nil: no lock.
 	Schemas *TransformationSchemas
+	// FileStates reads a workflow's file on the default branch for an
+	// agent's trigger (agent_run_files.go). Nil: the row decides alone.
+	FileStates WorkflowFileStates
 	// RepoFiles fills the read surfaces' RepoFile from the render
 	// bookkeeping. Nil leaves it empty.
 	RepoFiles WorkflowDefinitionRenderReader
@@ -624,12 +627,12 @@ func (s *WorkflowService) TriggerWorkflow(ctx context.Context, callerID core.Use
 		ctx, unlock = s.Schemas.HoldSaves(ctx)
 		defer unlock()
 	}
-	_, w, err := s.ownedWorkflow(ctx, callerID, id)
+	ws, w, err := s.ownedWorkflow(ctx, callerID, id)
 	if err != nil {
 		return nil, err
 	}
-	if IsAgentCall(ctx) && !w.Enabled {
-		return nil, &ErrAgentMayNotStart{Msg: msgAgentRunsDisabledWorkflow}
+	if err := s.refuseAgentRun(ctx, ws.Slug, w); err != nil {
+		return nil, err
 	}
 	// A workflow whose every step was deleted with its target is never
 	// served to the worker, so a run queued for it would wait forever.
@@ -653,6 +656,20 @@ func (s *WorkflowService) TriggerWorkflow(ctx context.Context, callerID core.Use
 		return nil, fmt.Errorf("create workflow run: %w", err)
 	}
 	return run, nil
+}
+
+// refuseAgentRun is PipelineService.refuseAgentRun for a workflow.
+func (s *WorkflowService) refuseAgentRun(ctx context.Context, customerSlug string, w *Workflow) error {
+	switch {
+	case !IsAgentCall(ctx):
+		return nil
+	case !w.Enabled:
+		return &ErrAgentMayNotStart{Msg: msgAgentRunsDisabledWorkflow}
+	case s.FileStates == nil:
+		return nil
+	}
+	st, err := s.FileStates.WorkflowFileState(ctx, customerSlug, w)
+	return agentRunVerdict("workflow", st, err)
 }
 
 // ListWorkflowRuns pages through a workflow's runs newest first, verifying

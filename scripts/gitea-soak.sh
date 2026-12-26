@@ -8,7 +8,7 @@
 set -euo pipefail
 
 # Keep the image in lockstep with the Gitea image the box deploys.
-IMAGE="docker.gitea.com/gitea:1.26.4-rootless"
+IMAGE="docker.gitea.com/gitea:1.27.3-rootless"
 NAME="fairtier-gitea-soak"
 PORT="${GITEA_SOAK_PORT:-3939}"
 URL="http://127.0.0.1:${PORT}"
@@ -18,10 +18,13 @@ trap cleanup EXIT
 cleanup
 
 # Two tree entries a page (Gitea's default is 1000): every ListTree of the
-# soak reads a paged tree, as a large repo's is.
+# soak reads a paged tree, as a large repo's is. Three items a page of any
+# list (MAX_RESPONSE_ITEMS, default 50), whatever limit a request asks for:
+# the client must page by what Gitea answers, not by what it asked.
 docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:3000" \
   -e GITEA__security__INSTALL_LOCK=true \
   -e GITEA__api__DEFAULT_GIT_TREES_PER_PAGE=2 \
+  -e GITEA__api__MAX_RESPONSE_ITEMS=3 \
   -e GITEA__server__ROOT_URL="${URL}/" \
   "$IMAGE" >/dev/null
 

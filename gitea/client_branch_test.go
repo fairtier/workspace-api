@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,38 +90,76 @@ func TestClient_BranchExistsAndTree(t *testing.T) {
 	}
 }
 
-// The pull request of a branch: an open one wins over the newest closed
-// one, pages are read to the end, and none is nil.
+// PullRequestFor reads every page Gitea's Link header names, whatever page
+// size Gitea chose (MAX_RESPONSE_ITEMS caps the limit asked for without
+// saying so), and counts only a pull request from this repository's branch
+// into its default branch.
 func TestClient_PullRequestFor(t *testing.T) {
+	pr := func(n int, state, head, base string, headRepo int) map[string]any {
+		return map[string]any{
+			"number": n, "state": state, "html_url": fmt.Sprintf("u%d", n),
+			"head": map[string]any{"ref": head, "repo_id": headRepo},
+			"base": map[string]any{"ref": base, "repo_id": 1},
+		}
+	}
+	// Three a page, newest first, as a Gitea with MAX_RESPONSE_ITEMS=3
+	// answers limit=50.
+	pages := [][]map[string]any{
+		{pr(9, "open", "proposal/x", "dev", 1), pr(8, "open", "proposal/fork", "main", 2), pr(7, "closed", "other", "main", 1)},
+		{pr(6, "closed", "proposal/old", "main", 1), pr(5, "closed", "proposal/x", "main", 1), pr(4, "closed", "other", "main", 1)},
+		{pr(3, "open", "proposal/live", "main", 1), pr(2, "closed", "proposal/old", "main", 1), pr(1, "open", "proposal/fork", "dev", 1)},
+	}
+	noLink := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/repos/fairtier-admin/rill" {
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		}
 		if r.URL.Path != "/api/v1/repos/fairtier-admin/rill/pulls" || r.URL.Query().Get("state") != "all" {
 			t.Errorf("request %s", r.URL)
 		}
-		switch r.URL.Query().Get("page") {
-		case "1":
-			prs := make([]map[string]any, 50)
-			for i := range prs {
-				prs[i] = map[string]any{"number": 100 - i, "state": "closed", "head": map[string]any{"ref": "other"}}
-			}
-			prs[3] = map[string]any{"number": 97, "state": "closed", "html_url": "u97", "head": map[string]any{"ref": "proposal/old"}}
-			_ = json.NewEncoder(w).Encode(prs)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		switch {
+		case noLink:
+		case page < len(pages):
+			w.Header().Set("Link", fmt.Sprintf(`<http://elsewhere.test/pulls?page=%d>; rel="next",<http://elsewhere.test/pulls?page=%d>; rel="last"`, page+1, len(pages)))
+		case page == len(pages):
+			// Gitea's last page names first and prev only.
+			w.Header().Set("Link", fmt.Sprintf(`<http://elsewhere.test/pulls?page=1>; rel="first",<http://elsewhere.test/pulls?page=%d>; rel="prev"`, page-1))
 		default:
-			_, _ = w.Write([]byte(`[{"number":12,"state":"closed","head":{"ref":"proposal/old"}},{"number":7,"state":"open","html_url":"u7","head":{"ref":"proposal/live"}}]`))
+			t.Errorf("page %d read past the last page", page)
 		}
+		out := []map[string]any{}
+		if page >= 1 && page <= len(pages) {
+			out = pages[page-1]
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}))
 	defer srv.Close()
 	c := testClient(srv)
 	ctx := context.Background()
 
-	if pr, err := c.PullRequestFor(ctx, "rill", "proposal/old"); err != nil || pr == nil || pr.Number != 97 || pr.Open || pr.URL != "u97" {
-		t.Errorf("closed = %+v, %v", pr, err)
+	check := func(branch string, want int64, open bool) {
+		t.Helper()
+		got, err := c.PullRequestFor(ctx, "rill", branch)
+		switch {
+		case err != nil:
+			t.Errorf("%s: %v", branch, err)
+		case want == 0 && got != nil:
+			t.Errorf("%s = %+v, want none", branch, got)
+		case want != 0 && (got == nil || got.Number != want || got.Open != open || got.URL != fmt.Sprintf("u%d", want)):
+			t.Errorf("%s = %+v, want #%d open=%v", branch, got, want, open)
+		}
 	}
-	if pr, err := c.PullRequestFor(ctx, "rill", "proposal/live"); err != nil || pr == nil || pr.Number != 7 || !pr.Open {
-		t.Errorf("open = %+v, %v", pr, err)
-	}
-	if pr, err := c.PullRequestFor(ctx, "rill", "proposal/none"); err != nil || pr != nil {
-		t.Errorf("none = %+v, %v", pr, err)
-	}
+	check("proposal/old", 6, false)
+	check("proposal/live", 3, true) // on the last page
+	check("proposal/x", 5, false)   // the open #9 goes into dev
+	check("proposal/fork", 0, false)
+	check("proposal/none", 0, false)
+
+	// No Link header at all: read on until an empty page.
+	noLink = true
+	check("proposal/live", 3, true)
 }
 
 // A pull request goes into the repository's default branch; one that

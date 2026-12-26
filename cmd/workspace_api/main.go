@@ -206,6 +206,7 @@ func run() error {
 		Ownership:     repo,
 		Users:         commitUsers,
 		Versions:      pipelineMirror,
+		FileStates:    pipelineMirror,
 		// The local dlt-worker decrypts credentials from the checkout, and
 		// saves commit synchronously.
 		StripPollCredentials: os.Getenv("POLL_SOURCE_CREDENTIALS") != "on",
@@ -282,11 +283,12 @@ func run() error {
 		Notifications:   notificationSvc,
 		// A target rename or delete changes workflow files (step keys,
 		// cascaded steps), so every converge re-renders them after.
-		Mirror:    &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
-		Users:     commitUsers,
-		Schemas:   transformationSchemas,
-		RepoFiles: repo,
-		Logger:    logger,
+		Mirror:     &workspace.ThenSyncWorkflows{Primary: transformationMirror, Workflows: workflowMirror, Logger: logger},
+		Users:      commitUsers,
+		Schemas:    transformationSchemas,
+		FileStates: transformationMirror,
+		RepoFiles:  repo,
+		Logger:     logger,
 	}
 	transformationServer := &server.TransformationServer{Service: transformationSvc, Fingerprints: readFingerprints}
 
@@ -299,6 +301,7 @@ func run() error {
 		Mirror:          workflowMirror,
 		Users:           commitUsers,
 		Schemas:         transformationSchemas,
+		FileStates:      workflowMirror,
 		RepoFiles:       repo,
 		Logger:          logger,
 	}

@@ -75,50 +75,60 @@ const (
 )
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	_, err := c.doHeader(ctx, method, path, body, out)
+	return err
+}
+
+// doHeader is do, also returning the response's headers (nil on an error).
+func (c *Client) doHeader(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
+	var header http.Header
 	var err error
 	for attempt := 1; ; attempt++ {
-		err = c.doOnce(ctx, method, path, body, out)
+		header, err = c.doOnce(ctx, method, path, body, out)
 		// Only idempotent GETs are safe to replay, and only a transport-level
 		// blip (dial/connection refused, reset, EOF) is worth retrying — a
 		// non-2xx status is a real answer from a reachable box.
-		if err == nil || attempt >= maxAttempts || !isRetryable(method, err) {
-			return classifyTransport(method, err)
+		if err == nil {
+			return header, nil
+		}
+		if attempt >= maxAttempts || !isRetryable(method, err) {
+			return nil, classifyTransport(method, err)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(retryBackoff):
 		}
 	}
 }
 
-func (c *Client) doOnce(ctx context.Context, method, path string, body any, out any) error {
+func (c *Client) doOnce(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
 	req, err := c.buildRequest(ctx, method, path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("gitea %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("gitea %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 
 	if err := checkResponseStatus(resp, method, path); err != nil {
-		return err
+		return nil, err
 	}
 	if opt, ok := out.(optionalBody); ok {
 		// A best-effort read: the request already succeeded, and a body
 		// this client cannot read must not turn it into a failure.
 		_ = json.NewDecoder(resp.Body).Decode(opt.v)
-		return nil
+		return resp.Header, nil
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return fmt.Errorf("decode gitea response: %w", err)
+			return nil, fmt.Errorf("decode gitea response: %w", err)
 		}
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // isRetryable reports whether a failed request is safe to replay: only GETs
@@ -611,49 +621,90 @@ type pullRequestResponse struct {
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
 	Head    struct {
-		Ref string `json:"ref"`
+		Ref    string `json:"ref"`
+		RepoID int64  `json:"repo_id"`
 	} `json:"head"`
+	Base struct {
+		Ref    string `json:"ref"`
+		RepoID int64  `json:"repo_id"`
+	} `json:"base"`
 }
 
 func (p pullRequestResponse) pullRequest() *workspace.PullRequest {
 	return &workspace.PullRequest{Number: p.Number, URL: p.HTMLURL, Open: p.State == "open"}
 }
 
-// pullRequestPages bounds PullRequestFor's scan: 50 a page, so a repository
-// with some thousand pull requests; a proposal's is among the newest.
-const pullRequestPages = 40
+// maxPullRequestPages bounds PullRequestFor's scan against a server that
+// never stops saying there is a next page. Gitea serves at most its
+// MAX_RESPONSE_ITEMS a page (50 by default, fewer when configured so), so
+// this is some thousands of pull requests at the smallest page sizes one
+// would set; a proposal's is among the newest.
+const maxPullRequestPages = 500
 
-// PullRequestFor is the newest pull request from branch, in any state, or
-// nil (workspace.RepoBranchClient). An open one wins: Gitea keeps one open
-// pull request per head and base.
+// PullRequestFor is the newest pull request from branch into the
+// repository's default branch, in any state, or nil
+// (workspace.RepoBranchClient). An open one wins: Gitea keeps one open pull
+// request per head and base. Only one whose head is in this repository
+// counts (a fork's branch of the same name is somebody else's).
+//
+// The list is read page by page until Gitea's Link header names no next
+// page, never by the page size asked for: Gitea caps limit at its
+// MAX_RESPONSE_ITEMS without saying so. A response with no Link header at
+// all is read on until an empty page.
 func (c *Client) PullRequestFor(ctx context.Context, repo, branch string) (*workspace.PullRequest, error) {
+	base, err := c.defaultBranch(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
 	var newest *pullRequestResponse
-	for page := 1; page <= pullRequestPages; page++ {
+	for page := 1; page <= maxPullRequestPages; page++ {
 		var prs []pullRequestResponse
 		path := fmt.Sprintf("/api/v1/repos/%s/%s/pulls?state=all&limit=50&page=%d", Owner, url.PathEscape(repo), page)
-		if err := c.do(ctx, http.MethodGet, path, nil, &prs); err != nil {
+		header, err := c.doHeader(ctx, http.MethodGet, path, nil, &prs)
+		if err != nil {
 			return nil, err
 		}
-		if open := newestOf(prs, branch, &newest); open != nil {
+		if open := newestOf(prs, base, branch, &newest); open != nil {
 			return open.pullRequest(), nil
 		}
-		if len(prs) < 50 {
-			break
+		if len(prs) == 0 || !hasNextPage(header) {
+			if newest == nil {
+				return nil, nil
+			}
+			return newest.pullRequest(), nil
 		}
 	}
-	if newest == nil {
-		return nil, nil
-	}
-	return newest.pullRequest(), nil
+	return nil, fmt.Errorf("gitea: %s has more than %d pages of pull requests; stopped looking for %s", repo, maxPullRequestPages, branch)
 }
 
-// newestOf scans one page for branch's pull requests: the open one if there
-// is one, else it keeps the newest in *newest.
-func newestOf(prs []pullRequestResponse, branch string, newest **pullRequestResponse) *pullRequestResponse {
+// hasNextPage is whether a list response says another page follows: its
+// Link header has rel="next", or there is no Link header to say (then the
+// caller reads on until an empty page).
+func hasNextPage(h http.Header) bool {
+	links := h.Values("Link")
+	if len(links) == 0 {
+		return true
+	}
+	for _, l := range links {
+		for part := range strings.SplitSeq(l, ",") {
+			for param := range strings.SplitSeq(part, ";") {
+				if strings.EqualFold(strings.TrimSpace(param), `rel="next"`) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// newestOf scans one page for the pull requests from branch into base,
+// both in the repository listed: the open one if there is one, else it
+// keeps the newest in *newest.
+func newestOf(prs []pullRequestResponse, base, branch string, newest **pullRequestResponse) *pullRequestResponse {
 	for i := range prs {
 		p := &prs[i]
 		switch {
-		case p.Head.Ref != branch:
+		case p.Head.Ref != branch || p.Base.Ref != base || p.Head.RepoID != p.Base.RepoID:
 		case p.State == "open":
 			return p
 		case *newest == nil || p.Number > (*newest).Number:
@@ -661,6 +712,21 @@ func newestOf(prs []pullRequestResponse, branch string, newest **pullRequestResp
 		}
 	}
 	return nil
+}
+
+// defaultBranch is the repository's default branch, which a proposal's
+// pull request goes into.
+func (c *Client) defaultBranch(ctx context.Context, repo string) (string, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/repos/%s/%s", Owner, url.PathEscape(repo)), nil, &r); err != nil {
+		return "", err
+	}
+	if r.DefaultBranch == "" {
+		return "", fmt.Errorf("gitea: repository %s names no default branch", repo)
+	}
+	return r.DefaultBranch, nil
 }
 
 type createPullRequest struct {
@@ -674,18 +740,13 @@ type createPullRequest struct {
 // default branch (workspace.RepoBranchClient). Gitea answers one that
 // exists already with 409, workspace.ErrRepoFileChanged here.
 func (c *Client) OpenPullRequest(ctx context.Context, repo, branch, title, body string) (*workspace.PullRequest, error) {
-	var r struct {
-		DefaultBranch string `json:"default_branch"`
-	}
-	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/repos/%s/%s", Owner, url.PathEscape(repo)), nil, &r); err != nil {
+	base, err := c.defaultBranch(ctx, repo)
+	if err != nil {
 		return nil, err
-	}
-	if r.DefaultBranch == "" {
-		return nil, fmt.Errorf("gitea: repository %s names no default branch", repo)
 	}
 	var pr pullRequestResponse
 	path := fmt.Sprintf("/api/v1/repos/%s/%s/pulls", Owner, url.PathEscape(repo))
-	if err := c.do(ctx, http.MethodPost, path, createPullRequest{Base: r.DefaultBranch, Head: branch, Title: title, Body: body}, &pr); err != nil {
+	if err := c.do(ctx, http.MethodPost, path, createPullRequest{Base: base, Head: branch, Title: title, Body: body}, &pr); err != nil {
 		return nil, err
 	}
 	return pr.pullRequest(), nil

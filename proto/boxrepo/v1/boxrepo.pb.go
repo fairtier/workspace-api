@@ -696,11 +696,12 @@ type SetPushMirrorRequest struct {
 	// Token/password with write access to the remote repo. Passed through to
 	// the box's Gitea; never stored or logged centrally.
 	RemotePassword string `protobuf:"bytes,4,opt,name=remote_password,json=remotePassword,proto3" json:"remote_password,omitempty"`
-	// Optional: the version (GetPushMirrorResponse.version) this save was made
+	// Required: the version (GetPushMirrorResponse.version) this save was made
 	// against; "0" saves only when no mirror is recorded yet. When the mirror
 	// has changed since, nothing is written and the call fails with ABORTED
 	// and a pipeline.v1.VersionConflict detail carrying the current version.
-	// Empty is not checked.
+	// Empty is refused with INVALID_ARGUMENT (since workspace-api 0.67.0;
+	// before, it was not checked).
 	ExpectedVersion string `protobuf:"bytes,5,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -971,8 +972,10 @@ func (x *GetPushMirrorResponse) GetVersion() string {
 type DeletePushMirrorRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	// Optional: the version this delete was made against (see
-	// SetPushMirrorRequest.expected_version). Empty is not checked.
+	// Required: the version this delete was made against (see
+	// SetPushMirrorRequest.expected_version). Empty is refused with
+	// INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

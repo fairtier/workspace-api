@@ -70,20 +70,20 @@ func TestDomainError_VersionConflict(t *testing.T) {
 	}
 }
 
-// expected_version is empty (no check) or a version this API gave out.
-func TestExpectedVersion(t *testing.T) {
-	if pre, err := expectedVersion(""); err != nil || pre.Set() {
-		t.Errorf("empty: %v, %v", pre, err)
+// expected_version is required, and a version this API gave out.
+func TestRequiredVersion(t *testing.T) {
+	var cerr *connect.Error
+	if _, err := requiredVersion(""); !errors.As(err, &cerr) || cerr.Code() != connect.CodeInvalidArgument {
+		t.Errorf("empty: err = %v, want INVALID_ARGUMENT", err)
 	}
-	if pre, err := expectedVersion("0"); err != nil || !pre.Set() || pre.Version() != 0 {
+	if pre, err := requiredVersion("0"); err != nil || !pre.Set() || pre.Version() != 0 {
 		t.Errorf("0: %v, %v", pre, err)
 	}
-	if pre, err := expectedVersion("17"); err != nil || pre.Version() != 17 {
+	if pre, err := requiredVersion("17"); err != nil || pre.Version() != 17 {
 		t.Errorf("17: %v, %v", pre, err)
 	}
 	for _, bad := range []string{"x", "-1", "1.5", " 1"} {
-		var cerr *connect.Error
-		if _, err := expectedVersion(bad); !errors.As(err, &cerr) || cerr.Code() != connect.CodeInvalidArgument {
+		if _, err := requiredVersion(bad); !errors.As(err, &cerr) || cerr.Code() != connect.CodeInvalidArgument {
 			t.Errorf("%q: err = %v, want INVALID_ARGUMENT", bad, err)
 		}
 	}

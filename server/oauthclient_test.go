@@ -42,7 +42,7 @@ func TestSetOAuthClientConvergesPipelines(t *testing.T) {
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 
 	_, err := s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{
-		ClientId: "cid", ClientSecret: "csecret",
+		ClientId: "cid", ClientSecret: "csecret", ExpectedVersion: "0",
 	}))
 	if err != nil {
 		t.Fatalf("SetOAuthClient: %v", err)
@@ -57,7 +57,7 @@ func TestDeleteOAuthClientConvergesPipelines(t *testing.T) {
 	s, _ := testOAuthClientServer(mirror)
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 
-	if _, err := s.DeleteOAuthClient(ctx, connect.NewRequest(&oauthclientv1.DeleteOAuthClientRequest{})); err != nil {
+	if _, err := s.DeleteOAuthClient(ctx, connect.NewRequest(&oauthclientv1.DeleteOAuthClientRequest{ExpectedVersion: "0"})); err != nil {
 		t.Fatalf("DeleteOAuthClient: %v", err)
 	}
 	if len(mirror.synced) != 1 || mirror.synced[0] != "acme" {
@@ -73,7 +73,7 @@ func TestSetOAuthClientConvergeFailureDoesNotFailSave(t *testing.T) {
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 
 	if _, err := s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{
-		ClientId: "cid", ClientSecret: "csecret",
+		ClientId: "cid", ClientSecret: "csecret", ExpectedVersion: "0",
 	})); err != nil {
 		t.Fatalf("SetOAuthClient with failing mirror: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestSetOAuthClientStoreErrorSkipsConverge(t *testing.T) {
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 
 	if _, err := s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{
-		ClientId: "cid", ClientSecret: "csecret",
+		ClientId: "cid", ClientSecret: "csecret", ExpectedVersion: "0",
 	})); err == nil {
 		t.Fatal("SetOAuthClient with failing store: want error")
 	}
@@ -104,7 +104,7 @@ func TestSetOAuthClientNilMirror(t *testing.T) {
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 
 	if _, err := s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{
-		ClientId: "cid", ClientSecret: "csecret",
+		ClientId: "cid", ClientSecret: "csecret", ExpectedVersion: "0",
 	})); err != nil {
 		t.Fatalf("SetOAuthClient with nil mirror: %v", err)
 	}

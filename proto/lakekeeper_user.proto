@@ -53,10 +53,12 @@ message AddUserResponse {
 message RemoveUserRequest {
   // ID of the service account to remove (Casdoor app name).
   string user_id = 1;
-  // Optional: the version (LakekeeperUser.version) this removal was made
+  // Required: the version (LakekeeperUser.version) this removal was made
   // against. When the account has changed since, nothing is removed and the
   // call fails with ABORTED and a pipeline.v1.VersionConflict detail
-  // carrying the current version. Empty is not checked.
+  // carrying the current version. Empty is refused with
+  // INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+  // checked).
   string expected_version = 2;
 }
 
@@ -78,10 +80,12 @@ message UpdateUserRequest {
   string role = 2;
   // The warehouse to hold the role on, by name; empty keeps the current one.
   string warehouse_name = 3;
-  // Optional: the version (LakekeeperUser.version) this update was made
+  // Required: the version (LakekeeperUser.version) this update was made
   // against. When the account has changed since, nothing is written and the
   // call fails with ABORTED and a pipeline.v1.VersionConflict detail
-  // carrying the current version. Empty is not checked.
+  // carrying the current version. Empty is refused with
+  // INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+  // checked).
   string expected_version = 4;
 }
 

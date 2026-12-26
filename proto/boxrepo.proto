@@ -148,11 +148,12 @@ message SetPushMirrorRequest {
   // Token/password with write access to the remote repo. Passed through to
   // the box's Gitea; never stored or logged centrally.
   string remote_password = 4 [debug_redact = true];
-  // Optional: the version (GetPushMirrorResponse.version) this save was made
+  // Required: the version (GetPushMirrorResponse.version) this save was made
   // against; "0" saves only when no mirror is recorded yet. When the mirror
   // has changed since, nothing is written and the call fails with ABORTED
   // and a pipeline.v1.VersionConflict detail carrying the current version.
-  // Empty is not checked.
+  // Empty is refused with INVALID_ARGUMENT (since workspace-api 0.67.0;
+  // before, it was not checked).
   string expected_version = 5;
 }
 
@@ -193,8 +194,10 @@ message GetPushMirrorResponse {
 
 message DeletePushMirrorRequest {
   string repo = 1;
-  // Optional: the version this delete was made against (see
-  // SetPushMirrorRequest.expected_version). Empty is not checked.
+  // Required: the version this delete was made against (see
+  // SetPushMirrorRequest.expected_version). Empty is refused with
+  // INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+  // checked).
   string expected_version = 2;
 }
 

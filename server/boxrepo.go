@@ -116,7 +116,7 @@ func (s *BoxRepoServer) SetPushMirror(ctx context.Context, req *connect.Request[
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (s *BoxRepoServer) DeletePushMirror(ctx context.Context, req *connect.Reque
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

@@ -431,3 +431,22 @@ func countNotes(notes []workspace.Notification, sub string) int {
 	}
 	return n
 }
+
+// A new transformation file its schema refuses is someone's definition, so
+// the refusal is a notification, once per commit of the file.
+func TestTransformationMirror_ImportSchemaRefusalNotifies(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeMirrorRepo(map[string]string{"transformations/nightly.yaml": "display_name: Nightly\nselector: marts\nenabled: true\n"})
+	imp := &fakeTransformationImporter{}
+	m, _ := boxTransformationMirror(repo, nil, imp)
+	notes := &fakeNotifier{}
+	m.Notifications = notes
+	for range 2 {
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(imp.imported) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "selector") {
+		t.Fatalf("imported %+v, notes %+v", imp.imported, notes.notes)
+	}
+}

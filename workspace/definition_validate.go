@@ -202,3 +202,15 @@ func cmpOr(a, b string) string {
 	}
 	return b
 }
+
+// schemaRefusal reports whether reason, why a new file of kind was not
+// imported, is the file's schema (or a retired key) refusing it: a file
+// someone wrote as a definition, whom the import tells, rather than one it
+// passes over (another resource's path, a path that is no name).
+func schemaRefusal(kind DefinitionKind, content, reason string) bool {
+	if reason == "" {
+		return false
+	}
+	got, err := checkDefinitionFile(kind, content)
+	return err == nil && got == reason
+}

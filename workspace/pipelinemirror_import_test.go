@@ -380,6 +380,12 @@ func TestPipelineMirror_ImportByPath(t *testing.T) {
 			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
 		}
 	})
+	t.Run("a file its schema refuses is refused with a notification", func(t *testing.T) {
+		got, notes := importOne(t, "pipelines/orders.yaml", "display_name: Orders\nowner: me\n"+body)
+		if len(got) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "owner") {
+			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
+		}
+	})
 	t.Run("an id: line is refused, a UUID or not", func(t *testing.T) {
 		got, notes := importOne(t, "pipelines/orders.yaml", "id: nope\n"+body)
 		if len(got) != 0 {

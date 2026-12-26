@@ -100,7 +100,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	}
 	p, reason := parseImportablePipeline(content, customerSlug, filePath, taken)
 	if p == nil {
-		m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
+		m.reportUnparsed(ctx, client, customerSlug, filePath, blobSHA, content, reason)
 		return false, nil
 	}
 	reason, err = m.importRefusal(ctx, customerSlug, filePath, content, st, p, taken)
@@ -222,6 +222,18 @@ func checkImportedDataset(content string, p *Pipeline) error {
 		return nil
 	}
 	return validateNewDatasetName(p.DatasetName, "")
+}
+
+// reportUnparsed reports a new file the import could not read. One its schema
+// refuses is a file someone wrote as a pipeline, so the user is told why:
+// the stricter reading since step 8 would otherwise drop, without a word, a
+// file that used to be taken.
+func (m *PipelineMirror) reportUnparsed(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, content, reason string) {
+	if schemaRefusal(DefinitionPipeline, content, reason) {
+		m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
+		return
+	}
+	m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
 }
 
 // refuseImport is reportImportSkip for a reason the user has to act on: it also

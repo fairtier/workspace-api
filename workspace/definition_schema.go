@@ -312,16 +312,24 @@ func pipelineFileSchema() *jsonschema.Schema {
 	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
 	s.Properties["dlt_name"] = dltNameSchema()
 	s.Properties["connection"] = labelSchema("The name of the workspace connection whose Google sign-in the pipeline uses.")
-	s.Properties["source_type"] = &jsonschema.Schema{Type: "string", Enum: enumOf(pipelineSourceTypes...),
-		Description: "What the pipeline reads; it decides the shape of source_config, and cannot change from a file."}
+	s.Properties["source_type"] = &jsonschema.Schema{
+		Type: "string", Enum: enumOf(pipelineSourceTypes...),
+		Description: "What the pipeline reads; it decides the shape of source_config, and cannot change from a file.",
+	}
 	describe(prop(s, "source_config"), "The source's settings, in the shape of source_type. Never a secret.")
-	s.Properties["dataset_name"] = &jsonschema.Schema{Type: "string", MinLength: ptr(1),
-		Description: "The namespace the tables are written to."}
+	s.Properties["dataset_name"] = &jsonschema.Schema{
+		Type: "string", MinLength: ptr(1),
+		Description: "The namespace the tables are written to.",
+	}
 	describe(prop(s, "schedule"), "A cron expression the worker runs the pipeline on; absent: manual only.")
-	s.Properties["write_disposition"] = &jsonschema.Schema{Type: "string", Enum: enumOf("append", "replace", "merge"),
-		Description: "How a run writes its rows; absent means append."}
-	s.Properties["merge_strategy"] = &jsonschema.Schema{Type: "string", Enum: enumOf("delete-insert", "upsert", "insert-only", "scd2"),
-		Description: "dlt's merge strategy, for write_disposition: merge."}
+	s.Properties["write_disposition"] = &jsonschema.Schema{
+		Type: "string", Enum: enumOf("append", "replace", "merge"),
+		Description: "How a run writes its rows; absent means append.",
+	}
+	s.Properties["merge_strategy"] = &jsonschema.Schema{
+		Type: "string", Enum: enumOf("delete-insert", "upsert", "insert-only", "scd2"),
+		Description: "dlt's merge strategy, for write_disposition: merge.",
+	}
 	describe(prop(s, "enabled"), "Whether the schedule runs.")
 	return s
 }
@@ -438,8 +446,10 @@ func filesystemConfigSchema() *jsonschema.Schema {
 		schemes = append(schemes, caseless(scheme))
 	}
 	sort.Strings(schemes)
-	s.Properties["bucket_url"] = &jsonschema.Schema{Type: "string", Pattern: `^(` + strings.Join(schemes, "|") + `)://.`,
-		Description: "The bucket and prefix the files are under (s3://, gs://, az://, r2://, …), or a public http(s) URL."}
+	s.Properties["bucket_url"] = &jsonschema.Schema{
+		Type: "string", Pattern: `^(` + strings.Join(schemes, "|") + `)://.`,
+		Description: "The bucket and prefix the files are under (s3://, gs://, az://, r2://, …), or a public http(s) URL.",
+	}
 	s.Properties["file_glob"] = relativeGlob("Without tables: the files to list, relative to bucket_url.")
 	t := prop(s, "tables").Items
 	t.Description = "One table, read from the files its glob matches (or, over http(s), the files it names)."
@@ -488,8 +498,10 @@ func duckdbConfigSchema() *jsonschema.Schema {
 	s.Required = []string{"tables"}
 	ext := &jsonschema.Schema{Type: "string", Enum: sortedEnum(duckdbExtensionAllowlist)}
 	s.Properties["extension"] = describe(ext, "The extension to load.")
-	s.Properties["extensions"] = &jsonschema.Schema{Type: "array", Items: &jsonschema.Schema{Type: "string", Enum: ext.Enum}, MinItems: ptr(1),
-		Description: "The extensions to load, in order, when one reads another's filesystem (a PDF in Drive: [gdrive, pdf]). Not with extension."}
+	s.Properties["extensions"] = &jsonschema.Schema{
+		Type: "array", Items: &jsonschema.Schema{Type: "string", Enum: ext.Enum}, MinItems: ptr(1),
+		Description: "The extensions to load, in order, when one reads another's filesystem (a PDF in Drive: [gdrive, pdf]). Not with extension.",
+	}
 	s.OneOf = []*jsonschema.Schema{{Required: []string{"extension"}}, {Required: []string{"extensions"}}}
 	describe(prop(s, "attach"), "An ATTACH template; its {placeholders} are filled from the credentials' attach_params.")
 	s.Properties["tables"].MinItems = ptr(1)
@@ -510,12 +522,16 @@ func transformationFileSchema() *jsonschema.Schema {
 		"transformations/<name>.yaml, where <name> is a lowercase DNS label fixed when it is created; git credentials are never in it."
 	s.Required = []string{"enabled"}
 	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
-	s.Properties["repo_url"] = &jsonschema.Schema{Type: "string", Pattern: `^$|^` + caseless("https") + `://([^/?#@]*@)?[^/?#@]+`,
-		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository."}
+	s.Properties["repo_url"] = &jsonschema.Schema{
+		Type: "string", Pattern: `^$|^` + caseless("https") + `://([^/?#@]*@)?[^/?#@]+`,
+		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
+	}
 	describe(prop(s, "repo_ref"), "The branch, tag or commit to run; main when empty.")
 	describe(prop(s, "schedule"), "A cron expression the worker runs the transformation on; absent: on its trigger or manually.")
-	s.Properties["trigger_after_pipeline"] = &jsonschema.Schema{Type: "string", Pattern: `^$|` + labelPattern,
-		Description: "The name of the pipeline whose successful run starts this transformation."}
+	s.Properties["trigger_after_pipeline"] = &jsonschema.Schema{
+		Type: "string", Pattern: `^$|` + labelPattern,
+		Description: "The name of the pipeline whose successful run starts this transformation.",
+	}
 	describe(prop(s, "dbt_selector"), "dbt's --select; every model when absent.")
 	describe(prop(s, "enabled"), "Whether the schedule and the trigger run.")
 	sch := describe(prop(s, "schemas"), "The catalog namespaces the models are written to, which no pipeline may write to.")

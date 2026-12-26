@@ -258,10 +258,11 @@ func TestRenderPendingSurvivesFailedConvergeAndRestart(t *testing.T) {
 	}
 }
 
-// A file in the form before connection names names its connection by display
-// name: it resolves, nothing is refused or re-attached, and the converge
-// writes the name.
-func TestPipelineFileNamesConnectionByDisplayName(t *testing.T) {
+// An imported file names its connection: it is attached and the credential
+// file rendered, by the same sweep or, when that render fails, the next. A
+// line in the form before connection names (the display name) is refused
+// since step 8, and the pipeline keeps its connection.
+func TestPipelineFileImportAttachesItsConnection(t *testing.T) {
 	ctx := context.Background()
 	f := newBoxFixture(t, "conndisplay")
 	f.pipes.Connections, f.pipes.Ownership, f.pipes.RenderPending = f.r, f.r, f.r
@@ -272,7 +273,7 @@ func TestPipelineFileNamesConnectionByDisplayName(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.git.repo("pipelines")["pipelines/budget.yaml"] = "display_name: Budget\ndlt_name: pipeline_budget\nconnection: finance@example.com\n" +
+	f.git.repo("pipelines")["pipelines/budget.yaml"] = "display_name: Budget\ndlt_name: pipeline_budget\nconnection: finance\n" +
 		"source_type: google_sheets\nsource_config:\n  range_names: ['Sheet1!A1:D']\n" +
 		"  spreadsheet_url_or_id: 1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms\ndataset_name: raw_budget\nenabled: true\n"
 	// The import attaches the connection, so the box's credential file is
@@ -295,11 +296,11 @@ func TestPipelineFileNamesConnectionByDisplayName(t *testing.T) {
 	if c := f.git.repo("pipelines")["pipelines/budget.yaml"]; !strings.Contains(c, "\nconnection: finance\n") {
 		t.Errorf("rendered file:\n%s", c)
 	}
-	// An edit that writes the display name back is no change of connection.
+	// An edit that names it by display name is refused.
 	f.edit(t, "pipelines", "pipelines/budget.yaml", "connection: finance\n", "connection: finance@example.com\n")
 	f.sweep(t)
-	if n := f.notes.titled("Pipeline file edit could not be applied"); n != 0 {
-		t.Errorf("the display-name form was refused: %+v", f.notes.notes)
+	if n := f.notes.titled("Pipeline file edit could not be applied"); n != 1 {
+		t.Errorf("the display-name form was not refused: %+v", f.notes.notes)
 	}
 	if got, _ := f.r.GetPipeline(ctx, p.ID); got.ConnectionID != "c-"+f.slug {
 		t.Errorf("connection after the edit = %q", got.ConnectionID)

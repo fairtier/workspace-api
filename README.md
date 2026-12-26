@@ -232,7 +232,9 @@ else; a copy of a workspace's real files can be run through it too
 
 **A file that breaks the schema** is handled as any refused edit: the
 workspace keeps what it has, a notification names the file and the rule, and
-the next save in the Console overwrites the file. Every file the workspace
+the next save in the Console overwrites the file. A new file the schema
+refuses is not added, with a notification too (before, a new pipeline or
+transformation file that could not be read was only logged). Every file the workspace
 renders passes; a hand-written one that carries an unknown key, `id:`,
 `name:` or a name in another form needs that line changed. The message says
 which (`the file has an id: line …: remove it`, `primary_key is not a

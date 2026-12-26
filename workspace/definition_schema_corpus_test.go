@@ -17,18 +17,18 @@ import (
 // file, so the list is the whole of what an editor's check does not catch.
 var definitionSchemaGaps = map[string]string{
 	// References: what the file names must exist in the workspace.
-	"workflow/gap/unknown-pipeline.yaml":       "a step names a pipeline or transformation the workspace has (connection: likewise names a connection)",
-	"workflow/gap/step-by-id.yaml":             "a step names its target by name: an id has a name's form, and no target is named so",
-	"transformation/gap/trigger-by-id.yaml":    "trigger_after_pipeline names a pipeline the workspace has, by name: an id has a name's form",
+	"workflow/gap/unknown-pipeline.yaml":    "a step names a pipeline or transformation the workspace has (connection: likewise names a connection)",
+	"workflow/gap/step-by-id.yaml":          "a step names its target by name: an id has a name's form, and no target is named so",
+	"transformation/gap/trigger-by-id.yaml": "trigger_after_pipeline names a pipeline the workspace has, by name: an id has a name's form",
 	// Rules about the value that a pattern cannot carry.
-	"pipeline/gap/reserved-dataset.yaml":                "a dataset name whose folder, as dlt names it, the workspace keeps for its own files",
-	"pipeline/gap/duckdb-write-query.yaml":              "a duckdb table query that is not a single read",
-	"pipeline/gap/filesystem-private-host.yaml":         "an http(s) bucket_url whose host is not a public one",
-	"pipeline/gap/rest-duplicate-resource.yaml":         "the rest_api checks past its schema (unique resource names, resolve targets, merge keys, auth origins)",
-	"pipeline/gap/sql-credential-key.yaml":              "a credential-named key inside a free-form value",
+	"pipeline/gap/reserved-dataset.yaml":           "a dataset name whose folder, as dlt names it, the workspace keeps for its own files",
+	"pipeline/gap/duckdb-write-query.yaml":         "a duckdb table query that is not a single read",
+	"pipeline/gap/filesystem-private-host.yaml":    "an http(s) bucket_url whose host is not a public one",
+	"pipeline/gap/rest-duplicate-resource.yaml":    "the rest_api checks past its schema (unique resource names, resolve targets, merge keys, auth origins)",
+	"pipeline/gap/sql-credential-key.yaml":         "a credential-named key inside a free-form value",
 	"transformation/gap/repo-url-unparseable.yaml": "a repo_url net/url cannot read",
-	"workflow/gap/cron-backwards-range.yaml":            "a cron range whose start is after its end",
-	"workflow/gap/description-bytes.yaml":               "a description over the limit in bytes but not in characters",
+	"workflow/gap/cron-backwards-range.yaml":       "a cron range whose start is after its end",
+	"workflow/gap/description-bytes.yaml":          "a description over the limit in bytes but not in characters",
 }
 
 // The corpus pipelines and transformations the workflow files name.
@@ -37,6 +37,7 @@ var corpusPipelines = []Pipeline{
 	{ID: "11111111-1111-4111-8111-000000000002", CustomerSlug: "acme", Name: "customers"},
 	{ID: "11111111-1111-4111-8111-000000000003", CustomerSlug: "acme", Name: "nyc-taxi-trips"},
 }
+
 var corpusTransformations = []Transformation{
 	{ID: "22222222-2222-4222-8222-000000000001", CustomerSlug: "acme", Name: "nightly-marts"},
 }

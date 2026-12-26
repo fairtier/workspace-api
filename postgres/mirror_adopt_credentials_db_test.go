@@ -159,7 +159,7 @@ func TestAdoptedEditKeepsStoredCredentials(t *testing.T) {
 		const secret = `{"connection_string":"postgres://u:s3cret@db.example.com/app"}`
 		p := &workspace.Pipeline{
 			CustomerSlug: f.slug, Name: "orders", DisplayName: "Orders", SourceType: "sql_database",
-			SourceConfig: []byte(`{"table_names":["orders"]}`), SourceCredentials: []byte(secret),
+			SourceConfig: []byte(`{"tables":["orders"]}`), SourceCredentials: []byte(secret),
 			DatasetName: "raw", Enabled: true, CreatedAt: now, UpdatedAt: now,
 		}
 		if err := f.r.CreatePipeline(ctx, p); err != nil {

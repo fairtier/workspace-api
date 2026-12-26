@@ -21,7 +21,8 @@ import (
 // read hands it to this package as oauth.connection_id in the pipeline's
 // credentials (CredentialsWithConnection), the shape the poll and the
 // .credentials.age render resolve into the connection's refresh token and a
-// file's line is applied to, and a write stores that back in the column:
+// file's line is applied to, and a write stores that back in the column
+// (and, since 0.67, not in the stored credentials):
 //
 //   - a name the workspace has attaches that connection (the oauth member of
 //     the credentials becomes {connection_id}; a google_sheets pipeline whose

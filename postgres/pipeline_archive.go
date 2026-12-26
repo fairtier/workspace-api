@@ -163,7 +163,7 @@ func (r *Repository) MovePipeline(ctx context.Context, p *workspace.Pipeline) er
 }
 
 func (r *Repository) unarchive(ctx context.Context, tx *sql.Tx, p *workspace.Pipeline) error {
-	encCreds, err := r.encryptCredentials(emptyJSONObject(p.SourceCredentials))
+	encCreds, err := r.encryptCredentials(emptyJSONObject(workspace.StoredCredentials(p.SourceType, p.SourceCredentials)))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}

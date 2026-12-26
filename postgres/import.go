@@ -20,7 +20,7 @@ func (r *Repository) ImportPipeline(ctx context.Context, p *workspace.Pipeline) 
 	if p.DisplayName == "" {
 		p.DisplayName = p.Name
 	}
-	encCreds, err := r.encryptCredentials(emptyJSONObject(p.SourceCredentials))
+	encCreds, err := r.encryptCredentials(emptyJSONObject(workspace.StoredCredentials(p.SourceType, p.SourceCredentials)))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}

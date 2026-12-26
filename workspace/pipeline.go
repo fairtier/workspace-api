@@ -78,9 +78,8 @@ type Pipeline struct {
 	// SourceCredentials the reference it names (CredentialsWithConnection),
 	// whatever the stored credentials' own copy says, and a write stores the
 	// reference SourceCredentials carry (CredentialConnectionRef) in it, a
-	// reference to a connection the workspace does not have as "". The
-	// stored credentials keep the copy for a rollback to a release that
-	// reads it there (≤ 0.65).
+	// reference to a connection the workspace does not have as "". Since
+	// 0.67 the stored credentials keep no copy of it (StoredCredentials).
 	ConnectionID string
 	// ConnectionName is the name (slug) of the connection ConnectionID
 	// names, "" with it: read with it.

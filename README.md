@@ -599,15 +599,16 @@ there, `"0"` means "expect none": a set that must create, a delete that
 must find nothing. When the resource has changed since
 that version, nothing is written (nothing is committed to git either) and
 the call fails with `ABORTED` and a `pipeline.v1.VersionConflict` detail
-carrying the current version: read again, redo the change. Since 0.65.0 it is
-**required** on every one of them but the last six: one without is refused
-with `INVALID_ARGUMENT`. Every client of the release sends it: the Console
-since 0.30.0 and the MCP tools, which read before they write (a rollback of
-the Console below 0.30.0 needs workspace-api below 0.65.0 too). `UpdateUser`,
-`RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror` and
-`DeletePushMirror` still take an empty one and overwrite whatever is there,
-because the Console does not send theirs yet; they become required the
-release after a Console that does. A delete of what is already gone stays
+carrying the current version: read again, redo the change. It is
+**required** on every one of them: one without is refused with
+`INVALID_ARGUMENT`. Since 0.65.0 on the first thirteen, which every client
+of that release sends (the Console since 0.30.0 and the MCP tools, which
+read before they write), and since 0.67.0 on the last six too (`UpdateUser`,
+`RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror`,
+`DeletePushMirror`), which the Console sends since 0.31.0 and no MCP tool
+calls. A rollback of the Console below 0.30.0 needs workspace-api below
+0.65.0, and one below 0.31.0 needs it below 0.67.0: the older Console's
+saves of those six would be refused, never applied blindly. A delete of what is already gone stays
 a success (a pipeline already archived) or `NOT_FOUND`, never a conflict.
 Access tokens have no version: nothing about a token changes after it is
 minted, and a revoke is final.

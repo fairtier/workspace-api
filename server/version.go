@@ -32,12 +32,12 @@ func expectedVersion(s string) (workspace.Precondition, error) {
 }
 
 // requiredVersion is expectedVersion for the writes that must name the
-// version they were made against (workspace as code, step 8): an update or
-// delete of a pipeline, transformation, workflow, connection or warehouse.
-// Every client of the release sends it: the Console since 0.30.0, the MCP
-// tools, which read before they write. The push mirror, the OAuth client and
-// the catalog service accounts still take an empty one, because the Console
-// does not send theirs yet.
+// version they were made against (workspace as code, step 8): every update
+// and delete. Pipelines, transformations, workflows, connections and
+// warehouses since 0.65.0 (the Console since 0.30.0 and the MCP tools, which
+// read before they write, send it); the push mirror, the OAuth client and the
+// catalog service accounts since 0.67.0 (the Console since 0.31.0; no MCP
+// tool writes them).
 func requiredVersion(s string) (workspace.Precondition, error) {
 	if s == "" {
 		return workspace.Precondition{}, connect.NewError(connect.CodeInvalidArgument,

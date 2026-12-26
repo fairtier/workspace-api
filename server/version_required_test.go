@@ -8,7 +8,10 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/fairtier/workspace-api/core"
+	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
 	connectionv1 "github.com/fairtier/workspace-api/proto/connection/v1"
+	lakekeeperuserv1 "github.com/fairtier/workspace-api/proto/lakekeeper_user/v1"
+	oauthclientv1 "github.com/fairtier/workspace-api/proto/oauthclient/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
 	warehousev1 "github.com/fairtier/workspace-api/proto/warehouse/v1"
@@ -18,12 +21,15 @@ import (
 
 // Since step 8 of workspace as code an update or delete of a pipeline,
 // transformation, workflow, connection or warehouse names the version it was
-// made against; one without is refused before anything is read or written.
+// made against (0.65.0), and since 0.67.0 one of a push mirror, the OAuth
+// client or a catalog service account does too; one without is refused
+// before anything is read or written.
 func TestRequiredVersions(t *testing.T) {
 	ctx := core.ContextWithUserID(context.Background(), "u1")
 	ws := &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme"}}
 	p, tr, wf := &PipelineServer{}, &TransformationServer{}, &WorkflowServer{}
 	c, wh := &ConnectionServer{Workspaces: ws}, &WarehouseServer{}
+	users, repos, oauth := &LakekeeperUserServer{}, &BoxRepoServer{}, &OAuthClientServer{Workspaces: ws}
 	for name, call := range map[string]func() error{
 		"UpdatePipeline": func() error {
 			_, err := p.UpdatePipeline(ctx, connect.NewRequest(&pipelinev1.UpdatePipelineRequest{Id: "p1"}))
@@ -75,6 +81,30 @@ func TestRequiredVersions(t *testing.T) {
 		},
 		"DeleteWarehouse": func() error {
 			_, err := wh.DeleteWarehouse(ctx, connect.NewRequest(&warehousev1.DeleteWarehouseRequest{Id: "default"}))
+			return err
+		},
+		"UpdateUser": func() error {
+			_, err := users.UpdateUser(ctx, connect.NewRequest(&lakekeeperuserv1.UpdateUserRequest{UserId: "sa1", Role: "reader"}))
+			return err
+		},
+		"RemoveUser": func() error {
+			_, err := users.RemoveUser(ctx, connect.NewRequest(&lakekeeperuserv1.RemoveUserRequest{UserId: "sa1"}))
+			return err
+		},
+		"SetOAuthClient": func() error {
+			_, err := oauth.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{ClientId: "cid", ClientSecret: "s"}))
+			return err
+		},
+		"DeleteOAuthClient": func() error {
+			_, err := oauth.DeleteOAuthClient(ctx, connect.NewRequest(&oauthclientv1.DeleteOAuthClientRequest{}))
+			return err
+		},
+		"SetPushMirror": func() error {
+			_, err := repos.SetPushMirror(ctx, connect.NewRequest(&boxrepov1.SetPushMirrorRequest{Repo: "rill", RemoteUrl: "https://git.example.com/x.git"}))
+			return err
+		},
+		"DeletePushMirror": func() error {
+			_, err := repos.DeletePushMirror(ctx, connect.NewRequest(&boxrepov1.DeletePushMirrorRequest{Repo: "rill"}))
 			return err
 		},
 	} {

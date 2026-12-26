@@ -151,10 +151,12 @@ type RemoveUserRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the service account to remove (Casdoor app name).
 	UserId string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	// Optional: the version (LakekeeperUser.version) this removal was made
+	// Required: the version (LakekeeperUser.version) this removal was made
 	// against. When the account has changed since, nothing is removed and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail
-	// carrying the current version. Empty is not checked.
+	// carrying the current version. Empty is refused with
+	// INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -310,10 +312,12 @@ type UpdateUserRequest struct {
 	Role string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
 	// The warehouse to hold the role on, by name; empty keeps the current one.
 	WarehouseName string `protobuf:"bytes,3,opt,name=warehouse_name,json=warehouseName,proto3" json:"warehouse_name,omitempty"`
-	// Optional: the version (LakekeeperUser.version) this update was made
+	// Required: the version (LakekeeperUser.version) this update was made
 	// against. When the account has changed since, nothing is written and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail
-	// carrying the current version. Empty is not checked.
+	// carrying the current version. Empty is refused with
+	// INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

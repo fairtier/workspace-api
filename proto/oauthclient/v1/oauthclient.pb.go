@@ -201,7 +201,7 @@ type SetOAuthClientRequest struct {
 	ClientId string `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	// OAuth client secret. Write-only — never returned by GetOAuthClient.
 	ClientSecret string `protobuf:"bytes,3,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
-	// Optional: the version (GetOAuthClientResponse.version) this save was made
+	// Required: the version (GetOAuthClientResponse.version) this save was made
 	// against; "0" saves only when none is stored yet. When the pair has
 	// changed since, nothing is written and the call fails with ABORTED and a
 	// pipeline.v1.VersionConflict detail carrying the current version. Empty
@@ -318,8 +318,10 @@ type DeleteOAuthClientRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Provider key; empty defaults to "google".
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Optional: the version this delete was made against (see
-	// SetOAuthClientRequest.expected_version). Empty is not checked.
+	// Required: the version this delete was made against (see
+	// SetOAuthClientRequest.expected_version). Empty is refused with
+	// INVALID_ARGUMENT (since workspace-api 0.67.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

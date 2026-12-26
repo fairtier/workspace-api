@@ -77,7 +77,7 @@ func (s *OAuthClientServer) SetOAuthClient(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, err
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (s *OAuthClientServer) DeleteOAuthClient(ctx context.Context, req *connect.
 	if err != nil {
 		return nil, err
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

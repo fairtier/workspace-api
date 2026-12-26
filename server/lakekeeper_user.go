@@ -54,7 +54,7 @@ func (s *LakekeeperUserServer) RemoveUser(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (s *LakekeeperUserServer) UpdateUser(ctx context.Context, req *connect.Requ
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

@@ -378,11 +378,11 @@ const file_oauthclient_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x06 \x01(\tR\tupdatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_by\x18\a \x01(\tR\tupdatedBy\"u\n" +
+	"updated_by\x18\a \x01(\tR\tupdatedBy\"z\n" +
 	"\x15SetOAuthClientRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1b\n" +
-	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12#\n" +
-	"\rclient_secret\x18\x03 \x01(\tR\fclientSecret\"X\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12(\n" +
+	"\rclient_secret\x18\x03 \x01(\tB\x03\x80\x01\x01R\fclientSecret\"X\n" +
 	"\x16SetOAuthClientResponse\x12>\n" +
 	"\x06client\x18\x01 \x01(\v2&.oauthclient.v1.GetOAuthClientResponseR\x06client\"6\n" +
 	"\x18DeleteOAuthClientRequest\x12\x1a\n" +

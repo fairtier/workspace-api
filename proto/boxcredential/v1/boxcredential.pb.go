@@ -221,10 +221,10 @@ var File_boxcredential_proto protoreflect.FileDescriptor
 
 const file_boxcredential_proto_rawDesc = "" +
 	"\n" +
-	"\x13boxcredential.proto\x12\x10boxcredential.v1\"v\n" +
+	"\x13boxcredential.proto\x12\x10boxcredential.v1\"{\n" +
 	"\x1eDepositFederationClientRequest\x12\x1b\n" +
-	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12#\n" +
-	"\rclient_secret\x18\x02 \x01(\tR\fclientSecret\x12\x12\n" +
+	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12(\n" +
+	"\rclient_secret\x18\x02 \x01(\tB\x03\x80\x01\x01R\fclientSecret\x12\x12\n" +
 	"\x04note\x18\x03 \x01(\tR\x04note\"!\n" +
 	"\x1fDepositFederationClientResponse\",\n" +
 	"\x16FetchBoxSecretsRequest\x12\x12\n" +

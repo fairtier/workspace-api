@@ -267,7 +267,7 @@ func (s *BoxRepoService) DeleteFile(ctx context.Context, callerID core.UserID, r
 		return err
 	}
 	if message == "" {
-		message = fmt.Sprintf("Delete %s via FairTier Console", filePath)
+		message = fmt.Sprintf("Delete %s", filePath)
 	}
 	return client.DeleteContents(ctx, repo, filePath, sha, message, resolveCommitAuthor(ctx, s.Users, callerID))
 }
@@ -340,7 +340,7 @@ func (s *BoxRepoService) clientFor(ctx context.Context, callerID core.UserID, re
 	if err != nil {
 		return nil, err
 	}
-	return s.NewClient(baseURL, cred.Username, cred.Token), nil
+	return auditRepoClient(s.NewClient(baseURL, cred.Username, cred.Token), s.Logger), nil
 }
 
 // mirrorClientFor is clientFor's twin for the push-mirror surface, with its

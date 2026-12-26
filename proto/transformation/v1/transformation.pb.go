@@ -1802,12 +1802,12 @@ const file_transformation_proto_rawDesc = "" +
 	"\rmodel_results\x18\v \x01(\tR\fmodelResults\x12#\n" +
 	"\rerror_message\x18\f \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\r \x01(\tR\tcreatedAt\"\x9a\x03\n" +
+	"created_at\x18\r \x01(\tR\tcreatedAt\"\x9f\x03\n" +
 	"\x1bCreateTransformationRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x02 \x01(\tR\arepoUrl\x12\x19\n" +
-	"\brepo_ref\x18\x03 \x01(\tR\arepoRef\x12'\n" +
-	"\x0fgit_credentials\x18\x04 \x01(\tR\x0egitCredentials\x12\x1a\n" +
+	"\brepo_ref\x18\x03 \x01(\tR\arepoRef\x12,\n" +
+	"\x0fgit_credentials\x18\x04 \x01(\tB\x03\x80\x01\x01R\x0egitCredentials\x12\x1a\n" +
 	"\bschedule\x18\x05 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\x06 \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
 	"\fdbt_selector\x18\a \x01(\tR\vdbtSelector\x12\x18\n" +
@@ -1827,13 +1827,13 @@ const file_transformation_proto_rawDesc = "" +
 	"\x19GetTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\x12E\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2$.transformation.v1.TransformationRunR\n" +
-	"recentRuns\"\x8e\x04\n" +
+	"recentRuns\"\x93\x04\n" +
 	"\x1bUpdateTransformationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x03 \x01(\tR\arepoUrl\x12\x19\n" +
-	"\brepo_ref\x18\x04 \x01(\tR\arepoRef\x12'\n" +
-	"\x0fgit_credentials\x18\x05 \x01(\tR\x0egitCredentials\x12\x1a\n" +
+	"\brepo_ref\x18\x04 \x01(\tR\arepoRef\x12,\n" +
+	"\x0fgit_credentials\x18\x05 \x01(\tB\x03\x80\x01\x01R\x0egitCredentials\x12\x1a\n" +
 	"\bschedule\x18\x06 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\a \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
 	"\fdbt_selector\x18\b \x01(\tR\vdbtSelector\x12\x18\n" +
@@ -1866,13 +1866,13 @@ const file_transformation_proto_rawDesc = "" +
 	"\x1fGetTransformationConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"y\n" +
 	" GetTransformationConfigsResponse\x12U\n" +
-	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\xeb\x03\n" +
+	"\x0ftransformations\x18\x01 \x03(\v2+.transformation.v1.TransformationConfigItemR\x0ftransformations\"\xf0\x03\n" +
 	"\x18TransformationConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x03 \x01(\tR\arepoUrl\x12\x19\n" +
-	"\brepo_ref\x18\x04 \x01(\tR\arepoRef\x12'\n" +
-	"\x0fgit_credentials\x18\x05 \x01(\tR\x0egitCredentials\x12\x1a\n" +
+	"\brepo_ref\x18\x04 \x01(\tR\arepoRef\x12,\n" +
+	"\x0fgit_credentials\x18\x05 \x01(\tB\x03\x80\x01\x01R\x0egitCredentials\x12\x1a\n" +
 	"\bschedule\x18\x06 \x01(\tR\bschedule\x129\n" +
 	"\x19trigger_after_pipeline_id\x18\a \x01(\tR\x16triggerAfterPipelineId\x12!\n" +
 	"\fdbt_selector\x18\b \x01(\tR\vdbtSelector\x12\x18\n" +

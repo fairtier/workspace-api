@@ -46,7 +46,7 @@ func (s *BoxRepoService) PutFileCommit(ctx context.Context, callerID core.UserID
 		return RepoPutResult{}, err
 	}
 	if message == "" {
-		message = fmt.Sprintf("Update %s via FairTier Console", filePath)
+		message = fmt.Sprintf("Update %s", filePath)
 	}
 	var res RepoPutResult
 	if s.WriteObserver != nil {

@@ -96,7 +96,7 @@ message CreateAccessTokenResponse {
   AccessToken token = 1;
   // The plaintext bearer secret ("ftw_" + 64 hex characters). Shown once:
   // it is not stored and no RPC returns it again.
-  string secret = 2;
+  string secret = 2 [debug_redact = true];
 }
 
 message ListAccessTokensRequest {}
@@ -144,7 +144,7 @@ message CreateWorkspaceAccessTokenResponse {
   // The stored token's metadata, owner_kind ACCESS_TOKEN_OWNER_WORKSPACE.
   AccessToken token = 1;
   // The plaintext bearer secret, shown once, as in CreateAccessTokenResponse.
-  string secret = 2;
+  string secret = 2 [debug_redact = true];
 }
 
 // AccessTokenOwner says who a token belongs to.

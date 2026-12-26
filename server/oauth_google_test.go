@@ -219,7 +219,7 @@ func TestGoogleOAuthCallback_Success(t *testing.T) {
 		t.Fatalf("SignState: %v", err)
 	}
 	store := &stubGrantStore{}
-	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com")
+	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com", nil)
 
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, "/oauth/google/callback?code=abc&state="+state, nil))
@@ -258,7 +258,7 @@ func TestGoogleOAuthCallback_Success(t *testing.T) {
 func TestGoogleOAuthCallback_Denied(t *testing.T) {
 	client := testOAuthClient(t, "")
 	store := &stubGrantStore{}
-	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com")
+	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com", nil)
 
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, "/oauth/google/callback?error=access_denied&state=x", nil))
@@ -277,7 +277,7 @@ func TestGoogleOAuthCallback_Denied(t *testing.T) {
 // never pressed.
 func TestGoogleOAuthCallback_RefusalNamesTheFix(t *testing.T) {
 	client := testOAuthClient(t, "")
-	h := GoogleOAuthCallbackHandler(slog.Default(), client, &stubGrantStore{}, testCustomerClients(), "https://console.fairtier.com")
+	h := GoogleOAuthCallbackHandler(slog.Default(), client, &stubGrantStore{}, testCustomerClients(), "https://console.fairtier.com", nil)
 
 	page := func(query string) string {
 		rec := httptest.NewRecorder()
@@ -302,7 +302,7 @@ func TestGoogleOAuthCallback_RefusalNamesTheFix(t *testing.T) {
 // echo the code only when it looks like one.
 func TestGoogleOAuthCallback_RefusalEchoesNothingArbitrary(t *testing.T) {
 	client := testOAuthClient(t, "")
-	h := GoogleOAuthCallbackHandler(slog.Default(), client, &stubGrantStore{}, testCustomerClients(), "https://console.fairtier.com")
+	h := GoogleOAuthCallbackHandler(slog.Default(), client, &stubGrantStore{}, testCustomerClients(), "https://console.fairtier.com", nil)
 
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet,
@@ -323,7 +323,7 @@ func TestGoogleOAuthCallback_RefusalEchoesNothingArbitrary(t *testing.T) {
 func TestGoogleOAuthCallback_BadState(t *testing.T) {
 	client := testOAuthClient(t, "")
 	store := &stubGrantStore{}
-	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com")
+	h := GoogleOAuthCallbackHandler(slog.Default(), client, store, testCustomerClients(), "https://console.fairtier.com", nil)
 
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodGet, "/oauth/google/callback?code=abc&state=tampered", nil))

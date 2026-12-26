@@ -728,10 +728,10 @@ const file_connection_proto_rawDesc = "" +
 	"\x15GetConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
-	"connection\"\x98\x01\n" +
+	"connection\"\x9d\x01\n" +
 	"\x17CreateConnectionRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12(\n" +
-	"\x0fgoogle_grant_id\x18\x02 \x01(\tH\x00R\rgoogleGrantId\x12!\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
+	"\x0fgoogle_grant_id\x18\x02 \x01(\tB\x03\x80\x01\x01H\x00R\rgoogleGrantId\x12!\n" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x04 \x01(\tR\x04slugB\b\n" +
 	"\x06source\"U\n" +

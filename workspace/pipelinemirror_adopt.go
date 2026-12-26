@@ -102,13 +102,15 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 	if err := m.attachPendingConnections(ctx, st); err != nil {
 		return st.reRender, err
 	}
-	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
+	m.flagForeignCredentialFiles(ctx, client, customerSlug, st.pipelines, st.ageTree)
 	return st.reRender, nil
 }
 
 // pipelineAdoptState is the snapshot one adopt pass works from: the two
 // managed file sets in the repo tree, and the rows they map onto.
 type pipelineAdoptState struct {
+	// client is the repo the pass reads, for the audit trail's commit list.
+	client    RepoFileClient
 	pipelines []Pipeline
 	renders   map[PipelineID]PipelineDefinitionRender
 	yamlTree  map[string]string
@@ -147,7 +149,7 @@ func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", pipelinesRepo, err)
 	}
-	st := &pipelineAdoptState{repoEmpty: len(tree) == 0}
+	st := &pipelineAdoptState{client: client, repoEmpty: len(tree) == 0}
 	st.saved, _ = savedOf(ctx, planePipelines)
 	st.yamlTree, st.ageTree = partitionPipelineTree(tree)
 
@@ -184,11 +186,11 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 		return err
 	}
 	if adopted == nil {
-		m.refuseAdoption(ctx, p, row.Path, treeSHA, refuseReason)
+		m.refuseAdoption(ctx, client, p, row.Path, treeSHA, refuseReason)
 		return nil
 	}
 
-	if err := m.storeAdopted(ctx, st, adopted, current.UnresolvedConnection, change); err != nil {
+	if err := m.storeAdoptedEdit(ctx, client, st, adopted, current, change, row.Path, treeSHA); err != nil {
 		return fmt.Errorf("adopt %s: %w", row.Path, err)
 	}
 	recordAdoption(ctx, planePipelines, outcomeAdopted,
@@ -196,6 +198,18 @@ func (m *PipelineMirror) adoptDefinition(ctx context.Context, client RepoFileCli
 	m.recordDefinitionRender(ctx, p.ID, row.Path, treeSHA)
 	m.notifyAdopted(ctx, p.CustomerSlug, row.Path, p.ID)
 	return nil
+}
+
+// storeAdoptedEdit is storeAdopted as a git change in the audit trail: not
+// written when it cannot be recorded.
+func (m *PipelineMirror) storeAdoptedEdit(ctx context.Context, client RepoFileClient, st *pipelineAdoptState, adopted, current *Pipeline, change connectionChange, filePath, treeSHA string) error {
+	ev, err := beginGitChange(ctx, client, current.CustomerSlug, gitAdopt, pipelinesRepo, filePath, string(current.ID), treeSHA)
+	if err != nil {
+		return err
+	}
+	err = m.storeAdopted(ctx, st, adopted, current.UnresolvedConnection, change)
+	finishGitChange(ctx, ev, "", err)
+	return err
 }
 
 // storeAdopted writes an adopted edit and what it did to the connection; an
@@ -363,13 +377,14 @@ func refusalReason(sourceType string, err error) string {
 
 // refuseAdoption records the refused sha (once-per-commit notification
 // guard) and tells the user their edit could not be taken over.
-func (m *PipelineMirror) refuseAdoption(ctx context.Context, p *Pipeline, filePath, treeSHA, reason string) {
+func (m *PipelineMirror) refuseAdoption(ctx context.Context, client RepoFileClient, p *Pipeline, filePath, treeSHA, reason string) {
 	if err := m.DefinitionRenders.MarkPipelineDefinitionRefused(ctx, p.ID, treeSHA); err != nil {
 		if m.Logger != nil {
 			m.Logger.WarnContext(ctx, "mark definition refused", "pipeline", p.ID, "err", err)
 		}
 		return
 	}
+	recordGitRefusal(ctx, client, p.CustomerSlug, gitRefused, pipelinesRepo, filePath, string(p.ID), treeSHA, "invalid_argument")
 	// The reason is the whole value of this signal: a box whose users keep
 	// hand-editing files the plane then refuses shows up here as one repeated
 	// reason, which no counter of "refusals" alone would tell apart.
@@ -436,7 +451,7 @@ func (m *PipelineMirror) notifyReservedDataset(ctx context.Context, p *Pipeline)
 // without any repo write), and records each new commit to a file already
 // box-managed. Requires the ownership store; telling a foreign commit from
 // the mirror's own also needs the credential render bookkeeping.
-func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, customerSlug string, pipelines []Pipeline, ageTree map[string]string) {
+func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, client RepoFileClient, customerSlug string, pipelines []Pipeline, ageTree map[string]string) {
 	if m.Ownership == nil {
 		return
 	}
@@ -455,7 +470,7 @@ func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, custome
 		filePath := "pipelines/" + slugs[p.ID] + ".credentials.age"
 		treeSHA, inTree := ageTree[filePath]
 		if p.CredentialsExternal {
-			m.trackExternalCredentials(ctx, p, treeSHA)
+			m.trackExternalCredentials(ctx, client, p, filePath, treeSHA)
 			continue
 		}
 		row, ok := renders[p.ID]
@@ -465,18 +480,24 @@ func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, custome
 		if !inTree || treeSHA == row.BlobSHA {
 			continue
 		}
-		m.markCredentialsExternal(ctx, filePath, p.ID, treeSHA)
+		m.markCredentialsExternal(ctx, client, filePath, p.ID, treeSHA)
 	}
 }
 
 // trackExternalCredentials records a new commit to (or the removal of) a
 // box-managed .credentials.age file: the credentials live only there, so
 // its blob SHA is what moves the pipeline's version when they change.
-func (m *PipelineMirror) trackExternalCredentials(ctx context.Context, p Pipeline, treeSHA string) {
+func (m *PipelineMirror) trackExternalCredentials(ctx context.Context, client RepoFileClient, p Pipeline, filePath, treeSHA string) {
 	if treeSHA == p.CredentialsExternalSHA {
 		return
 	}
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, true, treeSHA); err != nil && m.Logger != nil {
+	ev, err := beginGitChange(ctx, client, p.CustomerSlug, gitCredentials, pipelinesRepo, filePath, string(p.ID), treeSHA)
+	if err != nil {
+		return // not recorded, not written: the next pass sees the commit again
+	}
+	err = m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, true, treeSHA)
+	finishGitChange(ctx, ev, "", err)
+	if err != nil && m.Logger != nil {
 		m.Logger.WarnContext(ctx, "record external credentials commit", "pipeline", p.ID, "err", err)
 	}
 }
@@ -499,6 +520,9 @@ type AdoptSweeper struct {
 	Workflows  *WorkflowMirror
 	Workspaces WorkspaceLister
 	Logger     *slog.Logger
+	// Audit, optional, records what the sweep adopts and every file its
+	// converges commit (a system event per file).
+	Audit *Auditor
 	// ConvergeOnStart renders each workspace's repos once, right after the
 	// first adopt pass, so whatever this process renders differently from
 	// the process before it reaches the repo without waiting for a save: a
@@ -568,7 +592,8 @@ func (s *AdoptSweeper) converge(ctx context.Context, adopted []adoptedKinds) {
 			if !k.ok {
 				continue
 			}
-			if err := k.sync.SyncCustomer(ctx, a.slug, nil); err != nil {
+			cctx := ContextWithAuditSlug(s.Audit.SystemScope(ctx, "converge", "converge.startup"), a.slug)
+			if err := k.sync.SyncCustomer(cctx, a.slug, nil); err != nil {
 				s.Logger.WarnContext(ctx, "startup converge", "customer", a.slug, "repo_plane", k.name, "err", err)
 			}
 		}
@@ -608,6 +633,7 @@ func (s *AdoptSweeper) sweep(ctx context.Context) []adoptedKinds {
 // mirror's deletions run only when its changes did: a file it could not read
 // is not a file that is gone. It reports which passes ran and succeeded.
 func (s *AdoptSweeper) adoptSlug(ctx context.Context, slug string) adoptedKinds {
+	ctx = ContextWithAuditSlug(s.Audit.SystemScope(ctx, "adopt-sweep", "converge.render"), slug)
 	hctx, unlock := s.schemas().HoldSaves(ctx)
 	ok, schemasChanged, reRender := s.adoptSlugLocked(hctx, slug)
 	unlock()

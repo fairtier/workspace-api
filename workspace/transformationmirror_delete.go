@@ -174,7 +174,7 @@ func (m *TransformationMirror) deleteMissing(ctx context.Context, st *transforma
 		if held[f.id] {
 			continue
 		}
-		ok, err := m.adoptDeletion(ctx, TransformationID(f.id), f.path, st.renders[TransformationID(f.id)])
+		ok, err := m.adoptDeletion(ctx, st.client, TransformationID(f.id), f.path, st.renders[TransformationID(f.id)])
 		if err != nil {
 			return deleted, err
 		}
@@ -272,6 +272,9 @@ func (m *TransformationMirror) reportHeld(ctx context.Context, customerSlug stri
 	if !m.deletionSkips.firstReport(transformationsDir, strings.Join(held, "\n")) {
 		return
 	}
+	for _, f := range held {
+		recordGitRefusal(ctx, nil, customerSlug, gitDeleteHeld, transformationsRepo, f, "", "", "failed_precondition")
+	}
 	recordAdoption(ctx, planeTransformations, outcomeSkipped, attrReason.String("mass deletion"))
 	if m.Logger != nil {
 		m.Logger.WarnContext(ctx, "transformation files removed in bulk; deleting nothing", "slug", customerSlug, "files", held)
@@ -288,7 +291,7 @@ func (m *TransformationMirror) reportHeld(ctx context.Context, customerSlug stri
 // adoptDeletion deletes one transformation whose file was removed, or
 // records why it can't be: a workflow step runs it. It reports whether it
 // deleted.
-func (m *TransformationMirror) adoptDeletion(ctx context.Context, id TransformationID, filePath string, row TransformationDefinitionRender) (bool, error) {
+func (m *TransformationMirror) adoptDeletion(ctx context.Context, client RepoFileClient, id TransformationID, filePath string, row TransformationDefinitionRender) (bool, error) {
 	t, err := m.Transformations.GetTransformation(ctx, id)
 	if errors.Is(err, ErrTransformationNotFound) {
 		return false, nil
@@ -296,17 +299,31 @@ func (m *TransformationMirror) adoptDeletion(ctx context.Context, id Transformat
 	if err != nil {
 		return false, fmt.Errorf("get transformation %s: %w", id, err)
 	}
+	// Asked first, so a deletion held for its dependants is not an event
+	// on every pass: refuseDeletion records it once.
+	if deps, derr := m.Transformations.TransformationDependants(ctx, id); derr == nil && len(deps) > 0 {
+		m.refuseDeletion(ctx, t, filePath, row, &ErrInUse{Dependants: deps})
+		return false, nil
+	}
+	ev, err := beginGitChange(ctx, client, t.CustomerSlug, gitDelete, transformationsRepo, filePath, string(id), "")
+	if err != nil {
+		return false, fmt.Errorf("adopt deletion of %s: %w", filePath, err)
+	}
 	err = m.Transformations.DeleteTransformation(ctx, id, Precondition{})
 	var inUse *ErrInUse
 	switch {
 	case errors.As(err, &inUse):
+		ev.Finish(ctx, AuditInvalid, "failed_precondition", nil)
 		m.refuseDeletion(ctx, t, filePath, row, inUse)
 		return false, nil
 	case errors.Is(err, ErrTransformationNotFound):
+		ev.Finish(ctx, AuditInvalid, "not_found", nil)
 		return false, nil
 	case err != nil:
+		finishGitChange(ctx, ev, "", err)
 		return false, fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}
+	finishGitChange(ctx, ev, "", nil)
 	m.deletionSkips.forget(filePath)
 	recordAdoption(ctx, planeTransformations, outcomeDeleted, attrRepoPath.String(filePath), attrTransformID.String(string(id)))
 	m.notify(ctx, Notification{
@@ -330,6 +347,7 @@ func (m *TransformationMirror) refuseDeletion(ctx context.Context, t *Transforma
 	if !m.deletionSkips.firstReport(filePath, refusedDeletionKey(inUse)) {
 		return
 	}
+	recordGitRefusal(ctx, nil, t.CustomerSlug, gitDeleteHeld, transformationsRepo, filePath, string(t.ID), "", "failed_precondition")
 	recordAdoption(ctx, planeTransformations, outcomeRefused, attrRepoPath.String(filePath),
 		attrTransformID.String(string(t.ID)), attrReason.String("in use"))
 	m.notify(ctx, Notification{

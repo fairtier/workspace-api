@@ -44,6 +44,10 @@ type TokenProfile struct {
 	Name        string
 	DisplayName string
 	Email       string
+	// AuthorizedParty is the token's azp: the client it was issued to (the
+	// Console's application, or another allowed audience). The audit trail
+	// tells the Console from other clients by it.
+	AuthorizedParty string
 }
 
 // TokenProfileFromContext returns the profile claims of the token that
@@ -293,7 +297,7 @@ func tokenProfile(sub string, claims jwt.Claims) TokenProfile {
 	if !ok {
 		return TokenProfile{Subject: sub}
 	}
-	profile := TokenProfile{Subject: sub, Email: stringClaim(m, "email")}
+	profile := TokenProfile{Subject: sub, Email: stringClaim(m, "email"), AuthorizedParty: stringClaim(m, "azp")}
 	if username := stringClaim(m, "preferred_username"); username != "" {
 		profile.Name = username
 		profile.DisplayName = stringClaim(m, "name")

@@ -107,6 +107,12 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body any, out 
 	if err := checkResponseStatus(resp, method, path); err != nil {
 		return err
 	}
+	if opt, ok := out.(optionalBody); ok {
+		// A best-effort read: the request already succeeded, and a body
+		// this client cannot read must not turn it into a failure.
+		_ = json.NewDecoder(resp.Body).Decode(opt.v)
+		return nil
+	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			return fmt.Errorf("decode gitea response: %w", err)
@@ -337,10 +343,31 @@ type deleteContentsRequest struct {
 // DeleteContents deletes a file as a plain commit on the default branch,
 // guarded by the current blob sha. A stale sha yields ErrRepoFileChanged.
 func (c *Client) DeleteContents(ctx context.Context, repo, filePath, sha, message string, author *workspace.CommitAuthor) error {
+	_, err := c.DeleteContentsCommit(ctx, repo, filePath, sha, message, author)
+	return err
+}
+
+// optionalBody is an out argument of do whose decoding may fail without
+// failing the request.
+type optionalBody struct{ v any }
+
+type deleteContentsResponse struct {
+	Commit struct {
+		SHA string `json:"sha"`
+	} `json:"commit"`
+}
+
+// DeleteContentsCommit is DeleteContents that also reports the commit it
+// made (workspace.RepoFileDeleteCommitter), for the audit trail.
+func (c *Client) DeleteContentsCommit(ctx context.Context, repo, filePath, sha, message string, author *workspace.CommitAuthor) (string, error) {
 	body := deleteContentsRequest{Message: message, SHA: sha}
 	body.Author, body.Committer = toCommitIdentity(author)
 	path := fmt.Sprintf("/api/v1/repos/%s/%s/contents/%s", Owner, url.PathEscape(repo), escapePath(filePath))
-	return c.do(ctx, http.MethodDelete, path, body, nil)
+	var dr deleteContentsResponse
+	if err := c.do(ctx, http.MethodDelete, path, body, optionalBody{&dr}); err != nil {
+		return "", err
+	}
+	return dr.Commit.SHA, nil
 }
 
 // commitListItem is the slice element of the Gitea commits API, reduced to

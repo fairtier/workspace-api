@@ -122,8 +122,10 @@ func TestMCP_OAuthCommitTrailerNamesClient(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("write_repo_file: %s", text(res))
 	}
-	if msg := env.fake.puts[0].Message; msg != "add model\n\nVia FairTier MCP, OAuth client "+testClient {
-		t.Errorf("commit message = %q", msg)
+	ev := env.fake.scopes[len(env.fake.scopes)-1]
+	if ev == nil || ev.Actor.CredentialKind != workspace.AuditCredOAuthGrant || ev.Actor.CredentialID != testClient ||
+		ev.Actor.Via() != "mcp, OAuth client "+testClient {
+		t.Errorf("PutFile ran under event %+v, want one naming the client", ev)
 	}
 	for _, c := range env.fake.callers {
 		if c != "customer-acme/alice" {

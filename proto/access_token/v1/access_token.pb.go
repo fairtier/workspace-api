@@ -859,10 +859,10 @@ const file_access_token_proto_rawDesc = "" +
 	"\x18CreateAccessTokenRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12&\n" +
-	"\x0fexpires_in_days\x18\x03 \x01(\x05R\rexpiresInDays\"g\n" +
+	"\x0fexpires_in_days\x18\x03 \x01(\x05R\rexpiresInDays\"l\n" +
 	"\x19CreateAccessTokenResponse\x122\n" +
-	"\x05token\x18\x01 \x01(\v2\x1c.access_token.v1.AccessTokenR\x05token\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\"\x19\n" +
+	"\x05token\x18\x01 \x01(\v2\x1c.access_token.v1.AccessTokenR\x05token\x12\x1b\n" +
+	"\x06secret\x18\x02 \x01(\tB\x03\x80\x01\x01R\x06secret\"\x19\n" +
 	"\x17ListAccessTokensRequest\"w\n" +
 	"\x18ListAccessTokensResponse\x124\n" +
 	"\x06tokens\x18\x01 \x03(\v2\x1c.access_token.v1.AccessTokenR\x06tokens\x12%\n" +
@@ -879,10 +879,10 @@ const file_access_token_proto_rawDesc = "" +
 	"!CreateWorkspaceAccessTokenRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06scopes\x18\x02 \x03(\tR\x06scopes\x12&\n" +
-	"\x0fexpires_in_days\x18\x03 \x01(\x05R\rexpiresInDays\"p\n" +
+	"\x0fexpires_in_days\x18\x03 \x01(\x05R\rexpiresInDays\"u\n" +
 	"\"CreateWorkspaceAccessTokenResponse\x122\n" +
-	"\x05token\x18\x01 \x01(\v2\x1c.access_token.v1.AccessTokenR\x05token\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\"\x9d\x03\n" +
+	"\x05token\x18\x01 \x01(\v2\x1c.access_token.v1.AccessTokenR\x05token\x12\x1b\n" +
+	"\x06secret\x18\x02 \x01(\tB\x03\x80\x01\x01R\x06secret\"\x9d\x03\n" +
 	"\vAccessToken\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +

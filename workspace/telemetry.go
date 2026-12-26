@@ -129,6 +129,9 @@ var (
 		metric.WithDescription("Commits the mirror made to a workspace repo."),
 		metric.WithUnit("{commit}"))
 	// repoAdoptions counts what the pull half decided about out-of-band edits.
+	auditWriteFailures, _ = meter.Int64Counter("workspace.audit.write_failures",
+		metric.WithDescription("Audit trail writes that failed, by phase (begin refuses the change; finish leaves it pending; record loses an MCP read)."),
+		metric.WithUnit("{write}"))
 	repoAdoptions, _ = meter.Int64Counter("workspace.repo.adoptions",
 		metric.WithDescription("Out-of-band repo edits classified by the adopt pass."),
 		metric.WithUnit("{file}"))

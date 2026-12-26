@@ -671,7 +671,7 @@ func boxMirrorClientFor(ctx context.Context, workspaces Resolver, credentials Bo
 	if err != nil {
 		return nil, nil, false, err
 	}
-	return newClient(ws.BoxGiteaURL(), cred.Username, cred.Token), ws, true, nil
+	return auditRepoClient(newClient(ws.BoxGiteaURL(), cred.Username, cred.Token), logger), ws, true, nil
 }
 
 // converge diffs the repo's pipelines/ directory against desired and applies
@@ -770,7 +770,7 @@ func (m *PipelineMirror) moveExternalCredentialFile(ctx context.Context, client 
 	if err != nil {
 		return fmt.Errorf("get %s: %w", oldPath, err)
 	}
-	msg := fmt.Sprintf("Move %s to %s via FairTier Console", oldPath, filePath)
+	msg := fmt.Sprintf("Move %s to %s", oldPath, filePath)
 	sha, err := client.PutContents(ctx, pipelinesRepo, filePath, content, "", msg, author)
 	if err != nil {
 		return fmt.Errorf("put %s: %w", filePath, err)
@@ -807,7 +807,7 @@ func deleteStale[V any](ctx context.Context, client RepoFileClient, repo string,
 		if _, ok := desired[filePath]; ok {
 			continue
 		}
-		msg := fmt.Sprintf("Delete %s via FairTier Console", filePath)
+		msg := fmt.Sprintf("Delete %s", filePath)
 		if err := client.DeleteContents(ctx, repo, filePath, existing[filePath], msg, author); err != nil {
 			return fmt.Errorf("delete %s: %w", filePath, err)
 		}
@@ -850,7 +850,7 @@ func deleteStaleRendered[V any](ctx context.Context, client RepoFileClient, repo
 		if !strings.HasPrefix(content, pipelineFileHeader) {
 			continue // not ours to delete
 		}
-		msg := fmt.Sprintf("Delete %s via FairTier Console", filePath)
+		msg := fmt.Sprintf("Delete %s", filePath)
 		if err := client.DeleteContents(ctx, repo, filePath, existing[filePath], msg, author); err != nil {
 			return fmt.Errorf("delete %s: %w", filePath, err)
 		}
@@ -871,7 +871,7 @@ func (m *PipelineMirror) upsertCredentialFile(ctx context.Context, client RepoFi
 	}
 	fp := m.Fingerprint.Fingerprint([]byte(credentialFingerprintContext), []byte(recipient), cf.plaintext)
 	treeSHA, inTree := existing[filePath]
-	if inTree && m.skipTrackedCredentialFile(ctx, filePath, cf, fp, treeSHA, renders) {
+	if inTree && m.skipTrackedCredentialFile(ctx, client, filePath, cf, fp, treeSHA, renders) {
 		return nil
 	}
 
@@ -883,7 +883,7 @@ func (m *PipelineMirror) upsertCredentialFile(ctx context.Context, client RepoFi
 	if inTree {
 		sha = treeSHA
 	}
-	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
+	msg := fmt.Sprintf("Render %s", filePath)
 	newSHA, err := client.PutContents(ctx, pipelinesRepo, filePath, ciphertext, sha, msg, author)
 	if err != nil {
 		return fmt.Errorf("put %s: %w", filePath, err)
@@ -904,7 +904,7 @@ func (m *PipelineMirror) upsertCredentialFile(ctx context.Context, client RepoFi
 // write: either it is current (fingerprint + blob sha match), or it carries
 // a foreign commit — which, with an ownership store wired, flips the
 // pipeline to box-managed credentials instead of being clobbered (Phase 2B).
-func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath string, cf credentialFile, fp, treeSHA string, renders map[PipelineID]PipelineCredentialRender) bool {
+func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, client RepoFileClient, filePath string, cf credentialFile, fp, treeSHA string, renders map[PipelineID]PipelineCredentialRender) bool {
 	row, ok := renders[cf.pipelineID]
 	if !ok {
 		return false
@@ -916,7 +916,7 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 		// A commit the mirror did not make, on a file only the box can
 		// decrypt: hand ownership to the box. A Console credential edit
 		// reclaims it.
-		m.markCredentialsExternal(ctx, filePath, cf.pipelineID, treeSHA)
+		m.markCredentialsExternal(ctx, client, filePath, cf.pipelineID, treeSHA)
 		return true
 	}
 	return false
@@ -925,8 +925,16 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 // markCredentialsExternal flips a pipeline to box-managed credentials after
 // a foreign .age commit and tells the user. Best-effort: on a failed flag
 // write the converge simply re-detects the foreign sha next time.
-func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, filePath string, id PipelineID, blobSHA string) {
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, id, true, blobSHA); err != nil {
+func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, client RepoFileClient, filePath string, id PipelineID, blobSHA string) {
+	// Not written when it cannot be recorded: the next pass detects the
+	// foreign commit again.
+	ev, err := beginGitChange(ctx, client, "", gitCredentials, pipelinesRepo, filePath, string(id), blobSHA)
+	if err != nil {
+		return
+	}
+	err = m.Ownership.SetPipelineCredentialsExternal(ctx, id, true, blobSHA)
+	finishGitChange(ctx, ev, "", err)
+	if err != nil {
 		if m.Logger != nil {
 			m.Logger.WarnContext(ctx, "mark credentials external", "pipeline", id, "err", err)
 		}
@@ -1005,7 +1013,7 @@ func encryptAge(recipient string, plaintext []byte) (string, error) {
 // lost row) means no drift claim; the row is (re)stamped either way, so the
 // signal fires at most once per out-of-band edit.
 func (m *PipelineMirror) upsertFile(ctx context.Context, client RepoFileClient, customerSlug, filePath string, df definitionFile, existing map[string]string, defRenders map[PipelineID]PipelineDefinitionRender, author *CommitAuthor) error {
-	msg := fmt.Sprintf("Render %s via FairTier Console", filePath)
+	msg := fmt.Sprintf("Render %s", filePath)
 	treeSHA, inTree := existing[filePath]
 	if !inTree {
 		if waitsOnReference(ctx, m.Importer != nil, planePipelines, string(df.pipelineID), defRenders[df.pipelineID].DeletionRefused) {

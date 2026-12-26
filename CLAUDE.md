@@ -111,6 +111,15 @@ open transactions its SQL left behind, and the next caller may be someone else.
   an adapter package, wired together in `cmd/workspace_api`.
 - **This is a public repository.** No secrets, no credentials, no internal
   hostnames, no customer names — in code, comments, tests, or docs.
+- **Every change is in the audit trail** (README § "The audit trail"). A new
+  RPC or plain-HTTP route needs its line in `server/audit.go` (`auditRPCs`,
+  `auditHTTPRoutes`); a new secret field needs `[debug_redact = true]`; git is
+  written through the clients `boxMirrorClientFor` and
+  `BoxRepoService.clientFor` return, never a raw `RepoFileClient`, so every
+  commit carries its event; work that outlives a request keeps its event with
+  `DetachedAuditContext`. Nothing of a request is recorded but a field the
+  extractor names. `audit_events` migrations are forward-only: a down
+  migration never drops or narrows it.
 
 ## Build & run
 

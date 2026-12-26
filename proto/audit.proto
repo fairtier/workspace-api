@@ -1,0 +1,189 @@
+syntax = "proto3";
+
+package audit.v1;
+
+option go_package = "github.com/fairtier/workspace-api/proto/audit/v1;auditv1";
+
+// AuditService reads the workspace's audit trail: every change to the
+// workspace's configuration made through workspace-api, by any client (the
+// Console, the API with an access token, MCP, git adopted by the workspace),
+// plus every MCP tool call made by an agent's credential (category
+// "access"). Events are append-only; nothing here changes them.
+//
+// Who sees what: a workspace administrator sees every event. Any other
+// member, and an access token with the workspace:manage scope, sees the
+// "change" and "system" events, plus the events they made themselves or made
+// with a token they own. What an event cannot claim is in the workspace-api
+// README, "The audit trail".
+service AuditService {
+  // ListAuditEvents returns events newest first, at most 200 a page.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {}
+
+  // GetAuditEvent returns one event by id, the value of a commit's
+  // FairTier-Event trailer. With commit_sha it is NOT_FOUND unless this
+  // event made or adopted that commit: that is how a trailer is verified,
+  // since anyone with push access can write one into a commit of their own.
+  rpc GetAuditEvent(GetAuditEventRequest) returns (GetAuditEventResponse) {}
+}
+
+message ListAuditEventsRequest {
+  // At most 200; 0 means 50.
+  int32 page_size = 1;
+  // next_page_token from the previous page; empty for the first page.
+  string page_token = 2;
+  // "pipeline", "transformation", "workflow", "connection", "warehouse",
+  // "repo_file", "access_token", ...
+  string resource_kind = 3;
+  // The resource's slug, or "<repo>:<path>" for a repository file.
+  string resource_name = 4;
+  // The resource's uid: follows one resource across a delete and a
+  // re-create under the same name, which resource_name does not tell apart.
+  string resource_uid = 5;
+  // A person's subject, or "ftw-token:<id>" for a workspace-owned token.
+  string actor_id = 6;
+  // An access token's id, or an OAuth client's id.
+  string credential_id = 7;
+  // "change", "credential", "access", "system"; empty means all the caller
+  // may see.
+  repeated string categories = 8;
+  // RFC 3339; since is inclusive, until exclusive.
+  string since = 9;
+  string until = 10;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEvent events = 1;
+  // Empty on the last page. Paging is stable while events are written: a
+  // page continues below the last event of the one before.
+  string next_page_token = 2;
+}
+
+message GetAuditEventRequest {
+  string id = 1;
+  // Optional: the commit whose trailer named this event, in full (40 or 64
+  // hex digits; an abbreviation never matches).
+  string commit_sha = 2;
+}
+
+message GetAuditEventResponse {
+  AuditEvent event = 1;
+}
+
+// One event. Every field is a fact the workspace recorded except those
+// marked "claimed": what a client or a commit said about itself.
+message AuditEvent {
+  // A UUIDv7: ids order events in time.
+  string id = 1;
+  // The request's event, for an event a request caused for another file (a
+  // converge re-rendering a workflow after a pipeline's save).
+  string parent_id = 2;
+  // RFC 3339.
+  string occurred_at = 3;
+  string finished_at = 4;
+  // "change", "credential", "access" or "system".
+  string category = 5;
+  // What happened: "pipeline.update", "repo_file.put", "mcp.run_query",
+  // "git.adopt", "converge.heal", ...
+  string action = 6;
+  // The RPC, HTTP route or MCP tool.
+  string procedure = 7;
+  // "pending", "ok", "denied", "invalid", "conflict", "failed" or "unknown"
+  // (never completed: the change may have happened; the resource's version,
+  // or git for a file, says whether).
+  string outcome = 8;
+  // The Connect error code of a refusal, never its text.
+  string error_code = 9;
+  Actor actor = 10;
+  Resource resource = 11;
+  // The resource's version before (as the caller expected it) and after.
+  string version_before = 12;
+  string version_after = 13;
+  // The commits this event made, or adopted.
+  repeated string commits = 14;
+  Detail detail = 15;
+  // The OpenTelemetry trace, to join the service's logs.
+  string trace_id = 16;
+}
+
+message Actor {
+  // "person", "token", "git" or "system".
+  string kind = 1;
+  // A person's subject, "ftw-token:<id>", or the component.
+  string id = 2;
+  // The name at the time the event was written.
+  string label = 3;
+  // "sign_in", "access_token", "oauth_grant", "git_push" or "none".
+  string credential_kind = 4;
+  string credential_id = 5;
+  // "access token ftw_1a2b3c4d… (laptop)", "OAuth client <id>": never a
+  // secret.
+  string credential_label = 6;
+  // "console", "api", "mcp", "git" or "system".
+  string client = 7;
+  // Claimed: as the client sent it.
+  string user_agent = 8;
+  // As the workspace's reverse proxy reported it; empty when none is
+  // configured.
+  string client_ip = 9;
+  // Claimed: the X-FairTier-Change-Id header (an IaC apply, a wizard).
+  string correlation_id = 10;
+}
+
+message Resource {
+  string kind = 1;
+  // The immutable slug, or "<repo>:<path>" for a repository file.
+  string name = 2;
+  string uid = 3;
+}
+
+message Detail {
+  // The top-level request fields that were sent: "fields sent", not "fields
+  // changed". The change itself is in the resource's version history (git,
+  // for a file).
+  repeated string fields = 1;
+  // Secret fields that were sent, never their values.
+  repeated SecretField secrets = 2;
+  repeated FileChange files = 3;
+  // A statement's kind and size, never its text.
+  SqlStatement sql = 4;
+  // The run a trigger started.
+  string run_id = 5;
+  // A minted token: who minted it, its scopes and expiry.
+  string minted_by = 6;
+  repeated string scopes = 7;
+  string expires_at = 8;
+  // Claimed: a git commit's author as written in the commit.
+  string claimed_author = 9;
+  // Commits git made to the file since the workspace's last render;
+  // commits lists at most 20 of them.
+  int32 commits_total = 10;
+  bool commits_truncated = 11;
+  // The request field a refusal named.
+  string error_field = 12;
+  // The MCP tool.
+  string tool = 13;
+  // The detail was cut to its size bound.
+  bool truncated = 14;
+}
+
+message SecretField {
+  string field = 1;
+  // A keyed fingerprint: equal within one workspace encryption key when the
+  // same secret was sent again; empty when the workspace has no key.
+  string fingerprint = 2;
+}
+
+message FileChange {
+  string repo = 1;
+  string path = 2;
+  string blob_before = 3;
+  string blob_after = 4;
+  string commit = 5;
+  bool deleted = 6;
+}
+
+message SqlStatement {
+  // The statement's first keyword: CREATE, INSERT, ...
+  string kind = 1;
+  int32 bytes = 2;
+}

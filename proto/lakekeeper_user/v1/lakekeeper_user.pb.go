@@ -390,11 +390,11 @@ const file_lakekeeper_user_proto_rawDesc = "" +
 	"\x0eAddUserRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12%\n" +
-	"\x0ewarehouse_name\x18\x03 \x01(\tR\rwarehouseName\"\x8b\x01\n" +
+	"\x0ewarehouse_name\x18\x03 \x01(\tR\rwarehouseName\"\x90\x01\n" +
 	"\x0fAddUserResponse\x126\n" +
 	"\x04user\x18\x01 \x01(\v2\".lakekeeper_user.v1.LakekeeperUserR\x04user\x12\x1b\n" +
-	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12#\n" +
-	"\rclient_secret\x18\x03 \x01(\tR\fclientSecret\",\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12(\n" +
+	"\rclient_secret\x18\x03 \x01(\tB\x03\x80\x01\x01R\fclientSecret\",\n" +
 	"\x11RemoveUserRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\"\x14\n" +
 	"\x12RemoveUserResponse\"\x12\n" +

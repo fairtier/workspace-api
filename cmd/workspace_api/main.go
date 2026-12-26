@@ -387,6 +387,22 @@ func run() error {
 		ClientSecret: ws.OIDCClientSecret,
 		Org:          ws.CasdoorOrg,
 	}
+	// The audit trail: every change made through this API, by any client,
+	// and every MCP tool call, in this database (README § "The audit trail").
+	auditor := buildAuditor(logger, repo, resolver, pipelineSvc.Members)
+	// The periodic schemas pass adopts namespaces and commits: a system
+	// event of its own, like a sweep's.
+	go transformationSchemas.Run(
+		workspace.ContextWithAuditSlug(auditor.SystemScope(ctx, "transformation-schemas", "converge.schemas"), ws.Slug),
+		ws.Slug, loadDurationEnv("TRANSFORMATION_SCHEMAS_INTERVAL", time.Hour))
+	auditRecorder := &server.AuditRecorder{
+		Auditor:         auditor,
+		Names:           repo,
+		ConsoleClientID: clientID,
+		ClientIPHeader:  strings.TrimSpace(os.Getenv("AUDIT_CLIENT_IP_HEADER")),
+		IsReadOnlySQL:   func(sql string) bool { return mcpserver.CheckReadOnlySQL(sql) == nil },
+	}
+	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
 	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
 		mcpserver.Backends{
@@ -398,13 +414,17 @@ func run() error {
 			Notifications:   notificationServer,
 			Dashboards:      dashboardServer,
 			SQLSafety:       sqlSafety(mcpQuery),
+			Audit:           auditRecorder,
+			Changes:         auditServer,
 		}, corsAllowedOrigins())
 	go logAgentSQLMode(ctx, mcpCfg, logger, mcpQuery, ws)
 	// The public ConnectRPC services take a person's sign-in, or an access
 	// token with the workspace:manage scope on the RPCs such a token may
 	// call (server.NewWorkspaceAuthInterceptor). Without MCP_ENABLED there
 	// is no token service, and every access token is refused.
-	authOpts := connectHandlerOptions(otelInterceptor, server.NewWorkspaceAuthInterceptor(userAuth, apiTokens(accessTokenServer)))
+	// The audit interceptor runs after authentication: it records who.
+	authOpts := connectHandlerOptions(otelInterceptor, server.NewWorkspaceAuthInterceptor(userAuth, apiTokens(accessTokenServer)),
+		server.NewAuditInterceptor(auditRecorder))
 
 	mux := http.NewServeMux()
 	server.RegisterWorkspacePlane(mux, server.WorkspacePlaneServers{
@@ -438,11 +458,12 @@ func run() error {
 		},
 		AccessTokens: accessTokenServer,
 		Dashboards:   dashboardServer,
+		Audit:        auditServer,
 	}, authOpts)
 	mountMCP(mux)
 	// With googleOAuth nil the OAuth pair below answers 501 before touching
 	// resolver/grants, so passing them unconditionally is safe either way.
-	server.RegisterWorkspacePlainHTTP(mux, logger, userAuth, db, resolver, repo, repo, fileDropSvc, googleOAuth, firstCORSOrigin())
+	server.RegisterWorkspacePlainHTTP(mux, logger, userAuth, db, resolver, repo, repo, fileDropSvc, googleOAuth, firstCORSOrigin(), auditRecorder)
 	// The pre-authentication discovery document.
 	bootstrap := server.BootstrapFromWorkspace(ws, clientID, fileDropSvc != nil, googleOAuth != nil)
 	mcpCfg.advertise(bootstrap, ws)
@@ -474,6 +495,7 @@ func run() error {
 		WorkflowMirror:       workflowMirror,
 		Workflows:            workflowSvc,
 		Transformations:      transformationSvc,
+		Audit:                auditor,
 	})
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
@@ -562,6 +584,7 @@ type backgroundSweeps struct {
 	WorkflowMirror       *workspace.WorkflowMirror
 	Workflows            *workspace.WorkflowService
 	Transformations      *workspace.TransformationService
+	Audit                *workspace.Auditor
 }
 
 // startBackgroundSweeps launches the sweeps that run in the central
@@ -580,8 +603,12 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Workflows:       s.WorkflowMirror,
 		Logger:          logger,
 		ConvergeOnStart: true,
+		Audit:           s.Audit,
 	}
 	go sweeper.Run(ctx, loadDurationEnv("PIPELINE_ADOPT_SWEEP_INTERVAL", 10*time.Minute))
+
+	auditSweeper := &workspace.AuditSweeper{Log: s.Repo, Retention: auditRetention(logger), Logger: logger}
+	go auditSweeper.Run(ctx, loadDurationEnv("AUDIT_SWEEP_INTERVAL", 5*time.Minute))
 
 	// The workflow sweep judges runs by their step transitions, so it runs
 	// even when the pipeline sweep is off; only its running-step rule
@@ -1122,6 +1149,33 @@ func buildFingerprinter() workspace.CredentialFingerprinter {
 	return crypto.NewHMACFingerprinter(key)
 }
 
+// buildAuditor is the audit trail's writer. Secret fields are fingerprinted
+// with CREDENTIAL_ENCRYPTION_KEY, as the mirror's credential files are;
+// without the key a secret is recorded as sent, with no fingerprint.
+func buildAuditor(logger *slog.Logger, repo *postgres.Repository, resolver workspace.Resolver, members workspace.MemberDirectory) *workspace.Auditor {
+	fp := buildFingerprinter()
+	_, keyless := fp.(crypto.SHA256Fingerprinter)
+	return &workspace.Auditor{
+		Log:         repo,
+		Workspaces:  resolver,
+		Fingerprint: fp,
+		Keyed:       !keyless,
+		Members:     members,
+		Logger:      logger,
+	}
+}
+
+// auditRetention reads AUDIT_RETENTION_DAYS (change, credential and system
+// events), AUDIT_ACCESS_RETENTION_DAYS (MCP tool calls) and AUDIT_MAX_ROWS.
+func auditRetention(logger *slog.Logger) workspace.AuditRetention {
+	d := workspace.DefaultAuditRetention
+	return workspace.AuditRetention{
+		Days:       loadIntEnv(logger, "AUDIT_RETENTION_DAYS", d.Days),
+		AccessDays: loadIntEnv(logger, "AUDIT_ACCESS_RETENTION_DAYS", d.AccessDays),
+		MaxRows:    int64(loadIntEnv(logger, "AUDIT_MAX_ROWS", int(d.MaxRows))),
+	}
+}
+
 // loadFileDropMaxBytes reads FILEDROP_MAX_BYTES (default DefaultUploadMaxBytes).
 func loadFileDropMaxBytes() int64 {
 	maxBytes := int64(workspace.DefaultUploadMaxBytes)
@@ -1327,6 +1381,6 @@ func startTransformationSchemas(ctx context.Context, logger *slog.Logger, ws *wo
 			logger.WarnContext(ctx, "transformation schemas: reconcile after a repo edit", "customer", slug, "err", err)
 		}
 	}
-	go schemas.Run(ctx, ws.Slug, loadDurationEnv("TRANSFORMATION_SCHEMAS_INTERVAL", time.Hour))
+	// Run is started once the audit trail is wired, in main.
 	return schemas
 }

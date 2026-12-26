@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -55,6 +57,10 @@ func (s *stubPipelines) GetPipeline(context.Context, workspace.PipelineID) (*wor
 func (s *stubPipelines) UpdatePipeline(context.Context, *workspace.Pipeline) error { return nil }
 
 func fileDropTestServer(t *testing.T) (*httptest.Server, *stubObjectStore, func(claims jwt.MapClaims) string) {
+	return fileDropTestServerWith(t, nil)
+}
+
+func fileDropTestServerWith(t *testing.T, audit *AuditRecorder) (*httptest.Server, *stubObjectStore, func(claims jwt.MapClaims) string) {
 	t.Helper()
 	jwks, sign := testJWKS(t)
 	const iss = "https://auth.customer-acme.example.com"
@@ -85,7 +91,7 @@ func fileDropTestServer(t *testing.T) (*httptest.Server, *stubObjectStore, func(
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /filedrop/{pipelineID}/{filename}", FileDropUploadHandler(slog.Default(), auth, svc))
+	mux.HandleFunc("POST /filedrop/{pipelineID}/{filename}", FileDropUploadHandler(slog.Default(), auth, svc, audit))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, store, signWithIss
@@ -139,4 +145,44 @@ func TestFileDropUploadHandler(t *testing.T) {
 			t.Errorf("response = %s", body)
 		}
 	})
+}
+
+// An upload is a change: recorded with the pipeline it went to, and refused
+// before anything is stored when it cannot be recorded. The file's name and
+// content are not recorded.
+func TestFileDropUploadHandler_Audit(t *testing.T) {
+	rec, log := newAuditRecorder(t)
+	rec.Auditor.Workspaces = &stubCustomers{ws: &workspace.Workspace{Slug: "acme"}}
+	srv, store, sign := fileDropTestServerWith(t, rec)
+	token := sign(jwt.MapClaims{"sub": "u1", "exp": time.Now().Add(time.Hour).Unix()})
+	post := func() int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/filedrop/pid-1/SENTINEL-name.csv", strings.NewReader("SENTINEL,b\n"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := post(); got != http.StatusCreated {
+		t.Fatalf("status = %d", got)
+	}
+	evs := log.Events()
+	if len(evs) != 1 || evs[0].Action != "pipeline.upload_file" || evs[0].ResourceUID != "pid-1" || evs[0].Outcome != workspace.AuditOK ||
+		evs[0].Actor.ID != "u1" || evs[0].Procedure != fileDropRoute || evs[0].CustomerSlug != "acme" {
+		t.Fatalf("events = %+v", evs)
+	}
+	if b, _ := json.Marshal(evs[0]); strings.Contains(string(b), "SENTINEL") {
+		t.Errorf("the upload's name or content is in the trail: %s", b)
+	}
+
+	store.putKey = ""
+	log.SetErr(errors.New("down"))
+	if got := post(); got != http.StatusServiceUnavailable {
+		t.Fatalf("status with the trail down = %d, want 503", got)
+	}
+	if store.putKey != "" {
+		t.Fatal("the file was stored unrecorded")
+	}
 }

@@ -132,7 +132,7 @@ func (m *PipelineMirror) restoreFile(ctx context.Context, client RepoFileClient,
 		return false, nil
 	}
 	if reason := restoreNameRefusal(t, taken); reason != "" {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
+		m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
 		return true, nil
 	}
 	// The full row: the list carries no credentials, and the restored row
@@ -149,10 +149,10 @@ func (m *PipelineMirror) restoreFile(ctx context.Context, client RepoFileClient,
 		return false, err
 	}
 	if restored == nil {
-		m.refuseImport(ctx, customerSlug, filePath, blobSHA, reason)
+		m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
 		return true, nil
 	}
-	handled, err = m.storeRestored(ctx, st, restored, current, filePath, blobSHA, t.moved, change, taken)
+	handled, err = m.storeRestored(ctx, client, st, restored, current, filePath, blobSHA, t.moved, change, taken)
 	if err == nil {
 		// One file brings a row back: a second carrying the same dlt_name
 		// is a copy, the import pass's to refuse.
@@ -194,21 +194,28 @@ func restoreNameRefusal(t restoreTarget, taken importedSet[PipelineID]) string {
 }
 
 // storeRestored writes the un-archive or the move and its bookkeeping.
-func (m *PipelineMirror) storeRestored(ctx context.Context, st *pipelineAdoptState, restored, before *Pipeline, filePath, blobSHA string, moved bool, change connectionChange, taken importedSet[PipelineID]) (bool, error) {
-	store, outcome := m.Pipelines.UnarchivePipeline, outcomeRestored
+func (m *PipelineMirror) storeRestored(ctx context.Context, client RepoFileClient, st *pipelineAdoptState, restored, before *Pipeline, filePath, blobSHA string, moved bool, change connectionChange, taken importedSet[PipelineID]) (bool, error) {
+	store, outcome, action := m.Pipelines.UnarchivePipeline, outcomeRestored, gitRestore
 	if moved {
-		store, outcome = m.Pipelines.MovePipeline, outcomeMoved
+		store, outcome, action = m.Pipelines.MovePipeline, outcomeMoved, gitMove
+	}
+	ev, err := beginGitChange(ctx, client, restored.CustomerSlug, action, pipelinesRepo, filePath, string(restored.ID), blobSHA)
+	if err != nil {
+		return false, fmt.Errorf("%s %s: %w", outcome, filePath, err)
 	}
 	if change.attached {
 		m.markRenderPending(ctx, restored.ID)
 	}
 	if err := store(ctx, restored); err != nil {
 		if errors.Is(err, ErrPipelineAlreadyExists) || errors.Is(err, ErrPipelineNotFound) {
-			m.refuseImport(ctx, restored.CustomerSlug, filePath, blobSHA, "another pipeline already has its name or display name")
+			ev.Finish(ctx, AuditInvalid, "already_exists", nil)
+			m.refuseImport(ctx, client, restored.CustomerSlug, filePath, blobSHA, "another pipeline already has its name or display name")
 			return true, nil
 		}
+		finishGitChange(ctx, ev, "", err)
 		return false, fmt.Errorf("%s %s: %w", outcome, filePath, err)
 	}
+	finishGitChange(ctx, ev, "", nil)
 	m.storeConnectionChange(ctx, st, restored, before.UnresolvedConnection, change)
 	recordAdoption(ctx, planePipelines, outcome,
 		attrRepoPath.String(filePath), attrPipelineID.String(string(restored.ID)))

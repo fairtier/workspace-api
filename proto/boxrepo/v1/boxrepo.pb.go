@@ -1117,13 +1117,13 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +
 	"\x03ref\x18\x03 \x01(\tR\x03ref\"0\n" +
 	"\x14GetFileAtRefResponse\x12\x18\n" +
-	"\acontent\x18\x01 \x01(\tR\acontent\"\x9b\x01\n" +
+	"\acontent\x18\x01 \x01(\tR\acontent\"\xa0\x01\n" +
 	"\x14SetPushMirrorRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x1d\n" +
 	"\n" +
 	"remote_url\x18\x02 \x01(\tR\tremoteUrl\x12'\n" +
-	"\x0fremote_username\x18\x03 \x01(\tR\x0eremoteUsername\x12'\n" +
-	"\x0fremote_password\x18\x04 \x01(\tR\x0eremotePassword\"\x17\n" +
+	"\x0fremote_username\x18\x03 \x01(\tR\x0eremoteUsername\x12,\n" +
+	"\x0fremote_password\x18\x04 \x01(\tB\x03\x80\x01\x01R\x0eremotePassword\"\x17\n" +
 	"\x15SetPushMirrorResponse\"*\n" +
 	"\x14GetPushMirrorRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\"\x96\x01\n" +

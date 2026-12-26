@@ -112,7 +112,7 @@ message CreateConnectionRequest {
   // Provider-specific source of the authorization.
   oneof source {
     // A grant_id from the Google consent popup (one-time use).
-    string google_grant_id = 2;
+    string google_grant_id = 2 [debug_redact = true];
   }
   // What the Console shows (see Connection.display_name). Empty: name, and
   // when both are empty, the granting account's email.

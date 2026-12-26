@@ -208,7 +208,7 @@ WORKSPACE_CASDOOR_ISSUER=https://auth.customer-acme.example.com \
 2. `make proto` (needs `buf`, `protoc-gen-go`, `protoc-gen-connect-go`).
 3. Commit the generated files — CI does not run codegen.
 4. `buf breaking` runs in `.github/workflows/proto-breaking.yml`
-   (`scripts/proto-breaking.sh`) against the PR's merge base; a deliberate
+   (`scripts/proto-breaking.sh`) against the `master` commit the PR merges into; a deliberate
    break passes only with the PR label `proto-break-accepted` (CONTRIBUTING.md).
 
 This module generates **Go only**. Clients in other languages generate from

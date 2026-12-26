@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # The wire-compatibility gate: `buf breaking` for the buf workspace in BUF_DIR
 # (relative to the repository root), against
-#   - pull_request: the merge base of the checked-out commit and the PR's base
-#     branch, so only what the PR itself changes is judged;
+#   - pull_request: the first parent of the checked-out merge commit
+#     (refs/pull/N/merge), i.e. the base-branch commit the PR is merged into,
+#     so only what the PR itself changes is judged;
 #   - push:         the commit the branch pointed at before the push.
 #
 # A deliberate break is accepted only through the PR label
-# `proto-break-accepted`. On a pull_request the label comes from the event
-# (adding or removing it re-runs the workflow); on a push to master it is read
-# from the merged PR the pushed commit belongs to, so merging an accepted break
+# `proto-break-accepted`. On a pull_request the PR's labels are read live from
+# the API, not from the event, so re-running an old run can't replay a label
+# since removed (adding or removing it re-runs the workflow); on a push to
+# master they are read from the merged PR the pushed commit belongs to, so merging an accepted break
 # does not turn master red. An accepted break still prints every finding and a
 # warning, and says so in the job summary.
 #
@@ -21,10 +23,9 @@
 # Needs the full history (checkout fetch-depth: 0), buf, curl and jq. Env:
 #   BUF_DIR               buf workspace dir, default "."
 #   GITHUB_EVENT_NAME     pull_request | push (set by Actions)
-#   PR_BASE_SHA           pull_request: github.event.pull_request.base.sha
-#   PR_LABELS             pull_request: toJSON(github.event.pull_request.labels.*.name)
+#   PR_NUMBER             pull_request: github.event.pull_request.number
 #   PUSH_BEFORE           push: github.event.before
-#   GITHUB_TOKEN          push: to look up the merged PR's labels
+#   GITHUB_TOKEN          to read the labels
 set -euo pipefail
 
 label=proto-break-accepted
@@ -33,11 +34,16 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 
 case "${GITHUB_EVENT_NAME:-}" in
 pull_request)
-  : "${PR_BASE_SHA:?PR_BASE_SHA is required on pull_request}"
-  base=$(git merge-base HEAD "$PR_BASE_SHA") || {
-    echo "::error::no merge base between HEAD and $PR_BASE_SHA; is the checkout shallow? (needs fetch-depth: 0)"
+  : "${PR_NUMBER:?PR_NUMBER is required on pull_request}"
+  # actions/checkout checks out the merge commit. Its first parent is the
+  # base-branch tip it merges into; the event's base.sha can lag behind that
+  # on a labeled event or a re-run and would blame the PR for master's own
+  # changes.
+  if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -ne 3 ]; then
+    echo "::error::HEAD is not a two-parent merge commit; check out refs/pull/N/merge (the actions/checkout default)"
     exit 1
-  }
+  fi
+  base=$(git rev-parse HEAD^1)
   ;;
 push)
   : "${PUSH_BEFORE:?PUSH_BEFORE is required on push}"
@@ -84,18 +90,25 @@ if [ "$rc" -ne 100 ]; then
   exit "$rc"
 fi
 
+: "${GITHUB_TOKEN:?GITHUB_TOKEN is required to read the labels}"
+api() {
+  curl -fsSL \
+    -H "Authorization: Bearer $GITHUB_TOKEN" \
+    -H "Accept: application/vnd.github+json" \
+    "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/$1" || {
+    echo "::error::could not read $1 from the GitHub API, so the '$label' label could not be checked" >&2
+    exit 1
+  }
+}
 accepted=false
 case "$GITHUB_EVENT_NAME" in
 pull_request)
-  jq -e --arg l "$label" 'index($l) != null' <<<"${PR_LABELS:-[]}" >/dev/null && accepted=true
+  labels=$(api "issues/$PR_NUMBER/labels?per_page=100")
+  jq -e --arg l "$label" 'any(.[]; .name == $l)' <<<"$labels" >/dev/null && accepted=true
   where="this PR"
   ;;
 push)
-  : "${GITHUB_TOKEN:?GITHUB_TOKEN is required on push}"
-  prs=$(curl -fsSL \
-    -H "Authorization: Bearer $GITHUB_TOKEN" \
-    -H "Accept: application/vnd.github+json" \
-    "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/commits/$head/pulls")
+  prs=$(api "commits/$head/pulls")
   jq -e --arg l "$label" 'any(.[]; .merged_at != null and any(.labels[]; .name == $l))' \
     <<<"$prs" >/dev/null && accepted=true
   where="the merged PR of $head"

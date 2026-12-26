@@ -1,5 +1,5 @@
-# The wire-compatibility gate: `buf breaking` against the PR's merge base on
-# master (pull_request) or the previous master commit (push). The logic, and
+# The wire-compatibility gate: `buf breaking` against the master commit the PR
+# merges into (pull_request) or the previous master commit (push). The logic, and
 # how a deliberate break is accepted with the `proto-break-accepted` label, is
 # in scripts/proto-breaking.sh.
 #
@@ -15,18 +15,24 @@ name: Proto breaking
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # `edited` covers a change of base branch (and, harmlessly, of title or
+    # body): a result against the old base must not survive a retarget.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
     branches: [master]
 
+# Per PR on pull_request; per commit on push. Every master push compares only
+# its own `before..after`, so a master run cancelled by the next push would
+# leave that push's diff unchecked, with nothing red to show for it.
 concurrency:
-  group: proto-breaking-${{ github.ref }}
+  group: proto-breaking-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  # push: read the merged PR's labels (scripts/proto-breaking.sh).
+  # Read the PR's labels, or the merged PR's on push (scripts/proto-breaking.sh).
   pull-requests: read
+  issues: read
 
 jobs:
   breaking:
@@ -40,12 +46,12 @@ jobs:
 
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
         with:
+          version: 1.76.0
           setup_only: true
 
       - name: buf breaking
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PUSH_BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/proto-breaking.sh

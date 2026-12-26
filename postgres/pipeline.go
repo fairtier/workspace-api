@@ -210,12 +210,13 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 		     destination_unverified = destination_unverified AND NOT $12,
 		     connection_id = `+connectionOf("pipelines.customer_slug", "$13")+`
 		 WHERE id = $11 AND archived_at IS NULL AND (NOT $14 OR version = $15)
-		 RETURNING COALESCE(connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = pipelines.connection_id), ''), version`,
+		 RETURNING COALESCE(connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = pipelines.connection_id), ''), version,
+		           credentials_external, credentials_external_sha`,
 		p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt, p.ID, p.CredentialsEntered,
 		workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
 		p.IfVersion.Set(), p.IfVersion.Version(),
-	).Scan(&p.ConnectionID, &p.ConnectionName, &p.Version)
+	).Scan(&p.ConnectionID, &p.ConnectionName, &p.Version, &p.CredentialsExternal, &p.CredentialsExternalSHA)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r.pipelineWriteRefused(ctx, p.ID, p.IfVersion, `archived_at IS NULL`)
 	}

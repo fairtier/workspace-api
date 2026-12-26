@@ -163,3 +163,35 @@ func TestWarehouse_Delete(t *testing.T) {
 		t.Errorf("a warehouse already gone: err = %v", err)
 	}
 }
+
+// An R2 warehouse that vends credentials needs the Cloudflare account and
+// token on a rotation.
+func TestWarehouse_RotateR2NeedsToken(t *testing.T) {
+	ctx := context.Background()
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-r2", Name: "r2", Storage: &core.WarehouseStorage{StorageProvider: "cloudflare-r2", CredentialDelegationMode: "vended"}}}}
+	svc := rotationService(lk, labelStore{})
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-r2", "", "", workspace.Precondition{},
+		workspace.WithStorageCredential(core.S3Config{AccessKeyID: "AK", SecretAccessKey: "SK"})); !errors.Is(err, workspace.ErrInvalidR2Credential) {
+		t.Fatalf("no token: err = %v", err)
+	}
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-r2", "", "", workspace.Precondition{},
+		workspace.WithStorageCredential(core.S3Config{AccessKeyID: "AK", SecretAccessKey: "SK", CloudflareAccountID: "acct", CloudflareAPIToken: "tok"})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A delete the catalog refuses keeps the label.
+func TestWarehouse_DeleteRefusedByCatalogKeepsLabel(t *testing.T) {
+	ctx := context.Background()
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-default", Name: "default"}, {ID: "id-ext", Name: "ext"}}}
+	lk.getWarehouseAssignmentsFn = func(context.Context, string, string, string) ([]core.WarehouseAssignment, error) { return nil, nil }
+	lk.deleteWarehouseErr = errors.New("protected")
+	labels := labelStore{"id-ext": {DisplayName: "External", Version: 7}}
+	svc := rotationService(lk, labels)
+	if err := svc.DeleteWarehouse(ctx, "u", "id-ext", workspace.IfVersion(7)); err == nil {
+		t.Fatal("a delete the catalog refused succeeded")
+	}
+	if labels["id-ext"].DisplayName != "External" {
+		t.Fatalf("label after a refused delete = %+v", labels["id-ext"])
+	}
+}

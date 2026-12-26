@@ -59,6 +59,7 @@ type mockLakekeeperClient struct {
 	getWarehouseAssignmentsFn func(ctx context.Context, url, token, warehouseID string) ([]core.WarehouseAssignment, error)
 	listNamespacesFn          func(warehouseID string) ([]core.CatalogNamespace, error)
 	updateCredentialErr       error
+	deleteWarehouseErr        error
 	deletedUsers              []string
 	// assigned and removed record AssignWarehouseRole ("wh/principal/role")
 	// and RemoveWarehouseRole ("wh/principal") calls.
@@ -76,6 +77,9 @@ func (m *mockLakekeeperClient) UpdateWarehouseCredential(_ context.Context, _, _
 }
 
 func (m *mockLakekeeperClient) DeleteWarehouse(_ context.Context, _, _, id string) error {
+	if m.deleteWarehouseErr != nil {
+		return m.deleteWarehouseErr
+	}
 	m.deletedWarehouses = append(m.deletedWarehouses, id)
 	return nil
 }

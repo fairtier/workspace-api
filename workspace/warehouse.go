@@ -54,9 +54,10 @@ type WarehouseLabelStore interface {
 	// be at that version (0: there is none yet), or it is refused with
 	// *ErrVersionConflict.
 	SetWarehouseLabel(ctx context.Context, customerSlug string, w core.Warehouse, pre Precondition) (int64, error)
-	// DeleteWarehouseLabel drops the label of a deleted warehouse; none is
-	// not an error.
-	DeleteWarehouseLabel(ctx context.Context, customerSlug, id string) error
+	// DeleteWarehouseLabel drops a warehouse's label; none is not an error.
+	// When pre is set the label must be at that version (0: there is none),
+	// or it is refused with *ErrVersionConflict.
+	DeleteWarehouseLabel(ctx context.Context, customerSlug, id string, pre Precondition) error
 }
 
 // WarehouseLabel is what the workspace API keeps beside a warehouse: its
@@ -248,10 +249,9 @@ func (s *WarehouseService) warehouseToUpdate(ctx context.Context, c *warehouseCa
 // perhaps a display name): the label first, against pre, then the catalog,
 // and the label back when the catalog refuses.
 func (s *WarehouseService) rotateCredential(ctx context.Context, c *warehouseCatalog, w *core.Warehouse, displayName string, cred core.S3Config, pre Precondition) error {
-	if w.Storage != nil {
-		// The credential's kind follows the warehouse's delegation (an R2
-		// token is only used with vended credentials).
-		cred.CredentialDelegationMode = w.Storage.CredentialDelegationMode
+	cred, err := credentialFor(w.Storage, cred)
+	if err != nil {
+		return err
 	}
 	before := *w
 	if s.Labels != nil {
@@ -274,6 +274,22 @@ func (s *WarehouseService) rotateCredential(ctx context.Context, c *warehouseCat
 	return nil
 }
 
+// credentialFor fits a rotated credential to the warehouse's storage: its
+// kind follows the delegation (an R2 token is only used with vended
+// credentials), and an R2 warehouse that vends needs the Cloudflare account
+// and token, or the catalog would get a plain key pair.
+func credentialFor(st *core.WarehouseStorage, cred core.S3Config) (core.S3Config, error) {
+	if st == nil {
+		return cred, nil
+	}
+	cred.CredentialDelegationMode = st.CredentialDelegationMode
+	if st.StorageProvider == "cloudflare-r2" && cred.CredentialDelegationMode == "vended" &&
+		(cred.CloudflareAccountID == "" || cred.CloudflareAPIToken == "") {
+		return cred, ErrInvalidR2Credential
+	}
+	return cred, nil
+}
+
 // storageCredentialFingerprint is the read's fingerprint of a storage
 // credential: the key pair and the R2 account and token together.
 func storageCredentialFingerprint(f *SecretFingerprints, s3 core.S3Config) string {
@@ -294,9 +310,9 @@ func storageCredentialFingerprint(f *SecretFingerprints, s3 core.S3Config) strin
 // must be its version (*ErrVersionConflict otherwise). A warehouse already
 // gone is not an error.
 //
-// The version is checked against the label as read: the catalog and this
-// database share no transaction, so a rename landing between the read and
-// the delete is deleted with the warehouse.
+// The label goes first, conditional on the version: a rename or a rotation
+// that landed since the read refuses the delete. When the catalog then
+// refuses, the label is put back (at a new version).
 func (s *WarehouseService) DeleteWarehouse(ctx context.Context, callerID core.UserID, id string, pre Precondition) error {
 	c, err := s.catalog(ctx, callerID)
 	if err != nil {
@@ -315,16 +331,36 @@ func (s *WarehouseService) DeleteWarehouse(ctx context.Context, callerID core.Us
 	if err := s.checkDeletable(ctx, c, w); err != nil {
 		return err
 	}
-	if err := s.Lakekeeper.DeleteWarehouse(ctx, c.url, c.token, w.ID); err != nil {
-		return fmt.Errorf("delete warehouse: %w", err)
-	}
 	if s.Labels != nil {
-		if err := s.Labels.DeleteWarehouseLabel(ctx, c.ws.Slug, w.ID); err != nil && s.Logger != nil {
-			// A label whose warehouse is gone is never shown.
-			s.Logger.WarnContext(ctx, "drop deleted warehouse's label", "warehouse", w.ID, "err", err)
+		if err := s.Labels.DeleteWarehouseLabel(ctx, c.ws.Slug, w.ID, labelPrecondition(w, pre)); err != nil {
+			return err
 		}
 	}
+	if err := s.Lakekeeper.DeleteWarehouse(ctx, c.url, c.token, w.ID); err != nil {
+		s.restoreLabel(ctx, c.ws.Slug, w)
+		return fmt.Errorf("delete warehouse: %w", err)
+	}
 	return nil
+}
+
+// labelPrecondition is what the label's delete runs against: the version
+// read, when the caller named one.
+func labelPrecondition(w *core.Warehouse, pre Precondition) Precondition {
+	if !pre.Set() {
+		return Precondition{}
+	}
+	return IfVersion(w.Version)
+}
+
+// restoreLabel puts back the label of a warehouse the catalog would not
+// delete.
+func (s *WarehouseService) restoreLabel(ctx context.Context, slug string, w *core.Warehouse) {
+	if s.Labels == nil || w.Version == 0 {
+		return
+	}
+	if _, err := s.Labels.SetWarehouseLabel(ctx, slug, *w, IfVersion(0)); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "put back warehouse label", "warehouse", w.ID, "err", err)
+	}
 }
 
 // checkDeletable refuses a delete that would take something with it.

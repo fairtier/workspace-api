@@ -86,13 +86,27 @@ func warehouseLabelWrite(customerSlug string, w core.Warehouse, pre workspace.Pr
 	}
 }
 
-// DeleteWarehouseLabel drops a deleted warehouse's label.
-func (r *Repository) DeleteWarehouseLabel(ctx context.Context, customerSlug, id string) error {
-	if _, err := r.DB.ExecContext(ctx,
-		`DELETE FROM warehouses WHERE customer_slug = $1 AND id = $2`, customerSlug, id); err != nil {
+// DeleteWarehouseLabel drops a warehouse's label; with pre set, only the
+// label at that version (0: none is there).
+func (r *Repository) DeleteWarehouseLabel(ctx context.Context, customerSlug, id string, pre workspace.Precondition) error {
+	res, err := r.DB.ExecContext(ctx,
+		`DELETE FROM warehouses WHERE customer_slug = $1 AND id = $2 AND (NOT $3 OR version = $4)`,
+		customerSlug, id, pre.Set(), pre.Version())
+	if err != nil {
 		return fmt.Errorf("postgres: delete warehouse label: %w", err)
 	}
-	return nil
+	if n, err := res.RowsAffected(); err != nil || n > 0 || !pre.Set() {
+		return err
+	}
+	// Nothing deleted under a version: refused unless none is there and
+	// none was expected.
+	var v int64
+	err = r.DB.QueryRowContext(ctx,
+		`SELECT version FROM warehouses WHERE customer_slug = $1 AND id = $2`, customerSlug, id).Scan(&v)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("postgres: read warehouse version: %w", err)
+	}
+	return pre.Check("warehouse", v)
 }
 
 // warehouseLabelRefused explains a conditional label write that wrote

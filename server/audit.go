@@ -507,6 +507,15 @@ func fromResponseField(c *workspace.AuditCompletion, spec auditSpec, name protor
 	case "user":
 		c.ResourceUID = cmpOr(c.ResourceUID, stringField(sub, fieldID))
 		c.ResourceName = cmpOr(c.ResourceName, c.ResourceUID)
+		if v := stringField(sub, fieldVersion); v != "" {
+			c.VersionAfter = v
+		}
+		return
+	case "mirror":
+		// One per repository, named by the request; only the version is new.
+		if v := stringField(sub, fieldVersion); v != "" {
+			c.VersionAfter = v
+		}
 		return
 	}
 	if spec.pathResource || !hasField(sub, fieldID) {

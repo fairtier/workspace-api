@@ -84,8 +84,12 @@ func TestCompleteOperations_WarehouseFingerprint(t *testing.T) {
 	}
 	_, err = f.r.SetWarehouseLabel(ctx, f.slug, w, workspace.IfVersion(v1))
 	conflictAt(t, err)
-	if err := f.r.DeleteWarehouseLabel(ctx, f.slug, w.ID); err != nil {
+	conflictAt(t, f.r.DeleteWarehouseLabel(ctx, f.slug, w.ID, workspace.IfVersion(v1)))
+	if err := f.r.DeleteWarehouseLabel(ctx, f.slug, w.ID, workspace.IfVersion(v2)); err != nil {
 		t.Fatal(err)
+	}
+	if err := f.r.DeleteWarehouseLabel(ctx, f.slug, w.ID, workspace.IfVersion(0)); err != nil {
+		t.Fatalf("delete of none, expecting none: %v", err)
 	}
 	if labels, _ := f.r.ListWarehouseLabels(ctx, f.slug); len(labels) != 0 {
 		t.Fatalf("labels after delete = %v", labels)
@@ -212,5 +216,28 @@ func TestCompleteOperations_Down(t *testing.T) {
 	got, err := f.r.GetOAuthClient(ctx, f.slug, "google")
 	if err != nil || got.Version == 0 {
 		t.Fatalf("pair after up again = %+v, %v; want a version", got, err)
+	}
+}
+
+// An update's answer carries the box-managed credential file's state, so its
+// fingerprint equals a Get's.
+func TestCompleteOperations_UpdateKeepsExternalCredentials(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "co-ext")
+	p := f.pipeline(t, "orders")
+	t.Cleanup(func() { _, _ = f.r.DB.Exec(`DELETE FROM pipelines WHERE customer_slug = $1`, f.slug) })
+	if _, err := f.r.DB.ExecContext(ctx, `UPDATE pipelines SET credentials_external = true, credentials_external_sha = 'abc123' WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.Schedule = "0 3 * * *"
+	if err := f.r.UpdatePipeline(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.r.GetPipeline(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.CredentialsExternal || p.CredentialsExternalSHA != "abc123" || got.CredentialsExternalSHA != p.CredentialsExternalSHA {
+		t.Fatalf("update answered external=%v sha=%q; get sha=%q", p.CredentialsExternal, p.CredentialsExternalSHA, got.CredentialsExternalSHA)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/fairtier/workspace-api/core"
 )
@@ -37,6 +38,12 @@ type LakekeeperUserService struct {
 	Tokens         TokenProvider
 	Audiences      AudienceUpdater
 	Logger         *slog.Logger
+
+	// writes serializes UpdateUser and RemoveUser: their version is checked
+	// against a read of Casdoor and Lakekeeper, which no write here can make
+	// conditional, so two of them interleaving could leave an account with
+	// no role, or one the other removed (one process serves a workspace).
+	writes sync.Mutex
 }
 
 // checkAvailable reports whether this deployment can serve service-account
@@ -218,6 +225,8 @@ func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.Us
 	if err != nil {
 		return err
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	if pre.Set() {
 		if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
 			return err
@@ -396,8 +405,10 @@ func (s *LakekeeperUserService) GetUser(ctx context.Context, callerID core.UserI
 //
 // The two systems share no transaction: an update that fails half-way (the
 // role on the new warehouse given, the old one not yet taken) leaves the
-// account with both, which its next read shows (the default warehouse's
-// first), and the same update again finishes it.
+// account with both, and its read shows one of them (the default
+// warehouse's first). Sending the update again finishes it: the role is
+// always assigned and every other warehouse's taken, also when the read
+// already shows the target, so a role left behind elsewhere goes.
 func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.UserID, userID, role, warehouseName string, pre Precondition) (*LakekeeperUserResult, error) {
 	if role != "" {
 		if err := validateRole(role); err != nil {
@@ -408,6 +419,8 @@ func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.Us
 	if err != nil {
 		return nil, err
 	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	cur, err := s.userAt(ctx, ws, userID, pre)
 	if err != nil {
 		return nil, err
@@ -418,9 +431,6 @@ func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.Us
 	}
 	if warehouseName == "" {
 		return nil, ErrWarehouseNotFound
-	}
-	if role == cur.Role && warehouseName == cur.Warehouse {
-		return cur, nil
 	}
 	if err := s.moveRole(ctx, ws, lakekeeperID(userID), role, warehouseName); err != nil {
 		return nil, err

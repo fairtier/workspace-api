@@ -37,6 +37,7 @@ var domainErrorCodes = []struct {
 	{workspace.ErrWarehouseIsDefault, connect.CodeFailedPrecondition},
 	{workspace.ErrWarehouseNotEmpty, connect.CodeFailedPrecondition},
 	{workspace.ErrInvalidStorageCredential, connect.CodeInvalidArgument},
+	{workspace.ErrInvalidR2Credential, connect.CodeInvalidArgument},
 	{workspace.ErrPurgeNotAdmin, connect.CodePermissionDenied},
 	{workspace.ErrTransformationNotFound, connect.CodeNotFound},
 	{workspace.ErrTransformationAlreadyExists, connect.CodeAlreadyExists},

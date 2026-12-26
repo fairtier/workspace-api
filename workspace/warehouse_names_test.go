@@ -45,7 +45,10 @@ func (l labelStore) SetWarehouseLabel(_ context.Context, _ string, w core.Wareho
 	return cur.Version + 1, nil
 }
 
-func (l labelStore) DeleteWarehouseLabel(_ context.Context, _, id string) error {
+func (l labelStore) DeleteWarehouseLabel(_ context.Context, _, id string, pre workspace.Precondition) error {
+	if err := pre.Check("warehouse", l[id].Version); err != nil {
+		return err
+	}
 	delete(l, id)
 	return nil
 }

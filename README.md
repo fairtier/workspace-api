@@ -624,9 +624,11 @@ read.
 (push mirror). Equal fingerprints mean equal stored values within one
 workspace, and that is all they mean: a client compares them to tell a
 rotation or someone else's edit from no change. They are an HMAC keyed with
-`CREDENTIAL_ENCRYPTION_KEY`, cut to 128 bits, so a fingerprint is no
-oracle for guessing a short password; without the key there is none (an
-empty field). They are not the audit trail's fingerprints of what a request
+`CREDENTIAL_ENCRYPTION_KEY`, cut to 128 bits, so a fingerprint read
+offline is no oracle for guessing a short password; without the key there is
+none (an empty field). Someone who may write can still guess online: save a
+guessed secret into a resource of their own of the same kind and compare
+the fingerprints, one save (and one audit event) per guess. They are not the audit trail's fingerprints of what a request
 sent, which use their own domain and are not comparable. A box-managed
 pipeline credential (a `.credentials.age` file pushed to git) is
 fingerprinted by its blob SHA. Pipeline and transformation lists read no

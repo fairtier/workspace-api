@@ -28,6 +28,9 @@ var (
 	// ErrInvalidStorageCredential refuses a storage credential without its
 	// key pair.
 	ErrInvalidStorageCredential = errors.New("a storage credential needs access_key_id and secret_access_key")
+	// ErrInvalidR2Credential refuses rotating an R2 warehouse's vended
+	// credential without the Cloudflare account and token.
+	ErrInvalidR2Credential = errors.New("this R2 warehouse vends credentials: the storage credential needs cloudflare_account_id and cloudflare_api_token too")
 
 	ErrPipelineNotFound      = errors.New("pipeline not found")
 	ErrPipelineAlreadyExists = errors.New("pipeline already exists")

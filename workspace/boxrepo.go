@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fairtier/workspace-api/core"
@@ -250,6 +251,12 @@ type BoxRepoService struct {
 	// Fingerprints fingerprints the mirror password for that record.
 	Fingerprints *SecretFingerprints
 	Logger       *slog.Logger
+
+	// mirrorWrites serializes SetPushMirror and DeletePushMirror: the record
+	// and Gitea share no transaction, so two of them interleaving could
+	// leave Gitea with one's remote and the record with the other's (one
+	// process serves a workspace).
+	mirrorWrites sync.Mutex
 }
 
 // ListFiles returns the customer-authored file tree of repo, hiding dotfiles
@@ -464,6 +471,8 @@ func (s *BoxRepoService) SetPushMirror(ctx context.Context, callerID core.UserID
 	if err != nil {
 		return nil, err
 	}
+	s.mirrorWrites.Lock()
+	defer s.mirrorWrites.Unlock()
 	existing, err := client.ListPushMirrors(ctx, repo)
 	if err != nil {
 		return nil, fmt.Errorf("list push mirrors: %w", err)
@@ -614,6 +623,8 @@ func (s *BoxRepoService) DeletePushMirror(ctx context.Context, callerID core.Use
 	if err != nil {
 		return err
 	}
+	s.mirrorWrites.Lock()
+	defer s.mirrorWrites.Unlock()
 	mirrors, err := client.ListPushMirrors(ctx, repo)
 	if err != nil {
 		return fmt.Errorf("list push mirrors: %w", err)

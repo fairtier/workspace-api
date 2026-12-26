@@ -87,10 +87,13 @@ func TestLakekeeperUser_Update(t *testing.T) {
 	if len(lk.assigned)+len(lk.removed) != 0 {
 		t.Fatalf("refused updates touched roles: %v %v", lk.assigned, lk.removed)
 	}
-	// No change is no write.
-	if _, err := svc.UpdateUser(ctx, "caller", "lk-acme-jane", "reader", "default", workspace.IfVersion(cur.Version)); err != nil || len(lk.assigned) != 0 {
-		t.Fatalf("no-op update: %v, assigned %v", err, lk.assigned)
+	// The same state again still sets it, so a role left behind on another
+	// warehouse by a half-done move goes.
+	if _, err := svc.UpdateUser(ctx, "caller", "lk-acme-jane", "reader", "default", workspace.IfVersion(cur.Version)); err != nil ||
+		!slices.Equal(lk.assigned, []string{"wh-default/oidc~admin/lk-acme-jane/reader"}) || !slices.Equal(lk.removed, []string{"wh-ext/oidc~admin/lk-acme-jane"}) {
+		t.Fatalf("same-state update: %v, assigned %v, removed %v", err, lk.assigned, lk.removed)
 	}
+	lk.assigned, lk.removed = nil, nil
 	if _, err := svc.UpdateUser(ctx, "caller", "lk-acme-jane", "writer", "ext", workspace.IfVersion(cur.Version)); err != nil {
 		t.Fatal(err)
 	}

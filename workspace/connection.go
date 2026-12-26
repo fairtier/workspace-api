@@ -385,6 +385,11 @@ func WithGoogleGrant(grantID string) ConnectionUpdateOption {
 // A grant for another account than this connection's re-points it: every
 // pipeline using it then reads as that account, which is what an update of
 // its credentials asks for.
+//
+// A grant and a new display name are two writes: when the rename is refused
+// after the credentials were replaced (another connection took the display
+// name in between), the error is returned and the credentials stay
+// replaced, at a new version; read again before retrying the rename.
 func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string, pre Precondition, opts ...ConnectionUpdateOption) (*Connection, error) {
 	if s.Connections == nil {
 		return nil, ErrConnectionsNotConfigured

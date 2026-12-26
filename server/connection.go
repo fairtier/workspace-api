@@ -74,7 +74,7 @@ func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Re
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *ConnectionServer) DeleteConnection(ctx context.Context, req *connect.Re
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

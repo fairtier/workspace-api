@@ -151,11 +151,12 @@ message UpdateConnectionRequest {
   // cannot change, so any other value is refused (INVALID_ARGUMENT) and
   // nothing is saved; empty is not checked.
   string slug = 3;
-  // Optional: the version (Connection.version) this update was made
+  // Required: the version (Connection.version) this update was made
   // against. When the connection has changed since, nothing is written and the
   // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-  // the current version: read it again and redo the change. Empty is not
-  // checked (a client that sends none overwrites whatever is there).
+  // the current version: read it again and redo the change. Empty is refused
+  // with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+  // checked).
   string expected_version = 4;
   // A new authorization for this connection; none keeps the current one.
   oneof source {
@@ -171,11 +172,12 @@ message UpdateConnectionResponse {
 
 message DeleteConnectionRequest {
   string id = 1;
-  // Optional: the version (Connection.version) this delete was made
+  // Required: the version (Connection.version) this delete was made
   // against. When the connection has changed since, nothing is written and the
   // call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-  // the current version: read it again and redo the change. Empty is not
-  // checked (a client that sends none overwrites whatever is there).
+  // the current version: read it again and redo the change. Empty is refused
+  // with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+  // checked).
   string expected_version = 2;
 }
 

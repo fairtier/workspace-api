@@ -70,7 +70,7 @@ func TestUpdateConnection_GrantConvergesPipelines(t *testing.T) {
 		Mirror:     mirror,
 	}
 	ctx := core.ContextWithUserID(context.Background(), "u1")
-	if _, err := s.UpdateConnection(ctx, connect.NewRequest(&connectionv1.UpdateConnectionRequest{Id: "c1", DisplayName: "Alice A"})); err != nil {
+	if _, err := s.UpdateConnection(ctx, connect.NewRequest(&connectionv1.UpdateConnectionRequest{Id: "c1", DisplayName: "Alice A", ExpectedVersion: "1"})); err != nil {
 		t.Fatal(err)
 	}
 	if len(mirror.synced) != 0 {

@@ -276,11 +276,19 @@ func updateWorkflow(ctx context.Context, b Backends, in updateWorkflowIn) (workf
 	if in.ID == "" {
 		return workflowOut{}, errors.New("id is required")
 	}
-	// Only the flag: no read-modify-write, so no lost update either; checked
-	// against the agent's version when it gives one.
+	// Only the flag: checked against the agent's version when it gives one,
+	// else against the one read here, as the API requires one.
 	if in.onlyEnabled() {
+		version := valueOr(in.ExpectedVersion, "")
+		if version == "" {
+			cur, err := b.Workflows.GetWorkflow(ctx, connect.NewRequest(&workflowv1.GetWorkflowRequest{Id: in.ID}))
+			if err != nil {
+				return workflowOut{}, err
+			}
+			version = cur.Msg.GetWorkflow().GetVersion()
+		}
 		resp, err := b.Workflows.SetWorkflowEnabled(ctx, connect.NewRequest(&workflowv1.SetWorkflowEnabledRequest{
-			Id: in.ID, Enabled: *in.Enabled, ExpectedVersion: valueOr(in.ExpectedVersion, ""),
+			Id: in.ID, Enabled: *in.Enabled, ExpectedVersion: version,
 		}))
 		if err != nil {
 			return workflowOut{}, err

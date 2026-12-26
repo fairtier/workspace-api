@@ -125,7 +125,7 @@ func (s *WorkflowServer) UpdateWorkflow(ctx context.Context, req *connect.Reques
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (s *WorkflowServer) SetWorkflowEnabled(ctx context.Context, req *connect.Re
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (s *WorkflowServer) DeleteWorkflow(ctx context.Context, req *connect.Reques
 	if err := requireID(req.Msg.Id); err != nil {
 		return nil, err
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

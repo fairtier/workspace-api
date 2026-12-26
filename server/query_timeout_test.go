@@ -133,3 +133,37 @@ func TestTimeoutDefaultsAndCap(t *testing.T) {
 		t.Errorf("the Console's statement went out with %v, want the %v bound", sent, queryTimeout)
 	}
 }
+
+// With a limit of its own set, an engine error is still the engine's: its
+// own timeout and a SQL error that are not this server's deadline keep their
+// code and message.
+func TestStatementTimeoutLeavesEngineErrorsAlone(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code connect.Code
+		msg  string
+	}{
+		{status.Error(codes.DeadlineExceeded, "query exceeded time limit"), connect.CodeDeadlineExceeded, "query exceeded time limit"},
+		{status.Error(codes.InvalidArgument, "Binder Error: no such column"), connect.CodeInvalidArgument, "Binder Error"},
+	} {
+		s := queryServer(&mockExecutor{execute: func(context.Context, string, string, string, int) (*duckflight.Result, error) {
+			return nil, tc.err
+		}})
+		s.StatementTimeout = time.Minute
+		_, err := s.ExecuteQuery(authedCtx(), connect.NewRequest(&queryv1.ExecuteQueryRequest{Sql: "SELECT 1"}))
+		if connect.CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.msg) || strings.Contains(err.Error(), "longer than") {
+			t.Errorf("engine error %v came back as %v", tc.err, err)
+		}
+	}
+	// An engine error that lands after this server's deadline, but is not a
+	// timeout, is not relabelled either.
+	s := queryServer(&mockExecutor{execute: func(ctx context.Context, _, _, _ string, _ int) (*duckflight.Result, error) {
+		<-ctx.Done()
+		return nil, status.Error(codes.InvalidArgument, "Parser Error: syntax error")
+	}})
+	s.StatementTimeout = 20 * time.Millisecond
+	_, err := s.ExecuteQuery(authedCtx(), connect.NewRequest(&queryv1.ExecuteQueryRequest{Sql: "SELECT 1"}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a late SQL error came back as %v", err)
+	}
+}

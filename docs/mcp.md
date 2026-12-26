@@ -1255,7 +1255,7 @@ this server's wait (`TestE2E_NoSessionIsLeftOpen` in
 connection back). The agent gets `deadline_exceeded`, "the query ran longer
 than the 30s this query service allows a statement…", and
 `workspace_status` reports the limit as `agent_sql.statement_timeout_seconds`.
-A value above 65 s is lowered to it, and one that is not a positive duration
+DuckFlight's own `QUERY_TIMEOUT` still applies on top, so a value above it buys nothing (and `statement_timeout_seconds` then overstates the limit): keep `MCP_QUERY_TIMEOUT` below it. A value above 65 s is lowered to it, and one that is not a positive duration
 is logged as a warning and replaced by the default. `workspace:manage` tokens
 calling `QueryService.ExecuteQuery` over ConnectRPC use the Console's
 instance and its limit, not this one.

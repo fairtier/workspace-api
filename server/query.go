@@ -107,7 +107,8 @@ func (s *QueryServer) execute(ctx context.Context, sql string, maxRows int) (*du
 	} else if res, err = s.Executor.Execute(tctx, t.endpoint, t.token, sql, maxRows); err != nil {
 		err = queryError(err)
 	}
-	if err != nil && limit < queryTimeout && errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+	if err != nil && limit < queryTimeout && connect.CodeOf(err) == connect.CodeDeadlineExceeded &&
+		errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		// This server's own limit, not the engine's or the caller's: say
 		// which, so the caller narrows the query instead of retrying it.
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(

@@ -319,9 +319,11 @@ credentials still keep a copy (`oauth.connection_id`), written on every save
 but never read, for a rollback to 0.65 or earlier, which reads it there. A
 reference to a connection the workspace does not have stores no
 `connection_id`, and a copy the column does not back (a connection deleted
-since) is not used. The service fills an empty column from the copy when it
-starts, for rows written before the column; it never clears or replaces
-one.
+since) is not used. At start the service fills an empty column from the
+copy, for rows written before the column, and never clears or replaces one;
+and where the column names a connection the stored copy does not, it
+writes the copy back (the version moves, nothing renders anew), so a
+rollback past this release to one that reads the copy finds it.
 
 - A file edit that names another connection the workspace has switches the
   pipeline to it, with the checks a Console save makes (a `duckdb` source
@@ -1077,9 +1079,16 @@ migration: rolling back to 0.65.x or 0.64.x is the older binary alone, since
 0.66.0 still writes the credentials' `oauth.connection_id` copy on every
 save, where those releases read the connection. 0.66.0 is itself the release
 to roll back to from one that stops writing the copy: it reads the
-connection from the column only, and its startup sync never clears a
-column whose copy is missing, which 0.65.x's and earlier ones' does,
-detaching every pipeline whose credentials have no copy.
+connection from the column only, its startup sync never clears a column
+whose copy is missing (0.65.x's and earlier ones' do, detaching every
+pipeline whose credentials have no copy), and at start it writes the copy
+back into every row that lacks it. So from a release without the copy,
+roll back to 0.66.x first and let it start once; from there 0.65.x is the
+binary alone again. A release after it must clear the copy whenever it
+clears the column (a detach), since 0.66.x fills an empty column from a
+copy naming a connection the workspace has. A pipeline whose copy names a
+connection deleted mid-save renders its `.credentials.age` without the
+stale reference once, on the way up.
 
 0.65.0 (definition file schemas) adds no migration: rolling back to 0.64.x is
 the older binary alone. Its startup converge renders every file without the

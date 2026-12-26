@@ -902,8 +902,9 @@ func openDatabase(logger *slog.Logger) (*sql.DB, crypto.Encryptor, error) {
 
 // syncPipelineConnections fills an empty pipelines.connection_id from the
 // copy the stored credentials keep (migration 000021; it never clears or
-// replaces one), after the rewrap, which may have changed the key they need.
-// On error it closes db, as openDatabase does.
+// replaces one) and writes the copy back where the column names a connection
+// the credentials do not, after the rewrap, which may have changed the key
+// they need. On error it closes db, as openDatabase does.
 func syncPipelineConnections(db *sql.DB, enc crypto.Encryptor, logger *slog.Logger) error {
 	n, err := (&postgres.Repository{DB: db, Encryptor: enc}).SyncPipelineConnections(context.Background(), logger)
 	if err != nil {
@@ -911,7 +912,7 @@ func syncPipelineConnections(db *sql.DB, enc crypto.Encryptor, logger *slog.Logg
 		return fmt.Errorf("sync pipeline connections: %w", err)
 	}
 	if n > 0 {
-		logger.Info("pipeline connections filled from their credentials", "pipelines", n)
+		logger.Info("pipeline connections and their credential copies brought in step", "pipelines", n)
 	}
 	return nil
 }

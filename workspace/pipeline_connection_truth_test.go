@@ -22,6 +22,11 @@ func TestCredentialsWithConnection(t *testing.T) {
 		{"stale copy beside duckdb secrets", "duckdb", `{"oauth":{"connection_id":"gone"},"secrets":{"k":"v"}}`, "", `{"secrets":{"k":"v"}}`},
 		{"embedded token, no column", "google_sheets", `{"oauth":{"refresh_token":"1//t"}}`, "", `{"oauth":{"refresh_token":"1//t"}}`},
 		{"service account, no column", "google_sheets", `{"service_account_key":{"client_email":"a"}}`, "", `{"service_account_key":{"client_email":"a"}}`},
+		// Unreachable today (the column is only ever set from a bare
+		// reference), pinned all the same: the column replaces whatever
+		// oauth member there is, and nothing else.
+		{"column over an embedded token", "google_sheets", `{"oauth":{"refresh_token":"1//t"}}`, "c1", `{"oauth":{"connection_id":"c1"}}`},
+		{"column beside a service account", "google_sheets", `{"service_account_key":{"client_email":"a"}}`, "c1", `{"oauth":{"connection_id":"c1"},"service_account_key":{"client_email":"a"}}`},
 		{"not a Google source", "rest_api", `{"oauth":{"connection_id":"c1"}}`, "", `{"oauth":{"connection_id":"c1"}}`},
 		{"not an object", "google_sheets", `[1]`, "c1", `[1]`},
 	} {

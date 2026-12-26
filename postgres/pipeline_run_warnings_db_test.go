@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -146,6 +147,112 @@ func TestPipelineRunWarnings(t *testing.T) {
 		}
 		if len(srs[1].Warnings) != 0 || len(srs[2].Warnings) != 0 {
 			t.Errorf("steps 2 and 3 warnings = %+v / %+v, want none", srs[1].Warnings, srs[2].Warnings)
+		}
+	})
+
+	t.Run("a step run naming another pipeline's run is refused, and never read as the step's", func(t *testing.T) {
+		fx := newWorkflowDBFixture(t)
+		w := fx.createWorkflow(t, "nightly",
+			workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)),
+			workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe2)))
+		other := &workspace.PipelineRun{PipelineID: fx.pipe2, Status: "success", Warnings: fallback}
+		if err := fx.repo.CreatePipelineRun(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		runID := uuid.NewString()
+		_, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
+			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: "success", PipelineRunID: other.ID},
+		}})
+		var invalid *workspace.ErrInvalidWorkflow
+		if !errors.As(err, &invalid) || invalid.Field != "step_runs[0].pipeline_run_id" {
+			t.Fatalf("err = %v, want an invalid step_runs[0].pipeline_run_id", err)
+		}
+		var n int
+		if err := fx.repo.DB.QueryRow(`SELECT count(*) FROM workflow_runs WHERE id = $1`, runID).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("the refused report wrote %d runs (%v)", n, err)
+		}
+
+		// A run not recorded yet passes: the worker reports it in no fixed
+		// order. Recorded later as another pipeline's, it still never shows.
+		late := uuid.NewString()
+		if _, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
+			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: "success", PipelineRunID: late},
+		}}); err != nil {
+			t.Fatalf("a run not recorded yet: %v", err)
+		}
+		if err := fx.repo.CreatePipelineRun(ctx, &workspace.PipelineRun{ID: late, PipelineID: fx.pipe2, Status: "success", Warnings: fallback}); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := fx.repo.ListWorkflowRuns(ctx, w.ID, 10, nil)
+		if err != nil || len(runs) != 1 || len(runs[0].StepRuns) != 1 {
+			t.Fatalf("runs = %+v, %v", runs, err)
+		}
+		if ws := runs[0].StepRuns[0].Warnings; ws != nil {
+			t.Errorf("step warnings = %+v, want none: the run is another pipeline's", ws)
+		}
+		listed, err := fx.repo.ListWorkflowsByCustomer(ctx, fx.slug)
+		if err != nil || len(listed) != 1 || listed[0].LastRunWarnedSteps != 0 {
+			t.Errorf("listed = %+v, %v; want no warned steps", listed, err)
+		}
+	})
+
+	t.Run("the workflow list summarises its latest run's warned steps", func(t *testing.T) {
+		fx := newWorkflowDBFixture(t)
+		w := fx.createWorkflow(t, "nightly",
+			workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)),
+			workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe2)),
+			workspace.NewWorkflowStep(workspace.StepKindTransformation, string(fx.tr)))
+		listed := func() workspace.Workflow {
+			t.Helper()
+			ws, err := fx.repo.ListWorkflowsByCustomer(ctx, fx.slug)
+			if err != nil || len(ws) != 1 {
+				t.Fatalf("list = %+v, %v", ws, err)
+			}
+			return ws[0]
+		}
+		if got := listed(); got.LastRunWarnedSteps != 0 || got.LastRunWarningCodes != nil {
+			t.Fatalf("never run: %d %q", got.LastRunWarnedSteps, got.LastRunWarningCodes)
+		}
+		report := func(at time.Time, warned bool) {
+			t.Helper()
+			var ws []workspace.RunWarning
+			if warned {
+				ws = []workspace.RunWarning{fallback[0], {Code: "schema_drift", Message: "m"}}
+			}
+			a := &workspace.PipelineRun{PipelineID: fx.pipe, Status: "success", Warnings: ws, CreatedAt: at}
+			b := &workspace.PipelineRun{PipelineID: fx.pipe2, Status: "success", Warnings: ws[:min(len(ws), 1)], CreatedAt: at}
+			for _, r := range []*workspace.PipelineRun{a, b} {
+				if err := fx.repo.CreatePipelineRun(ctx, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := &workspace.WorkflowRun{ID: uuid.NewString(), WorkflowID: w.ID, Status: "success", CreatedAt: at}
+			if err := fx.repo.CreateWorkflowRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			run.StepRuns = []workspace.WorkflowStepRun{
+				{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: "success", PipelineRunID: a.ID},
+				{Position: 1, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe2), Name: "customers", Status: "success", PipelineRunID: b.ID},
+				{Position: 2, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Name: "marts", Status: "success", TransformationRunID: uuid.NewString()},
+			}
+			if _, err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		report(now.Add(-time.Hour), true)
+		if got := listed(); got.LastRunWarnedSteps != 2 || !reflect.DeepEqual(got.LastRunWarningCodes, []string{"paginator_fallback", "schema_drift"}) {
+			t.Fatalf("warned run: %d %q", got.LastRunWarnedSteps, got.LastRunWarningCodes)
+		}
+		// Only the latest run counts: a clean one after it clears the summary.
+		report(now, false)
+		if got := listed(); got.LastRunWarnedSteps != 0 || got.LastRunWarningCodes != nil {
+			t.Fatalf("after a clean run: %d %q", got.LastRunWarnedSteps, got.LastRunWarningCodes)
+		}
+		// The worker's poll has no use for it and reads none.
+		enabled, err := fx.repo.GetEnabledWorkflows(ctx, fx.slug)
+		if err != nil || len(enabled) != 1 || enabled[0].LastRunWarnedSteps != 0 {
+			t.Fatalf("enabled = %+v, %v", enabled, err)
 		}
 	})
 }

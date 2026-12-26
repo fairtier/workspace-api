@@ -339,11 +339,18 @@ that one run rather than stored again:
   per row. While a newer run is pending or running it is empty, though the
   tables may still hold the earlier partial load;
 - `WorkflowStepRun.warnings`: those of the pipeline run a step produced
-  (`pipeline_run_id`), empty for a transformation step;
+  (`pipeline_run_id`, read only when that run is one of the step's own
+  pipeline), empty for a transformation step;
+- `Workflow.last_run_warned_steps` and `last_run_warning_codes`: how many
+  steps of the workflow's most recent run had warnings, and their distinct
+  codes (at most 10), in `ListWorkflows` as in `GetWorkflow`;
 - the MCP tools: `last_run_warnings` on every pipeline in `list_pipelines`,
   `get_pipeline` and `workspace_status` (there the first five, with
   `last_run_warning_count`), whose `attention` names a pipeline
-  whose last run had warnings ("its tables may be incomplete"), and
+  whose last run had warnings ("its tables may be incomplete"),
+  `last_run_warned_steps` and `last_run_warning_codes` (the first five) on
+  every workflow in `list_workflows`, `get_workflow` and `workspace_status`,
+  whose `attention` names a workflow whose last run had them, and
   `warnings` on `get_workflow`'s and `list_workflow_runs`' step runs.
 
 The fields:

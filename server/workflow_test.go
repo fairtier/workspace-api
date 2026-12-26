@@ -223,3 +223,12 @@ func TestWorkflowRunToPB_StepWarnings(t *testing.T) {
 		t.Errorf("step 2 warnings = %+v, want none", pb.StepRuns[1].Warnings)
 	}
 }
+
+// The workflow's last-run warnings summary reaches the wire.
+func TestWorkflowToPB_LastRunWarnings(t *testing.T) {
+	w := &workspace.Workflow{ID: "wf-1", LastRunStatus: "success", LastRunWarnedSteps: 2, LastRunWarningCodes: []string{"paginator_fallback"}}
+	pb := workflowToPB(w)
+	if pb.LastRunWarnedSteps != 2 || len(pb.LastRunWarningCodes) != 1 || pb.LastRunWarningCodes[0] != "paginator_fallback" {
+		t.Errorf("pb = %d %q", pb.LastRunWarnedSteps, pb.LastRunWarningCodes)
+	}
+}

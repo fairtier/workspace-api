@@ -96,6 +96,39 @@ type Workflow struct {
 	LastRunError           string
 	LastFailedStepPosition *int
 	LastFailedStepName     string
+
+	// Transient warnings summary of the most recent run (List/Get only):
+	// how many of its steps produced a pipeline run that reported warnings
+	// (WorkflowStepRun.Warnings), and those warnings' distinct codes in step
+	// order, at most maxLastRunWarningCodes. Set by SetLastRunWarnings.
+	LastRunWarnedSteps  int
+	LastRunWarningCodes []string
+}
+
+// maxLastRunWarningCodes caps Workflow.LastRunWarningCodes: a summary names
+// the kinds of warning, and the step runs list every warning.
+const maxLastRunWarningCodes = 10
+
+// SetLastRunWarnings sets the most recent run's warnings summary from the
+// warnings of each of its steps (one list per step, in step order).
+func (w *Workflow) SetLastRunWarnings(steps [][]RunWarning) {
+	w.LastRunWarnedSteps, w.LastRunWarningCodes = 0, nil
+	seen := map[string]bool{}
+	for _, ws := range steps {
+		if len(ws) == 0 {
+			continue
+		}
+		w.LastRunWarnedSteps++
+		for _, rw := range ws {
+			// A row the worker wrote itself was not normalised: a code that
+			// is not snake_case is no code a client can key on.
+			if seen[rw.Code] || !runWarningCodeRE.MatchString(rw.Code) || len(w.LastRunWarningCodes) == maxLastRunWarningCodes {
+				continue
+			}
+			seen[rw.Code] = true
+			w.LastRunWarningCodes = append(w.LastRunWarningCodes, rw.Code)
+		}
+	}
 }
 
 // maxLastRunErrorLen caps Workflow.LastRunError and a failure notification's
@@ -111,6 +144,11 @@ func (w *Workflow) SetLastRun(run *WorkflowRun) {
 		w.LastRunAt = run.StartedAt
 	}
 	w.LastRunError, w.LastFailedStepPosition, w.LastFailedStepName = "", nil, ""
+	steps := make([][]RunWarning, 0, len(run.StepRuns))
+	for _, sr := range run.StepRuns {
+		steps = append(steps, sr.Warnings)
+	}
+	w.SetLastRunWarnings(steps)
 	if run.Status != RunStatusFailed {
 		return
 	}
@@ -244,7 +282,11 @@ type WorkflowRepository interface {
 	// UpsertWorkflowRun inserts or updates the run by id together with its
 	// step runs (upserted by position), atomically. It returns the status the
 	// run had before ("" if it did not exist). A run id that already belongs
-	// to another workflow is ErrWorkflowRunNotFound.
+	// to another workflow is ErrWorkflowRunNotFound; a step run whose
+	// pipeline_run_id is a recorded run of a pipeline other than the step's
+	// is *ErrInvalidWorkflow, and nothing is written. A run not recorded yet
+	// is accepted (the worker reports the two in no fixed order); the reads
+	// join a step's pipeline run only when it is the step's pipeline's.
 	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) (previousStatus string, err error)
 	// ListWorkflowRuns returns up to limit runs newest first, strictly older
 	// than after when it is non-nil, with their step runs.

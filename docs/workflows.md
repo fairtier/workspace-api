@@ -270,6 +270,10 @@ workflows, then transformations:
      records that run under; send it as `pipeline_run_id` /
      `transformation_run_id`. These are plain columns, not foreign keys, so
      the order in which the run row and the step report land does not matter.
+     A step carries only its own kind's id, and a `pipeline_run_id` must be a
+     run of the step's own pipeline: a recorded run of another pipeline is
+     refused (`InvalidArgument`), and one recorded only later is still never
+     read as the step's (its warnings and link stay off the step).
    - Report the step `running` once that run has its id, and send the id
      with it (optional, but it makes the Console live, and a worker killed
      mid-step then leaves the step linked to its run: later reports that
@@ -295,7 +299,7 @@ Error codes of `ReportWorkflowRun`, for the worker's retry decision:
 
 | Code | Meaning | Retry? |
 | --- | --- | --- |
-| `InvalidArgument` | Malformed report (UUID, status, timestamp, position, step kind); a `FieldViolation` names it. | No — the same report fails the same way. |
+| `InvalidArgument` | Malformed report (UUID, status, timestamp, position, step kind, a run id of the wrong kind or of another pipeline than the step's); a `FieldViolation` names it. | No — the same report fails the same way. |
 | `NotFound` | Workflow deleted (mid-run) or another tenant's, or `run_id` belongs to another workflow. | No. |
 | `Unauthenticated`, `PermissionDenied` | Token or wiring problem. | Not until an operator fixes it. |
 | anything else (`Unavailable`, `DeadlineExceeded`, `Internal`, `Unknown`, transport errors) | Transient. | Yes, the same report. |

@@ -59,22 +59,29 @@ func validateSourceConfig(sourceType string, raw json.RawMessage, writeDispositi
 			return err
 		}
 	}
+	var err error
 	switch sourceType {
 	case "rest_api":
 		return validateRestAPISourceConfig(raw, writeDisposition, mergeStrategy)
 	case "sql_database":
-		return validateSQLDatabaseConfig(raw)
+		err = validateSQLDatabaseConfig(raw)
 	case "filesystem":
-		return validateFilesystemConfig(raw)
+		err = validateFilesystemConfig(raw)
 	case "google_sheets":
-		return validateGoogleSheetsConfig(raw)
+		err = validateGoogleSheetsConfig(raw)
 	case SourceTypeFileUpload:
-		return validateFileUploadConfig(raw)
+		err = validateFileUploadConfig(raw)
 	case SourceTypeDuckDB:
-		return validateDuckDBConfig(raw)
+		err = validateDuckDBConfig(raw)
 	default:
 		return &ErrInvalidSourceConfig{Field: "source_type", Msg: fmt.Sprintf("unknown source type: %q", sourceType)}
 	}
+	if err != nil {
+		return err
+	}
+	// The checks above give the messages people know; the schema then
+	// holds the rest, an unknown key above all (published schemas, step 8).
+	return checkSourceConfigSchema(sourceType, raw)
 }
 
 // ValidateSourceCredentials validates sourceCredentials JSON for the given
@@ -118,13 +125,18 @@ func isEmptyJSON(raw json.RawMessage) bool {
 // --- sql_database ---
 
 type incrementalConfig struct {
-	CursorPath string `json:"cursor_path"`
+	CursorPath   string          `json:"cursor_path"`
+	InitialValue json.RawMessage `json:"initial_value"`
 }
 
+// sqlDatabaseConfig is every key the worker reads from a sql_database
+// source_config (pipeline_runner._build_sql_database_source); its schema
+// (definition_schema.go) refuses any other.
 type sqlDatabaseConfig struct {
 	Tables       []string              `json:"tables"`
 	TablesConfig []sqlDatabaseTableCfg `json:"tables_config"`
 	Backend      json.RawMessage       `json:"backend"`
+	ChunkSize    *int64                `json:"chunk_size"`
 }
 
 // The sql_database backends the pipeline worker reads rows with (dlt-worker

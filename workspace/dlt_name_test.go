@@ -101,16 +101,22 @@ func TestPipelineMirror_ImportDltName(t *testing.T) {
 			t.Fatalf("imported = %+v, want dlt name merge-check", got)
 		}
 	})
-	t.Run("none, and a display name dlt refuses: the id's", func(t *testing.T) {
+	t.Run("none, and a display name dlt refuses: the minted id's", func(t *testing.T) {
 		pipe := importPipeline()
 		pipe.DisplayName = "merge-0.27-check"
-		// A file rendered before release B, which carries its id.
+		got := importOne(t, keep, pipe)
+		// Postgres names the row after the id it mints.
+		if len(got) != 1 || got[0].DltName != "" {
+			t.Fatalf("imported = %+v, want no dlt name, for the store to derive", got)
+		}
+	})
+	t.Run("a file of before release B, with id:, is refused", func(t *testing.T) {
+		pipe := importPipeline()
 		withID := func(s string) string {
 			return strings.Replace(s, "display_name:", "id: "+importPipelineID+"\ndisplay_name:", 1)
 		}
-		got := importOne(t, withID, pipe)
-		if len(got) != 1 || got[0].DltName != workspace.IDDltName(pipe.ID) {
-			t.Fatalf("imported = %+v, want dlt name %s", got, workspace.IDDltName(pipe.ID))
+		if got := importOne(t, withID, pipe); len(got) != 0 {
+			t.Fatalf("imported = %+v, want the file refused", got)
 		}
 	})
 	t.Run("one another pipeline has is refused", func(t *testing.T) {
@@ -186,15 +192,22 @@ func TestPipelineMirror_AdoptKeepsTheDltName(t *testing.T) {
 			t.Fatalf("updates = %+v, notes = %+v; want a refusal naming the line to put back", *updated, notifier.notes)
 		}
 	})
-	t.Run("a file of before release B, with id: and name:, is adopted", func(t *testing.T) {
-		repo, _, m, updated := setup(t, pipeline("pipeline_0123"))
+	t.Run("a file of before release B, with id: and name:, is refused, saying what to do", func(t *testing.T) {
+		repo, notifier, m, updated := setup(t, pipeline("pipeline_0123"))
 		edited := strings.Replace(repo.files[path], "display_name: Orders\n", "id: "+importPipelineID+"\nname: Orders v2\n", 1)
 		repo.tamper(path, edited)
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if len(*updated) != 1 || (*updated)[0].DisplayName != "Orders v2" {
-			t.Fatalf("updates = %+v, want the edit adopted", *updated)
+		if len(*updated) != 0 || len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "remove it") {
+			t.Fatalf("updates = %+v, notes = %+v; want the edit refused, saying to remove id:", *updated, notifier.notes)
+		}
+		repo.tamper(path, strings.Replace(edited, "id: "+importPipelineID+"\n", "", 1))
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*updated) != 0 || len(notifier.notes) != 2 || !strings.Contains(notifier.notes[1].Body, "rename it to display_name:") {
+			t.Fatalf("updates = %+v, notes = %+v; want name: refused, saying to rename it", *updated, notifier.notes)
 		}
 	})
 	t.Run("a rename in the file keeps the dlt name", func(t *testing.T) {

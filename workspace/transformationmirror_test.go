@@ -230,7 +230,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("valid foreign edit is adopted into the cache", func(t *testing.T) {
 		repo, store, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nschedule: 0 4 * * *\ntrigger_after_pipeline: 5c0ffee0-0000-4000-8000-0000000000a1\ndbt_selector: marts+\nenabled: false\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_ref: main\nschedule: 0 4 * * *\ntrigger_after_pipeline: orders\ndbt_selector: marts+\nenabled: false\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -276,9 +276,10 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
-	t.Run("foreign-tenant trigger pipeline is refused", func(t *testing.T) {
+	t.Run("a trigger by id is refused, also another tenant's", func(t *testing.T) {
+		// Since step 8 a file names the pipeline, never its id.
 		repo, _, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\ntrigger_after_pipeline: 5c0ffee0-0000-4000-8000-0000000000b2\nenabled: true\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_ref: main\ntrigger_after_pipeline: 5c0ffee0-0000-4000-8000-0000000000b2\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -293,7 +294,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("repo_url that is not https is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_url: file:///var/run/secrets\nrepo_ref: main\nenabled: true\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_url: file:///var/run/secrets\nrepo_ref: main\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -312,7 +313,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
 		(*transformations)[0].RepoURL = "https://github.com/acme/dbt.git"
 		(*transformations)[0].GitCredentials = []byte(`{"username":"x","token":"t"}`)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_url: https://attacker.example.net/x.git\nrepo_ref: main\nenabled: true\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_url: https://attacker.example.net/x.git\nrepo_ref: main\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -325,17 +326,20 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		}
 	})
 
-	t.Run("an id: line is read and ignored", func(t *testing.T) {
-		// Release B: the path names the transformation, so an id: an older
-		// file carries, even another one's, does not refuse the edit.
-		repo, _, _, m, transformations := setup(t)
-		repo.tamper(path, "id: someone-else\nname: Renamed\nrepo_ref: main\nenabled: true\n")
+	t.Run("an id: line is refused, saying to remove it", func(t *testing.T) {
+		// Step 8: the path names the transformation, and a file of before
+		// release B is refused until its id: line goes.
+		repo, _, notifier, m, transformations := setup(t)
+		repo.tamper(path, "id: someone-else\ndisplay_name: Renamed\nrepo_ref: main\nenabled: true\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if got := (*transformations)[0]; got.ID != "22222222-bbbb" || got.DisplayName != "Renamed" {
-			t.Errorf("edit not adopted onto the transformation its path names: %+v", got)
+		if got := (*transformations)[0]; got.DisplayName == "Renamed" {
+			t.Errorf("an edit with an id: line must not be adopted: %+v", got)
+		}
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "id: line") {
+			t.Errorf("want a refusal naming the id: line, got %+v", notifier.notes)
 		}
 	})
 
@@ -343,7 +347,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		repo, _, _, m, transformations := setup(t)
 		var told []string
 		m.OnSchemasChanged = func(_ context.Context, slug string) { told = append(told, slug) }
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [Marts, staging]\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [Marts, staging]\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -365,7 +369,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 	t.Run("a pipeline's dataset as a schema is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
 		m.Pipelines.(*mockPipelineReader).pipelines = []workspace.Pipeline{{Name: "stripe", DisplayName: "Stripe", DatasetName: "raw_stripe"}}
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [raw_stripe]\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [raw_stripe]\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -380,7 +384,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 
 	t.Run("an invalid schema name is refused", func(t *testing.T) {
 		repo, _, notifier, m, transformations := setup(t)
-		repo.tamper(path, "id: 22222222-bbbb\nname: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [main]\n")
+		repo.tamper(path, "display_name: Nightly Marts\nrepo_ref: main\nenabled: true\nschemas: [main]\n")
 
 		if err := m.AdoptCustomer(context.Background(), "acme"); err != nil {
 			t.Fatal(err)
@@ -388,7 +392,7 @@ func TestTransformationMirror_AdoptCustomer(t *testing.T) {
 		if got := (*transformations)[0].Schemas; len(got) != 0 {
 			t.Errorf("schemas = %v, want none", got)
 		}
-		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "schemas are not valid") {
+		if len(notifier.notes) != 1 || !strings.Contains(notifier.notes[0].Body, "schemas[0]") || !strings.Contains(notifier.notes[0].Body, "not main") {
 			t.Errorf("want a refusal, got %+v", notifier.notes)
 		}
 	})

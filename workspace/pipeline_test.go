@@ -216,6 +216,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		p := &workspace.Pipeline{
 			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
+			DatasetName:       "d",
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 		}
 		result, err := svc.CreatePipeline(context.Background(), "user-1", p)
@@ -257,6 +258,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		p := &workspace.Pipeline{
 			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
+			DatasetName:       "d",
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 			WriteDisposition:  "replace",
 		}
@@ -312,6 +314,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 				p := &workspace.Pipeline{
 					Name: "test", DisplayName: "test",
 					SourceType:        tt.sourceType,
+					DatasetName:       "d",
 					SourceConfig:      json.RawMessage(tt.config),
 					SourceCredentials: json.RawMessage(creds),
 				}
@@ -346,6 +349,7 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		_, err := svc.CreatePipeline(context.Background(), "user-1", &workspace.Pipeline{
 			Name: "test", DisplayName: "test",
 			SourceType:        "sql_database",
+			DatasetName:       "d",
 			SourceConfig:      json.RawMessage(`{"backend":"connectorx"}`),
 			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
 		})
@@ -381,6 +385,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		ID:                "pipe-1",
 		CustomerSlug:      "acme",
 		SourceType:        "sql_database",
+		DatasetName:       "d",
 		SourceCredentials: existingCreds,
 	}
 
@@ -409,7 +414,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceCredentials: nil}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceCredentials: nil}
 		_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
 		if err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
@@ -437,7 +442,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 		}
 
 		cfg := `{"tables":["orders"]}`
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(cfg)}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceConfig: json.RawMessage(cfg)}
 		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p); err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
 		}
@@ -483,7 +488,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 					},
 					Logger: slog.Default(),
 				}
-				p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database"}
+				p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d"}
 				if tt.incoming != "" {
 					p.SourceConfig = json.RawMessage(tt.incoming)
 				}
@@ -518,7 +523,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 		cfg := `{"bucket_url":"s3://my-bucket"}`
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "filesystem", SourceConfig: json.RawMessage(cfg)}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "filesystem", DatasetName: "d", SourceConfig: json.RawMessage(cfg)}
 		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p); err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
 		}
@@ -542,7 +547,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 					return nil
 				},
 			},
-			Versions: fixedVersion{&workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceConfig: json.RawMessage(`{"tables":["old"]}`)}},
+			Versions: fixedVersion{&workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceConfig: json.RawMessage(`{"tables":["old"]}`)}},
 			Logger:   slog.Default(),
 		}
 		if _, err := svc.RestorePipelineVersion(context.Background(), "user-1", "pipe-1", "c0ffee1", workspace.Precondition{}); err != nil {
@@ -570,7 +575,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceCredentials: json.RawMessage(`{}`)}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceCredentials: json.RawMessage(`{}`)}
 		_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
 		if err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
@@ -597,7 +602,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceCredentials: json.RawMessage(`null`)}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceCredentials: json.RawMessage(`null`)}
 		_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
 		if err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
@@ -627,7 +632,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database"}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d"}
 		if _, err := svc.UpdatePipeline(context.Background(), "user-1", p, workspace.ClearCredentials()); err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
 		}
@@ -726,7 +731,7 @@ func TestPipelineService_UpdatePipeline(t *testing.T) {
 			Logger: slog.Default(),
 		}
 
-		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", SourceCredentials: newCreds}
+		p := &workspace.Pipeline{ID: "pipe-1", SourceType: "sql_database", DatasetName: "d", SourceCredentials: newCreds}
 		_, err := svc.UpdatePipeline(context.Background(), "user-1", p)
 		if err != nil {
 			t.Fatalf("UpdatePipeline() error = %v", err)
@@ -1336,6 +1341,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
+			DatasetName:  "d",
 			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
@@ -1367,7 +1373,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 			Logger: slog.Default(),
 		}
 		_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
-			ID: "p1", DisplayName: "new",
+			ID: "p1", DisplayName: "new", DatasetName: "d",
 			SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if !errors.Is(err, workspace.ErrBoxUnreachable) {
@@ -1390,6 +1396,7 @@ func TestPipelineService_GitPrimary(t *testing.T) {
 		}
 		_, err := svc.CreatePipeline(context.Background(), "u1", &workspace.Pipeline{
 			SourceType:   "rest_api",
+			DatasetName:  "d",
 			SourceConfig: json.RawMessage(`{"client":{"base_url":"https://x.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 		})
 		if err != nil {
@@ -1505,7 +1512,7 @@ func TestPipelineUpdateCompensatesOverItsOwnVersion(t *testing.T) {
 		Logger: slog.Default(),
 	}
 	_, err := svc.UpdatePipeline(context.Background(), "u1", &workspace.Pipeline{
-		ID: "p1", DisplayName: "new", IfVersion: workspace.IfVersion(6),
+		ID: "p1", DisplayName: "new", IfVersion: workspace.IfVersion(6), DatasetName: "d",
 		SourceType: "rest_api", SourceConfig: json.RawMessage(`{"client":{"base_url":"https://new.example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
 	})
 	if !errors.Is(err, workspace.ErrBoxUnreachable) {

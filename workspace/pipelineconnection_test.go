@@ -122,21 +122,21 @@ func TestPipelineMirror_RendersTheConnectionByName(t *testing.T) {
 	attached := sheetsPipeline()
 	pending := sheetsPipeline()
 	pending.ID, pending.Name, pending.DltName, pending.DisplayName = "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", "forecast", "pipeline_forecast", "Forecast"
-	pending.UnresolvedConnection = "finance@example.com"
+	pending.UnresolvedConnection = "finance-example-com"
 	plain := importPipeline()
 	attached.ConnectionID = "c1" // the list's connection_id column
 
 	repo := newFakeMirrorRepo(nil)
 	m := withAge(mirrorFor(boxCustomer(), repo, []workspace.Pipeline{attached, pending, plain}), testRecipient(t),
 		fakeCredReader{attached.ID: json.RawMessage(`{"oauth":{"connection_id":"c1"}}`)}, &fakeRenderStore{})
-	m.Connections = connectionList{googleConn("c1", "me@example.com")}
+	m.Connections = connectionList{googleConn("c1", "me-example-com")}
 	if err := m.SyncCustomer(ctx, "acme", nil); err != nil {
 		t.Fatal(err)
 	}
 
 	for path, want := range map[string]string{
-		"pipelines/budget.yaml":   "\nconnection: me@example.com\n",
-		"pipelines/forecast.yaml": "\nconnection: finance@example.com\n",
+		"pipelines/budget.yaml":   "\nconnection: me-example-com\n",
+		"pipelines/forecast.yaml": "\nconnection: finance-example-com\n",
 	} {
 		if !strings.Contains(repo.files[path], want) {
 			t.Errorf("%s has no %q:\n%s", path, strings.TrimSpace(want), repo.files[path])
@@ -173,18 +173,18 @@ func TestPipelineMirror_ImportsTheConnectionByName(t *testing.T) {
 	}
 
 	t.Run("a connection the workspace has is attached", func(t *testing.T) {
-		got, _ := importOne(t, sheetsFileWith("me@example.com"), false, connectionList{googleConn("c1", "me@example.com")})
+		got, _ := importOne(t, sheetsFileWith("me-example-com"), false, connectionList{googleConn("c1", "me-example-com")})
 		if len(got) != 1 || connectionRef(t, got[0].SourceCredentials) != "c1" || got[0].UnresolvedConnection != "" {
 			t.Fatalf("imported = %+v, want the connection c1 attached", got)
 		}
 	})
 	t.Run("a connection it does not have: needs connection, runs from the .age file", func(t *testing.T) {
-		got, notes := importOne(t, sheetsFileWith("me@example.com"), true, nil)
+		got, notes := importOne(t, sheetsFileWith("me-example-com"), true, nil)
 		if len(got) != 1 {
 			t.Fatalf("imported = %+v, want the file taken", got)
 		}
 		p := got[0]
-		if p.UnresolvedConnection != "me@example.com" || !p.CredentialsExternal || connectionRef(t, p.SourceCredentials) != "" {
+		if p.UnresolvedConnection != "me-example-com" || !p.CredentialsExternal || connectionRef(t, p.SourceCredentials) != "" {
 			t.Fatalf("imported = %+v, want needs connection with box-owned credentials", p)
 		}
 		if len(notes.notes) != 1 || notes.notes[0].Title != "Pipeline needs a connection" {
@@ -192,10 +192,10 @@ func TestPipelineMirror_ImportsTheConnectionByName(t *testing.T) {
 		}
 	})
 	t.Run("a source that uses no connection refuses the line", func(t *testing.T) {
-		content := "connection: me@example.com\nsource_type: rest_api\n" +
+		content := "connection: me-example-com\nsource_type: rest_api\n" +
 			"source_config:\n  client: {base_url: https://example.com}\n  resources:\n    - {name: users, endpoint: {path: users}}\n" +
 			"dataset_name: raw_orders\nenabled: true\n"
-		got, notes := importOne(t, content, false, connectionList{googleConn("c1", "me@example.com")})
+		got, notes := importOne(t, content, false, connectionList{googleConn("c1", "me-example-com")})
 		if len(got) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "remove the line") {
 			t.Fatalf("imported = %+v, notes = %+v; want a refusal", got, notes.notes)
 		}
@@ -207,7 +207,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	const path = "pipelines/budget.yaml"
 	notGoogle := googleConn("c5", "warehouse")
 	notGoogle.Type = "postgres"
-	conns := connectionList{googleConn("c1", "me@example.com"), googleConn("c2", "team@example.com"), notGoogle}
+	conns := connectionList{googleConn("c1", "me-example-com"), googleConn("c2", "team-example-com"), notGoogle}
 	setup := func(t *testing.T, pipe workspace.Pipeline) (*fakeMirrorRepo, *fakeNotifier, *workspace.PipelineMirror, *[]workspace.Pipeline, *fakeOwnershipStore) {
 		t.Helper()
 		repo := newFakeMirrorRepo(nil)
@@ -274,7 +274,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 
 	t.Run("another connection the workspace has is switched to", func(t *testing.T) {
 		repo, _, m, updated, _ := setup(t, attached())
-		repo.tamper(path, strings.Replace(repo.files[path], "connection: me@example.com", "connection: team@example.com", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: me-example-com", "connection: team-example-com", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -284,17 +284,17 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	})
 	t.Run("one it does not have is refused", func(t *testing.T) {
 		repo, notes, m, updated, _ := setup(t, attached())
-		repo.tamper(path, strings.Replace(repo.files[path], "connection: me@example.com", "connection: nobody@example.com", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: me-example-com", "connection: nobody-example-com", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
-		if len(*updated) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "put back connection: me@example.com") {
+		if len(*updated) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "put back connection: me-example-com") {
 			t.Fatalf("updates = %+v, notes = %+v; want a refusal", *updated, notes.notes)
 		}
 	})
 	t.Run("dropping the line of a pipeline that uses one is refused", func(t *testing.T) {
 		repo, notes, m, updated, _ := setup(t, attached())
-		repo.tamper(path, strings.Replace(repo.files[path], "connection: me@example.com\n", "", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: me-example-com\n", "", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +314,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	})
 	t.Run("a needs-connection pipeline is attached once the workspace has the connection", func(t *testing.T) {
 		pipe := sheetsPipeline()
-		pipe.UnresolvedConnection = "team@example.com"
+		pipe.UnresolvedConnection = "team-example-com"
 		pipe.CredentialsExternal = true
 		repo, _, m, updated, own := setup(t, pipe)
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
@@ -336,7 +336,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		if _, ok := repo.files["pipelines/budget.credentials.age"]; !ok {
 			t.Errorf("no credential file rendered after the attach; files: %v", keysOf(repo.files))
 		}
-		if !strings.Contains(repo.files[path], "\nconnection: team@example.com\n") {
+		if !strings.Contains(repo.files[path], "\nconnection: team-example-com\n") {
 			t.Errorf("rendered file:\n%s", repo.files[path])
 		}
 	})
@@ -359,7 +359,7 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	})
 	t.Run("the sweep renders the credential file of a pipeline it attached", func(t *testing.T) {
 		pipe := sheetsPipeline()
-		pipe.UnresolvedConnection = "team@example.com"
+		pipe.UnresolvedConnection = "team-example-com"
 		pipe.CredentialsExternal = true
 		repo, _, m, updated, _ := setup(t, pipe)
 		s := &workspace.AdoptSweeper{
@@ -377,19 +377,19 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	t.Run("a reference to a deleted connection keeps the name the file waits for", func(t *testing.T) {
 		pipe := sheetsPipeline()
 		pipe.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c9"}}`)
-		pipe.UnresolvedConnection = "finance@example.com"
+		pipe.UnresolvedConnection = "finance-example-com"
 		repo, _, _, _, _ := setup(t, pipe)
-		if !strings.Contains(repo.files[path], "\nconnection: finance@example.com\n") {
+		if !strings.Contains(repo.files[path], "\nconnection: finance-example-com\n") {
 			t.Fatalf("rendered file lost the line:\n%s", repo.files[path])
 		}
 	})
 	t.Run("an edit adopted in the same pass wins over the pending attach", func(t *testing.T) {
 		pipe := sheetsPipeline()
-		pipe.UnresolvedConnection = "team@example.com"
+		pipe.UnresolvedConnection = "team-example-com"
 		repo, _, m, updated, own := setup(t, pipe)
 		// The pipeline waits for team@; the workspace now has it, and the
 		// file was edited to name me@.
-		repo.tamper(path, strings.Replace(repo.files[path], "connection: team@example.com", "connection: me@example.com", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: team-example-com", "connection: me-example-com", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -406,10 +406,10 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 		pipe.SourceConfig = json.RawMessage(`{"extensions":["gdrive"],"tables":[{"name":"inv","query":"SELECT * FROM read_csv('gdrive://x')"}]}`)
 		pipe.DatasetName = "raw_budget"
 		pipe.SourceCredentials = json.RawMessage(`{"oauth":{"connection_id":"c1"}}`)
-		conns := connectionList{googleConn("c1", "me@example.com"), googleConnScopes("c3", "noscope@example.com", "openid")}
+		conns := connectionList{googleConn("c1", "me-example-com"), googleConnScopes("c3", "noscope-example-com", "openid")}
 		repo, notes, m, updated, _ := setup(t, pipe)
 		m.Connections = conns
-		repo.tamper(path, strings.Replace(repo.files[path], "connection: me@example.com", "connection: noscope@example.com", 1))
+		repo.tamper(path, strings.Replace(repo.files[path], "connection: me-example-com", "connection: noscope-example-com", 1))
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
 			t.Fatal(err)
 		}
@@ -419,10 +419,10 @@ func TestPipelineMirror_AdoptsAConnectionEdit(t *testing.T) {
 	})
 	t.Run("a needs-connection pipeline waits while the connection is missing", func(t *testing.T) {
 		pipe := sheetsPipeline()
-		pipe.UnresolvedConnection = "finance@example.com"
+		pipe.UnresolvedConnection = "finance-example-com"
 		pipe.CredentialsExternal = true
 		repo, _, m, updated, _ := setup(t, pipe)
-		if !strings.Contains(repo.files[path], "\nconnection: finance@example.com\n") {
+		if !strings.Contains(repo.files[path], "\nconnection: finance-example-com\n") {
 			t.Fatalf("rendered file lost the line:\n%s", repo.files[path])
 		}
 		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
@@ -451,7 +451,7 @@ func TestPipelineMirror_ReleaseBRewritesReleaseAFiles(t *testing.T) {
 	renders := newFakeDefRenderStore()
 	renders.rows[pipe.ID] = workspace.PipelineDefinitionRender{PipelineID: pipe.ID, Path: path, BlobSHA: repo.shas[path]}
 	m.DefinitionRenders = renders
-	m.Connections = connectionList{googleConn("c1", "me@example.com")}
+	m.Connections = connectionList{googleConn("c1", "me-example-com")}
 	notifier := &fakeNotifier{}
 	m.Notifications = notifier
 	var updated []workspace.Pipeline
@@ -466,7 +466,7 @@ func TestPipelineMirror_ReleaseBRewritesReleaseAFiles(t *testing.T) {
 
 	got := repo.files[path]
 	if strings.Contains(got, "\nid:") || strings.Contains(got, "\nname:") ||
-		!strings.Contains(got, "\ndisplay_name: Budget\n") || !strings.Contains(got, "\nconnection: me@example.com\n") {
+		!strings.Contains(got, "\ndisplay_name: Budget\n") || !strings.Contains(got, "\nconnection: me-example-com\n") {
 		t.Fatalf("file not rewritten into release B's shape:\n%s", got)
 	}
 	if len(updated) != 0 || len(notifier.notes) != 0 {

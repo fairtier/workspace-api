@@ -317,9 +317,6 @@ func (m *WorkflowMirror) adoptUntrackedFile(ctx context.Context, client RepoFile
 		m.refuseFile(ctx, customerSlug, filePath, blobSHA, reason)
 		return nil
 	}
-	if f.ID != "" && st.isSaved(WorkflowID(f.ID)) {
-		return nil // a copy of the saved workflow's file: the save is newer intent
-	}
 	return m.importFile(ctx, customerSlug, filePath, blobSHA, f, st)
 }
 
@@ -333,11 +330,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	} else if st.nameTaken(name) {
 		return nil // that workflow's own file, without render bookkeeping
 	}
-	id, ok := st.importID(f)
-	if !ok {
-		m.refuseFile(ctx, customerSlug, filePath, blobSHA, "its id is not a UUID (leave the id line out of a new workflow; one is assigned)")
-		return nil
-	}
+	id := WorkflowID(uuid.NewString())
 	w, reason, err := m.workflowFromFile(ctx, f, id, name, name, customerSlug, st.keys)
 	if err != nil {
 		return err
@@ -396,21 +389,6 @@ func importableWorkflowName(name string, st *workflowAdoptState) string {
 		return fmt.Sprintf("another workflow already has the name %q", name)
 	}
 	return ""
-}
-
-// importID is the id a new workflow takes from its file: the file's id:
-// (files before release B of workspace as code carry one) unless a workflow
-// has it, else a fresh one; a file moved or copied from another workflow's
-// path is a new workflow. ok is false for an id: that is no UUID.
-func (st *workflowAdoptState) importID(f *workflowFile) (WorkflowID, bool) {
-	if f.ID != "" && uuid.Validate(f.ID) != nil {
-		return "", false
-	}
-	id := WorkflowID(f.ID)
-	if _, taken := st.byID[id]; id == "" || taken {
-		id = WorkflowID(uuid.NewString())
-	}
-	return id, true
 }
 
 // takeDisplayName gives a new workflow the name as its display name when

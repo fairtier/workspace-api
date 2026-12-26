@@ -130,27 +130,32 @@ type TransformationMirror struct {
 
 // transformationFile is the rendered YAML shape of one transformation
 // execution config; git credentials are deliberately absent. The file names
-// its transformation by its path (transformations/<name>.yaml). Since release
-// B of workspace as code the mirror writes no id: and no name:, the display
-// name as display_name:, and trigger_after_pipeline as the pipeline's name.
-// Readers still take id: (ignored: the path is the identity) and name: as the
-// display name of an older file, and a pipeline's id as the trigger, until
-// strict schemas.
+// its transformation by its path (transformations/<name>.yaml), carries its
+// display name as display_name: and trigger_after_pipeline as the pipeline's
+// name, and no id: (release B of workspace as code). Its schema is the
+// published one (definition_schema.go), checked before a file is read
+// (parseTransformationFile).
 type transformationFile struct {
-	ID          string `yaml:"id,omitempty"`
-	Name        string `yaml:"name,omitempty"`
 	DisplayName string `yaml:"display_name,omitempty"`
 	RepoURL     string `yaml:"repo_url,omitempty"`
 	RepoRef     string `yaml:"repo_ref"`
 	// Schedule is a cron expression; empty means trigger-only.
 	Schedule string `yaml:"schedule,omitempty"`
-	// TriggerAfterPipeline names the pipeline by id or by name.
+	// TriggerAfterPipeline names the pipeline by name.
 	TriggerAfterPipeline string `yaml:"trigger_after_pipeline,omitempty"`
 	DBTSelector          string `yaml:"dbt_selector,omitempty"`
 	Enabled              bool   `yaml:"enabled"`
 	// Schemas are the catalog namespaces the models are written to
 	// (transformation_schemas.go).
 	Schemas []string `yaml:"schemas,omitempty"`
+}
+
+// parseTransformationFile checks a transformation file against its schema
+// and decodes it, or says why it is refused.
+func parseTransformationFile(content string) (transformationFile, string, error) {
+	var f transformationFile
+	reason, err := parseDefinitionFile(DefinitionTransformation, content, &f)
+	return f, reason, err
 }
 
 // SyncCustomer converges the box's transformations repo to the customer's
@@ -411,7 +416,7 @@ func renderTransformationFile(t *Transformation) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
-	return pipelineFileHeader + string(out), nil
+	return definitionFileHeader(DefinitionTransformation) + string(out), nil
 }
 
 // triggerKey is how a file names the pipeline a transformation runs after:
@@ -436,9 +441,4 @@ func transformationFileSlugs(transformations []Transformation) map[Transformatio
 
 // displayName is the display name a file carries: display_name:, or
 // name: as files written before names were the identity have it.
-func (f transformationFile) displayName() string {
-	if f.DisplayName != "" {
-		return f.DisplayName
-	}
-	return f.Name
-}
+func (f transformationFile) displayName() string { return f.DisplayName }

@@ -34,18 +34,16 @@ import (
 //   - no line on an edit of a pipeline that uses a connection is refused: a
 //     file cannot say which other credentials to use. Detach in the Console.
 
-// connectionIndex is a workspace's connections by id, by name and by display
-// name.
+// connectionIndex is a workspace's connections by id and by name.
 type connectionIndex struct {
-	names     map[string]string     // connection id → name
-	byName    map[string]Connection // name → connection
-	byDisplay map[string]Connection // display name → connection
+	names  map[string]string     // connection id → name
+	byName map[string]Connection // name → connection
 }
 
 // loadConnectionIndex lists the workspace's connections; none without a
 // connection store.
 func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug string) (connectionIndex, error) {
-	ix := connectionIndex{names: map[string]string{}, byName: map[string]Connection{}, byDisplay: map[string]Connection{}}
+	ix := connectionIndex{names: map[string]string{}, byName: map[string]Connection{}}
 	if m.Connections == nil {
 		return ix, nil
 	}
@@ -56,18 +54,14 @@ func (m *PipelineMirror) loadConnectionIndex(ctx context.Context, customerSlug s
 	for _, c := range conns {
 		ix.names[c.ID] = c.Name
 		ix.byName[c.Name] = c
-		ix.byDisplay[c.DisplayName] = c
 	}
 	return ix, nil
 }
 
-// resolve is the connection a file's connection: line names: by its name,
-// else (a file in the form before names) by its display name.
+// resolve is the connection a file's connection: line names, by its name
+// (never its display name, since step 8 of workspace as code).
 func (ix connectionIndex) resolve(ref string) (Connection, bool) {
-	if c, ok := ix.byName[ref]; ok {
-		return c, true
-	}
-	c, ok := ix.byDisplay[ref]
+	c, ok := ix.byName[ref]
 	return c, ok
 }
 

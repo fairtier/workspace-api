@@ -202,14 +202,14 @@ func TestDraftPipeline_NeverCarriesACredential(t *testing.T) {
 func TestDraftPipeline_CutsCredentialKeysOfOtherSourceTypes(t *testing.T) {
 	d := draftWith(t, "load users from my postgres", &workspace.PipelineDraft{
 		Name: "DB", SourceType: "sql_database", DatasetName: "db",
-		SourceConfig: json.RawMessage(`{"tables_config":[{"name":"users","primary_key":"id","access_token":"made-up"}],"password":"invented1"}`),
+		SourceConfig: json.RawMessage(`{"tables_config":[{"name":"users","incremental":{"cursor_path":"id"},"access_token":"made-up"}],"password":"invented1"}`),
 	})
 	cfg := string(d.SourceConfig)
 	if strings.Contains(cfg, "made-up") || strings.Contains(cfg, "invented1") || strings.Contains(cfg, "password") || strings.Contains(cfg, "access_token") {
 		t.Errorf("config = %s, want the credential keys cut", cfg)
 	}
-	if !strings.Contains(cfg, `"primary_key":"id"`) {
-		t.Errorf("config = %s, want primary_key kept", cfg)
+	if !strings.Contains(cfg, `"incremental":{"cursor_path":"id"}`) {
+		t.Errorf("config = %s, want incremental kept", cfg)
 	}
 	if !strings.Contains(d.Notes, "password, tables_config[0].access_token") || !strings.Contains(d.Notes, "credentials field") {
 		t.Errorf("notes = %q, want the cut keys named", d.Notes)

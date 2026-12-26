@@ -38,7 +38,7 @@ func TestSourceConfigRefusesCredentialKeys(t *testing.T) {
 	// and the demo workspace, still save.
 	accepted := []struct{ sourceType, cfg string }{
 		{"sql_database", `{"tables":["users","orders"]}`},
-		{"sql_database", `{"tables_config":[{"name":"users","incremental":{"cursor_path":"id"},"primary_key":"id","merge_key":"id"}]}`},
+		{"sql_database", `{"tables_config":[{"name":"users","incremental":{"cursor_path":"id","initial_value":0}}],"chunk_size":10000,"backend":"pyarrow"}`},
 		{"filesystem", `{"bucket_url":"s3://my-bucket","file_glob":"","tables":[{"file_glob":"yellow_tripdata_202[45]-*.parquet","name":"yellow_trips"}]}`},
 		{"filesystem", `{"bucket_url":"https://example.com/data/","tables":[{"name":"t","files":["a.csv"]}]}`},
 		{"google_sheets", `{"range_names":["Sheet1!A1:D"],"spreadsheet_url_or_id":"https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"}`},
@@ -50,6 +50,15 @@ func TestSourceConfigRefusesCredentialKeys(t *testing.T) {
 		if err := validateSourceConfig(c.sourceType, json.RawMessage(c.cfg), "append", ""); err != nil {
 			t.Errorf("%s %s: %v, want it to save", c.sourceType, c.cfg, err)
 		}
+	}
+
+	// A key that is no credential but no setting either is refused as what
+	// it is (published schemas, step 8): the worker never reads
+	// tables_config[].primary_key, so it never did anything.
+	err := validateSourceConfig("sql_database", json.RawMessage(`{"tables_config":[{"name":"users","primary_key":"id"}]}`), "append", "")
+	var invalid *ErrInvalidSourceConfig
+	if !errors.As(err, &invalid) || invalid.Field != "tables_config[0].primary_key" || !strings.Contains(invalid.Msg, "not a sql_database setting") {
+		t.Errorf("err = %v, want tables_config[0].primary_key refused as no setting", err)
 	}
 }
 

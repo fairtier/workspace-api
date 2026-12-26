@@ -164,8 +164,20 @@ pushed disable. `update_pipeline`, `update_workflow` (and
 `SetWorkflowEnabled`, and an update of a transformation, which no tool
 makes) that leave `enabled` on are refused when the row is enabled but the
 file counts as a disable ("…; an agent's save may not leave it enabled: save
-it with enabled false"); the same save with `enabled: false` goes through. A
-person's save reads the row only: an explicit save in the Console is newer
+it with enabled false"); the same save with `enabled: false` goes through,
+except over a deleted file, which any save would render again ("a person
+settles the delete"). A save also converges its kind's whole repository,
+re-rendering every other resource's file from its row; the adopt pass it
+runs first takes a pushed change in when it can, but one it refuses (an
+`enabled: off`, or a disable pushed with an invalid edit) would be
+overwritten with `enabled: true`. So an agent's save or create is refused
+while any enabled resource of that kind has a file that counts as a
+disable, naming it ("this save would re-render pipeline orders, which
+counts as disabled: …"), and its row is put back; it goes through once the
+sweep takes the change in or a person settles it. A pipeline or
+transformation save re-renders the workflow files after; that second
+converge is refused the same way, and only logged, as any failure of it is.
+A person's save reads the row only: an explicit save in the Console is newer
 intent, as before.
 
 #### Code an agent writes is a proposal

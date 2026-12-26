@@ -558,6 +558,106 @@ func TestAgentSavesSeeAPendingDisable(t *testing.T) {
 	})
 }
 
+// An agent's save converges its kind's whole repo, and the converge would
+// put enabled: true back over another resource's pushed disable the adopt
+// pass refused to take in (enabled: off). So an agent's save is refused
+// while one is pending, naming it, and its row is put back; a person's is
+// not.
+func TestAgentSaveDoesNotReRenderAnotherPendingDisable(t *testing.T) {
+	ctx := context.Background()
+	agent := workspace.ContextWithAgentCall(ctx)
+	f := newBoxFixture(t, "agentconverge")
+	orders, other := f.pipeline(t, "orders"), f.pipeline(t, "other")
+	f.workflow(t, "nightly", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: orders.ID})
+	hourly := f.workflow(t, "hourly", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: other.ID})
+	f.render(t)
+	pipes := f.pipelineService()
+	pipes.FileStates = f.pipes
+	flows := &workspace.WorkflowService{
+		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
+		Mirror: f.flows, Schemas: f.schemas, FileStates: f.flows,
+	}
+	f.edit(t, "pipelines", "pipelines/orders.yaml", "enabled: true", "enabled: off")
+	f.edit(t, "transformations", "workflows/nightly.yaml", "enabled: true", "enabled: off")
+	ordersFile, nightlyFile := f.git.repo("pipelines")["pipelines/orders.yaml"], f.git.repo("transformations")["workflows/nightly.yaml"]
+
+	savePipeline := func(ctx context.Context) error {
+		cur, err := f.r.GetPipeline(ctx, other.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.SourceCredentials, cur.IfVersion = nil, workspace.IfVersion(cur.Version)
+		cur.DisplayName = "Other, saved"
+		_, err = pipes.UpdatePipeline(ctx, repoCaller, cur)
+		return err
+	}
+	saveWorkflow := func(ctx context.Context) error {
+		cur, err := f.r.GetWorkflow(ctx, hourly.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.IfVersion = workspace.IfVersion(cur.Version)
+		cur.DisplayName = "Hourly, saved"
+		_, err = flows.UpdateWorkflow(ctx, repoCaller, cur)
+		return err
+	}
+	var refused *workspace.ErrAgentMayNotStart
+	for what, tc := range map[string]struct {
+		save func(context.Context) error
+		want string
+	}{
+		"pipeline": {savePipeline, "this save would re-render pipeline orders, which counts as disabled: its current file on the default branch is unreadable"},
+		"workflow": {saveWorkflow, "this save would re-render workflow nightly, which counts as disabled: its current file on the default branch is unreadable"},
+	} {
+		if err := tc.save(agent); !errors.As(err, &refused) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("agent's %s save: err = %v, want %q", what, err, tc.want)
+		}
+	}
+	if _, err := flows.CreateWorkflow(agent, repoCaller, &workspace.Workflow{DisplayName: "fresh", Steps: []workspace.WorkflowStep{{Kind: workspace.StepKindPipeline, PipelineID: other.ID}}}); !errors.As(err, &refused) {
+		t.Errorf("agent's create: err = %v", err)
+	}
+	if got := f.git.repo("pipelines")["pipelines/orders.yaml"]; got != ordersFile {
+		t.Errorf("orders re-rendered:\n%s", got)
+	}
+	if got := f.git.repo("transformations")["workflows/nightly.yaml"]; got != nightlyFile {
+		t.Errorf("nightly re-rendered:\n%s", got)
+	}
+	if got, _ := f.r.GetPipeline(ctx, other.ID); got.DisplayName == "Other, saved" {
+		t.Error("the refused save's row was kept")
+	}
+	if got, _ := f.r.GetWorkflow(ctx, hourly.ID); got.DisplayName == "Hourly, saved" {
+		t.Error("the refused workflow save's row was kept")
+	}
+	// A person's save converges as before.
+	if err := savePipeline(ctx); err != nil {
+		t.Errorf("a person's save: %v", err)
+	}
+}
+
+// A saved resource whose file a person deleted is not saved by an agent at
+// all: a save, enabled or not, would render the file again.
+func TestAgentSaveOverADeletedFile(t *testing.T) {
+	ctx := context.Background()
+	agent := workspace.ContextWithAgentCall(ctx)
+	f := newBoxFixture(t, "agentdeleted")
+	p := f.pipeline(t, "orders")
+	w := f.workflow(t, "nightly", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID})
+	f.render(t)
+	flows := &workspace.WorkflowService{
+		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
+		Mirror: f.flows, Schemas: f.schemas, FileStates: f.flows,
+	}
+	f.remove(t, "transformations", "workflows/nightly.yaml")
+	_, err := flows.SetWorkflowEnabled(agent, repoCaller, w.ID, true, workspace.Precondition{})
+	var refused *workspace.ErrAgentMayNotStart
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "a person settles the delete") || strings.Contains(err.Error(), "save it with enabled false") {
+		t.Errorf("err = %v", err)
+	}
+	if _, ok := f.git.repo("transformations")["workflows/nightly.yaml"]; ok {
+		t.Error("the deleted file was rendered again")
+	}
+}
+
 // An agent's run of a workflow is refused when a step's target counts as
 // disabled, by its row or by a file a person pushed and the sweep has not
 // taken in; the refusal names the step. A person's run is not.

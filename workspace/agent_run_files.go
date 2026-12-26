@@ -120,6 +120,10 @@ func agentSaveVerdict(kind string, st DefinitionFileState, err error) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the %s's file: %w", kind, err)
+	case st == FileDeleted:
+		// Saving it, enabled or not, would put back the file a person
+		// deleted.
+		return &ErrAgentMayNotStart{Msg: "this " + kind + " counts as disabled: " + st.clause(kind) + "; an agent's save may not leave it enabled or render its file again: a person settles the delete in the Console"}
 	case st.Disables():
 		return &ErrAgentMayNotStart{Msg: "this " + kind + " counts as disabled: " + st.clause(kind) + "; an agent's save may not leave it enabled: save it with enabled false, and a person enables it in the Console"}
 	}
@@ -204,4 +208,139 @@ func (s *WorkflowService) stepState(ctx context.Context, customerSlug string, st
 	}
 	st, err = s.TransformationFileStates.TransformationFileState(ctx, customerSlug, t)
 	return "transformation", t.Name, true, st, err
+}
+
+// An agent's save converges the whole repo of its kind: every resource's
+// file is rendered from its row, and a file that drifted is overwritten.
+// The adopt pass the converge runs first takes a pushed change in when it
+// can; one it refuses (enabled: off, or a disable pushed with an invalid
+// edit of another field) stays in git, and the converge would put
+// enabled: true back over it. So before an agent's converge writes
+// anything, every enabled resource's file must not count as a disable;
+// otherwise the save is refused (and its row compensated back), naming the
+// resource. The saved resource itself is one of them: a save that leaves it
+// enabled over its own pending disable is refused earlier
+// (refuseAgentEnable), one that disables it is no longer enabled here.
+
+// renderedResource is one resource a converge renders, as the check reads
+// it.
+type renderedResource struct {
+	kind, name string
+	// path and renderSHA are its render row's; path "" when it has none
+	// (never rendered: the adopt pass does not read its file either).
+	path, renderSHA string
+	enabled         bool
+	// dflt is the kind's reading of a missing enabled.
+	dflt bool
+}
+
+// refuseAgentConvergeOverDisables refuses an agent's converge of repo when
+// a resource enabled in its row has a file that counts as a disable. Only a
+// file that is not the one last rendered or taken in is read.
+func refuseAgentConvergeOverDisables(ctx context.Context, client RepoFileClient, repo string, rs []renderedResource) error {
+	if !IsAgentCall(ctx) {
+		return nil
+	}
+	var tree map[string]string
+	for _, r := range rs {
+		if !r.enabled || r.path == "" {
+			continue
+		}
+		if tree == nil {
+			var err error
+			if tree, err = treeSHAs(ctx, client, repo); err != nil {
+				return err
+			}
+		}
+		st, err := driftedFileState(ctx, client, repo, tree, r)
+		if err != nil {
+			return err
+		}
+		if st.Disables() {
+			return &ErrAgentMayNotStart{Msg: fmt.Sprintf("this save would re-render %s %s, which counts as disabled: %s; an agent saves nothing that re-renders it until the sweep takes the change in or a person settles it in the Console", r.kind, r.name, st.clause(r.kind))}
+		}
+	}
+	return nil
+}
+
+// treeSHAs is repo's tree, path to blob sha.
+func treeSHAs(ctx context.Context, client RepoFileClient, repo string) (map[string]string, error) {
+	entries, err := client.ListTree(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", repo, err)
+	}
+	tree := make(map[string]string, len(entries))
+	for _, e := range entries {
+		tree[e.Path] = e.SHA
+	}
+	return tree, nil
+}
+
+// driftedFileState is r's file's state; a file that is the one last
+// rendered or taken in leaves it enabled unread.
+func driftedFileState(ctx context.Context, client RepoFileClient, repo string, tree map[string]string, r renderedResource) (DefinitionFileState, error) {
+	sha, inTree := tree[r.path]
+	switch {
+	case !inTree:
+		return FileDeleted, nil
+	case sha == r.renderSHA:
+		return FileLeavesEnabled, nil
+	}
+	return renderedFileState(ctx, client, repo, r.path, r.dflt)
+}
+
+// convergeRenderRows is the render rows a converge reads, after the agent
+// check (refuseAgentConvergeOverDisables).
+func (m *PipelineMirror) convergeRenderRows(ctx context.Context, client RepoFileClient, customerSlug string, ps []Pipeline) (map[PipelineID]PipelineDefinitionRender, error) {
+	rows, err := m.definitionRenderRows(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	return rows, refuseAgentConvergeOverDisables(ctx, client, pipelinesRepo, renderedPipelines(ps, rows))
+}
+
+// convergeRenderRows is PipelineMirror.convergeRenderRows for workflows.
+func (m *WorkflowMirror) convergeRenderRows(ctx context.Context, client RepoFileClient, customerSlug string, ws []Workflow) (map[WorkflowID]WorkflowDefinitionRender, error) {
+	rows, err := m.definitionRenderRows(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	return rows, refuseAgentConvergeOverDisables(ctx, client, transformationsRepo, renderedWorkflows(ws, rows))
+}
+
+// convergeRenderRows is PipelineMirror.convergeRenderRows for
+// transformations.
+func (m *TransformationMirror) convergeRenderRows(ctx context.Context, client RepoFileClient, customerSlug string, ts []Transformation) (map[TransformationID]TransformationDefinitionRender, error) {
+	rows, err := m.definitionRenderRows(ctx, customerSlug)
+	if err != nil {
+		return nil, err
+	}
+	return rows, refuseAgentConvergeOverDisables(ctx, client, transformationsRepo, renderedTransformations(ts, rows))
+}
+
+func renderedPipelines(ps []Pipeline, rows map[PipelineID]PipelineDefinitionRender) []renderedResource {
+	out := make([]renderedResource, 0, len(ps))
+	for _, p := range ps {
+		row := rows[p.ID]
+		out = append(out, renderedResource{kind: "pipeline", name: p.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: p.Enabled})
+	}
+	return out
+}
+
+func renderedWorkflows(ws []Workflow, rows map[WorkflowID]WorkflowDefinitionRender) []renderedResource {
+	out := make([]renderedResource, 0, len(ws))
+	for _, w := range ws {
+		row := rows[w.ID]
+		out = append(out, renderedResource{kind: "workflow", name: w.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: w.Enabled, dflt: true})
+	}
+	return out
+}
+
+func renderedTransformations(ts []Transformation, rows map[TransformationID]TransformationDefinitionRender) []renderedResource {
+	out := make([]renderedResource, 0, len(ts))
+	for _, t := range ts {
+		row := rows[t.ID]
+		out = append(out, renderedResource{kind: "transformation", name: t.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: t.Enabled})
+	}
+	return out
 }

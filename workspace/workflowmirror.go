@@ -211,7 +211,7 @@ func (m *WorkflowMirror) sync(ctx context.Context, customerSlug string, author *
 	if err != nil {
 		return fmt.Errorf("list workflows: %w", err)
 	}
-	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
+	defRenders, err := m.convergeRenderRows(ctx, client, customerSlug, workflows)
 	if err != nil {
 		return err
 	}

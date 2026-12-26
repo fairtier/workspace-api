@@ -194,7 +194,7 @@ func (m *TransformationMirror) SyncCustomer(ctx context.Context, customerSlug st
 	if err != nil {
 		return fmt.Errorf("list transformations: %w", err)
 	}
-	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
+	defRenders, err := m.convergeRenderRows(ctx, client, customerSlug, transformations)
 	if err != nil {
 		return err
 	}

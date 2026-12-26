@@ -131,7 +131,7 @@ type updateWorkflowIn struct {
 	Name            *string           `json:"name,omitempty" jsonschema:"new name; omit to keep"`
 	Description     *string           `json:"description,omitempty" jsonschema:"new description; omit to keep"`
 	Schedule        *string           `json:"schedule,omitempty" jsonschema:"new five-field cron expression (UTC); \"\" for manual runs only; omit to keep"`
-	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true is refused on a disabled workflow (a person enables it); omit to keep"`
+	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true (or omitted, on an enabled one) is refused on a workflow that counts as disabled: its row, or a disable pushed to its file and not yet taken in (a person enables it); omit to keep"`
 	Steps           *[]workflowStepIn `json:"steps,omitempty" jsonschema:"the complete new step list in run order; omit to keep"`
 	ExpectedVersion *string           `json:"expected_version,omitempty" jsonschema:"the version get_workflow or list_workflows returned; the change is refused if the workflow changed since. Omit to change whatever is there now"`
 }

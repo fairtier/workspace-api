@@ -203,7 +203,7 @@ func (m *PipelineMirror) SyncCustomer(ctx context.Context, customerSlug string, 
 	if err != nil {
 		return err
 	}
-	defRenders, err := m.definitionRenderRows(ctx, customerSlug)
+	defRenders, err := m.convergeRenderRows(ctx, client, customerSlug, pipelines)
 	if err != nil {
 		return err
 	}

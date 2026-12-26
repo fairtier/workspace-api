@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/duckflight"
@@ -60,6 +61,41 @@ func TestBuildMCPQueryIsReadOnly(t *testing.T) {
 	q := buildMCPQuery(mcpConfig{RequireReadOnlyEngine: true}, slog.New(slog.DiscardHandler), &workspace.StaticResolver{}, duckflight.NewClient())
 	if q.ReadOnly == nil || !q.ReadOnly.Strict {
 		t.Fatalf("MCP query server = %+v, want read-only sessions in strict mode", q)
+	}
+}
+
+// MCP_QUERY_TIMEOUT: 30s unless set, never longer than the Console's own
+// bound, and a value that is not a positive duration is said and replaced.
+func TestLoadQueryTimeout(t *testing.T) {
+	for v, want := range map[string]time.Duration{
+		"":      30 * time.Second,
+		" 10s ": 10 * time.Second,
+		"2m":    server.MaxStatementTimeout,
+		"0":     30 * time.Second,
+		"-5s":   30 * time.Second,
+		"30":    30 * time.Second,
+		"soon":  30 * time.Second,
+	} {
+		got, problem := loadQueryTimeout(v)
+		if got != want {
+			t.Errorf("MCP_QUERY_TIMEOUT=%q: %v, want %v", v, got, want)
+		}
+		if wantProblem := !slices.Contains([]string{"", " 10s "}, v); (problem != "") != wantProblem {
+			t.Errorf("MCP_QUERY_TIMEOUT=%q: problem %q, want one: %v", v, problem, wantProblem)
+		}
+	}
+	ws := &workspace.Workspace{CustomerDomain: "customer-acme.example.com"}
+	cfg := loadMCPConfig(func(k string) string { return map[string]string{"MCP_QUERY_TIMEOUT": "12s"}[k] }, ws)
+	q := buildMCPQuery(cfg, slog.New(slog.DiscardHandler), &workspace.StaticResolver{}, duckflight.NewClient())
+	if q.Timeout() != 12*time.Second {
+		t.Errorf("MCP query server timeout = %v, want 12s", q.Timeout())
+	}
+	if got := sqlSafety(q)(t.Context()).StatementTimeoutSeconds; got != 12 {
+		t.Errorf("agent_sql.statement_timeout_seconds = %v, want 12", got)
+	}
+	// A config built by hand (no env read) still gets the default.
+	if q := buildMCPQuery(mcpConfig{}, slog.New(slog.DiscardHandler), &workspace.StaticResolver{}, duckflight.NewClient()); q.Timeout() != 30*time.Second {
+		t.Errorf("default MCP query server timeout = %v, want 30s", q.Timeout())
 	}
 }
 

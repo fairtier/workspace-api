@@ -35,6 +35,11 @@ const maxCatalogRows = 50_000
 // specific) error reach the user instead of a generic deadline here.
 const queryTimeout = 65 * time.Second
 
+// MaxStatementTimeout is the longest StatementTimeout a QueryServer takes:
+// the Console's own bound. A longer one would promise more than the engine
+// gives anyone.
+const MaxStatementTimeout = queryTimeout
+
 // QueryServer proxies SQL from the Console to the tenant's DuckFlight engine.
 // The endpoint and token are resolved server-side from the caller's own
 // customer record — no request field can address another tenant's box.
@@ -46,6 +51,21 @@ type QueryServer struct {
 	// describes). Set on the instance that backs MCP only; the Console's
 	// QueryServer leaves it nil and stays read-write.
 	ReadOnly *ReadOnlySessions
+	// StatementTimeout, when set, is this server's own, tighter limit on each
+	// statement, in place of queryTimeout (and capped at it). Set on the
+	// instance that backs MCP (MCP_QUERY_TIMEOUT): an agent's query gets less
+	// time than a person's in the Console. The deadline travels to DuckFlight
+	// with the call (gRPC's grpc-timeout), which cancels the DuckDB query on
+	// it, so it bounds the engine's work and not only this server's wait.
+	StatementTimeout time.Duration
+}
+
+// Timeout is how long one statement of this server may take.
+func (s *QueryServer) Timeout() time.Duration {
+	if s.StatementTimeout > 0 && s.StatementTimeout < queryTimeout {
+		return s.StatementTimeout
+	}
+	return queryTimeout
 }
 
 // engine resolves the caller's DuckFlight endpoint. It is the tenant-binding
@@ -78,16 +98,23 @@ func (s *QueryServer) execute(ctx context.Context, sql string, maxRows int) (*du
 	if err != nil {
 		return nil, err
 	}
-	tctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	limit := s.Timeout()
+	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	var res *duckflight.Result
 	if s.ReadOnly != nil {
-		return s.ReadOnly.execute(tctx, s.Executor, t, sql, maxRows)
+		res, err = s.ReadOnly.execute(tctx, s.Executor, t, sql, maxRows)
+	} else if res, err = s.Executor.Execute(tctx, t.endpoint, t.token, sql, maxRows); err != nil {
+		err = queryError(err)
 	}
-	res, err := s.Executor.Execute(tctx, t.endpoint, t.token, sql, maxRows)
-	if err != nil {
-		return nil, queryError(err)
+	if err != nil && limit < queryTimeout && connect.CodeOf(err) == connect.CodeDeadlineExceeded &&
+		errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		// This server's own limit, not the engine's or the caller's: say
+		// which, so the caller narrows the query instead of retrying it.
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
+			"the query ran longer than the %s this query service allows a statement; filter or aggregate more, or query a smaller table", limit))
 	}
-	return res, nil
+	return res, err
 }
 
 // executeWhole is execute for a listing whose response has no way to say that

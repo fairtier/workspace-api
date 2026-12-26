@@ -142,7 +142,7 @@ write code, must check `IsAgentCall` too. MCP's SQL tools use
 their own `server.QueryServer` with `ReadOnly` set (DuckFlight read-only
 sessions, verified by `GetSqlInfo` because an older DuckFlight silently
 ignores the read-only header); the Console's `QueryServer` stays read-write
-— do not share one instance between them. The lexical guard
+— do not share one instance between them; the MCP one also carries the agents' shorter statement limit (`StatementTimeout`, `MCP_QUERY_TIMEOUT`, default 30s, reported as `agent_sql.statement_timeout_seconds`). The lexical guard
 (`mcpserver/sqlguard.go`) stays the first layer in every mode.
 
 The machine status (`workspace/machine_status.go`, `MachineService`, MCP

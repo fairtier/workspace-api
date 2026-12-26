@@ -28,7 +28,7 @@ A workspace, as the tools describe it to the agent:
 
 | Tool | Scope | What it does |
 | --- | --- | --- |
-| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full, a last maintenance run that failed or had failed operations, orphan bytes that grew over the last three runs), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)). |
+| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full, a last maintenance run that failed or had failed operations, orphan bytes that grew over the last three runs), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)) and how long one statement may run (`statement_timeout_seconds`, [the statement time limit](#statement-time-limit)). |
 | `list_tables` | read | Every table, as namespace + name. |
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
@@ -529,6 +529,7 @@ Those stay with the person who operates the machine.
 | `WORKSPACE_API_URL` | This API's public base URL. The MCP resource identifier is `<url>/mcp`. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | Optional. A DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`; agent SQL is sent with it. Without it, agent SQL uses `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` restricted by the read-only request header. See [read-only SQL](#read-only-sql). |
 | `MCP_REQUIRE_READONLY_ENGINE` | Unset (the default) or `true`: agent SQL is refused when DuckFlight cannot give it a read-only session. `false`: it falls back to the read-write engine behind the lexical guard alone. Leave it unset; `false` exists only for a DuckFlight that predates read-only sessions. Before 0.44.1 the fallback was the default. |
+| `MCP_QUERY_TIMEOUT` | How long one agent statement may run, a Go duration; default `30s`, at most the Console's 65 s. See [the statement time limit](#statement-time-limit). |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | The OAuth clients whose tokens `/mcp` accepts, by client ID (the token's `azp`), separated by commas or spaces: the clients you registered on Casdoor for `/mcp`, for claude.ai `https://claude.ai/oauth/mcp-oauth-client-metadata`. Required for [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) together with the next two; see there why. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET` | Optional. A client pair of the workspace's Casdoor with which `/mcp` confirms OAuth access tokens (token introspection). Both set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients); unset, `/mcp` accepts access tokens (`ftw_…`) only and its metadata names no authorization server. Tag that Casdoor application `dcr`: introspection is all it needs, and an untagged one administers the organization's users. Give it the **same cert as the clients in `MCP_OAUTH_ALLOWED_CLIENTS`**: Casdoor checks a token's signature with the introspecting client's cert, so with another cert every token reads as inactive (logged as "not active at the authorization server" for every sign-in). |
 | `MCP_OAUTH_INTROSPECTION_URL` | Casdoor's introspection endpoint. Defaults to `<WORKSPACE_CASDOOR_ISSUER>/api/login/oauth/introspect`; where the API reaches Casdoor by another address (an in-cluster one, as `AUTH_JWKS_URL`), set it here. |
@@ -1238,6 +1239,26 @@ when the check is skipped.
 
 The Console's SQL editor is **not** affected: `QueryService.ExecuteQuery`
 keeps the read-write path (see the follow-ups).
+
+**Statement time limit.** <a id="statement-time-limit"></a> Each agent
+statement (`run_query`, `list_tables`, `describe_table`) may run for
+`MCP_QUERY_TIMEOUT`, 30 s by default, where a person's statement in the
+Console gets 65 s (DuckFlight's own `QUERY_TIMEOUT`, 60 s on a workspace
+machine, usually ends it first). An agent writes SQL in a loop and does not
+notice a slow scan the way a person watching the editor does, and its query
+shares one engine with the people of the workspace; a shorter limit hands
+the engine back sooner. The limit is the deadline of the Flight SQL call
+itself, so gRPC carries it to DuckFlight (`grpc-timeout`), whose statement
+context ends on it and interrupts DuckDB: the engine's work stops, not only
+this server's wait (`TestE2E_NoSessionIsLeftOpen` in
+`duckflight/session_e2e_test.go` checks that a timed-out statement gives its
+connection back). The agent gets `deadline_exceeded`, "the query ran longer
+than the 30s this query service allows a statement…", and
+`workspace_status` reports the limit as `agent_sql.statement_timeout_seconds`.
+DuckFlight's own `QUERY_TIMEOUT` still applies on top, so a value above it buys nothing (and `statement_timeout_seconds` then overstates the limit): keep `MCP_QUERY_TIMEOUT` below it. A value above 65 s is lowered to it, and one that is not a positive duration
+is logged as a warning and replaced by the default. `workspace:manage` tokens
+calling `QueryService.ExecuteQuery` over ConnectRPC use the Console's
+instance and its limit, not this one.
 
 **What is held back.** Credentials never leave the server: pipeline credentials
 are not returned by any tool, pipeline source configuration is shown with

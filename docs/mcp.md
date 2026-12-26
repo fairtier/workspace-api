@@ -205,12 +205,22 @@ and the pipelines' encrypted credentials:
   `enabled: false`, and an edit may not turn a disabled pipeline on; either is
   refused with `invalid_argument` on `enabled` ("a pipeline an agent creates
   starts disabled; a person enables it"). Disabling, and editing a pipeline
-  that is already enabled, are edits like any other. Enabling stays a
-  person's act: in the Console, or with `update_pipeline`, which holds it to
-  its own checks (no credential missing). The reason is prompt injection: an
-  agent that reads table contents, files and error messages can be talked
-  into writing a file, and a file must not be enough to start loading data
-  from somewhere new, or on a schedule nobody chose.
+  that is already enabled, are edits like any other. Enabling is left to the
+  Console or to `update_pipeline`, which holds it to its own checks (no
+  credential missing). The reason is prompt injection: an agent that reads
+  table contents, files and error messages can be talked into writing a
+  file, and a file alone must not start loading data from somewhere new, or
+  on a schedule nobody chose. Every definition file's keys must be plain
+  strings (a `!!binary` key is refused, pushed or written): one would read as
+  another key to the worker's YAML parser than to this service's.
+
+  **This rule covers the file route only.** The same `workspace:write` scope
+  has `update_pipeline` (which can set `enabled: true` when no credential is
+  missing), `create_pipeline` (whose pipelines start enabled) and
+  `trigger_pipeline` (which runs a disabled pipeline once, by design). An
+  agent holding a write token can therefore still start a data flow through
+  those tools; the token is the person, within its scopes
+  ([threat model](#threat-model)).
 - **Versions:** the blob sha guards the file as in any repository; pass the
   `version` read with it as `expected_version` and the write is also refused
   (`aborted`, with the current version) if the pipeline changed since in a way
@@ -222,8 +232,8 @@ Otherwise the file route holds to git's rules, which are looser than
 `update_pipeline`'s: a file may reference a `$secret` nobody has entered yet
 (git can not ask for it either), and the pipeline's runs are then refused by
 the worker until a person enters it; it may also name an existing connection.
-A pipeline created that way is disabled, so nothing runs until a person
-enables it. Prefer `create_pipeline` / `update_pipeline`
+A pipeline created that way is disabled, so its schedule runs nothing until
+it is enabled (a `trigger_pipeline` still runs it once). Prefer `create_pipeline` / `update_pipeline`
 for a pipeline that needs credentials; the file is the right path when the
 change should read as a commit or edits what the tools have no field for. The
 commit carries the call's audit event in its trailer, and the adoption is

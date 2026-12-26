@@ -26,3 +26,26 @@ func TestRefuseEnabling(t *testing.T) {
 		}
 	}
 }
+
+// A key is a plain string, as the worker's PyYAML reads it too: a !!binary
+// key decodes to "enabled" here and to bytes there, which would let a file
+// read as disabled by the workspace run on the worker.
+func TestDefinitionKeysArePlainStrings(t *testing.T) {
+	for _, tc := range []struct {
+		content string
+		ok      bool
+	}{
+		{"enabled: false\n", true},
+		{"\"enabled\": false\n", true},
+		{"!!str enabled: false\n", true},
+		{"base: &b {schedule: x}\nmerged:\n  <<: *b\n  enabled: false\n", true},
+		{"!!binary ZW5hYmxlZA==: false\n", false},
+		{"source_config:\n  !!binary ZW5hYmxlZA==: false\n", false},
+		{"1: false\n", false},
+	} {
+		_, reason := decodeDefinition(tc.content)
+		if (reason == "") != tc.ok {
+			t.Errorf("%q: reason %q, want ok %v", tc.content, reason, tc.ok)
+		}
+	}
+}

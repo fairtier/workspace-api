@@ -70,11 +70,18 @@ func checkSchema(key string, doc any) (field, msg string, err error) {
 // checks: YAML, then through JSON, as the stored row will hold it. reason
 // says why it cannot be read.
 func decodeDefinition(content string) (doc any, reason string) {
-	var v any
-	if err := yaml.NewDecoder(strings.NewReader(content)).Decode(&v); err != nil {
+	var node yaml.Node
+	if err := yaml.NewDecoder(strings.NewReader(content)).Decode(&node); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil, "the file is empty"
 		}
+		return nil, "the file is not valid YAML"
+	}
+	if reason := checkMappingKeys(&node); reason != "" {
+		return nil, reason
+	}
+	var v any
+	if err := node.Decode(&v); err != nil {
 		return nil, "the file is not valid YAML"
 	}
 	raw, err := json.Marshal(v)
@@ -88,6 +95,33 @@ func decodeDefinition(content string) (doc any, reason string) {
 		return nil, "the file is not a mapping of keys to values"
 	}
 	return doc, ""
+}
+
+// checkMappingKeys is why a key in n is not a plain string, or "". Go's YAML
+// decoder turns a key such as `!!binary ZW5hYmxlZA==` into the string it
+// encodes ("enabled"), while the worker's PyYAML keeps it as bytes, which
+// match no key: the two would read different files from the same bytes (the
+// workspace a disabled pipeline, the worker an enabled one). Only !!str keys
+// (and the merge key) read the same in both. This holds for every definition
+// file, pushed or written through the API.
+func checkMappingKeys(n *yaml.Node) string {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			// A merge key (<<) merges a mapping whose keys are checked
+			// where it is defined; both parsers let an explicit key win.
+			if k.Kind != yaml.ScalarNode || (k.ShortTag() != "!!str" && k.ShortTag() != "!!merge") {
+				return fmt.Sprintf("the file is not valid YAML here: line %d has a key that is not a plain string", k.Line)
+			}
+		}
+	}
+	for _, c := range n.Content {
+		if reason := checkMappingKeys(c); reason != "" {
+			return reason
+		}
+	}
+	// An alias's target is checked where its anchor is.
+	return ""
 }
 
 // retiredKeys are the keys files before release B of workspace as code

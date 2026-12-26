@@ -733,8 +733,8 @@ func googleConnectionRef(sourceType string, raw json.RawMessage) (string, bool) 
 // connection takes in Pipeline.SourceCredentials, which is the API's input
 // shape and the one every reader of the credentials reads. The store writes
 // it into pipelines.connection_id with every write of the credentials; what
-// it reads back is the column's, never the copy the stored credentials keep
-// (CredentialsWithConnection).
+// it reads back is the column's, never a copy releases up to 0.66 kept in
+// the stored credentials (CredentialsWithConnection).
 func CredentialConnectionRef(sourceType string, creds json.RawMessage) string {
 	id, _ := googleConnectionRef(sourceType, creds)
 	return id

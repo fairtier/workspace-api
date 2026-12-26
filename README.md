@@ -1080,7 +1080,9 @@ from the copy, clearing it: every such Google pipeline (`google_sheets`,
 `duckdb` with `gdrive`) would be detached and its runs would fail. 0.66.x
 reads the column, and its start writes the copy back into every row; start
 it once, and from there 0.65.x is the binary alone. Going up again from
-0.66.x needs nothing: the next save of each pipeline strips the copy.
+0.66.x needs nothing: the next save of each pipeline strips the copy (its
+version moves once; credentials a client once stored in another JSON
+layout re-render their `.credentials.age` once).
 
 0.66.0 (the pipeline's connection column is the source of truth) adds no
 migration: rolling back to 0.65.x or 0.64.x is the older binary alone, since
@@ -1135,8 +1137,10 @@ slug keeps that slug, which the older release looks up as a name. Rolling
 back to 0.60.x is `down 2`. 0.60.0
 adds one, `000021` (the pipeline's connection column): rolling back to
 0.59.0 is `down 1`, then the older binary. It drops the column and loses
-nothing: the credentials kept `oauth.connection_id` in step on every write,
-and that is where an older release reads it. An archived pipeline whose
+nothing once 0.66.x has started on the database (from 0.67.0 or later, roll
+back to 0.66.x first, above): 0.66.x and earlier kept the credentials'
+`oauth.connection_id` in step with the column, and that is where an older
+release reads it. The down migration's own comment predates 0.67.0. An archived pipeline whose
 connection was deleted keeps the name as its `unresolved_connection`
 (`000020`'s column). Going up again refills the column at start. Release B
 for transformations and workflows (also 0.60.0) needs nothing more. 0.59.0's

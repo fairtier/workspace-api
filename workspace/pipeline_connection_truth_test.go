@@ -51,6 +51,9 @@ func TestStoredCredentials(t *testing.T) {
 	for _, tc := range []struct{ name, sourceType, creds, want string }{
 		{"a bare reference", "google_sheets", `{"oauth":{"connection_id":"c1"}}`, `{}`},
 		{"beside duckdb secrets", "duckdb", `{"oauth":{"connection_id":"c1"},"secrets":{"k":"v"}}`, `{"secrets":{"k":"v"}}`},
+		// The whole member goes: a reference carries nothing else a
+		// reader uses (attachConnection stores {connection_id} alone).
+		{"a reference with leftovers", "google_sheets", `{"oauth":{"connection_id":"c1","email":"a@example.com"}}`, `{}`},
 		{"an embedded token", "google_sheets", `{"oauth":{"refresh_token":"1//t"}}`, `{"oauth":{"refresh_token":"1//t"}}`},
 		{"none", "google_sheets", `{"service_account_key":{"client_email":"a"}}`, `{"service_account_key":{"client_email":"a"}}`},
 		{"not a Google source", "rest_api", `{"oauth":{"connection_id":"c1"}}`, `{"oauth":{"connection_id":"c1"}}`},

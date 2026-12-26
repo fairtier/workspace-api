@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +35,8 @@ func TestInternalAPIAppsByProcedure(t *testing.T) {
 	t.Setenv("INTERNAL_MAINTENANCE_APP", "")
 	const iss = "https://auth.customer-acme.example.com"
 	jwks, sign := internalTestJWKS(t)
-	opts, err := buildInternalOpts(context.Background(), slog.New(slog.DiscardHandler),
+	var logs bytes.Buffer
+	opts, err := buildInternalOpts(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)),
 		&workspace.Workspace{Slug: "acme", CasdoorIssuer: iss}, jwks,
 		connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc { return next }))
 	if err != nil {
@@ -83,6 +86,14 @@ func TestInternalAPIAppsByProcedure(t *testing.T) {
 				t.Errorf("%s calling %s: code %v (%v), want %v", app, name, got, err, want)
 			}
 		}
+	}
+	// The worker's run report is taken, and logged as deprecated; nothing
+	// else is.
+	if n := strings.Count(logs.String(), "deprecated: the maintenance run report"); n != 1 {
+		t.Errorf("%d deprecation lines, want 1 (the worker's report):\n%s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "app=dlt-worker") {
+		t.Errorf("deprecation line names no application:\n%s", logs.String())
 	}
 }
 

@@ -74,6 +74,8 @@ type Caller struct {
 	Via string
 	// Actor is who the call is, as the audit trail records it.
 	Actor workspace.AuditActor
+	// Rate is whose rate budgets a call spends.
+	Rate workspace.RateCaller
 }
 
 const callerKey = "fairtier.caller"
@@ -136,6 +138,7 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 			CredentialLabel: fmt.Sprintf("access token %s… (%s)", t.Prefix, t.Name),
 			Client:          workspace.AuditClientMCP,
 		},
+		Rate: workspace.AccessTokenRateCaller(t, workspace.RateSurfaceMCP),
 	}
 	if t.WorkspaceOwned() {
 		caller.Actor.Kind, caller.Actor.ID, caller.Actor.Label = workspace.AuditActorToken, string(t.Principal()), t.Name
@@ -195,6 +198,7 @@ func verifyOAuth(ctx context.Context, oauth *OAuth, token string) (*auth.TokenIn
 				CredentialLabel: "OAuth client " + id.ClientID,
 				Client:          workspace.AuditClientMCP,
 			},
+			Rate: workspace.OAuthRateCaller(id.ClientID, id.UserID, workspace.RateSurfaceMCP),
 		}},
 	}, nil
 }

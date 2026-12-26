@@ -98,7 +98,13 @@ else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOA
 `PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the
 workspace elsewhere. The handlers behind those refuse a token themselves too
 (`refuseAccessToken`), and `TestAccessTokenRPCs_EveryRPCClassified` fails on a
-new RPC until it is put on one side. A token row is never
+new RPC until it is put on one side. Each allowlisted RPC names the rate
+class it spends (`workspace.RateClass`: read, query, trigger, write), and each
+MCP tool spends its class too (`toolRateClass`: a trigger or SQL is never
+`read`); every credential and its person have in-memory token buckets
+(`workspace.TokenRateLimiter`, one instance shared by `/mcp` and the API,
+docs/mcp.md § "Rate limits"), checked before the audit event, and never applied
+to a Console sign-in. A token row is never
 enough on its own: every use also asks the workspace's own Casdoor that the
 owner is still an active member (`workspace.MemberDirectory`,
 `casdoor.MemberDirectory`, cached 30s), and a failure to ask refuses the call

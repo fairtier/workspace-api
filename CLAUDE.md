@@ -35,8 +35,9 @@ see README § "Pipeline names and the name dlt gets". The mirror writes no
 000021), the source of truth since 0.66.0: the store reads it into the
 credentials' `oauth.connection_id` on every read
 (`CredentialsWithConnection`), so the poll, the render and the saves see
-the column, never the stored copy, which every write still keeps for a
-rollback to ≤ 0.65; the startup sync only fills an empty column), and a file's
+the column; since 0.67 a write stores no copy (`StoredCredentials`), so a
+rollback goes through 0.66.x, whose start writes it back; the startup sync
+only fills an empty column), and a file's
 line is applied back through one function,
 `applyFileConnection` (`workspace/pipelineconnection.go`; README § "The
 connection a pipeline uses"). Connections and warehouses have the same

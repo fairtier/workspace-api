@@ -76,13 +76,13 @@ func TestPipelineConnectionColumn_WrittenAndRead(t *testing.T) {
 	if err != nil || got.ConnectionID != "" {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
-	// The stored credentials keep what was written; a read takes the
-	// column's word, which is none.
+	// A read takes the column's word, which is none, and the stored
+	// credentials carry no copy (since 0.67).
 	if workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials) != "" {
 		t.Errorf("read a reference the column does not have: %s", got.SourceCredentials)
 	}
-	if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(got.SourceType, json.RawMessage(c)) != "elsewhere" {
-		t.Errorf("stored credentials: %s", c)
+	if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(got.SourceType, json.RawMessage(c)) != "" {
+		t.Errorf("stored credentials keep a copy: %s", c)
 	}
 
 	// The render names it from the column, with no credentials reader.
@@ -106,7 +106,9 @@ func TestPipelineConnectionColumn_FilledAtStart(t *testing.T) {
 	id := "c-" + f.slug
 	f.connection(t, id, "me@example.com")
 	p := f.sheetsPipeline(t, "budget", id)
-	// As a release before the column left it.
+	// As a release before the column left it: the reference in the
+	// credentials only.
+	f.storeRawCredentials(t, p.ID, `{"oauth":{"connection_id":"`+id+`"}}`)
 	if _, err := f.r.DB.ExecContext(ctx, `UPDATE pipelines SET connection_id = NULL WHERE id = $1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +161,9 @@ func TestPipelineConnectionColumn_Down(t *testing.T) {
 	id := "c-" + f.slug
 	f.connection(t, id, "me@example.com")
 	p := f.sheetsPipeline(t, "budget", id)
+	// A rollback that far goes through 0.66.x, whose start writes the copy
+	// back (0.67 writes none): the row as 0.66.x left it.
+	f.storeRawCredentials(t, p.ID, `{"oauth":{"connection_id":"`+id+`"}}`)
 	t.Cleanup(func() {
 		if err := Migrate(f.r.DB); err != nil {
 			t.Errorf("migrate back up: %v", err)
@@ -249,15 +254,6 @@ func (f *mirrorFixture) storedCredentials(t *testing.T, id workspace.PipelineID)
 	return string(creds)
 }
 
-func (f *mirrorFixture) pipelineVersion(t *testing.T, id workspace.PipelineID) int64 {
-	t.Helper()
-	var v int64
-	if err := f.r.DB.QueryRow(`SELECT version FROM pipelines WHERE id = $1`, id).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
 func (f *mirrorFixture) columnConnection(t *testing.T, id workspace.PipelineID) string {
 	t.Helper()
 	var conn string
@@ -267,11 +263,10 @@ func (f *mirrorFixture) columnConnection(t *testing.T, id workspace.PipelineID) 
 	return conn
 }
 
-// The column is the source of truth: a row whose credentials lost the
-// oauth.connection_id copy (as a release that stops writing it leaves them)
-// keeps its connection on every read, the poll and the credential render
-// included, through the startup sync and through a save that keeps the
-// credentials, which writes the copy back.
+// The column is the source of truth: a row whose credentials carry no
+// oauth.connection_id copy (every row 0.67 writes) keeps its connection on
+// every read, the poll and the credential render included, through the
+// startup sync and through a save, which strips a copy 0.66 left.
 func TestPipelineConnectionColumn_TruthWithoutCopy(t *testing.T) {
 	ctx := context.Background()
 	f := newMirrorFixture(t, "pconntruth")
@@ -348,9 +343,10 @@ func TestPipelineConnectionColumn_TruthWithoutCopy(t *testing.T) {
 		}
 	}
 
-	// A save that keeps the credentials keeps the connection and writes the
-	// copy back, for a rollback to a release that reads it.
-	got, err := f.r.GetPipeline(ctx, sheets.ID)
+	// A save of a row 0.66 left with the copy keeps the connection and
+	// strips the copy, beside what else the credentials hold.
+	f.storeRawCredentials(t, drive.ID, `{"oauth":{"connection_id":"`+id+`"},"secrets":{"k":"v"}}`)
+	got, err := f.r.GetPipeline(ctx, drive.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,34 +355,21 @@ func TestPipelineConnectionColumn_TruthWithoutCopy(t *testing.T) {
 	if err := f.r.UpdatePipeline(ctx, got); err != nil || got.ConnectionID != id {
 		t.Fatalf("update: %v, connection %q", err, got.ConnectionID)
 	}
-	if c := f.storedCredentials(t, sheets.ID); workspace.CredentialConnectionRef("google_sheets", json.RawMessage(c)) != id {
-		t.Errorf("stored credentials after the save: %s, want the copy back", c)
+	if c := f.storedCredentials(t, drive.ID); c != `{"secrets":{"k":"v"}}` {
+		t.Errorf("stored credentials after the save: %s, want the copy stripped", c)
 	}
 
-	// The startup sync leaves the column alone and writes the copy back
-	// into a row no save has reached, so a rollback further, to a release
-	// whose sync reads the copy, finds it; once in step, it changes nothing.
-	f.storeRawCredentials(t, sheets.ID, `{}`)
-	before := f.pipelineVersion(t, drive.ID)
-	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 2 {
-		t.Fatalf("sync = %d, %v; want both copies restored", n, err)
+	// The startup sync leaves the column alone and writes no copy.
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 {
+		t.Fatalf("sync = %d, %v; want nothing changed", n, err)
 	}
 	for _, p := range []*workspace.Pipeline{sheets, drive} {
 		if c := f.columnConnection(t, p.ID); c != id {
 			t.Fatalf("sync cleared %s's connection: %q", p.Name, c)
 		}
-		if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(p.SourceType, json.RawMessage(c)) != id {
+		if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(p.SourceType, json.RawMessage(c)) != "" {
 			t.Errorf("%s stored credentials after the sync: %s", p.Name, c)
 		}
-	}
-	if c := f.storedCredentials(t, drive.ID); !strings.Contains(c, `"secrets":{"k":"v"}`) {
-		t.Errorf("the sync lost the duckdb credentials beside the copy: %s", c)
-	}
-	if f.pipelineVersion(t, drive.ID) == before {
-		t.Errorf("restoring the copy did not move the version")
-	}
-	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 {
-		t.Fatalf("second sync = %d, %v; want nothing", n, err)
 	}
 
 	// And the file still names it.
@@ -405,8 +388,7 @@ func TestPipelineConnectionColumn_TruthWithoutCopy(t *testing.T) {
 // whose credentials still name a connection (one deleted since, or written
 // past a delete) reads with no reference, and the sync fills the column
 // only from a copy naming a connection the workspace has (a row written
-// before the column), never clearing or replacing one; a copy naming
-// another connection than the column is rewritten to the column's.
+// before the column), never clearing or replacing one.
 func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
 	ctx := context.Background()
 	f := newMirrorFixture(t, "pconncopy")
@@ -440,12 +422,8 @@ func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
 	if got, _ := f.r.GetPipeline(ctx, p.ID); workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials) != id1 {
 		t.Fatalf("read the copy over the column: %s", got.SourceCredentials)
 	}
-	// The sync keeps the column and writes the copy in step with it.
-	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 1 || f.columnConnection(t, p.ID) != id1 {
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 || f.columnConnection(t, p.ID) != id1 {
 		t.Fatalf("sync replaced the column: %d, %v, %q", n, err, f.columnConnection(t, p.ID))
-	}
-	if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(p.SourceType, json.RawMessage(c)) != id1 {
-		t.Errorf("copy after the sync: %s", c)
 	}
 
 	// An embedded token is the pipeline's own credential, not a reference:
@@ -458,7 +436,7 @@ func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
 		t.Fatalf("an embedded token was dropped: %s", got.SourceCredentials)
 	}
 
-	// Beside a column, the startup restore leaves it as stored too.
+	// Beside a column, the startup sync leaves it as stored too.
 	if _, err := f.r.DB.Exec(`UPDATE pipelines SET connection_id = $2 WHERE id = $1`, p.ID, id1); err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +449,8 @@ func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
 }
 
 // An archive and an un-archive of a row without the copy, and a move, keep
-// its connection: both write back what the column-backed read gave them.
+// its connection: both write the column from what the column-backed read
+// gave them, and store no copy.
 func TestPipelineConnectionColumn_ArchiveAndMoveWithoutCopy(t *testing.T) {
 	ctx := context.Background()
 	f := newMirrorFixture(t, "pconnarch")
@@ -501,7 +480,7 @@ func TestPipelineConnectionColumn_ArchiveAndMoveWithoutCopy(t *testing.T) {
 	if err := f.r.MovePipeline(ctx, live); err != nil || live.ConnectionID != id {
 		t.Fatalf("move: %v, connection %q", err, live.ConnectionID)
 	}
-	if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef("google_sheets", json.RawMessage(c)) != id {
-		t.Errorf("stored credentials after the move: %s", c)
+	if c := f.storedCredentials(t, p.ID); c != `{}` {
+		t.Errorf("stored credentials after the move: %s, want no copy", c)
 	}
 }

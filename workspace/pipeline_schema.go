@@ -743,11 +743,10 @@ func CredentialConnectionRef(sourceType string, creds json.RawMessage) string {
 // CredentialsWithConnection is a pipeline's credentials as the store reads
 // them: creds as stored, with the connection reference taken from
 // pipelines.connection_id (connectionID, "" for none), the source of truth
-// for which connection a pipeline uses. The stored credentials' own
-// oauth.connection_id is a copy kept for a rollback to a release that reads
-// it there (≤ 0.65); it is never read here, so a row whose copy is missing
-// (written by a release that stopped writing it) or stale (naming a
-// connection deleted since) reads as its column says:
+// for which connection a pipeline uses. The stored credentials'
+// oauth.connection_id, a copy releases up to 0.66 wrote (StoredCredentials
+// writes none), is never read here, so a row without it or with a stale one
+// (naming a connection deleted since) reads as its column says:
 //
 //   - a connection: the oauth member is {"connection_id": connectionID},
 //     the shape a save of the reference stores (attachConnection), and the
@@ -779,17 +778,18 @@ func CredentialsWithConnection(sourceType string, creds json.RawMessage, connect
 	return withOAuthMember(creds, ref)
 }
 
-// CredentialsOwnGoogleOAuth reports whether creds carry a Google OAuth
-// member of their own: one that is not a bare connection reference (an
-// embedded refresh token, a grant). CredentialsWithConnection would replace
-// it, so a writer that only means to restore the copy must leave such
-// credentials alone.
-func CredentialsOwnGoogleOAuth(sourceType string, creds json.RawMessage) bool {
-	if _, ok := parseGoogleOAuth(sourceType, creds); !ok {
-		return false
+// StoredCredentials is a pipeline's credentials as the store writes them:
+// creds without an oauth member that is a bare connection reference, which
+// pipelines.connection_id holds instead (the store writes the column from
+// CredentialConnectionRef of creds before it strips them). A read puts the
+// reference back from the column (CredentialsWithConnection). Releases up
+// to 0.66 wrote it into the credentials too; since 0.67 it is not written,
+// and a write strips it from a row that still has it.
+func StoredCredentials(sourceType string, creds json.RawMessage) json.RawMessage {
+	if _, isRef := googleConnectionRef(sourceType, creds); !isRef {
+		return creds
 	}
-	_, isRef := googleConnectionRef(sourceType, creds)
-	return !isRef
+	return withOAuthMember(creds, nil)
 }
 
 // withOAuthMember is creds with its oauth member replaced by member, or

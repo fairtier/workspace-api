@@ -38,7 +38,7 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	if p.DisplayName == "" {
 		p.DisplayName = p.Name
 	}
-	encCreds, err := r.encryptCredentials(p.SourceCredentials)
+	encCreds, err := r.encryptCredentials(workspace.StoredCredentials(p.SourceType, p.SourceCredentials))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}
@@ -213,7 +213,7 @@ func (r *Repository) ListPipelineCredentialsByCustomer(ctx context.Context, cust
 }
 
 func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) error {
-	encCreds, err := r.encryptUnchanged(ctx, `SELECT source_credentials FROM pipelines WHERE id = $1`, p.ID, p.SourceCredentials)
+	encCreds, err := r.encryptUnchanged(ctx, `SELECT source_credentials FROM pipelines WHERE id = $1`, p.ID, workspace.StoredCredentials(p.SourceType, p.SourceCredentials))
 	if err != nil {
 		return fmt.Errorf("postgres: encrypt credentials: %w", err)
 	}

@@ -314,16 +314,14 @@ rendered from and which every read returns (`GetPipelineResponse.connection_id`,
 MCP `get_pipeline`), lists included. Since 0.66.0 the column is the source of
 truth: the poll, the `.credentials.age` render (a `duckdb` source's `gdrive`
 secret included), the file's line and every save read the connection from
-it, and a save stores the connection it ends with back in it. The encrypted
-credentials still keep a copy (`oauth.connection_id`), written on every save
-but never read, for a rollback to 0.65 or earlier, which reads it there. A
+it, and a save stores the connection it ends with back in it. Since 0.67.0
+the encrypted credentials keep no copy (`oauth.connection_id`); 0.66.x wrote
+one on every save for releases that read it there, and a save now strips a
+copy such a release left. A
 reference to a connection the workspace does not have stores no
 `connection_id`, and a copy the column does not back (a connection deleted
 since) is not used. At start the service fills an empty column from the
-copy, for rows written before the column, and never clears or replaces one;
-and where the column names a connection the stored copy does not, it
-writes the copy back (the version moves, nothing renders anew), so a
-rollback past this release to one that reads the copy finds it.
+copy, for rows written before the column, and never clears or replaces one.
 
 - A file edit that names another connection the workspace has switches the
   pipeline to it, with the checks a Console save makes (a `duckdb` source
@@ -1073,6 +1071,16 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.67.0 (no `oauth.connection_id` copy in the credentials) adds no
+migration, but **roll back to 0.66.x only, never straight to 0.65.x or
+earlier.** A pipeline 0.67.0 created or saved has its connection in
+`pipelines.connection_id` alone, and 0.65.x's startup sync sets that column
+from the copy, clearing it: every such Google pipeline (`google_sheets`,
+`duckdb` with `gdrive`) would be detached and its runs would fail. 0.66.x
+reads the column, and its start writes the copy back into every row; start
+it once, and from there 0.65.x is the binary alone. Going up again from
+0.66.x needs nothing: the next save of each pipeline strips the copy.
 
 0.66.0 (the pipeline's connection column is the source of truth) adds no
 migration: rolling back to 0.65.x or 0.64.x is the older binary alone, since

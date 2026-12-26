@@ -44,3 +44,22 @@ func TestCredentialsWithConnection(t *testing.T) {
 		})
 	}
 }
+
+// The store writes no copy of the connection into the credentials: the
+// column holds it.
+func TestStoredCredentials(t *testing.T) {
+	for _, tc := range []struct{ name, sourceType, creds, want string }{
+		{"a bare reference", "google_sheets", `{"oauth":{"connection_id":"c1"}}`, `{}`},
+		{"beside duckdb secrets", "duckdb", `{"oauth":{"connection_id":"c1"},"secrets":{"k":"v"}}`, `{"secrets":{"k":"v"}}`},
+		{"an embedded token", "google_sheets", `{"oauth":{"refresh_token":"1//t"}}`, `{"oauth":{"refresh_token":"1//t"}}`},
+		{"none", "google_sheets", `{"service_account_key":{"client_email":"a"}}`, `{"service_account_key":{"client_email":"a"}}`},
+		{"not a Google source", "rest_api", `{"oauth":{"connection_id":"c1"}}`, `{"oauth":{"connection_id":"c1"}}`},
+		{"nothing", "google_sheets", ``, ``},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := workspace.StoredCredentials(tc.sourceType, json.RawMessage(tc.creds)); string(got) != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

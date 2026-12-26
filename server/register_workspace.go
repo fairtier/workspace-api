@@ -189,6 +189,10 @@ type WorkspaceInternalServers struct {
 	// (nil skips registration); when set it must come from
 	// NewInternalWorkflowServer.
 	Workflows *WorkflowServer
+	// MaintenanceReports takes the nightly maintenance job's run reports.
+	// Optional (nil skips registration; the central plane serves no
+	// machine); when set it must come from NewMaintenanceReportServer.
+	MaintenanceReports *MaintenanceReportServer
 }
 
 // RegisterWorkspaceInternal mounts the worker-facing RPCs on the internal mux.
@@ -196,6 +200,23 @@ type WorkspaceInternalServers struct {
 // silently answer every worker poll with PermissionDenied, so it panics at
 // startup rather than serving a dead internal API.
 func RegisterWorkspaceInternal(mux Router, s WorkspaceInternalServers, opts connect.HandlerOption) {
+	mustBeInternalHandlers(s)
+	mux.Handle(pipelinev1connect.NewPipelineServiceHandler(s.Pipelines, opts))
+	mux.Handle(transformationv1connect.NewTransformationServiceHandler(s.Transformations, opts))
+	if s.Workflows != nil {
+		mux.Handle(workflowv1connect.NewWorkflowServiceHandler(s.Workflows, opts))
+	}
+	if s.BoxCredentials != nil {
+		mux.Handle(boxcredentialv1connect.NewBoxCredentialServiceHandler(s.BoxCredentials, opts))
+	}
+	if s.MaintenanceReports != nil {
+		mux.Handle(machinev1connect.NewMaintenanceReportServiceHandler(s.MaintenanceReports, opts))
+	}
+}
+
+// mustBeInternalHandlers panics on a wiring that would mount a public-mux
+// handler on the internal mux, or leave out a required server.
+func mustBeInternalHandlers(s WorkspaceInternalServers) {
 	if s.Pipelines == nil || !s.Pipelines.worker.internal {
 		panic("RegisterWorkspaceInternal: Pipelines must come from NewInternalPipelineServer")
 	}
@@ -205,13 +226,8 @@ func RegisterWorkspaceInternal(mux Router, s WorkspaceInternalServers, opts conn
 	if s.Workflows != nil && !s.Workflows.worker.internal {
 		panic("RegisterWorkspaceInternal: Workflows must come from NewInternalWorkflowServer")
 	}
-	mux.Handle(pipelinev1connect.NewPipelineServiceHandler(s.Pipelines, opts))
-	mux.Handle(transformationv1connect.NewTransformationServiceHandler(s.Transformations, opts))
-	if s.Workflows != nil {
-		mux.Handle(workflowv1connect.NewWorkflowServiceHandler(s.Workflows, opts))
-	}
-	if s.BoxCredentials != nil {
-		mux.Handle(boxcredentialv1connect.NewBoxCredentialServiceHandler(s.BoxCredentials, opts))
+	if s.MaintenanceReports != nil && !s.MaintenanceReports.worker.internal {
+		panic("RegisterWorkspaceInternal: MaintenanceReports must come from NewMaintenanceReportServer")
 	}
 }
 

@@ -21,6 +21,7 @@ var domainErrorCodes = []struct {
 	{core.ErrUserNotFound, connect.CodeNotFound},
 	{workspace.ErrNotFileUploadPipeline, connect.CodeFailedPrecondition},
 	{workspace.ErrInvalidRole, connect.CodeInvalidArgument},
+	{workspace.ErrInvalidMaintenanceRun, connect.CodeInvalidArgument},
 	{workspace.ErrInvalidWarehouseName, connect.CodeInvalidArgument},
 	{workspace.ErrInvalidKeyPrefix, connect.CodeInvalidArgument},
 	{workspace.ErrInvalidS3Endpoint, connect.CodeInvalidArgument},

@@ -24,6 +24,97 @@ service MachineService {
   rpc GetMachineStatus(GetMachineStatusRequest) returns (GetMachineStatusResponse) {}
 }
 
+// MaintenanceReportService takes the run summary the machine's nightly
+// iceberg-maintenance job sends at the end of every run (success, partial or
+// failed), so that what the run did is readable without its logs. It is
+// served on the internal port only, to the machine's own worker service
+// token; the public port does not mount it. A report is stored by its run_id:
+// sending the same run again replaces it, so a job may resend a report it is
+// not sure arrived.
+service MaintenanceReportService {
+  // ReportMaintenanceRun stores one run's summary. The newest 100 runs are
+  // kept.
+  rpc ReportMaintenanceRun(ReportMaintenanceRunRequest) returns (ReportMaintenanceRunResponse) {}
+}
+
+message ReportMaintenanceRunRequest {
+  MaintenanceRunSummary run = 1;
+  // One entry per table the run visited. At most 1000; the rest are counted
+  // in run.tables_omitted.
+  repeated MaintenanceTable tables = 2;
+}
+
+message ReportMaintenanceRunResponse {}
+
+// MaintenanceRunSummary is what one run of the maintenance job did to the
+// whole warehouse.
+message MaintenanceRunSummary {
+  // The run's id, a UUID the job makes when it starts.
+  string run_id = 1;
+  // success: every table was maintained without an error. partial: the run
+  // went through every table, and at least one operation on a table failed.
+  // failed: the run stopped before it got through the tables (the catalog
+  // did not answer, for example).
+  string status = 2;
+  // RFC 3339.
+  string started_at = 3;
+  // RFC 3339.
+  string completed_at = 4;
+  // The job's version.
+  string version = 5;
+  // The orphan sweep's mode for this run: off, dry-run (find and count, never
+  // delete) or delete.
+  string orphan_sweep_mode = 6;
+  int32 tables_scanned = 7;
+  // Table operations (compaction, snapshot expiry, orphan sweep, the table's
+  // load) that failed. A commit lost to a concurrent write is not a failure.
+  int32 operations_failed = 8;
+  // Tables compaction can never run on as things stand (delete files that
+  // may still apply, or manifests the job cannot decode). Not a failure.
+  int32 tables_unsupported = 9;
+  // Data files compaction replaced, and the files it wrote in their place.
+  int64 files_compacted_in = 10;
+  int64 files_compacted_out = 11;
+  int64 snapshots_expired = 12;
+  // Files under the tables' locations that no retained snapshot reaches,
+  // and their size: found in either mode, deleted only in delete mode.
+  int64 orphan_files_found = 13;
+  int64 orphan_bytes_found = 14;
+  int64 orphan_files_deleted = 15;
+  // Files the sweep kept without judging them (keys a URL parser changes).
+  int64 orphan_files_unexamined = 16;
+  // Tables whose orphan sweep refused to run. They report no orphans, so
+  // orphan_bytes_found is low by whatever they hold.
+  int32 orphan_sweep_refused = 17;
+  // Why a failed run stopped, shortened, with credentials removed.
+  string error_message = 18;
+  // Tables visited but not listed in the report's tables.
+  int32 tables_omitted = 19;
+}
+
+// MaintenanceTable is what one run did to one table. The three outcomes are
+// the job's own words: compaction is compacted, healthy, skipped,
+// unsupported, empty, conflict or failed; expiry is expired, nothing,
+// conflict or failed; orphan_sweep is clean, orphans (found, not deleted),
+// swept, disabled, skipped (refused), conflict or failed.
+message MaintenanceTable {
+  // namespace.table
+  string name = 1;
+  string compaction = 2;
+  string expiry = 3;
+  string orphan_sweep = 4;
+  int64 files_in = 5;
+  int64 files_out = 6;
+  int64 bytes_in = 7;
+  int64 bytes_out = 8;
+  int64 snapshots_expired = 9;
+  int64 orphan_files = 10;
+  int64 orphan_bytes = 11;
+  int64 orphan_files_deleted = 12;
+  // The first failure on this table, shortened, with credentials removed.
+  string error_message = 13;
+}
+
 message GetMachineStatusRequest {}
 
 message GetMachineStatusResponse {
@@ -32,14 +123,37 @@ message GetMachineStatusResponse {
   // One line for each thing that most likely needs a look: the newest
   // backup is older than 36 hours (or there is none), the last backup or
   // maintenance run failed, an application is not Synced and Healthy, less
-  // than 10% of memory is available, or the disk is more than 90% full. A
-  // part that is unknown adds no line.
+  // than 10% of memory is available, or the disk is more than 90% full; the
+  // last maintenance run reported a failure, or the orphan files it found
+  // grew run over run. A part that is unknown adds no line.
   repeated string attention = 2;
   BackupStatus backups = 3;
   // The machine's nightly jobs: box-backup and iceberg-maintenance.
   repeated JobStatus jobs = 4;
   ApplicationsStatus applications = 5;
   PressureStatus pressure = 6;
+  MaintenanceStatus maintenance = 7;
+}
+
+// MaintenanceStatus is what the nightly maintenance job reported about its
+// last runs (MaintenanceReportService). A machine whose job does not report
+// yet has no runs.
+message MaintenanceStatus {
+  // Empty when the reports were read; otherwise why they were not.
+  string unknown_reason = 1;
+  // The newest runs, newest first, at most five.
+  repeated MaintenanceRun runs = 2;
+}
+
+message MaintenanceRun {
+  MaintenanceRunSummary summary = 1;
+  // When the report arrived, RFC 3339 in UTC.
+  string received_at = 2;
+  // The tables with a problem: an operation failed, compaction cannot run on
+  // the table, or the orphan sweep refused it. At most 20.
+  repeated MaintenanceTable problem_tables = 3;
+  // Tables with a problem beyond the 20 listed.
+  int32 problem_tables_omitted = 4;
 }
 
 // BackupStatus describes the backups in the workspace's bucket: the files

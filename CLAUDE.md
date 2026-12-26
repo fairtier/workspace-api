@@ -133,7 +133,9 @@ ignores the read-only header); the Console's `QueryServer` stays read-write
 The machine status (`workspace/machine_status.go`, `MachineService`, MCP
 `machine_status`) only reads: the bucket's backup files by their full names,
 two CronJobs by name and the Argo CD Applications (`kube/`, the pod's service
-account, no client-go), and `/proc` + statfs (`hoststat/`). A refused read is
+account, no client-go), `/proc` + statfs (`hoststat/`), and the maintenance
+job's run reports (`maintenance_runs`, written only by
+`MaintenanceReportService` on the internal port, `workspace/maintenance_runs.go`). A refused read is
 an `unknown` reason, never an error of the call. Never add an action to it
 (run a backup or maintenance, restart, logs, exec): none of those can be
 granted by name in RBAC, so each would hand the API the whole namespace

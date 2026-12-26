@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"connectrpc.com/connect"
@@ -30,6 +31,154 @@ func (s *MachineServer) GetMachineStatus(ctx context.Context, _ *connect.Request
 		return nil, domainError(err)
 	}
 	return connect.NewResponse(machineStatusToPB(st)), nil
+}
+
+// MaintenanceReportServer implements machine.v1.MaintenanceReportService:
+// the nightly maintenance job's run reports. Worker-facing: mounted on the
+// internal mux only (RegisterWorkspaceInternal), where the caller is the
+// machine's worker service token, and bound to the workspace that token is
+// for (workerAuth), never to anything the request says.
+type MaintenanceReportServer struct {
+	Service *workspace.MaintenanceReportService
+	worker  workerAuth
+}
+
+// NewMaintenanceReportServer builds the internal-mux handler.
+func NewMaintenanceReportServer(svc *workspace.MaintenanceReportService) *MaintenanceReportServer {
+	return &MaintenanceReportServer{Service: svc, worker: newWorkerAuth()}
+}
+
+func (s *MaintenanceReportServer) ReportMaintenanceRun(ctx context.Context, req *connect.Request[machinev1.ReportMaintenanceRunRequest]) (*connect.Response[machinev1.ReportMaintenanceRunResponse], error) {
+	slug, err := s.worker.callerSlug(ctx)
+	if err != nil {
+		return nil, err
+	}
+	run, err := maintenanceRunFromPB(req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := s.Service.ReportMaintenanceRun(ctx, slug, run); err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&machinev1.ReportMaintenanceRunResponse{}), nil
+}
+
+func maintenanceRunFromPB(m *machinev1.ReportMaintenanceRunRequest) (*workspace.MaintenanceRun, error) {
+	r := m.GetRun()
+	if r == nil {
+		return nil, errors.New("run is required")
+	}
+	started, err := parseRFC3339(r.GetStartedAt())
+	if err != nil {
+		return nil, fmt.Errorf("started_at: %w", err)
+	}
+	completed, err := parseRFC3339(r.GetCompletedAt())
+	if err != nil {
+		return nil, fmt.Errorf("completed_at: %w", err)
+	}
+	run := &workspace.MaintenanceRun{
+		ID:                    r.GetRunId(),
+		Status:                r.GetStatus(),
+		StartedAt:             started,
+		CompletedAt:           completed,
+		Version:               r.GetVersion(),
+		OrphanSweepMode:       r.GetOrphanSweepMode(),
+		TablesScanned:         int(r.GetTablesScanned()),
+		OperationsFailed:      int(r.GetOperationsFailed()),
+		TablesUnsupported:     int(r.GetTablesUnsupported()),
+		TablesOmitted:         int(r.GetTablesOmitted()),
+		FilesCompactedIn:      r.GetFilesCompactedIn(),
+		FilesCompactedOut:     r.GetFilesCompactedOut(),
+		SnapshotsExpired:      r.GetSnapshotsExpired(),
+		OrphanFilesFound:      r.GetOrphanFilesFound(),
+		OrphanBytesFound:      r.GetOrphanBytesFound(),
+		OrphanFilesDeleted:    r.GetOrphanFilesDeleted(),
+		OrphanFilesUnexamined: r.GetOrphanFilesUnexamined(),
+		OrphanSweepRefused:    int(r.GetOrphanSweepRefused()),
+		ErrorMessage:          r.GetErrorMessage(),
+		Tables:                make([]workspace.MaintenanceTable, 0, len(m.GetTables())),
+	}
+	for _, t := range m.GetTables() {
+		run.Tables = append(run.Tables, workspace.MaintenanceTable{
+			Name:               t.GetName(),
+			Compaction:         t.GetCompaction(),
+			Expiry:             t.GetExpiry(),
+			OrphanSweep:        t.GetOrphanSweep(),
+			FilesIn:            t.GetFilesIn(),
+			FilesOut:           t.GetFilesOut(),
+			BytesIn:            t.GetBytesIn(),
+			BytesOut:           t.GetBytesOut(),
+			SnapshotsExpired:   t.GetSnapshotsExpired(),
+			OrphanFiles:        t.GetOrphanFiles(),
+			OrphanBytes:        t.GetOrphanBytes(),
+			OrphanFilesDeleted: t.GetOrphanFilesDeleted(),
+			ErrorMessage:       t.GetErrorMessage(),
+		})
+	}
+	return run, nil
+}
+
+// parseRFC3339 parses an optional timestamp: "" is the zero time.
+func parseRFC3339(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339Nano, s)
+}
+
+func maintenanceTableToPB(t workspace.MaintenanceTable) *machinev1.MaintenanceTable {
+	return &machinev1.MaintenanceTable{
+		Name:               t.Name,
+		Compaction:         t.Compaction,
+		Expiry:             t.Expiry,
+		OrphanSweep:        t.OrphanSweep,
+		FilesIn:            t.FilesIn,
+		FilesOut:           t.FilesOut,
+		BytesIn:            t.BytesIn,
+		BytesOut:           t.BytesOut,
+		SnapshotsExpired:   t.SnapshotsExpired,
+		OrphanFiles:        t.OrphanFiles,
+		OrphanBytes:        t.OrphanBytes,
+		OrphanFilesDeleted: t.OrphanFilesDeleted,
+		ErrorMessage:       t.ErrorMessage,
+	}
+}
+
+func maintenanceStatusToPB(m workspace.MaintenanceStatus) *machinev1.MaintenanceStatus {
+	out := &machinev1.MaintenanceStatus{UnknownReason: m.UnknownReason}
+	for _, r := range m.Runs {
+		problems, omitted := r.ProblemTables(workspace.MaintenanceProblemsListed)
+		run := &machinev1.MaintenanceRun{
+			Summary: &machinev1.MaintenanceRunSummary{
+				RunId:                 r.ID,
+				Status:                r.Status,
+				StartedAt:             rfc3339OrEmpty(r.StartedAt),
+				CompletedAt:           rfc3339OrEmpty(r.CompletedAt),
+				Version:               r.Version,
+				OrphanSweepMode:       r.OrphanSweepMode,
+				TablesScanned:         int32(r.TablesScanned),
+				OperationsFailed:      int32(r.OperationsFailed),
+				TablesUnsupported:     int32(r.TablesUnsupported),
+				FilesCompactedIn:      r.FilesCompactedIn,
+				FilesCompactedOut:     r.FilesCompactedOut,
+				SnapshotsExpired:      r.SnapshotsExpired,
+				OrphanFilesFound:      r.OrphanFilesFound,
+				OrphanBytesFound:      r.OrphanBytesFound,
+				OrphanFilesDeleted:    r.OrphanFilesDeleted,
+				OrphanFilesUnexamined: r.OrphanFilesUnexamined,
+				OrphanSweepRefused:    int32(r.OrphanSweepRefused),
+				ErrorMessage:          r.ErrorMessage,
+				TablesOmitted:         int32(r.TablesOmitted),
+			},
+			ReceivedAt:           rfc3339OrEmpty(r.ReceivedAt),
+			ProblemTablesOmitted: int32(omitted),
+		}
+		for _, t := range problems {
+			run.ProblemTables = append(run.ProblemTables, maintenanceTableToPB(t))
+		}
+		out.Runs = append(out.Runs, run)
+	}
+	return out
 }
 
 func machineStatusToPB(st *workspace.MachineStatus) *machinev1.GetMachineStatusResponse {
@@ -64,6 +213,7 @@ func machineStatusToPB(st *workspace.MachineStatus) *machinev1.GetMachineStatusR
 				UsedPercent:    st.Disk.UsedPercent,
 			},
 		},
+		Maintenance: maintenanceStatusToPB(st.Maintenance),
 	}
 	for _, j := range st.Jobs {
 		out.Jobs = append(out.Jobs, &machinev1.JobStatus{

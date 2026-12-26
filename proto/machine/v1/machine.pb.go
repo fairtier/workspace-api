@@ -21,6 +21,455 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type ReportMaintenanceRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Run   *MaintenanceRunSummary `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// One entry per table the run visited. At most 1000; the rest are counted
+	// in run.tables_omitted.
+	Tables        []*MaintenanceTable `protobuf:"bytes,2,rep,name=tables,proto3" json:"tables,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportMaintenanceRunRequest) Reset() {
+	*x = ReportMaintenanceRunRequest{}
+	mi := &file_machine_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportMaintenanceRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportMaintenanceRunRequest) ProtoMessage() {}
+
+func (x *ReportMaintenanceRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportMaintenanceRunRequest.ProtoReflect.Descriptor instead.
+func (*ReportMaintenanceRunRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ReportMaintenanceRunRequest) GetRun() *MaintenanceRunSummary {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+func (x *ReportMaintenanceRunRequest) GetTables() []*MaintenanceTable {
+	if x != nil {
+		return x.Tables
+	}
+	return nil
+}
+
+type ReportMaintenanceRunResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportMaintenanceRunResponse) Reset() {
+	*x = ReportMaintenanceRunResponse{}
+	mi := &file_machine_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportMaintenanceRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportMaintenanceRunResponse) ProtoMessage() {}
+
+func (x *ReportMaintenanceRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportMaintenanceRunResponse.ProtoReflect.Descriptor instead.
+func (*ReportMaintenanceRunResponse) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{1}
+}
+
+// MaintenanceRunSummary is what one run of the maintenance job did to the
+// whole warehouse.
+type MaintenanceRunSummary struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run's id, a UUID the job makes when it starts.
+	RunId string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// success: every table was maintained without an error. partial: the run
+	// went through every table, and at least one operation on a table failed.
+	// failed: the run stopped before it got through the tables (the catalog
+	// did not answer, for example).
+	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	// RFC 3339.
+	StartedAt string `protobuf:"bytes,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// RFC 3339.
+	CompletedAt string `protobuf:"bytes,4,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	// The job's version.
+	Version string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	// The orphan sweep's mode for this run: off, dry-run (find and count, never
+	// delete) or delete.
+	OrphanSweepMode string `protobuf:"bytes,6,opt,name=orphan_sweep_mode,json=orphanSweepMode,proto3" json:"orphan_sweep_mode,omitempty"`
+	TablesScanned   int32  `protobuf:"varint,7,opt,name=tables_scanned,json=tablesScanned,proto3" json:"tables_scanned,omitempty"`
+	// Table operations (compaction, snapshot expiry, orphan sweep, the table's
+	// load) that failed. A commit lost to a concurrent write is not a failure.
+	OperationsFailed int32 `protobuf:"varint,8,opt,name=operations_failed,json=operationsFailed,proto3" json:"operations_failed,omitempty"`
+	// Tables compaction can never run on as things stand (delete files that
+	// may still apply, or manifests the job cannot decode). Not a failure.
+	TablesUnsupported int32 `protobuf:"varint,9,opt,name=tables_unsupported,json=tablesUnsupported,proto3" json:"tables_unsupported,omitempty"`
+	// Data files compaction replaced, and the files it wrote in their place.
+	FilesCompactedIn  int64 `protobuf:"varint,10,opt,name=files_compacted_in,json=filesCompactedIn,proto3" json:"files_compacted_in,omitempty"`
+	FilesCompactedOut int64 `protobuf:"varint,11,opt,name=files_compacted_out,json=filesCompactedOut,proto3" json:"files_compacted_out,omitempty"`
+	SnapshotsExpired  int64 `protobuf:"varint,12,opt,name=snapshots_expired,json=snapshotsExpired,proto3" json:"snapshots_expired,omitempty"`
+	// Files under the tables' locations that no retained snapshot reaches,
+	// and their size: found in either mode, deleted only in delete mode.
+	OrphanFilesFound   int64 `protobuf:"varint,13,opt,name=orphan_files_found,json=orphanFilesFound,proto3" json:"orphan_files_found,omitempty"`
+	OrphanBytesFound   int64 `protobuf:"varint,14,opt,name=orphan_bytes_found,json=orphanBytesFound,proto3" json:"orphan_bytes_found,omitempty"`
+	OrphanFilesDeleted int64 `protobuf:"varint,15,opt,name=orphan_files_deleted,json=orphanFilesDeleted,proto3" json:"orphan_files_deleted,omitempty"`
+	// Files the sweep kept without judging them (keys a URL parser changes).
+	OrphanFilesUnexamined int64 `protobuf:"varint,16,opt,name=orphan_files_unexamined,json=orphanFilesUnexamined,proto3" json:"orphan_files_unexamined,omitempty"`
+	// Tables whose orphan sweep refused to run. They report no orphans, so
+	// orphan_bytes_found is low by whatever they hold.
+	OrphanSweepRefused int32 `protobuf:"varint,17,opt,name=orphan_sweep_refused,json=orphanSweepRefused,proto3" json:"orphan_sweep_refused,omitempty"`
+	// Why a failed run stopped, shortened, with credentials removed.
+	ErrorMessage string `protobuf:"bytes,18,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// Tables visited but not listed in the report's tables.
+	TablesOmitted int32 `protobuf:"varint,19,opt,name=tables_omitted,json=tablesOmitted,proto3" json:"tables_omitted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintenanceRunSummary) Reset() {
+	*x = MaintenanceRunSummary{}
+	mi := &file_machine_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceRunSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceRunSummary) ProtoMessage() {}
+
+func (x *MaintenanceRunSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintenanceRunSummary.ProtoReflect.Descriptor instead.
+func (*MaintenanceRunSummary) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *MaintenanceRunSummary) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetStartedAt() string {
+	if x != nil {
+		return x.StartedAt
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetCompletedAt() string {
+	if x != nil {
+		return x.CompletedAt
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetOrphanSweepMode() string {
+	if x != nil {
+		return x.OrphanSweepMode
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetTablesScanned() int32 {
+	if x != nil {
+		return x.TablesScanned
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOperationsFailed() int32 {
+	if x != nil {
+		return x.OperationsFailed
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetTablesUnsupported() int32 {
+	if x != nil {
+		return x.TablesUnsupported
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetFilesCompactedIn() int64 {
+	if x != nil {
+		return x.FilesCompactedIn
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetFilesCompactedOut() int64 {
+	if x != nil {
+		return x.FilesCompactedOut
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetSnapshotsExpired() int64 {
+	if x != nil {
+		return x.SnapshotsExpired
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOrphanFilesFound() int64 {
+	if x != nil {
+		return x.OrphanFilesFound
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOrphanBytesFound() int64 {
+	if x != nil {
+		return x.OrphanBytesFound
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOrphanFilesDeleted() int64 {
+	if x != nil {
+		return x.OrphanFilesDeleted
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOrphanFilesUnexamined() int64 {
+	if x != nil {
+		return x.OrphanFilesUnexamined
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetOrphanSweepRefused() int32 {
+	if x != nil {
+		return x.OrphanSweepRefused
+	}
+	return 0
+}
+
+func (x *MaintenanceRunSummary) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *MaintenanceRunSummary) GetTablesOmitted() int32 {
+	if x != nil {
+		return x.TablesOmitted
+	}
+	return 0
+}
+
+// MaintenanceTable is what one run did to one table. The three outcomes are
+// the job's own words: compaction is compacted, healthy, skipped,
+// unsupported, empty, conflict or failed; expiry is expired, nothing,
+// conflict or failed; orphan_sweep is clean, orphans (found, not deleted),
+// swept, disabled, skipped (refused), conflict or failed.
+type MaintenanceTable struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// namespace.table
+	Name               string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Compaction         string `protobuf:"bytes,2,opt,name=compaction,proto3" json:"compaction,omitempty"`
+	Expiry             string `protobuf:"bytes,3,opt,name=expiry,proto3" json:"expiry,omitempty"`
+	OrphanSweep        string `protobuf:"bytes,4,opt,name=orphan_sweep,json=orphanSweep,proto3" json:"orphan_sweep,omitempty"`
+	FilesIn            int64  `protobuf:"varint,5,opt,name=files_in,json=filesIn,proto3" json:"files_in,omitempty"`
+	FilesOut           int64  `protobuf:"varint,6,opt,name=files_out,json=filesOut,proto3" json:"files_out,omitempty"`
+	BytesIn            int64  `protobuf:"varint,7,opt,name=bytes_in,json=bytesIn,proto3" json:"bytes_in,omitempty"`
+	BytesOut           int64  `protobuf:"varint,8,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"`
+	SnapshotsExpired   int64  `protobuf:"varint,9,opt,name=snapshots_expired,json=snapshotsExpired,proto3" json:"snapshots_expired,omitempty"`
+	OrphanFiles        int64  `protobuf:"varint,10,opt,name=orphan_files,json=orphanFiles,proto3" json:"orphan_files,omitempty"`
+	OrphanBytes        int64  `protobuf:"varint,11,opt,name=orphan_bytes,json=orphanBytes,proto3" json:"orphan_bytes,omitempty"`
+	OrphanFilesDeleted int64  `protobuf:"varint,12,opt,name=orphan_files_deleted,json=orphanFilesDeleted,proto3" json:"orphan_files_deleted,omitempty"`
+	// The first failure on this table, shortened, with credentials removed.
+	ErrorMessage  string `protobuf:"bytes,13,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintenanceTable) Reset() {
+	*x = MaintenanceTable{}
+	mi := &file_machine_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceTable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceTable) ProtoMessage() {}
+
+func (x *MaintenanceTable) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintenanceTable.ProtoReflect.Descriptor instead.
+func (*MaintenanceTable) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *MaintenanceTable) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MaintenanceTable) GetCompaction() string {
+	if x != nil {
+		return x.Compaction
+	}
+	return ""
+}
+
+func (x *MaintenanceTable) GetExpiry() string {
+	if x != nil {
+		return x.Expiry
+	}
+	return ""
+}
+
+func (x *MaintenanceTable) GetOrphanSweep() string {
+	if x != nil {
+		return x.OrphanSweep
+	}
+	return ""
+}
+
+func (x *MaintenanceTable) GetFilesIn() int64 {
+	if x != nil {
+		return x.FilesIn
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetFilesOut() int64 {
+	if x != nil {
+		return x.FilesOut
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetBytesIn() int64 {
+	if x != nil {
+		return x.BytesIn
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetBytesOut() int64 {
+	if x != nil {
+		return x.BytesOut
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetSnapshotsExpired() int64 {
+	if x != nil {
+		return x.SnapshotsExpired
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetOrphanFiles() int64 {
+	if x != nil {
+		return x.OrphanFiles
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetOrphanBytes() int64 {
+	if x != nil {
+		return x.OrphanBytes
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetOrphanFilesDeleted() int64 {
+	if x != nil {
+		return x.OrphanFilesDeleted
+	}
+	return 0
+}
+
+func (x *MaintenanceTable) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
 type GetMachineStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -29,7 +478,7 @@ type GetMachineStatusRequest struct {
 
 func (x *GetMachineStatusRequest) Reset() {
 	*x = GetMachineStatusRequest{}
-	mi := &file_machine_proto_msgTypes[0]
+	mi := &file_machine_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -41,7 +490,7 @@ func (x *GetMachineStatusRequest) String() string {
 func (*GetMachineStatusRequest) ProtoMessage() {}
 
 func (x *GetMachineStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[0]
+	mi := &file_machine_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -54,7 +503,7 @@ func (x *GetMachineStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMachineStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetMachineStatusRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{0}
+	return file_machine_proto_rawDescGZIP(), []int{4}
 }
 
 type GetMachineStatusResponse struct {
@@ -64,21 +513,23 @@ type GetMachineStatusResponse struct {
 	// One line for each thing that most likely needs a look: the newest
 	// backup is older than 36 hours (or there is none), the last backup or
 	// maintenance run failed, an application is not Synced and Healthy, less
-	// than 10% of memory is available, or the disk is more than 90% full. A
-	// part that is unknown adds no line.
+	// than 10% of memory is available, or the disk is more than 90% full; the
+	// last maintenance run reported a failure, or the orphan files it found
+	// grew run over run. A part that is unknown adds no line.
 	Attention []string      `protobuf:"bytes,2,rep,name=attention,proto3" json:"attention,omitempty"`
 	Backups   *BackupStatus `protobuf:"bytes,3,opt,name=backups,proto3" json:"backups,omitempty"`
 	// The machine's nightly jobs: box-backup and iceberg-maintenance.
 	Jobs          []*JobStatus        `protobuf:"bytes,4,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	Applications  *ApplicationsStatus `protobuf:"bytes,5,opt,name=applications,proto3" json:"applications,omitempty"`
 	Pressure      *PressureStatus     `protobuf:"bytes,6,opt,name=pressure,proto3" json:"pressure,omitempty"`
+	Maintenance   *MaintenanceStatus  `protobuf:"bytes,7,opt,name=maintenance,proto3" json:"maintenance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetMachineStatusResponse) Reset() {
 	*x = GetMachineStatusResponse{}
-	mi := &file_machine_proto_msgTypes[1]
+	mi := &file_machine_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -90,7 +541,7 @@ func (x *GetMachineStatusResponse) String() string {
 func (*GetMachineStatusResponse) ProtoMessage() {}
 
 func (x *GetMachineStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[1]
+	mi := &file_machine_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -103,7 +554,7 @@ func (x *GetMachineStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMachineStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetMachineStatusResponse) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{1}
+	return file_machine_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetMachineStatusResponse) GetNow() string {
@@ -148,6 +599,142 @@ func (x *GetMachineStatusResponse) GetPressure() *PressureStatus {
 	return nil
 }
 
+func (x *GetMachineStatusResponse) GetMaintenance() *MaintenanceStatus {
+	if x != nil {
+		return x.Maintenance
+	}
+	return nil
+}
+
+// MaintenanceStatus is what the nightly maintenance job reported about its
+// last runs (MaintenanceReportService). A machine whose job does not report
+// yet has no runs.
+type MaintenanceStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Empty when the reports were read; otherwise why they were not.
+	UnknownReason string `protobuf:"bytes,1,opt,name=unknown_reason,json=unknownReason,proto3" json:"unknown_reason,omitempty"`
+	// The newest runs, newest first, at most five.
+	Runs          []*MaintenanceRun `protobuf:"bytes,2,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintenanceStatus) Reset() {
+	*x = MaintenanceStatus{}
+	mi := &file_machine_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceStatus) ProtoMessage() {}
+
+func (x *MaintenanceStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintenanceStatus.ProtoReflect.Descriptor instead.
+func (*MaintenanceStatus) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *MaintenanceStatus) GetUnknownReason() string {
+	if x != nil {
+		return x.UnknownReason
+	}
+	return ""
+}
+
+func (x *MaintenanceStatus) GetRuns() []*MaintenanceRun {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+type MaintenanceRun struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Summary *MaintenanceRunSummary `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
+	// When the report arrived, RFC 3339 in UTC.
+	ReceivedAt string `protobuf:"bytes,2,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	// The tables with a problem: an operation failed, compaction cannot run on
+	// the table, or the orphan sweep refused it. At most 20.
+	ProblemTables []*MaintenanceTable `protobuf:"bytes,3,rep,name=problem_tables,json=problemTables,proto3" json:"problem_tables,omitempty"`
+	// Tables with a problem beyond the 20 listed.
+	ProblemTablesOmitted int32 `protobuf:"varint,4,opt,name=problem_tables_omitted,json=problemTablesOmitted,proto3" json:"problem_tables_omitted,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *MaintenanceRun) Reset() {
+	*x = MaintenanceRun{}
+	mi := &file_machine_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceRun) ProtoMessage() {}
+
+func (x *MaintenanceRun) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintenanceRun.ProtoReflect.Descriptor instead.
+func (*MaintenanceRun) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MaintenanceRun) GetSummary() *MaintenanceRunSummary {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+func (x *MaintenanceRun) GetReceivedAt() string {
+	if x != nil {
+		return x.ReceivedAt
+	}
+	return ""
+}
+
+func (x *MaintenanceRun) GetProblemTables() []*MaintenanceTable {
+	if x != nil {
+		return x.ProblemTables
+	}
+	return nil
+}
+
+func (x *MaintenanceRun) GetProblemTablesOmitted() int32 {
+	if x != nil {
+		return x.ProblemTablesOmitted
+	}
+	return 0
+}
+
 // BackupStatus describes the backups in the workspace's bucket: the files
 // the nightly backup writes under backups/ (Postgres dumps and Gitea
 // archives), recognised by their exact names, so that a dataset whose tables
@@ -174,7 +761,7 @@ type BackupStatus struct {
 
 func (x *BackupStatus) Reset() {
 	*x = BackupStatus{}
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_machine_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -186,7 +773,7 @@ func (x *BackupStatus) String() string {
 func (*BackupStatus) ProtoMessage() {}
 
 func (x *BackupStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_machine_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -199,7 +786,7 @@ func (x *BackupStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupStatus.ProtoReflect.Descriptor instead.
 func (*BackupStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{2}
+	return file_machine_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *BackupStatus) GetUnknownReason() string {
@@ -268,7 +855,7 @@ type JobStatus struct {
 
 func (x *JobStatus) Reset() {
 	*x = JobStatus{}
-	mi := &file_machine_proto_msgTypes[3]
+	mi := &file_machine_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -280,7 +867,7 @@ func (x *JobStatus) String() string {
 func (*JobStatus) ProtoMessage() {}
 
 func (x *JobStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[3]
+	mi := &file_machine_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -293,7 +880,7 @@ func (x *JobStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobStatus.ProtoReflect.Descriptor instead.
 func (*JobStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{3}
+	return file_machine_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *JobStatus) GetName() string {
@@ -368,7 +955,7 @@ type ApplicationsStatus struct {
 
 func (x *ApplicationsStatus) Reset() {
 	*x = ApplicationsStatus{}
-	mi := &file_machine_proto_msgTypes[4]
+	mi := &file_machine_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -380,7 +967,7 @@ func (x *ApplicationsStatus) String() string {
 func (*ApplicationsStatus) ProtoMessage() {}
 
 func (x *ApplicationsStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[4]
+	mi := &file_machine_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -393,7 +980,7 @@ func (x *ApplicationsStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplicationsStatus.ProtoReflect.Descriptor instead.
 func (*ApplicationsStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{4}
+	return file_machine_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ApplicationsStatus) GetUnknownReason() string {
@@ -436,7 +1023,7 @@ type Application struct {
 
 func (x *Application) Reset() {
 	*x = Application{}
-	mi := &file_machine_proto_msgTypes[5]
+	mi := &file_machine_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -448,7 +1035,7 @@ func (x *Application) String() string {
 func (*Application) ProtoMessage() {}
 
 func (x *Application) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[5]
+	mi := &file_machine_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -461,7 +1048,7 @@ func (x *Application) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Application.ProtoReflect.Descriptor instead.
 func (*Application) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{5}
+	return file_machine_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Application) GetName() string {
@@ -514,7 +1101,7 @@ type PressureStatus struct {
 
 func (x *PressureStatus) Reset() {
 	*x = PressureStatus{}
-	mi := &file_machine_proto_msgTypes[6]
+	mi := &file_machine_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +1113,7 @@ func (x *PressureStatus) String() string {
 func (*PressureStatus) ProtoMessage() {}
 
 func (x *PressureStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[6]
+	mi := &file_machine_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +1126,7 @@ func (x *PressureStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PressureStatus.ProtoReflect.Descriptor instead.
 func (*PressureStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{6}
+	return file_machine_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PressureStatus) GetMemory() *MemoryStatus {
@@ -584,7 +1171,7 @@ type MemoryStatus struct {
 
 func (x *MemoryStatus) Reset() {
 	*x = MemoryStatus{}
-	mi := &file_machine_proto_msgTypes[7]
+	mi := &file_machine_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -596,7 +1183,7 @@ func (x *MemoryStatus) String() string {
 func (*MemoryStatus) ProtoMessage() {}
 
 func (x *MemoryStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[7]
+	mi := &file_machine_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -609,7 +1196,7 @@ func (x *MemoryStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemoryStatus.ProtoReflect.Descriptor instead.
 func (*MemoryStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{7}
+	return file_machine_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *MemoryStatus) GetUnknownReason() string {
@@ -658,7 +1245,7 @@ type StallStatus struct {
 
 func (x *StallStatus) Reset() {
 	*x = StallStatus{}
-	mi := &file_machine_proto_msgTypes[8]
+	mi := &file_machine_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -670,7 +1257,7 @@ func (x *StallStatus) String() string {
 func (*StallStatus) ProtoMessage() {}
 
 func (x *StallStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[8]
+	mi := &file_machine_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -683,7 +1270,7 @@ func (x *StallStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StallStatus.ProtoReflect.Descriptor instead.
 func (*StallStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{8}
+	return file_machine_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StallStatus) GetUnknownReason() string {
@@ -750,7 +1337,7 @@ type DiskStatus struct {
 
 func (x *DiskStatus) Reset() {
 	*x = DiskStatus{}
-	mi := &file_machine_proto_msgTypes[9]
+	mi := &file_machine_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -762,7 +1349,7 @@ func (x *DiskStatus) String() string {
 func (*DiskStatus) ProtoMessage() {}
 
 func (x *DiskStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[9]
+	mi := &file_machine_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -775,7 +1362,7 @@ func (x *DiskStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskStatus.ProtoReflect.Descriptor instead.
 func (*DiskStatus) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{9}
+	return file_machine_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *DiskStatus) GetUnknownReason() string {
@@ -811,15 +1398,68 @@ var File_machine_proto protoreflect.FileDescriptor
 const file_machine_proto_rawDesc = "" +
 	"\n" +
 	"\rmachine.proto\x12\n" +
-	"machine.v1\"\x19\n" +
-	"\x17GetMachineStatusRequest\"\xa5\x02\n" +
+	"machine.v1\"\x88\x01\n" +
+	"\x1bReportMaintenanceRunRequest\x123\n" +
+	"\x03run\x18\x01 \x01(\v2!.machine.v1.MaintenanceRunSummaryR\x03run\x124\n" +
+	"\x06tables\x18\x02 \x03(\v2\x1c.machine.v1.MaintenanceTableR\x06tables\"\x1e\n" +
+	"\x1cReportMaintenanceRunResponse\"\xa0\x06\n" +
+	"\x15MaintenanceRunSummary\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\x03 \x01(\tR\tstartedAt\x12!\n" +
+	"\fcompleted_at\x18\x04 \x01(\tR\vcompletedAt\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x12*\n" +
+	"\x11orphan_sweep_mode\x18\x06 \x01(\tR\x0forphanSweepMode\x12%\n" +
+	"\x0etables_scanned\x18\a \x01(\x05R\rtablesScanned\x12+\n" +
+	"\x11operations_failed\x18\b \x01(\x05R\x10operationsFailed\x12-\n" +
+	"\x12tables_unsupported\x18\t \x01(\x05R\x11tablesUnsupported\x12,\n" +
+	"\x12files_compacted_in\x18\n" +
+	" \x01(\x03R\x10filesCompactedIn\x12.\n" +
+	"\x13files_compacted_out\x18\v \x01(\x03R\x11filesCompactedOut\x12+\n" +
+	"\x11snapshots_expired\x18\f \x01(\x03R\x10snapshotsExpired\x12,\n" +
+	"\x12orphan_files_found\x18\r \x01(\x03R\x10orphanFilesFound\x12,\n" +
+	"\x12orphan_bytes_found\x18\x0e \x01(\x03R\x10orphanBytesFound\x120\n" +
+	"\x14orphan_files_deleted\x18\x0f \x01(\x03R\x12orphanFilesDeleted\x126\n" +
+	"\x17orphan_files_unexamined\x18\x10 \x01(\x03R\x15orphanFilesUnexamined\x120\n" +
+	"\x14orphan_sweep_refused\x18\x11 \x01(\x05R\x12orphanSweepRefused\x12#\n" +
+	"\rerror_message\x18\x12 \x01(\tR\ferrorMessage\x12%\n" +
+	"\x0etables_omitted\x18\x13 \x01(\x05R\rtablesOmitted\"\xbb\x03\n" +
+	"\x10MaintenanceTable\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
+	"\n" +
+	"compaction\x18\x02 \x01(\tR\n" +
+	"compaction\x12\x16\n" +
+	"\x06expiry\x18\x03 \x01(\tR\x06expiry\x12!\n" +
+	"\forphan_sweep\x18\x04 \x01(\tR\vorphanSweep\x12\x19\n" +
+	"\bfiles_in\x18\x05 \x01(\x03R\afilesIn\x12\x1b\n" +
+	"\tfiles_out\x18\x06 \x01(\x03R\bfilesOut\x12\x19\n" +
+	"\bbytes_in\x18\a \x01(\x03R\abytesIn\x12\x1b\n" +
+	"\tbytes_out\x18\b \x01(\x03R\bbytesOut\x12+\n" +
+	"\x11snapshots_expired\x18\t \x01(\x03R\x10snapshotsExpired\x12!\n" +
+	"\forphan_files\x18\n" +
+	" \x01(\x03R\vorphanFiles\x12!\n" +
+	"\forphan_bytes\x18\v \x01(\x03R\vorphanBytes\x120\n" +
+	"\x14orphan_files_deleted\x18\f \x01(\x03R\x12orphanFilesDeleted\x12#\n" +
+	"\rerror_message\x18\r \x01(\tR\ferrorMessage\"\x19\n" +
+	"\x17GetMachineStatusRequest\"\xe6\x02\n" +
 	"\x18GetMachineStatusResponse\x12\x10\n" +
 	"\x03now\x18\x01 \x01(\tR\x03now\x12\x1c\n" +
 	"\tattention\x18\x02 \x03(\tR\tattention\x122\n" +
 	"\abackups\x18\x03 \x01(\v2\x18.machine.v1.BackupStatusR\abackups\x12)\n" +
 	"\x04jobs\x18\x04 \x03(\v2\x15.machine.v1.JobStatusR\x04jobs\x12B\n" +
 	"\fapplications\x18\x05 \x01(\v2\x1e.machine.v1.ApplicationsStatusR\fapplications\x126\n" +
-	"\bpressure\x18\x06 \x01(\v2\x1a.machine.v1.PressureStatusR\bpressure\"\xde\x01\n" +
+	"\bpressure\x18\x06 \x01(\v2\x1a.machine.v1.PressureStatusR\bpressure\x12?\n" +
+	"\vmaintenance\x18\a \x01(\v2\x1d.machine.v1.MaintenanceStatusR\vmaintenance\"j\n" +
+	"\x11MaintenanceStatus\x12%\n" +
+	"\x0eunknown_reason\x18\x01 \x01(\tR\runknownReason\x12.\n" +
+	"\x04runs\x18\x02 \x03(\v2\x1a.machine.v1.MaintenanceRunR\x04runs\"\xe9\x01\n" +
+	"\x0eMaintenanceRun\x12;\n" +
+	"\asummary\x18\x01 \x01(\v2!.machine.v1.MaintenanceRunSummaryR\asummary\x12\x1f\n" +
+	"\vreceived_at\x18\x02 \x01(\tR\n" +
+	"receivedAt\x12C\n" +
+	"\x0eproblem_tables\x18\x03 \x03(\v2\x1c.machine.v1.MaintenanceTableR\rproblemTables\x124\n" +
+	"\x16problem_tables_omitted\x18\x04 \x01(\x05R\x14problemTablesOmitted\"\xde\x01\n" +
 	"\fBackupStatus\x12%\n" +
 	"\x0eunknown_reason\x18\x01 \x01(\tR\runknownReason\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x1b\n" +
@@ -881,7 +1521,9 @@ const file_machine_proto_rawDesc = "" +
 	"\x0favailable_bytes\x18\x03 \x01(\x03R\x0eavailableBytes\x12!\n" +
 	"\fused_percent\x18\x04 \x01(\x01R\vusedPercent2q\n" +
 	"\x0eMachineService\x12_\n" +
-	"\x10GetMachineStatus\x12#.machine.v1.GetMachineStatusRequest\x1a$.machine.v1.GetMachineStatusResponse\"\x00B>Z<github.com/fairtier/workspace-api/proto/machine/v1;machinev1b\x06proto3"
+	"\x10GetMachineStatus\x12#.machine.v1.GetMachineStatusRequest\x1a$.machine.v1.GetMachineStatusResponse\"\x002\x87\x01\n" +
+	"\x18MaintenanceReportService\x12k\n" +
+	"\x14ReportMaintenanceRun\x12'.machine.v1.ReportMaintenanceRunRequest\x1a(.machine.v1.ReportMaintenanceRunResponse\"\x00B>Z<github.com/fairtier/workspace-api/proto/machine/v1;machinev1b\x06proto3"
 
 var (
 	file_machine_proto_rawDescOnce sync.Once
@@ -895,36 +1537,50 @@ func file_machine_proto_rawDescGZIP() []byte {
 	return file_machine_proto_rawDescData
 }
 
-var file_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_machine_proto_goTypes = []any{
-	(*GetMachineStatusRequest)(nil),  // 0: machine.v1.GetMachineStatusRequest
-	(*GetMachineStatusResponse)(nil), // 1: machine.v1.GetMachineStatusResponse
-	(*BackupStatus)(nil),             // 2: machine.v1.BackupStatus
-	(*JobStatus)(nil),                // 3: machine.v1.JobStatus
-	(*ApplicationsStatus)(nil),       // 4: machine.v1.ApplicationsStatus
-	(*Application)(nil),              // 5: machine.v1.Application
-	(*PressureStatus)(nil),           // 6: machine.v1.PressureStatus
-	(*MemoryStatus)(nil),             // 7: machine.v1.MemoryStatus
-	(*StallStatus)(nil),              // 8: machine.v1.StallStatus
-	(*DiskStatus)(nil),               // 9: machine.v1.DiskStatus
+	(*ReportMaintenanceRunRequest)(nil),  // 0: machine.v1.ReportMaintenanceRunRequest
+	(*ReportMaintenanceRunResponse)(nil), // 1: machine.v1.ReportMaintenanceRunResponse
+	(*MaintenanceRunSummary)(nil),        // 2: machine.v1.MaintenanceRunSummary
+	(*MaintenanceTable)(nil),             // 3: machine.v1.MaintenanceTable
+	(*GetMachineStatusRequest)(nil),      // 4: machine.v1.GetMachineStatusRequest
+	(*GetMachineStatusResponse)(nil),     // 5: machine.v1.GetMachineStatusResponse
+	(*MaintenanceStatus)(nil),            // 6: machine.v1.MaintenanceStatus
+	(*MaintenanceRun)(nil),               // 7: machine.v1.MaintenanceRun
+	(*BackupStatus)(nil),                 // 8: machine.v1.BackupStatus
+	(*JobStatus)(nil),                    // 9: machine.v1.JobStatus
+	(*ApplicationsStatus)(nil),           // 10: machine.v1.ApplicationsStatus
+	(*Application)(nil),                  // 11: machine.v1.Application
+	(*PressureStatus)(nil),               // 12: machine.v1.PressureStatus
+	(*MemoryStatus)(nil),                 // 13: machine.v1.MemoryStatus
+	(*StallStatus)(nil),                  // 14: machine.v1.StallStatus
+	(*DiskStatus)(nil),                   // 15: machine.v1.DiskStatus
 }
 var file_machine_proto_depIdxs = []int32{
-	2,  // 0: machine.v1.GetMachineStatusResponse.backups:type_name -> machine.v1.BackupStatus
-	3,  // 1: machine.v1.GetMachineStatusResponse.jobs:type_name -> machine.v1.JobStatus
-	4,  // 2: machine.v1.GetMachineStatusResponse.applications:type_name -> machine.v1.ApplicationsStatus
-	6,  // 3: machine.v1.GetMachineStatusResponse.pressure:type_name -> machine.v1.PressureStatus
-	5,  // 4: machine.v1.ApplicationsStatus.applications:type_name -> machine.v1.Application
-	7,  // 5: machine.v1.PressureStatus.memory:type_name -> machine.v1.MemoryStatus
-	8,  // 6: machine.v1.PressureStatus.memory_stall:type_name -> machine.v1.StallStatus
-	8,  // 7: machine.v1.PressureStatus.io_stall:type_name -> machine.v1.StallStatus
-	9,  // 8: machine.v1.PressureStatus.disk:type_name -> machine.v1.DiskStatus
-	0,  // 9: machine.v1.MachineService.GetMachineStatus:input_type -> machine.v1.GetMachineStatusRequest
-	1,  // 10: machine.v1.MachineService.GetMachineStatus:output_type -> machine.v1.GetMachineStatusResponse
-	10, // [10:11] is the sub-list for method output_type
-	9,  // [9:10] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	2,  // 0: machine.v1.ReportMaintenanceRunRequest.run:type_name -> machine.v1.MaintenanceRunSummary
+	3,  // 1: machine.v1.ReportMaintenanceRunRequest.tables:type_name -> machine.v1.MaintenanceTable
+	8,  // 2: machine.v1.GetMachineStatusResponse.backups:type_name -> machine.v1.BackupStatus
+	9,  // 3: machine.v1.GetMachineStatusResponse.jobs:type_name -> machine.v1.JobStatus
+	10, // 4: machine.v1.GetMachineStatusResponse.applications:type_name -> machine.v1.ApplicationsStatus
+	12, // 5: machine.v1.GetMachineStatusResponse.pressure:type_name -> machine.v1.PressureStatus
+	6,  // 6: machine.v1.GetMachineStatusResponse.maintenance:type_name -> machine.v1.MaintenanceStatus
+	7,  // 7: machine.v1.MaintenanceStatus.runs:type_name -> machine.v1.MaintenanceRun
+	2,  // 8: machine.v1.MaintenanceRun.summary:type_name -> machine.v1.MaintenanceRunSummary
+	3,  // 9: machine.v1.MaintenanceRun.problem_tables:type_name -> machine.v1.MaintenanceTable
+	11, // 10: machine.v1.ApplicationsStatus.applications:type_name -> machine.v1.Application
+	13, // 11: machine.v1.PressureStatus.memory:type_name -> machine.v1.MemoryStatus
+	14, // 12: machine.v1.PressureStatus.memory_stall:type_name -> machine.v1.StallStatus
+	14, // 13: machine.v1.PressureStatus.io_stall:type_name -> machine.v1.StallStatus
+	15, // 14: machine.v1.PressureStatus.disk:type_name -> machine.v1.DiskStatus
+	4,  // 15: machine.v1.MachineService.GetMachineStatus:input_type -> machine.v1.GetMachineStatusRequest
+	0,  // 16: machine.v1.MaintenanceReportService.ReportMaintenanceRun:input_type -> machine.v1.ReportMaintenanceRunRequest
+	5,  // 17: machine.v1.MachineService.GetMachineStatus:output_type -> machine.v1.GetMachineStatusResponse
+	1,  // 18: machine.v1.MaintenanceReportService.ReportMaintenanceRun:output_type -> machine.v1.ReportMaintenanceRunResponse
+	17, // [17:19] is the sub-list for method output_type
+	15, // [15:17] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_machine_proto_init() }
@@ -938,9 +1594,9 @@ func file_machine_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_machine_proto_rawDesc), len(file_machine_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   16,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_machine_proto_goTypes,
 		DependencyIndexes: file_machine_proto_depIdxs,

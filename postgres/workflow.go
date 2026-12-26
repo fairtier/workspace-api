@@ -328,7 +328,8 @@ func parseStepWarnings(workflowID string, b []byte) [][]workspace.RunWarning {
 	}
 	out := make([][]workspace.RunWarning, 0, len(steps))
 	for _, s := range steps {
-		out = append(out, parseRunWarnings(workflowID, s))
+		// parseRunWarnings logs under run_id; the list has no run id at hand.
+		out = append(out, parseRunWarnings("last run of workflow "+workflowID, s))
 	}
 	return out
 }
@@ -569,13 +570,16 @@ func (r *Repository) attachStepRuns(ctx context.Context, runs []workspace.Workfl
 	}
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT sr.workflow_run_id, sr.position, sr.kind, sr.ref_id, sr.name, sr.status,
-		        COALESCE(sr.pipeline_run_id::text, ''), COALESCE(sr.transformation_run_id::text, ''),
-		        sr.started_at, sr.completed_at, sr.error_message, pr.warnings
+		        -- A recorded run of another pipeline is no run of this step
+		        -- (checkStepPipelineRun): neither its id nor its warnings are
+		        -- served. A pruned run keeps its id and reads as no warnings
+		        -- (pipeline_run_id is no foreign key).
+		        CASE WHEN pr.pipeline_id <> sr.ref_id THEN '' ELSE COALESCE(sr.pipeline_run_id::text, '') END,
+		        COALESCE(sr.transformation_run_id::text, ''),
+		        sr.started_at, sr.completed_at, sr.error_message,
+		        CASE WHEN pr.pipeline_id = sr.ref_id THEN pr.warnings END
 		 FROM workflow_step_runs sr
-		 -- The warnings are the pipeline run's own (pipeline_run_id is no
-		 -- foreign key: a pruned run reads as none), and only a run of the
-		 -- step's own pipeline counts (checkStepPipelineRun).
-		 LEFT JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id AND pr.pipeline_id = sr.ref_id
+		 LEFT JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id
 		 WHERE sr.workflow_run_id = ANY($1::uuid[])
 		 ORDER BY sr.workflow_run_id, sr.position`,
 		ids,

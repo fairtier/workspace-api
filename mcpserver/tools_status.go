@@ -109,7 +109,7 @@ func (st *statusBuilder) add(items []statusItem, kind string, it statusItem, las
 	switch {
 	case it.LastRunStatus == runFailed:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run failed", kind, it.Name, it.ID))
-	case it.warningSummary != "":
+	case it.LastRunWarningCount > 0 || it.LastRunWarnedSteps > 0:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run had warnings (%s); its tables may be incomplete",
 			kind, it.Name, it.ID, it.warningSummary))
 	case it.Enabled && it.Schedule != "" && it.LastRunAt == "":
@@ -264,7 +264,8 @@ func statusWarningCodes(codes []string) []string {
 }
 
 // workflowWarningSummary is the attention line's account of a workflow's
-// warned steps: "2 steps: paginator_fallback", then "and 3 more kinds".
+// warned steps: "2 steps: paginator_fallback", then "and more kinds" (the
+// API sends at most 10 codes, so a count past five would understate).
 func workflowWarningSummary(steps int, codes []string) string {
 	noun := "steps"
 	if steps == 1 {
@@ -275,8 +276,8 @@ func workflowWarningSummary(steps int, codes []string) string {
 		return out
 	}
 	out += ": " + strings.Join(statusWarningCodes(codes), ", ")
-	if more := len(codes) - maxStatusWarningResources; more > 0 {
-		out += fmt.Sprintf(" and %d more kinds", more)
+	if len(codes) > maxStatusWarningResources {
+		out += " and more kinds"
 	}
 	return out
 }

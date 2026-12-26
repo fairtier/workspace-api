@@ -273,7 +273,10 @@ workflows, then transformations:
      A step carries only its own kind's id, and a `pipeline_run_id` must be a
      run of the step's own pipeline: a recorded run of another pipeline is
      refused (`InvalidArgument`), and one recorded only later is still never
-     read as the step's (its warnings and link stay off the step).
+     read as the step's (the step serves neither its id nor its warnings).
+     The reference worker records a step's run with the API only at the
+     run's end, so such a refusal usually comes at the step's terminal
+     report: the run stays `running` until the stuck-run sweep fails it.
    - Report the step `running` once that run has its id, and send the id
      with it (optional, but it makes the Console live, and a worker killed
      mid-step then leaves the step linked to its run: later reports that

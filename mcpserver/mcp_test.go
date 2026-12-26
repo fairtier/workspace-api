@@ -1007,7 +1007,7 @@ func TestWorkspaceStatusWorkflowWarnings(t *testing.T) {
 		t.Errorf("clean workflow = %+v", it)
 	}
 	want := []string{
-		`workflow "nightly" (w7): last run had warnings (2 steps: paginator_fallback, c1, c2, c3, c4 and 2 more kinds); its tables may be incomplete`,
+		`workflow "nightly" (w7): last run had warnings (2 steps: paginator_fallback, c1, c2, c3, c4 and more kinds); its tables may be incomplete`,
 		`workflow "hourly" (w8): last run failed`,
 	}
 	if !slices.Equal(st.attention, want) {

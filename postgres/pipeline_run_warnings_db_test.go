@@ -187,8 +187,8 @@ func TestPipelineRunWarnings(t *testing.T) {
 		if err != nil || len(runs) != 1 || len(runs[0].StepRuns) != 1 {
 			t.Fatalf("runs = %+v, %v", runs, err)
 		}
-		if ws := runs[0].StepRuns[0].Warnings; ws != nil {
-			t.Errorf("step warnings = %+v, want none: the run is another pipeline's", ws)
+		if sr := runs[0].StepRuns[0]; sr.Warnings != nil || sr.PipelineRunID != "" {
+			t.Errorf("step = warnings %+v, pipeline_run_id %q; want neither: the run is another pipeline's", sr.Warnings, sr.PipelineRunID)
 		}
 		listed, err := fx.repo.ListWorkflowsByCustomer(ctx, fx.slug)
 		if err != nil || len(listed) != 1 || listed[0].LastRunWarnedSteps != 0 {

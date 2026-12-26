@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,8 +36,12 @@ type statusItem struct {
 	LastRunAt     string `json:"last_run_at,omitempty"`
 	LastError     string `json:"last_error,omitempty"`
 	// LastRunWarnings are a pipeline's last run's warnings (redacted, each
-	// text shortened like LastError).
-	LastRunWarnings []runWarning `json:"last_run_warnings,omitempty"`
+	// text shortened like LastError), the first maxStatusWarnings of them;
+	// LastRunWarningCount is how many there are (get_pipeline has them all).
+	LastRunWarnings     []runWarning `json:"last_run_warnings,omitempty"`
+	LastRunWarningCount int          `json:"last_run_warning_count,omitempty"`
+	// warningSummary is the attention line's account of them.
+	warningSummary string
 }
 
 type workspaceStatusOut struct {
@@ -99,9 +104,9 @@ func (st *statusBuilder) add(items []statusItem, kind string, it statusItem, las
 	switch {
 	case it.LastRunStatus == runFailed:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run failed", kind, it.Name, it.ID))
-	case len(it.LastRunWarnings) > 0:
+	case it.LastRunWarningCount > 0:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run had warnings (%s); its tables may be incomplete",
-			kind, it.Name, it.ID, warningCodes(it.LastRunWarnings)))
+			kind, it.Name, it.ID, it.warningSummary))
 	case it.Enabled && it.Schedule != "" && it.LastRunAt == "":
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): scheduled %q but has never run", kind, it.Name, it.ID, it.Schedule))
 	}
@@ -117,7 +122,10 @@ func (st *statusBuilder) pipelines(ctx context.Context, b PipelineBackend) ([]st
 	for _, p := range resp.Msg.Pipelines {
 		it := statusItem{
 			ID: p.Id, Name: p.Name, Enabled: p.Enabled, Schedule: p.Schedule, LastRunStatus: p.LastRunStatus, LastRunAt: p.LastRunAt,
-			LastRunWarnings: statusWarnings(p.LastRunWarnings),
+		}
+		if ws := statusWarnings(p.LastRunWarnings); len(ws) > 0 {
+			it.LastRunWarningCount, it.warningSummary = len(ws), warningCodes(ws)
+			it.LastRunWarnings = ws[:min(len(ws), maxStatusWarnings)]
 		}
 		items = st.add(items, "pipeline", it, func() string {
 			r, err := b.GetPipeline(ctx, connect.NewRequest(&pipelinev1.GetPipelineRequest{Id: p.Id}))
@@ -186,8 +194,18 @@ func statusWarnings(in []*pipelinev1.RunWarning) []runWarning {
 	return out
 }
 
+// maxStatusWarnings bounds the warnings workspace_status lists per pipeline,
+// and maxStatusWarningResources the resources its attention line names per
+// code: a run may report up to 100, and the overview must stay short.
+const (
+	maxStatusWarnings         = 5
+	maxStatusWarningResources = 5
+)
+
 // warningCodes names the warnings' distinct codes in their order, with the
-// resource of each that names one: "paginator_fallback: orders, users".
+// resources of each that names one, quoted, at most
+// maxStatusWarningResources: `paginator_fallback: "orders", "users"`, then
+// "and 3 more".
 func warningCodes(ws []runWarning) string {
 	var codes []string
 	resources := map[string][]string{}
@@ -203,7 +221,15 @@ func warningCodes(ws []runWarning) string {
 	parts := make([]string, 0, len(codes))
 	for _, c := range codes {
 		if rs := resources[c]; len(rs) > 0 {
-			parts = append(parts, c+": "+strings.Join(rs, ", "))
+			shown := make([]string, 0, maxStatusWarningResources)
+			for _, r := range rs[:min(len(rs), maxStatusWarningResources)] {
+				shown = append(shown, strconv.Quote(r))
+			}
+			part := c + ": " + strings.Join(shown, ", ")
+			if more := len(rs) - len(shown); more > 0 {
+				part += fmt.Sprintf(" and %d more", more)
+			}
+			parts = append(parts, part)
 		} else {
 			parts = append(parts, c)
 		}

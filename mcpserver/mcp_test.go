@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fairtier/workspace-api/core"
+	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -417,7 +418,7 @@ func TestMCP_WorkspaceStatus(t *testing.T) {
 	}
 	// A pipeline whose last run succeeded with warnings is flagged with them:
 	// its tables may be incomplete.
-	if p := out.Pipelines[2]; p.LastRunStatus != "success" || len(p.LastRunWarnings) != 2 || p.LastRunWarnings[1].Params["resource"] != "views" ||
+	if p := out.Pipelines[2]; p.LastRunStatus != "success" || len(p.LastRunWarnings) != 2 || p.LastRunWarningCount != 2 || p.LastRunWarnings[1].Params["resource"] != "views" ||
 		strings.Contains(p.LastRunWarnings[0].Message, "s3cret") {
 		t.Errorf("warned pipeline = %+v", p)
 	}
@@ -426,7 +427,7 @@ func TestMCP_WorkspaceStatus(t *testing.T) {
 	}
 	// Failed pipeline, never-run scheduled pipeline, warned pipeline, failed workflow.
 	if len(out.Attention) != 4 || !strings.Contains(out.Attention[1], "never run") ||
-		out.Attention[2] != `pipeline "events" (p3): last run had warnings (paginator_fallback: clicks, views); its tables may be incomplete` {
+		out.Attention[2] != `pipeline "events" (p3): last run had warnings (paginator_fallback: "clicks", "views"); its tables may be incomplete` {
 		t.Errorf("attention = %q", out.Attention)
 	}
 	// The warnings come with the list: no get call for the warned pipeline.
@@ -936,4 +937,38 @@ func TestMCP_PipelinesRepo(t *testing.T) {
 	if len(env.fake.puts) != puts {
 		t.Error("a credential path reached the repository backend")
 	}
+}
+
+// workspace_status stays short however many warnings a run reported: a few
+// per pipeline, their count, and a bounded attention line.
+func TestWorkspaceStatusBoundsWarnings(t *testing.T) {
+	var many []*pipelinev1.RunWarning
+	for i := range 12 {
+		many = append(many, &pipelinev1.RunWarning{Code: "paginator_fallback", Message: "one page", Params: map[string]string{"resource": fmt.Sprintf("r%d", i)}})
+	}
+	many = append(many, &pipelinev1.RunWarning{Code: "other_code", Message: "x"})
+	st := &statusBuilder{attention: []string{}}
+	items, err := st.pipelines(context.Background(), manyWarningsPipelines{ws: many})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := items[0]
+	if it.LastRunWarningCount != 13 || len(it.LastRunWarnings) != maxStatusWarnings {
+		t.Errorf("count = %d, listed = %d", it.LastRunWarningCount, len(it.LastRunWarnings))
+	}
+	want := `pipeline "big" (p9): last run had warnings (paginator_fallback: "r0", "r1", "r2", "r3", "r4" and 7 more; other_code); its tables may be incomplete`
+	if len(st.attention) != 1 || st.attention[0] != want {
+		t.Errorf("attention = %q, want %q", st.attention, want)
+	}
+}
+
+type manyWarningsPipelines struct {
+	PipelineBackend
+	ws []*pipelinev1.RunWarning
+}
+
+func (m manyWarningsPipelines) ListPipelines(context.Context, *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error) {
+	return connect.NewResponse(&pipelinev1.ListPipelinesResponse{Pipelines: []*pipelinev1.Pipeline{
+		{Id: "p9", Name: "big", LastRunStatus: "success", LastRunWarnings: m.ws},
+	}}), nil
 }

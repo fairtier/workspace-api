@@ -336,11 +336,13 @@ that one run rather than stored again:
 - `Pipeline.last_run_warnings`: the most recent run's (the run
   `last_run_status` describes), in `ListPipelines` as in `GetPipeline`, so a
   list can mark a pipeline whose last load may be incomplete without a call
-  per row;
+  per row. While a newer run is pending or running it is empty, though the
+  tables may still hold the earlier partial load;
 - `WorkflowStepRun.warnings`: those of the pipeline run a step produced
   (`pipeline_run_id`), empty for a transformation step;
 - the MCP tools: `last_run_warnings` on every pipeline in `list_pipelines`,
-  `get_pipeline` and `workspace_status`, whose `attention` names a pipeline
+  `get_pipeline` and `workspace_status` (there the first five, with
+  `last_run_warning_count`), whose `attention` names a pipeline
   whose last run had warnings ("its tables may be incomplete"), and
   `warnings` on `get_workflow`'s and `list_workflow_runs`' step runs.
 

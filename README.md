@@ -175,6 +175,69 @@ confusing but loses no data: the nightly backup deletes only files with its own
 names. A check in the worker would be a second copy of dlt's naming rules to
 keep in step.
 
+### Definition file schemas
+
+A workspace's pipelines, transformations and workflows are files in its git
+repositories: `pipelines/<name>.yaml` in `pipelines`,
+`transformations/<name>.yaml` and `workflows/<name>.yaml` in
+`transformations`. Each kind has a published JSON Schema (draft 2020-12),
+**generated from the validators** (`workspace/definition_schema.go`: the Go
+types the files decode into, and the rules the validators enforce on top), so
+the schema and the workspace cannot drift apart. They are in four places, all
+the same document for a release:
+
+- committed in this repository, `schemas/<kind>.schema.json` (`make schemas`
+  rewrites them; a test fails when they fall behind the code);
+- served unauthenticated by workspace-api at `GET /schemas/<kind>.schema.json`;
+- written by every converge into the repositories it renders, at
+  `.fairtier/schemas/<kind>.schema.json`, which each rendered file names in
+  its second line, `# yaml-language-server: $schema=../.fairtier/schemas/<kind>.schema.json`,
+  so an editor working on a clone checks the file with nothing to fetch (an
+  edit to the schema file is put back);
+- the MCP tool `get_file_schema`.
+
+The workspace checks every file it adopts or imports against the same schema
+before anything else, and the API checks the pipeline file a save would
+render. What the schema says:
+
+- **Unknown keys are errors**, at the top and in every source type's
+  `source_config` (rest_api's own schema already did this): a misspelt key is
+  refused, not silently ignored. Each source type takes the keys the
+  dlt-worker reads for it, and nothing else: `sql_database` takes `tables`,
+  `tables_config` (`[{name, incremental?: {cursor_path, initial_value?}}]`),
+  `chunk_size` and `backend`; `filesystem` `bucket_url`, `file_glob` and
+  `tables` (`[{name, file_glob?, files?}]`); `google_sheets`
+  `spreadsheet_url_or_id` and `range_names`; `duckdb` `extension` or
+  `extensions`, `attach` and `tables`; `file_upload` `files`.
+- `source_type`, `dataset_name` and `enabled` are required in a pipeline
+  file, `enabled` in a transformation file, `steps` in a workflow file.
+- Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
+  step name the resource by its name (a lowercase DNS label), never an id or
+  a display name. `id:` and `name:` are gone (release B stopped writing them,
+  0.59.0 and 0.60.0).
+
+What a file can pass and still be refused, because a schema cannot check it,
+is listed in `definitionSchemaGaps` (`workspace/definition_schema_corpus_test.go`)
+and tested on a corpus that holds a file for each: names of things the
+workspace must have (a step's target, a trigger, a connection), a dataset
+name whose folder the workspace keeps, a `duckdb` query that is not a single
+read, an http(s) `bucket_url` that is not a public host, the rest_api checks
+past its schema ([docs/pipeline-sources.md](./docs/pipeline-sources.md)), a
+credential-named key inside a free-form value, a cron range that runs
+backwards, a workflow description over the limit in bytes, a `repo_url`
+`net/url` cannot read. The same corpus, the credential-binding fixture and the
+rest_api corpus check that the schema and the validator agree on everything
+else; a copy of a workspace's real files can be run through it too
+(`DEFINITION_CORPUS_DIR`, laid out as `workspace/testdata/definitions`).
+
+**A file that breaks the schema** is handled as any refused edit: the
+workspace keeps what it has, a notification names the file and the rule, and
+the next save in the Console overwrites the file. Every file the workspace
+renders passes; a hand-written one that carries an unknown key, `id:`,
+`name:` or a name in another form needs that line changed. The message says
+which (`the file has an id: line …: remove it`, `primary_key is not a
+sql_database setting, and the worker never reads it: remove it`).
+
 ### Pipeline names and the name dlt gets
 
 A pipeline has three names, and only one is shown.
@@ -206,10 +269,11 @@ Since release B of workspace as code (0.59.0) the mirror writes no `id:`: the
 path is the name, `dlt_name:` the data identity, and the uid stays this
 service's (run history, the uploads prefix). It writes the display name as
 `display_name:` and the connection by name (`connection:`, below), and the
-startup converge rewrites every file it rendered into that shape. It still
-reads `id:` (a file that carries one must carry its pipeline's) and `name:`
-as the display name of an older file, until strict schemas. A file without
-`id:` is told from another pipeline's by its `dlt_name`: a version of the file
+startup converge rewrites every file it rendered into that shape. Since
+0.65.0 (step 8, [Definition file schemas](#definition-file-schemas)) a file
+that still carries `id:` or `name:` is refused, with a notification that says
+what to change; by then every box's converge had rewritten its files. A file
+is told from another pipeline's by its `dlt_name`: a version of the file
 from before the pipeline was deleted and created again under the name is not
 offered as its history. A `file_upload` pipeline's file (rendered as the
 `filesystem` source that reads `…/uploads/<uid>/`) imported into an empty
@@ -233,14 +297,9 @@ instead of the id. Migration `000022` named the connections there were by the
 slug of the name they had (`tom@example.com` → `tom-example-com`, the oldest
 of a collision keeping it and the others suffixed with their id's first 8
 characters), which became their display name; the startup converge then
-rewrites every file's line to the name. Until the file format is published
-(plan step 8) a file may still name its connection by display name, as files
-did before: a line is looked up by name first, then by display name, and a
-line naming the connection a pipeline already uses either way is no change.
-A display name is matched as it is now, so an old-form line written before a
-rename no longer resolves. Where the migration's slug of one connection's
-name was another's name exactly (`x.y` and `x-y`), the one named `x-y` keeps
-it, so an old-form line keeps meaning the connection it meant.
+rewrites every file's line to the name. Since 0.65.0 a line is the name
+only: a display name (an e-mail address, before `000022`) does not have a
+name's form and the schema refuses it.
 The reference this service keeps is `pipelines.connection_id`
 (migration `000021`, a foreign key to `connections`), which the line is
 rendered from and which every read returns (`GetPipelineResponse.connection_id`,
@@ -306,8 +365,9 @@ database). The **display name** (`display_name`, and `name` for older
 clients) is the label a rename changes; the file stays where it is.
 `GetTransformation` and `GetWorkflow` take the slug instead of the id. A
 workflow file names its steps by these names, and a transformation's
-`trigger_after_pipeline` may name the pipeline by its name as well as by its
-id; `Create`/`UpdateTransformation` take `trigger_after_pipeline_slug` too.
+`trigger_after_pipeline` names the pipeline by its name;
+`Create`/`UpdateTransformation` take `trigger_after_pipeline_slug` beside the
+id.
 Delete `marts` and create `marts` again, and it is a new transformation with a
 new id and no runs.
 
@@ -319,10 +379,9 @@ Since release B of workspace as code for them (0.60.0) the mirror writes no
 `id:` and no `name:`: the display name as `display_name:`, a transformation's
 `trigger_after_pipeline` as the pipeline's name, and a workflow's steps by
 their targets' names (`ref_slug`); the startup converge rewrites every file it
-rendered into that shape. Until strict schemas the readers still take `id:`
-(an edit ignores it; an imported file keeps it as the uid when no other
-resource has it), `name:` as the display name, and a pipeline's or a step
-target's id. A file moved to another path is a new resource and a deletion
+rendered into that shape. Since 0.65.0 the readers refuse `id:` and `name:`,
+and a pipeline or a step target named by its id, saying what to write
+instead. A file moved to another path is a new resource and a deletion
 of the old one, run history included, behind the same mass-deletion guard
 and the same refusal while something references the old name: a move of a
 transformation a workflow runs goes through in one sweep only when the same
@@ -517,7 +576,7 @@ Catalog service accounts (`LakekeeperUserService`), the workspace's own OAuth
 client (`OAuthClientService`) and a repository's push mirror
 (`BoxRepoService.GetPushMirror`) carry one too (below).
 
-Every update and delete takes an optional `expected_version`:
+Every update and delete takes an `expected_version`:
 `UpdatePipeline`, `DeletePipeline`, `PurgePipeline`,
 `RestorePipelineVersion`, `UpdateTransformation`, `DeleteTransformation`,
 `UpdateWorkflow`, `SetWorkflowEnabled`, `DeleteWorkflow`, `UpdateConnection`,
@@ -528,10 +587,15 @@ there, `"0"` means "expect none": a set that must create, a delete that
 must find nothing. When the resource has changed since
 that version, nothing is written (nothing is committed to git either) and
 the call fails with `ABORTED` and a `pipeline.v1.VersionConflict` detail
-carrying the current version: read again, redo the change. A write that sends
-**no** `expected_version` is not checked and overwrites whatever is there,
-as every write did before; the published file format (workspace as code,
-step 8) is where it becomes required. A delete of what is already gone stays
+carrying the current version: read again, redo the change. Since 0.65.0 it is
+**required** on every one of them but the last six: one without is refused
+with `INVALID_ARGUMENT`. Every client of the release sends it: the Console
+since 0.30.0 and the MCP tools, which read before they write (a rollback of
+the Console below 0.30.0 needs workspace-api below 0.65.0 too). `UpdateUser`,
+`RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror` and
+`DeletePushMirror` still take an empty one and overwrite whatever is there,
+because the Console does not send theirs yet; they become required the
+release after a Console that does. A delete of what is already gone stays
 a success (a pipeline already archived) or `NOT_FOUND`, never a conflict.
 Access tokens have no version: nothing about a token changes after it is
 minted, and a revoke is final.
@@ -875,7 +939,12 @@ replacing the whole configuration. An explicit value, `sqlalchemy` included,
 switches it; a pipeline stored without a backend stays without one, and a
 version restored from history without one keeps the current one. A pipeline
 adopted from a file in the `pipelines` repository keeps what the file says:
-removing `backend` there means `sqlalchemy`. The worker reads the
+removing `backend` there means `sqlalchemy`. Besides `backend`, a
+`sql_database` config takes `tables`, `tables_config` (each entry a `name`
+and an optional `incremental: {cursor_path, initial_value?}`) and
+`chunk_size`, and since 0.65.0 refuses any other key (a `primary_key` or
+`merge_key` in `tables_config` was stored before and never read by the
+worker). The worker reads the
 field from dlt-worker 0.27.0, which also loads a table across a switch in
 either direction; an older worker ignores it and reads with `sqlalchemy`.
 
@@ -990,6 +1059,13 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.65.0 (definition file schemas) adds no migration: rolling back to 0.64.x is
+the older binary alone. Its startup converge renders every file without the
+`yaml-language-server` line (one commit per file, as the way up made), it
+reads every file 0.65.0 wrote, and it leaves `.fairtier/schemas/` where it is,
+unread. It takes again what 0.65.0 refuses (unknown keys, `id:`, `name:`,
+names in another form) and checks no `expected_version` that is missing.
 
 Down migrations drop what the up migrations added, data included, with one
 exception: `000025` (the audit trail, the release after 0.62.0) keeps its

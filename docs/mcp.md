@@ -174,9 +174,13 @@ overwritten with `enabled: true`. So an agent's save or create is refused
 while any enabled resource of that kind has a file that counts as a
 disable, naming it ("this save would re-render pipeline orders, which
 counts as disabled: …"), and its row is put back; it goes through once the
-sweep takes the change in or a person settles it. A pipeline or
+sweep takes the change in or a person settles it. A file whose deletion the
+workspace refuses while something names it is left missing by the converge,
+so it does not count. A pipeline or
 transformation save re-renders the workflow files after; that second
-converge is refused the same way, and only logged, as any failure of it is.
+converge is refused the same way, and only logged, as any failure of it is:
+the workflow files then keep what they said (a renamed step's old name)
+until the next save that converges them.
 A person's save reads the row only: an explicit save in the Console is newer
 intent, as before.
 

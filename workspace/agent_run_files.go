@@ -113,10 +113,12 @@ func (m *TransformationMirror) TransformationFileState(ctx context.Context, cust
 // SetWorkflowEnabled) that leaves enabled on therefore needs both the row
 // and the file to say enabled, as its file writes and its triggers do.
 
-// agentSaveVerdict refuses an agent's save that leaves a resource of kind
-// enabled, its row enabled, given its file's state st as read with err: a
-// failed read refuses too.
-func agentSaveVerdict(kind string, st DefinitionFileState, err error) error {
+// agentSaveVerdict refuses an agent's save of a resource of kind that
+// leaves it enabled (now) or not, given its file's state st as read with
+// err: a failed read refuses too, a deleted file refuses any save (it would
+// be rendered again), and a file that otherwise disables refuses a save
+// that leaves it enabled.
+func agentSaveVerdict(kind string, st DefinitionFileState, err error, now bool) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the %s's file: %w", kind, err)
@@ -124,7 +126,7 @@ func agentSaveVerdict(kind string, st DefinitionFileState, err error) error {
 		// Saving it, enabled or not, would put back the file a person
 		// deleted.
 		return &ErrAgentMayNotStart{Msg: "this " + kind + " counts as disabled: " + st.clause(kind) + "; an agent's save may not leave it enabled or render its file again: a person settles the delete in the Console"}
-	case st.Disables():
+	case now && st.Disables():
 		return &ErrAgentMayNotStart{Msg: "this " + kind + " counts as disabled: " + st.clause(kind) + "; an agent's save may not leave it enabled: save it with enabled false, and a person enables it in the Console"}
 	}
 	return nil
@@ -132,32 +134,33 @@ func agentSaveVerdict(kind string, st DefinitionFileState, err error) error {
 
 // refuseAgentEnable refuses an agent's save that takes p's enabled to now
 // (agentcall.go: a disabled row may not be turned on; agentSaveVerdict: an
-// enabled row whose file disables it may not be kept on).
+// enabled row whose file disables it may not be kept on, and a deleted file
+// is not rendered again by any save).
 func (s *PipelineService) refuseAgentEnable(ctx context.Context, customerSlug string, p *Pipeline, now bool) error {
-	if err := agentMayNotEnable(ctx, p.Enabled, now, msgAgentEnables); err != nil || !IsAgentCall(ctx) || !now || s.FileStates == nil {
+	if err := agentMayNotEnable(ctx, p.Enabled, now, msgAgentEnables); err != nil || !IsAgentCall(ctx) || s.FileStates == nil {
 		return err
 	}
 	st, err := s.FileStates.PipelineFileState(ctx, customerSlug, p)
-	return agentSaveVerdict("pipeline", st, err)
+	return agentSaveVerdict("pipeline", st, err, now)
 }
 
 // refuseAgentEnable is PipelineService.refuseAgentEnable for a workflow.
 func (s *WorkflowService) refuseAgentEnable(ctx context.Context, customerSlug string, w *Workflow, now bool) error {
-	if err := agentMayNotEnable(ctx, w.Enabled, now, msgAgentEnablesWorkflow); err != nil || !IsAgentCall(ctx) || !now || s.FileStates == nil {
+	if err := agentMayNotEnable(ctx, w.Enabled, now, msgAgentEnablesWorkflow); err != nil || !IsAgentCall(ctx) || s.FileStates == nil {
 		return err
 	}
 	st, err := s.FileStates.WorkflowFileState(ctx, customerSlug, w)
-	return agentSaveVerdict("workflow", st, err)
+	return agentSaveVerdict("workflow", st, err, now)
 }
 
 // refuseAgentEnable is PipelineService.refuseAgentEnable for a
 // transformation. No MCP tool updates one; the rule holds anyway.
 func (s *TransformationService) refuseAgentEnable(ctx context.Context, customerSlug string, t *Transformation, now bool) error {
-	if err := agentMayNotEnable(ctx, t.Enabled, now, msgAgentEnablesTransformation); err != nil || !IsAgentCall(ctx) || !now || s.FileStates == nil {
+	if err := agentMayNotEnable(ctx, t.Enabled, now, msgAgentEnablesTransformation); err != nil || !IsAgentCall(ctx) || s.FileStates == nil {
 		return err
 	}
 	st, err := s.FileStates.TransformationFileState(ctx, customerSlug, t)
-	return agentSaveVerdict("transformation", st, err)
+	return agentSaveVerdict("transformation", st, err, now)
 }
 
 // refuseAgentRunSteps refuses an agent's run of w when a step's pipeline or
@@ -232,6 +235,9 @@ type renderedResource struct {
 	enabled         bool
 	// dflt is the kind's reading of a missing enabled.
 	dflt bool
+	// waits: its file is missing and the converge leaves it so
+	// (waitsOnReference: a deletion refused while something names it).
+	waits bool
 }
 
 // refuseAgentConvergeOverDisables refuses an agent's converge of repo when
@@ -243,7 +249,7 @@ func refuseAgentConvergeOverDisables(ctx context.Context, client RepoFileClient,
 	}
 	var tree map[string]string
 	for _, r := range rs {
-		if !r.enabled || r.path == "" {
+		if !r.enabled || r.path == "" || r.waits {
 			continue
 		}
 		if tree == nil {
@@ -296,7 +302,7 @@ func (m *PipelineMirror) convergeRenderRows(ctx context.Context, client RepoFile
 	if err != nil {
 		return nil, err
 	}
-	return rows, refuseAgentConvergeOverDisables(ctx, client, pipelinesRepo, renderedPipelines(ps, rows))
+	return rows, refuseAgentConvergeOverDisables(ctx, client, pipelinesRepo, renderedPipelines(ctx, m.Importer != nil, ps, rows))
 }
 
 // convergeRenderRows is PipelineMirror.convergeRenderRows for workflows.
@@ -315,14 +321,17 @@ func (m *TransformationMirror) convergeRenderRows(ctx context.Context, client Re
 	if err != nil {
 		return nil, err
 	}
-	return rows, refuseAgentConvergeOverDisables(ctx, client, transformationsRepo, renderedTransformations(ts, rows))
+	return rows, refuseAgentConvergeOverDisables(ctx, client, transformationsRepo, renderedTransformations(ctx, m.Importer != nil, ts, rows))
 }
 
-func renderedPipelines(ps []Pipeline, rows map[PipelineID]PipelineDefinitionRender) []renderedResource {
+func renderedPipelines(ctx context.Context, importing bool, ps []Pipeline, rows map[PipelineID]PipelineDefinitionRender) []renderedResource {
 	out := make([]renderedResource, 0, len(ps))
 	for _, p := range ps {
 		row := rows[p.ID]
-		out = append(out, renderedResource{kind: "pipeline", name: p.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: p.Enabled})
+		out = append(out, renderedResource{
+			kind: "pipeline", name: p.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: p.Enabled,
+			waits: waitsOnReference(ctx, importing, planePipelines, string(p.ID), row.DeletionRefused),
+		})
 	}
 	return out
 }
@@ -336,11 +345,14 @@ func renderedWorkflows(ws []Workflow, rows map[WorkflowID]WorkflowDefinitionRend
 	return out
 }
 
-func renderedTransformations(ts []Transformation, rows map[TransformationID]TransformationDefinitionRender) []renderedResource {
+func renderedTransformations(ctx context.Context, importing bool, ts []Transformation, rows map[TransformationID]TransformationDefinitionRender) []renderedResource {
 	out := make([]renderedResource, 0, len(ts))
 	for _, t := range ts {
 		row := rows[t.ID]
-		out = append(out, renderedResource{kind: "transformation", name: t.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: t.Enabled})
+		out = append(out, renderedResource{
+			kind: "transformation", name: t.Name, path: row.Path, renderSHA: row.BlobSHA, enabled: t.Enabled,
+			waits: waitsOnReference(ctx, importing, planeTransformations, string(t.ID), row.DeletionRefused),
+		})
 	}
 	return out
 }

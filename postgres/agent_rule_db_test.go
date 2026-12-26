@@ -656,6 +656,31 @@ func TestAgentSaveOverADeletedFile(t *testing.T) {
 	if _, ok := f.git.repo("transformations")["workflows/nightly.yaml"]; ok {
 		t.Error("the deleted file was rendered again")
 	}
+	// Disabling it would render the file too.
+	cur, err := f.r.GetWorkflow(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.Enabled, cur.IfVersion = false, workspace.IfVersion(cur.Version)
+	if _, err := flows.UpdateWorkflow(agent, repoCaller, cur); !errors.As(err, &refused) || !strings.Contains(err.Error(), "a person settles the delete") {
+		t.Errorf("disabling save: err = %v", err)
+	}
+	pipes := f.pipelineService()
+	pipes.FileStates = f.pipes
+	f.remove(t, "pipelines", "pipelines/orders.yaml")
+	pcur, err := f.r.GetPipeline(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcur.Enabled, pcur.SourceCredentials, pcur.IfVersion = false, nil, workspace.IfVersion(pcur.Version)
+	if _, err := pipes.UpdatePipeline(agent, repoCaller, pcur); !errors.As(err, &refused) || !strings.Contains(err.Error(), "a person settles the delete") {
+		t.Errorf("disabling pipeline save: err = %v", err)
+	}
+	for repo, path := range map[string]string{"transformations": "workflows/nightly.yaml", "pipelines": "pipelines/orders.yaml"} {
+		if _, ok := f.git.repo(repo)[path]; ok {
+			t.Errorf("%s was rendered again", path)
+		}
+	}
 }
 
 // An agent's run of a workflow is refused when a step's target counts as

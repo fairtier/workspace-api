@@ -99,9 +99,36 @@ type Pipeline struct {
 	// run, and not by refused_blob_sha or deletion_pending, which describe the
 	// repository rather than the pipeline. Opaque: compare it for equality only, and send
 	// it back as expected_version to update or delete only what was read.
-	Version       string `protobuf:"bytes,22,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version string `protobuf:"bytes,22,opt,name=version,proto3" json:"version,omitempty"`
+	// The name dlt knows the pipeline by: its working directory and the load
+	// state it restores (incremental cursors included). Stamped by the
+	// workspace when the pipeline is created and never changed; it is the
+	// file's dlt_name line. Output only.
+	DltName string `protobuf:"bytes,23,opt,name=dlt_name,json=dltName,proto3" json:"dlt_name,omitempty"`
+	// The workspace Connection the pipeline's credentials use (its id), or
+	// empty when it holds credentials of its own or none. The same as
+	// GetPipelineResponse.connection_id, here so that a list shows it too.
+	ConnectionId string `protobuf:"bytes,24,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	// That connection's slug (Connection.slug), the name the pipeline's file
+	// gives it (connection: <slug>); empty with connection_id.
+	ConnectionSlug string `protobuf:"bytes,25,opt,name=connection_slug,json=connectionSlug,proto3" json:"connection_slug,omitempty"`
+	// Whether the pipeline has stored source credentials at all (see
+	// GetPipelineResponse.has_credentials). This and
+	// source_credentials_fingerprint are set by GetPipeline and by the answers
+	// of CreatePipeline, UpdatePipeline and RestorePipelineVersion; a list
+	// reads no credentials and leaves both unset.
+	HasCredentials bool `protobuf:"varint,26,opt,name=has_credentials,json=hasCredentials,proto3" json:"has_credentials,omitempty"`
+	// A fingerprint of the stored source credentials, never the credentials:
+	// it changes whenever they change, through any client, and two pipelines
+	// of one workspace with equal credentials have equal fingerprints. Keyed
+	// with the workspace's credential key, so nothing outside the workspace
+	// can test a guess against it. Credentials kept only in the repository's
+	// .credentials.age file are fingerprinted by that file's blob SHA. Empty
+	// when there are none, or when the workspace has no credential key.
+	// Compare it for equality only.
+	SourceCredentialsFingerprint string `protobuf:"bytes,27,opt,name=source_credentials_fingerprint,json=sourceCredentialsFingerprint,proto3" json:"source_credentials_fingerprint,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -284,6 +311,41 @@ func (x *Pipeline) GetUnresolvedConnection() string {
 func (x *Pipeline) GetVersion() string {
 	if x != nil {
 		return x.Version
+	}
+	return ""
+}
+
+func (x *Pipeline) GetDltName() string {
+	if x != nil {
+		return x.DltName
+	}
+	return ""
+}
+
+func (x *Pipeline) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *Pipeline) GetConnectionSlug() string {
+	if x != nil {
+		return x.ConnectionSlug
+	}
+	return ""
+}
+
+func (x *Pipeline) GetHasCredentials() bool {
+	if x != nil {
+		return x.HasCredentials
+	}
+	return false
+}
+
+func (x *Pipeline) GetSourceCredentialsFingerprint() string {
+	if x != nil {
+		return x.SourceCredentialsFingerprint
 	}
 	return ""
 }
@@ -787,9 +849,15 @@ type CreatePipelineRequest struct {
 	// is not a letter or a digit as "-", cut to 63), with "-2", "-3" and so on
 	// when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
 	// ALREADY_EXISTS otherwise.
-	Slug          string `protobuf:"bytes,10,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Slug string `protobuf:"bytes,10,opt,name=slug,proto3" json:"slug,omitempty"`
+	// The workspace Connection to take the credentials from, by its slug
+	// (Connection.slug), in place of source_credentials naming it by id
+	// ({"oauth": {"connection_id": ...}}). Not with source_credentials
+	// (INVALID_ARGUMENT); a slug the workspace has no connection of is
+	// INVALID_ARGUMENT.
+	ConnectionSlug string `protobuf:"bytes,11,opt,name=connection_slug,json=connectionSlug,proto3" json:"connection_slug,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreatePipelineRequest) Reset() {
@@ -888,6 +956,13 @@ func (x *CreatePipelineRequest) GetDisplayName() string {
 func (x *CreatePipelineRequest) GetSlug() string {
 	if x != nil {
 		return x.Slug
+	}
+	return ""
+}
+
+func (x *CreatePipelineRequest) GetConnectionSlug() string {
+	if x != nil {
+		return x.ConnectionSlug
 	}
 	return ""
 }
@@ -1191,8 +1266,13 @@ type UpdatePipelineRequest struct {
 	// the current version: read it again and redo the change. Empty is not
 	// checked (a client that sends none overwrites whatever is there).
 	ExpectedVersion string `protobuf:"bytes,14,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Attach the workspace Connection of this slug, in place of
+	// source_credentials naming it by id (see CreatePipelineRequest). Empty
+	// keeps the stored credentials, as an empty source_credentials does; not
+	// with source_credentials or clear_credentials (INVALID_ARGUMENT).
+	ConnectionSlug string `protobuf:"bytes,15,opt,name=connection_slug,json=connectionSlug,proto3" json:"connection_slug,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *UpdatePipelineRequest) Reset() {
@@ -1319,6 +1399,13 @@ func (x *UpdatePipelineRequest) GetSlug() string {
 func (x *UpdatePipelineRequest) GetExpectedVersion() string {
 	if x != nil {
 		return x.ExpectedVersion
+	}
+	return ""
+}
+
+func (x *UpdatePipelineRequest) GetConnectionSlug() string {
+	if x != nil {
+		return x.ConnectionSlug
 	}
 	return ""
 }
@@ -3228,7 +3315,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xf3\x05\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\xcb\a\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -3256,7 +3343,12 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
 	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\x123\n" +
 	"\x15unresolved_connection\x18\x15 \x01(\tR\x14unresolvedConnection\x12\x18\n" +
-	"\aversion\x18\x16 \x01(\tR\aversion\"\xb2\x02\n" +
+	"\aversion\x18\x16 \x01(\tR\aversion\x12\x19\n" +
+	"\bdlt_name\x18\x17 \x01(\tR\adltName\x12#\n" +
+	"\rconnection_id\x18\x18 \x01(\tR\fconnectionId\x12'\n" +
+	"\x0fconnection_slug\x18\x19 \x01(\tR\x0econnectionSlug\x12'\n" +
+	"\x0fhas_credentials\x18\x1a \x01(\bR\x0ehasCredentials\x12D\n" +
+	"\x1esource_credentials_fingerprint\x18\x1b \x01(\tR\x1csourceCredentialsFingerprint\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +
@@ -3297,7 +3389,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"dependants\"N\n" +
 	"\x0fVersionConflict\x12'\n" +
 	"\x0fcurrent_version\x18\x01 \x01(\tR\x0ecurrentVersion\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xef\x02\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\"\x98\x03\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
@@ -3310,7 +3402,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x0emerge_strategy\x18\b \x01(\tR\rmergeStrategy\x12!\n" +
 	"\fdisplay_name\x18\t \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\n" +
-	" \x01(\tR\x04slug\"K\n" +
+	" \x01(\tR\x04slug\x12'\n" +
+	"\x0fconnection_slug\x18\v \x01(\tR\x0econnectionSlug\"K\n" +
 	"\x16CreatePipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"2\n" +
 	"\x14ListPipelinesRequest\x12\x1a\n" +
@@ -3325,7 +3418,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"\vrecent_runs\x18\x02 \x03(\v2\x18.pipeline.v1.PipelineRunR\n" +
 	"recentRuns\x12#\n" +
 	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\x12'\n" +
-	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\xf1\x03\n" +
+	"\x0fhas_credentials\x18\x04 \x01(\bR\x0ehasCredentials\"\x9a\x04\n" +
 	"\x15UpdatePipelineRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
@@ -3342,7 +3435,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"\x11clear_credentials\x18\v \x01(\bR\x10clearCredentials\x12!\n" +
 	"\fdisplay_name\x18\f \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\r \x01(\tR\x04slug\x12)\n" +
-	"\x10expected_version\x18\x0e \x01(\tR\x0fexpectedVersion\"K\n" +
+	"\x10expected_version\x18\x0e \x01(\tR\x0fexpectedVersion\x12'\n" +
+	"\x0fconnection_slug\x18\x0f \x01(\tR\x0econnectionSlug\"K\n" +
 	"\x16UpdatePipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"R\n" +
 	"\x15DeletePipelineRequest\x12\x0e\n" +

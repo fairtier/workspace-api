@@ -288,13 +288,13 @@ func TestWorkflowStore_FailureSummarySetEnabledAndStuckRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := fx.repo.SetWorkflowEnabled(ctx, w.ID, false, time.Now(), workspace.Precondition{}); err != nil {
+	if _, err := fx.repo.SetWorkflowEnabled(ctx, w.ID, false, time.Now(), workspace.Precondition{}); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := fx.repo.GetWorkflow(ctx, w.ID); after.Enabled || len(after.Steps) != 2 {
 		t.Fatalf("after SetWorkflowEnabled: %+v", after)
 	}
-	if err := fx.repo.SetWorkflowEnabled(ctx, workspace.WorkflowID(uuid.NewString()), true, time.Now(), workspace.Precondition{}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
+	if _, err := fx.repo.SetWorkflowEnabled(ctx, workspace.WorkflowID(uuid.NewString()), true, time.Now(), workspace.Precondition{}); !errors.Is(err, workspace.ErrWorkflowNotFound) {
 		t.Fatalf("missing workflow: %v", err)
 	}
 

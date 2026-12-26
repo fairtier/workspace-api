@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -280,11 +281,79 @@ func (c *Client) ListWarehouses(ctx context.Context, lakekeeperURL, token string
 	warehouses := make([]core.Warehouse, 0, len(resp.Warehouses))
 	for _, w := range resp.Warehouses {
 		warehouses = append(warehouses, core.Warehouse{
-			ID:   w.WarehouseId,
-			Name: w.Name,
+			ID:      w.WarehouseId,
+			Name:    w.Name,
+			Storage: warehouseStorage(w.StorageProfile),
 		})
 	}
 	return warehouses, nil
+}
+
+// warehouseStorage reads an S3 storage profile back into the shape
+// CreateWarehouse took it in (buildStorageConfig's inverse); nil for another
+// kind of storage.
+func warehouseStorage(p managementv1.StorageProfile) *core.WarehouseStorage {
+	s3 := p.StorageProfileS3
+	if s3 == nil {
+		return nil
+	}
+	st := &core.WarehouseStorage{
+		Bucket:          s3.Bucket,
+		KeyPrefix:       deref(s3.KeyPrefix),
+		Endpoint:        deref(s3.Endpoint),
+		Region:          s3.Region,
+		PathStyleAccess: derefBool(s3.PathStyleAccess, false),
+		AssumeRoleARN:   deref(s3.AssumeRoleArn),
+	}
+	switch {
+	case s3.Flavor != nil && *s3.Flavor == managementv1.S3FlavorAws:
+		st.StorageProvider = "aws"
+	case isR2Endpoint(st.Endpoint):
+		st.StorageProvider = "cloudflare-r2"
+	default:
+		st.StorageProvider = "s3-compat"
+	}
+	switch {
+	case s3.StsEnabled:
+		st.CredentialDelegationMode = "vended"
+	case derefBool(s3.RemoteSigningEnabled, true):
+		st.CredentialDelegationMode = "remote-signing"
+	default:
+		st.CredentialDelegationMode = "none"
+	}
+	return st
+}
+
+// isR2Endpoint reports a Cloudflare R2 endpoint
+// (https://<account>.r2.cloudflarestorage.com, or a jurisdiction's).
+func isR2Endpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), ".r2.cloudflarestorage.com")
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// DeleteWarehouse removes a warehouse from the catalog. Lakekeeper refuses a
+// protected or non-empty one; a warehouse already gone is not an error.
+// DELETE /management/v1/warehouse/{id}
+func (c *Client) DeleteWarehouse(ctx context.Context, lakekeeperURL, token, warehouseID string) error {
+	sdk, err := c.sdkClient(ctx, lakekeeperURL, token)
+	if err != nil {
+		return fmt.Errorf("delete warehouse: create SDK client: %w", err)
+	}
+	resp, err := sdk.WarehouseAPI.DeleteWarehouse(ctx, warehouseID).Execute()
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		return fmt.Errorf("delete warehouse: %w", err)
+	}
+	return nil
 }
 
 // GetWarehouseID returns the UUID of a warehouse by name.

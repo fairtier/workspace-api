@@ -325,7 +325,7 @@ func TestBoxRepoService_PushMirrors(t *testing.T) {
 	t.Run("set replaces any existing mirror", func(t *testing.T) {
 		client := &fakeMirrorClient{mirrors: []workspace.PushMirror{{RemoteName: "remote_mirror_old", RemoteURL: "https://github.com/acme/old.git"}}}
 		svc := mirrorService(boxCustomer(), client)
-		err := svc.SetPushMirror(context.Background(), "u1", "rill", "https://github.com/acme/analytics.git", "acme", "ghp_token")
+		_, err := svc.SetPushMirror(context.Background(), "u1", "rill", "https://github.com/acme/analytics.git", "acme", "ghp_token", workspace.Precondition{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -345,7 +345,7 @@ func TestBoxRepoService_PushMirrors(t *testing.T) {
 			{"https://github.com/acme/x.git", "", "tok"},             // no username
 			{"https://github.com/acme/x.git", "acme", ""},            // no token
 		} {
-			err := svc.SetPushMirror(context.Background(), "u1", "rill", tc.url, tc.user, tc.pass)
+			_, err := svc.SetPushMirror(context.Background(), "u1", "rill", tc.url, tc.user, tc.pass, workspace.Precondition{})
 			if _, ok := errors.AsType[*workspace.ErrInvalidSourceConfig](err); !ok {
 				t.Fatalf("want validation error for %+v, got %v", tc, err)
 			}
@@ -392,7 +392,7 @@ func TestBoxRepoService_PushMirrors(t *testing.T) {
 
 	t.Run("shared substrate is rejected", func(t *testing.T) {
 		svc := mirrorService(&workspace.Workspace{Slug: "acme"}, &fakeMirrorClient{})
-		err := svc.SetPushMirror(context.Background(), "u1", "rill", "https://github.com/acme/x.git", "acme", "tok")
+		_, err := svc.SetPushMirror(context.Background(), "u1", "rill", "https://github.com/acme/x.git", "acme", "tok", workspace.Precondition{})
 		if !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
 			t.Fatalf("want ErrBoxRepoUnavailable, got %v", err)
 		}

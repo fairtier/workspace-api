@@ -22,14 +22,18 @@ func (f *fakeConnectionStore) CreateConnection(_ context.Context, c *Connection)
 	return nil
 }
 
-func (f *fakeConnectionStore) ReauthorizeConnection(_ context.Context, slug, id string, creds json.RawMessage) error {
+func (f *fakeConnectionStore) ReauthorizeConnection(_ context.Context, slug, id string, creds json.RawMessage, pre Precondition) (int64, error) {
 	c, ok := f.conns[id]
 	if !ok || c.CustomerSlug != slug {
-		return ErrConnectionNotFound
+		return 0, ErrConnectionNotFound
+	}
+	if err := pre.Check("connection", c.Version); err != nil {
+		return 0, err
 	}
 	c.Credentials = creds
 	c.Status = "active"
-	return nil
+	c.Version++
+	return c.Version, nil
 }
 
 func (f *fakeConnectionStore) GetConnection(_ context.Context, slug, id string) (*Connection, error) {
@@ -108,14 +112,20 @@ func (f *fakeGrantStore) DeleteExpiredGoogleOAuthGrants(context.Context) (int64,
 
 type fakeOAuthClients struct{ client *OAuthClient }
 
-func (f *fakeOAuthClients) UpsertOAuthClient(context.Context, *OAuthClient) error { return nil }
+func (f *fakeOAuthClients) UpsertOAuthClient(context.Context, *OAuthClient, Precondition) (int64, error) {
+	return 1, nil
+}
+
 func (f *fakeOAuthClients) GetOAuthClient(context.Context, string, string) (*OAuthClient, error) {
 	if f.client == nil {
 		return nil, ErrOAuthClientNotFound
 	}
 	return f.client, nil
 }
-func (f *fakeOAuthClients) DeleteOAuthClient(context.Context, string, string) error { return nil }
+
+func (f *fakeOAuthClients) DeleteOAuthClient(context.Context, string, string, Precondition) error {
+	return nil
+}
 
 func googleConn(id, slug, refreshToken, email, clientID string) *Connection {
 	creds, _ := json.Marshal(googleConnectionCredentials{
@@ -429,5 +439,59 @@ func TestConnectionService_Versions(t *testing.T) {
 	}
 	if err := svc.DeleteConnection(ctx, "acme", "c1", Precondition{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// UpdateConnection with a grant re-authorizes the connection in place, with
+// the rename and the version in the same update; another connection's
+// account is refused, and a refused update spends no grant.
+func TestConnectionService_UpdateWithGrant(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeConnectionStore{}
+	c1 := googleConn("c1", "acme", "rt-old", "alice@corp.com", "client")
+	c1.DisplayName, c1.Version = "Alice", 3
+	_ = store.CreateConnection(ctx, c1)
+	c2 := googleConn("c2", "acme", "rt-bob", "bob@corp.com", "client")
+	c2.DisplayName, c2.Version = "Bob", 4
+	_ = store.CreateConnection(ctx, c2)
+	grant := func(id, email string) *GoogleOAuthGrant {
+		return &GoogleOAuthGrant{GrantID: id, CustomerSlug: "acme", RefreshToken: "rt-" + id, Email: email, ClientID: "client"}
+	}
+	grants := &fakeGrantStore{}
+	svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
+
+	var conflict *ErrVersionConflict
+	grants.grant = grant("g1", "alice@corp.com")
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "", "", IfVersion(2), WithGoogleGrant("g1")); !errors.As(err, &conflict) {
+		t.Fatalf("stale: err = %v", err)
+	}
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "Bob", "", Precondition{}, WithGoogleGrant("g1")); !errors.Is(err, ErrConnectionAlreadyExists) {
+		t.Fatalf("a taken display name: err = %v", err)
+	}
+	if grants.grant == nil {
+		t.Fatal("a refused update spent the grant")
+	}
+
+	c, err := svc.UpdateConnection(ctx, "acme", "c1", "Alice (finance)", "", IfVersion(3), WithGoogleGrant("g1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != "c1" || c.DisplayName != "Alice (finance)" || c.Version <= 4 || c.Status != "active" {
+		t.Fatalf("updated = %+v", c)
+	}
+	if gc, _ := store.conns["c1"].googleCredentials(); gc.RefreshToken != "rt-g1" {
+		t.Fatalf("stored token = %q, want the grant's", gc.RefreshToken)
+	}
+
+	grants.grant = grant("g2", "bob@corp.com")
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "", "", Precondition{}, WithGoogleGrant("g2")); !errors.Is(err, ErrConnectionAlreadyExists) {
+		t.Fatalf("another connection's account: err = %v", err)
+	}
+	grants.grant = grant("g3", "carol@corp.com")
+	if _, err := svc.UpdateConnection(ctx, "acme", "c1", "", "", Precondition{}, WithGoogleGrant("g3")); err != nil {
+		t.Fatalf("a different account no other connection holds: %v", err)
+	}
+	if store.conns["c1"].GoogleEmail() != "carol@corp.com" {
+		t.Errorf("account = %q", store.conns["c1"].GoogleEmail())
 	}
 }

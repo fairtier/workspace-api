@@ -93,9 +93,10 @@ type ConnectionStore interface {
 
 	// ReauthorizeConnection replaces an existing connection's credentials in
 	// place and marks it active, keeping its id so every consumer follows the
-	// new authorization. ErrConnectionNotFound when id does not address a
-	// connection in this workspace.
-	ReauthorizeConnection(ctx context.Context, customerSlug, id string, credentials json.RawMessage) error
+	// new authorization, and returns the version it left the connection at.
+	// ErrConnectionNotFound when id does not address a connection in this
+	// workspace, *ErrVersionConflict when pre names a version it is not at.
+	ReauthorizeConnection(ctx context.Context, customerSlug, id string, credentials json.RawMessage, pre Precondition) (int64, error)
 
 	// GetConnection returns the connection, or ErrConnectionNotFound when id
 	// does not exist or belongs to another workspace.
@@ -230,14 +231,13 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 	// left alone — the customer re-authorized an account, they did not rename
 	// it.
 	if prior := findGoogleConnectionByEmail(existing, grant.Email); prior != nil {
-		if err := s.Connections.ReauthorizeConnection(ctx, customerSlug, prior.ID, creds); err != nil {
+		version, err := s.Connections.ReauthorizeConnection(ctx, customerSlug, prior.ID, creds, Precondition{})
+		if err != nil {
 			return nil, err
 		}
 		prior.Status = "active"
 		prior.Credentials = creds
-		if fresh, err := s.Connections.GetConnection(ctx, customerSlug, prior.ID); err == nil {
-			prior.Version = fresh.Version // the new credentials moved it
-		}
+		prior.Version = version // the new credentials moved it
 		return prior, nil
 	}
 
@@ -359,15 +359,73 @@ func (s *ConnectionService) GetConnection(ctx context.Context, customerSlug, id,
 	return s.Connections.GetConnectionByName(ctx, customerSlug, name)
 }
 
-// UpdateConnection renames a connection's display name; an empty one keeps
-// it. expectedName, when set, must be the connection's name, which never
+// ConnectionUpdateOption adds to what UpdateConnection changes.
+type ConnectionUpdateOption func(*connectionUpdate)
+
+type connectionUpdate struct{ googleGrantID string }
+
+// WithGoogleGrant re-authorizes the connection from a "Sign in with Google"
+// grant (one-time use), in place: a reconnect of this one connection.
+func WithGoogleGrant(grantID string) ConnectionUpdateOption {
+	return func(u *connectionUpdate) { u.googleGrantID = strings.TrimSpace(grantID) }
+}
+
+// UpdateConnection changes a connection in place: its display name (an
+// empty one keeps it) and, WithGoogleGrant, its authorization.
+// expectedName, when set, must be the connection's name, which never
 // changes: a different one is refused and nothing is saved. pre, when set,
-// must be its version (*ErrVersionConflict otherwise), also for a rename
+// must be its version (*ErrVersionConflict otherwise), also for an update
 // that changes nothing.
-func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string, pre Precondition) (*Connection, error) {
+//
+// A grant is spent last of everything that can be checked without it: the
+// version, the type and a display name taken by another connection are
+// refused while it is still good. Which account it is for is known only once
+// it is redeemed, so a grant for an account another connection holds is
+// refused after it is spent (ErrConnectionAlreadyExists: reconnect that one).
+// A grant for another account than this connection's re-points it: every
+// pipeline using it then reads as that account, which is what an update of
+// its credentials asks for.
+//
+// A grant and a new display name are two writes: when the rename is refused
+// after the credentials were replaced (another connection took the display
+// name in between), the error is returned and the credentials stay
+// replaced, at a new version; read again before retrying the rename.
+func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, id, displayName, expectedName string, pre Precondition, opts ...ConnectionUpdateOption) (*Connection, error) {
 	if s.Connections == nil {
 		return nil, ErrConnectionsNotConfigured
 	}
+	var u connectionUpdate
+	for _, o := range opts {
+		o(&u)
+	}
+	c, err := s.connectionToUpdate(ctx, customerSlug, id, expectedName, pre)
+	if err != nil {
+		return nil, err
+	}
+	displayName = strings.TrimSpace(displayName)
+	rename := displayName != "" && displayName != c.DisplayName
+	if u.googleGrantID != "" {
+		if pre, err = s.reauthorize(ctx, c, u.googleGrantID, displayName, rename, pre); err != nil {
+			return nil, err
+		}
+	}
+	if !rename {
+		return c, nil
+	}
+	version, err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName, pre)
+	if err != nil {
+		return nil, err
+	}
+	c.DisplayName, c.Version = displayName, version
+	return c, nil
+}
+
+// reauthorize is UpdateConnection's new authorization: the checks that need
+// no grant, then the grant redeemed and stored against pre. It leaves c as
+// stored and returns the precondition a rename that follows writes against.
+// connectionToUpdate reads the connection an update changes, refusing a
+// slug change and a stale version.
+func (s *ConnectionService) connectionToUpdate(ctx context.Context, customerSlug, id, expectedName string, pre Precondition) (*Connection, error) {
 	c, err := s.Connections.GetConnection(ctx, customerSlug, id)
 	if err != nil {
 		return nil, err
@@ -378,16 +436,36 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 	if err := pre.Check("connection", c.Version); err != nil {
 		return nil, err
 	}
-	displayName = strings.TrimSpace(displayName)
-	if displayName == "" || displayName == c.DisplayName {
-		return c, nil
-	}
-	version, err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName, pre)
-	if err != nil {
-		return nil, err
-	}
-	c.DisplayName, c.Version = displayName, version
 	return c, nil
+}
+
+func (s *ConnectionService) reauthorize(ctx context.Context, c *Connection, grantID, displayName string, rename bool, pre Precondition) (Precondition, error) {
+	if c.Type != ConnectionTypeGoogle {
+		return pre, &ErrInvalidName{Field: "google_grant_id", Msg: "a Google sign-in can only re-authorize a google connection"}
+	}
+	if s.GoogleOAuth == nil {
+		return pre, ErrConnectionsNotConfigured
+	}
+	existing, err := s.Connections.ListConnections(ctx, c.CustomerSlug)
+	if err != nil {
+		return pre, fmt.Errorf("list connections: %w", err)
+	}
+	if rename && displayNameTaken(existing, c.ID, displayName) {
+		return pre, ErrConnectionAlreadyExists
+	}
+	grant, creds, err := s.redeemGoogleGrant(ctx, c.CustomerSlug, grantID)
+	if err != nil {
+		return pre, err
+	}
+	if other := findGoogleConnectionByEmail(existing, grant.Email); other != nil && other.ID != c.ID {
+		return pre, ErrConnectionAlreadyExists
+	}
+	version, err := s.Connections.ReauthorizeConnection(ctx, c.CustomerSlug, c.ID, creds, pre)
+	if err != nil {
+		return pre, err
+	}
+	c.Status, c.Credentials, c.Version = "active", creds, version
+	return IfVersion(version), nil
 }
 
 // ListConnections returns the workspace's connections.
@@ -465,4 +543,9 @@ func (c *Connection) googleCredentials() (*googleConnectionCredentials, error) {
 		return nil, errors.New("google connection has no refresh token")
 	}
 	return &gc, nil
+}
+
+// displayNameTaken reports another connection than id shown as displayName.
+func displayNameTaken(conns []Connection, id, displayName string) bool {
+	return slices.ContainsFunc(conns, func(o Connection) bool { return o.ID != id && o.DisplayName == displayName })
 }

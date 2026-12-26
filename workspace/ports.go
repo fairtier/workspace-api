@@ -25,6 +25,13 @@ type LakekeeperClient interface {
 	// GetWarehouseAssignments returns all user-to-relation assignments for a
 	// warehouse. Used to resolve which role each user has.
 	GetWarehouseAssignments(ctx context.Context, lakekeeperURL, token, warehouseID string) ([]core.WarehouseAssignment, error)
+	// UpdateWarehouseCredential replaces only the warehouse's storage
+	// credential (the credential fields of s3, by its delegation mode).
+	UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, token, warehouseID string, s3 core.S3Config) error
+	// DeleteWarehouse removes a warehouse; one already gone is not an error.
+	DeleteWarehouse(ctx context.Context, lakekeeperURL, token, warehouseID string) error
+	// ListNamespaces returns the warehouse's top-level namespaces.
+	ListNamespaces(ctx context.Context, lakekeeperURL, token, warehouseID string) ([]core.CatalogNamespace, error)
 }
 
 // TokenProvider obtains access tokens from Casdoor.

@@ -19,6 +19,18 @@ var (
 	ErrInvalidS3Endpoint      = errors.New("invalid S3 endpoint: must be an http(s) URL with a public host")
 	ErrWarehouseNotFound      = errors.New("warehouse not found")
 	ErrWarehouseAlreadyExists = errors.New("a warehouse with this name already exists")
+	// ErrWarehouseIsDefault refuses deleting the workspace's own warehouse,
+	// which pipelines and transformations write to.
+	ErrWarehouseIsDefault = errors.New("this is the workspace's own warehouse, which pipelines and transformations write to; it cannot be deleted")
+	// ErrWarehouseNotEmpty refuses deleting a warehouse that still has
+	// namespaces: a delete never takes tables with it.
+	ErrWarehouseNotEmpty = errors.New("the warehouse still has namespaces; drop them first")
+	// ErrInvalidStorageCredential refuses a storage credential without its
+	// key pair.
+	ErrInvalidStorageCredential = errors.New("a storage credential needs access_key_id and secret_access_key")
+	// ErrInvalidR2Credential refuses rotating an R2 warehouse's vended
+	// credential without the Cloudflare account and token.
+	ErrInvalidR2Credential = errors.New("this R2 warehouse vends credentials: the storage credential needs cloudflare_account_id and cloudflare_api_token too")
 
 	ErrPipelineNotFound      = errors.New("pipeline not found")
 	ErrPipelineAlreadyExists = errors.New("pipeline already exists")

@@ -15,8 +15,8 @@ type connectionList []workspace.Connection
 
 func (l connectionList) CreateConnection(context.Context, *workspace.Connection) error { return nil }
 
-func (l connectionList) ReauthorizeConnection(context.Context, string, string, json.RawMessage) error {
-	return nil
+func (l connectionList) ReauthorizeConnection(context.Context, string, string, json.RawMessage, workspace.Precondition) (int64, error) {
+	return 0, nil
 }
 
 func (l connectionList) GetConnection(_ context.Context, _, id string) (*workspace.Connection, error) {

@@ -696,8 +696,14 @@ type SetPushMirrorRequest struct {
 	// Token/password with write access to the remote repo. Passed through to
 	// the box's Gitea; never stored or logged centrally.
 	RemotePassword string `protobuf:"bytes,4,opt,name=remote_password,json=remotePassword,proto3" json:"remote_password,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional: the version (GetPushMirrorResponse.version) this save was made
+	// against; "0" saves only when no mirror is recorded yet. When the mirror
+	// has changed since, nothing is written and the call fails with ABORTED
+	// and a pipeline.v1.VersionConflict detail carrying the current version.
+	// Empty is not checked.
+	ExpectedVersion string `protobuf:"bytes,5,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SetPushMirrorRequest) Reset() {
@@ -758,8 +764,17 @@ func (x *SetPushMirrorRequest) GetRemotePassword() string {
 	return ""
 }
 
+func (x *SetPushMirrorRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 type SetPushMirrorResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The mirror after the save, as GetPushMirror reads it.
+	Mirror        *GetPushMirrorResponse `protobuf:"bytes,1,opt,name=mirror,proto3" json:"mirror,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -792,6 +807,13 @@ func (x *SetPushMirrorResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetPushMirrorResponse.ProtoReflect.Descriptor instead.
 func (*SetPushMirrorResponse) Descriptor() ([]byte, []int) {
 	return file_boxrepo_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SetPushMirrorResponse) GetMirror() *GetPushMirrorResponse {
+	if x != nil {
+		return x.Mirror
+	}
+	return nil
 }
 
 type GetPushMirrorRequest struct {
@@ -847,7 +869,22 @@ type GetPushMirrorResponse struct {
 	// RFC 3339 time of the last successful sync (empty if never synced).
 	LastUpdate string `protobuf:"bytes,3,opt,name=last_update,json=lastUpdate,proto3" json:"last_update,omitempty"`
 	// Last sync error reported by Gitea (empty when healthy).
-	LastError     string `protobuf:"bytes,4,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	LastError string `protobuf:"bytes,4,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	// The username the mirror was set with. Empty when it was set before the
+	// workspace recorded it, or configured outside this API.
+	RemoteUsername string `protobuf:"bytes,5,opt,name=remote_username,json=remoteUsername,proto3" json:"remote_username,omitempty"`
+	// A fingerprint of the password it was set with, never the password: it
+	// changes whenever the password does. Keyed with the workspace's credential
+	// key; empty when not recorded (as remote_username) or the workspace has no
+	// credential key.
+	RemotePasswordFingerprint string `protobuf:"bytes,6,opt,name=remote_password_fingerprint,json=remotePasswordFingerprint,proto3" json:"remote_password_fingerprint,omitempty"`
+	// The mirror's version: it changes on every SetPushMirror and
+	// DeletePushMirror; "0" while none is recorded. A mirror changed in the
+	// box's git server directly is not seen in it: remote_username and the
+	// fingerprint are then empty, and the version is that of no record.
+	// Opaque: compare it for equality only, and send it back as
+	// expected_version.
+	Version       string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -910,11 +947,35 @@ func (x *GetPushMirrorResponse) GetLastError() string {
 	return ""
 }
 
+func (x *GetPushMirrorResponse) GetRemoteUsername() string {
+	if x != nil {
+		return x.RemoteUsername
+	}
+	return ""
+}
+
+func (x *GetPushMirrorResponse) GetRemotePasswordFingerprint() string {
+	if x != nil {
+		return x.RemotePasswordFingerprint
+	}
+	return ""
+}
+
+func (x *GetPushMirrorResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
 type DeletePushMirrorRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Optional: the version this delete was made against (see
+	// SetPushMirrorRequest.expected_version). Empty is not checked.
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeletePushMirrorRequest) Reset() {
@@ -950,6 +1011,13 @@ func (*DeletePushMirrorRequest) Descriptor() ([]byte, []int) {
 func (x *DeletePushMirrorRequest) GetRepo() string {
 	if x != nil {
 		return x.Repo
+	}
+	return ""
+}
+
+func (x *DeletePushMirrorRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -1117,16 +1185,18 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +
 	"\x03ref\x18\x03 \x01(\tR\x03ref\"0\n" +
 	"\x14GetFileAtRefResponse\x12\x18\n" +
-	"\acontent\x18\x01 \x01(\tR\acontent\"\xa0\x01\n" +
+	"\acontent\x18\x01 \x01(\tR\acontent\"\xcb\x01\n" +
 	"\x14SetPushMirrorRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x1d\n" +
 	"\n" +
 	"remote_url\x18\x02 \x01(\tR\tremoteUrl\x12'\n" +
 	"\x0fremote_username\x18\x03 \x01(\tR\x0eremoteUsername\x12,\n" +
-	"\x0fremote_password\x18\x04 \x01(\tB\x03\x80\x01\x01R\x0eremotePassword\"\x17\n" +
-	"\x15SetPushMirrorResponse\"*\n" +
+	"\x0fremote_password\x18\x04 \x01(\tB\x03\x80\x01\x01R\x0eremotePassword\x12)\n" +
+	"\x10expected_version\x18\x05 \x01(\tR\x0fexpectedVersion\"R\n" +
+	"\x15SetPushMirrorResponse\x129\n" +
+	"\x06mirror\x18\x01 \x01(\v2!.boxrepo.v1.GetPushMirrorResponseR\x06mirror\"*\n" +
 	"\x14GetPushMirrorRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\"\x96\x01\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\"\x99\x02\n" +
 	"\x15GetPushMirrorResponse\x12\x1e\n" +
 	"\n" +
 	"configured\x18\x01 \x01(\bR\n" +
@@ -1136,9 +1206,13 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\vlast_update\x18\x03 \x01(\tR\n" +
 	"lastUpdate\x12\x1d\n" +
 	"\n" +
-	"last_error\x18\x04 \x01(\tR\tlastError\"-\n" +
+	"last_error\x18\x04 \x01(\tR\tlastError\x12'\n" +
+	"\x0fremote_username\x18\x05 \x01(\tR\x0eremoteUsername\x12>\n" +
+	"\x1bremote_password_fingerprint\x18\x06 \x01(\tR\x19remotePasswordFingerprint\x12\x18\n" +
+	"\aversion\x18\a \x01(\tR\aversion\"X\n" +
 	"\x17DeletePushMirrorRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\"\x1a\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x1a\n" +
 	"\x18DeletePushMirrorResponse\"+\n" +
 	"\x15SyncPushMirrorRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\"\x18\n" +
@@ -1192,29 +1266,30 @@ var file_boxrepo_proto_goTypes = []any{
 var file_boxrepo_proto_depIdxs = []int32{
 	1,  // 0: boxrepo.v1.ListFilesResponse.files:type_name -> boxrepo.v1.FileEntry
 	8,  // 1: boxrepo.v1.ListFileHistoryResponse.commits:type_name -> boxrepo.v1.FileCommit
-	0,  // 2: boxrepo.v1.BoxRepoService.ListFiles:input_type -> boxrepo.v1.ListFilesRequest
-	3,  // 3: boxrepo.v1.BoxRepoService.GetFile:input_type -> boxrepo.v1.GetFileRequest
-	5,  // 4: boxrepo.v1.BoxRepoService.PutFile:input_type -> boxrepo.v1.PutFileRequest
-	7,  // 5: boxrepo.v1.BoxRepoService.ListFileHistory:input_type -> boxrepo.v1.ListFileHistoryRequest
-	10, // 6: boxrepo.v1.BoxRepoService.GetFileAtRef:input_type -> boxrepo.v1.GetFileAtRefRequest
-	12, // 7: boxrepo.v1.BoxRepoService.SetPushMirror:input_type -> boxrepo.v1.SetPushMirrorRequest
-	14, // 8: boxrepo.v1.BoxRepoService.GetPushMirror:input_type -> boxrepo.v1.GetPushMirrorRequest
-	16, // 9: boxrepo.v1.BoxRepoService.DeletePushMirror:input_type -> boxrepo.v1.DeletePushMirrorRequest
-	18, // 10: boxrepo.v1.BoxRepoService.SyncPushMirror:input_type -> boxrepo.v1.SyncPushMirrorRequest
-	2,  // 11: boxrepo.v1.BoxRepoService.ListFiles:output_type -> boxrepo.v1.ListFilesResponse
-	4,  // 12: boxrepo.v1.BoxRepoService.GetFile:output_type -> boxrepo.v1.GetFileResponse
-	6,  // 13: boxrepo.v1.BoxRepoService.PutFile:output_type -> boxrepo.v1.PutFileResponse
-	9,  // 14: boxrepo.v1.BoxRepoService.ListFileHistory:output_type -> boxrepo.v1.ListFileHistoryResponse
-	11, // 15: boxrepo.v1.BoxRepoService.GetFileAtRef:output_type -> boxrepo.v1.GetFileAtRefResponse
-	13, // 16: boxrepo.v1.BoxRepoService.SetPushMirror:output_type -> boxrepo.v1.SetPushMirrorResponse
-	15, // 17: boxrepo.v1.BoxRepoService.GetPushMirror:output_type -> boxrepo.v1.GetPushMirrorResponse
-	17, // 18: boxrepo.v1.BoxRepoService.DeletePushMirror:output_type -> boxrepo.v1.DeletePushMirrorResponse
-	19, // 19: boxrepo.v1.BoxRepoService.SyncPushMirror:output_type -> boxrepo.v1.SyncPushMirrorResponse
-	11, // [11:20] is the sub-list for method output_type
-	2,  // [2:11] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	15, // 2: boxrepo.v1.SetPushMirrorResponse.mirror:type_name -> boxrepo.v1.GetPushMirrorResponse
+	0,  // 3: boxrepo.v1.BoxRepoService.ListFiles:input_type -> boxrepo.v1.ListFilesRequest
+	3,  // 4: boxrepo.v1.BoxRepoService.GetFile:input_type -> boxrepo.v1.GetFileRequest
+	5,  // 5: boxrepo.v1.BoxRepoService.PutFile:input_type -> boxrepo.v1.PutFileRequest
+	7,  // 6: boxrepo.v1.BoxRepoService.ListFileHistory:input_type -> boxrepo.v1.ListFileHistoryRequest
+	10, // 7: boxrepo.v1.BoxRepoService.GetFileAtRef:input_type -> boxrepo.v1.GetFileAtRefRequest
+	12, // 8: boxrepo.v1.BoxRepoService.SetPushMirror:input_type -> boxrepo.v1.SetPushMirrorRequest
+	14, // 9: boxrepo.v1.BoxRepoService.GetPushMirror:input_type -> boxrepo.v1.GetPushMirrorRequest
+	16, // 10: boxrepo.v1.BoxRepoService.DeletePushMirror:input_type -> boxrepo.v1.DeletePushMirrorRequest
+	18, // 11: boxrepo.v1.BoxRepoService.SyncPushMirror:input_type -> boxrepo.v1.SyncPushMirrorRequest
+	2,  // 12: boxrepo.v1.BoxRepoService.ListFiles:output_type -> boxrepo.v1.ListFilesResponse
+	4,  // 13: boxrepo.v1.BoxRepoService.GetFile:output_type -> boxrepo.v1.GetFileResponse
+	6,  // 14: boxrepo.v1.BoxRepoService.PutFile:output_type -> boxrepo.v1.PutFileResponse
+	9,  // 15: boxrepo.v1.BoxRepoService.ListFileHistory:output_type -> boxrepo.v1.ListFileHistoryResponse
+	11, // 16: boxrepo.v1.BoxRepoService.GetFileAtRef:output_type -> boxrepo.v1.GetFileAtRefResponse
+	13, // 17: boxrepo.v1.BoxRepoService.SetPushMirror:output_type -> boxrepo.v1.SetPushMirrorResponse
+	15, // 18: boxrepo.v1.BoxRepoService.GetPushMirror:output_type -> boxrepo.v1.GetPushMirrorResponse
+	17, // 19: boxrepo.v1.BoxRepoService.DeletePushMirror:output_type -> boxrepo.v1.DeletePushMirrorResponse
+	19, // 20: boxrepo.v1.BoxRepoService.SyncPushMirror:output_type -> boxrepo.v1.SyncPushMirrorResponse
+	12, // [12:21] is the sub-list for method output_type
+	3,  // [3:12] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_boxrepo_proto_init() }

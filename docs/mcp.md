@@ -693,7 +693,12 @@ disabled person. That is the only Casdoor version it was tried with.
     FairTier-Via: mcp, access token ftw_1a2b3c4d… (laptop)
     ```
     The message the agent wrote comes first, whatever it holds: git reads
-    trailers from the last paragraph only. Commits made before the audit
+    trailers from the last paragraph only. A line of it that would pass for
+    a trailer (`FairTier-Event:`, `FairTier-Via:`) is indented by two
+    spaces, and so is **every line starting with `---`**, a Markdown rule or
+    a YAML document marker included: git's trailer parser takes such a line
+    for the start of a patch and would read the lines before it as the
+    trailers. The commit message keeps the text, two spaces in. Commits made before the audit
     trail end with one line, `Via FairTier MCP, access token …`; whatever
     reads a history reads both, and treats the old line as unverified.
   - A **read tool** is an `access` event, written after the call, best

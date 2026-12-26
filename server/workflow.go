@@ -263,7 +263,9 @@ func (s *WorkflowServer) ReportWorkflowRun(ctx context.Context, req *connect.Req
 func stepsFromPB(steps []*workflowv1.WorkflowStep) []workspace.WorkflowStep {
 	out := make([]workspace.WorkflowStep, 0, len(steps))
 	for _, s := range steps {
-		out = append(out, workspace.NewWorkflowStep(workspace.WorkflowStepKind(s.Kind), s.RefId))
+		step := workspace.NewWorkflowStep(workspace.WorkflowStepKind(s.Kind), s.RefId)
+		step.RefName = s.RefSlug
+		out = append(out, step)
 	}
 	return out
 }

@@ -148,9 +148,18 @@ message SetPushMirrorRequest {
   // Token/password with write access to the remote repo. Passed through to
   // the box's Gitea; never stored or logged centrally.
   string remote_password = 4 [debug_redact = true];
+  // Optional: the version (GetPushMirrorResponse.version) this save was made
+  // against; "0" saves only when no mirror is recorded yet. When the mirror
+  // has changed since, nothing is written and the call fails with ABORTED
+  // and a pipeline.v1.VersionConflict detail carrying the current version.
+  // Empty is not checked.
+  string expected_version = 5;
 }
 
-message SetPushMirrorResponse {}
+message SetPushMirrorResponse {
+  // The mirror after the save, as GetPushMirror reads it.
+  GetPushMirrorResponse mirror = 1;
+}
 
 message GetPushMirrorRequest {
   string repo = 1;
@@ -165,10 +174,28 @@ message GetPushMirrorResponse {
   string last_update = 3;
   // Last sync error reported by Gitea (empty when healthy).
   string last_error = 4;
+  // The username the mirror was set with. Empty when it was set before the
+  // workspace recorded it, or configured outside this API.
+  string remote_username = 5;
+  // A fingerprint of the password it was set with, never the password: it
+  // changes whenever the password does. Keyed with the workspace's credential
+  // key; empty when not recorded (as remote_username) or the workspace has no
+  // credential key.
+  string remote_password_fingerprint = 6;
+  // The mirror's version: it changes on every SetPushMirror and
+  // DeletePushMirror; "0" while none is recorded. A mirror changed in the
+  // box's git server directly is not seen in it: remote_username and the
+  // fingerprint are then empty, and the version is that of no record.
+  // Opaque: compare it for equality only, and send it back as
+  // expected_version.
+  string version = 7;
 }
 
 message DeletePushMirrorRequest {
   string repo = 1;
+  // Optional: the version this delete was made against (see
+  // SetPushMirrorRequest.expected_version). Empty is not checked.
+  string expected_version = 2;
 }
 
 message DeletePushMirrorResponse {}

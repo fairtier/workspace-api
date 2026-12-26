@@ -27,7 +27,8 @@ type WorkflowStep struct {
 	// "pipeline" or "transformation".
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// UUID of the pipeline or transformation (per kind) this step runs. It must
-	// belong to the same workspace as the workflow.
+	// belong to the same workspace as the workflow. On input, ref_slug may name
+	// it instead.
 	RefId string `protobuf:"bytes,2,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
 	// Output only: the referenced pipeline's or transformation's current
 	// display name. Ignored on input.
@@ -35,8 +36,10 @@ type WorkflowStep struct {
 	// Output only: zero-based position in the workflow. On input, order is the
 	// order of the repeated field.
 	Position int32 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
-	// Output only: the referenced pipeline's or transformation's slug, the key
-	// a workflow file names it by. Ignored on input.
+	// The referenced pipeline's or transformation's slug, the key a workflow
+	// file names it by. On input it names the target in place of ref_id (by
+	// name, as a file does); given with ref_id, both must name the same one
+	// (INVALID_ARGUMENT otherwise).
 	RefSlug       string `protobuf:"bytes,5,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -587,7 +590,7 @@ type CreateWorkflowRequest struct {
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Schedule    string `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Steps in run order: 1 to 20, each pipeline/transformation at most once.
-	// Only kind and ref_id are read.
+	// Only kind, ref_id and ref_slug are read.
 	Steps []*WorkflowStep `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
 	// Whether the schedule is on. Absent means true (the behaviour before this
 	// field existed); set false to create a workflow paused.

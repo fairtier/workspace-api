@@ -23,11 +23,16 @@ type ConnectionServer struct {
 	Workspaces workspace.Resolver
 	Service    *workspace.ConnectionService
 	// Mirror, when set, re-renders the tenant's pipelines repo after a
-	// connection delete so .age files referencing it stop carrying a live
-	// token on the next converge. Best-effort, same contract as the other
-	// mirror call sites.
+	// connection's authorization changes (a delete, a reconnect, an update
+	// with a grant): each pipeline's .age file carries the connection's
+	// token, so without it a pipeline keeps running on the old one until an
+	// unrelated save. Best-effort, same contract as the other mirror call
+	// sites.
 	Mirror workspace.PipelineMirrorer
-	Logger *slog.Logger
+	// Fingerprints fingerprints the stored authorization a read shows; nil
+	// shows none.
+	Fingerprints *workspace.SecretFingerprints
+	Logger       *slog.Logger
 }
 
 func (s *ConnectionServer) ListConnections(ctx context.Context, _ *connect.Request[connectionv1.ListConnectionsRequest]) (*connect.Response[connectionv1.ListConnectionsResponse], error) {
@@ -41,7 +46,7 @@ func (s *ConnectionServer) ListConnections(ctx context.Context, _ *connect.Reque
 	}
 	out := &connectionv1.ListConnectionsResponse{}
 	for i := range conns {
-		out.Connections = append(out.Connections, connectionProto(&conns[i]))
+		out.Connections = append(out.Connections, s.toProto(&conns[i]))
 	}
 	return connect.NewResponse(out), nil
 }
@@ -58,7 +63,7 @@ func (s *ConnectionServer) GetConnection(ctx context.Context, req *connect.Reque
 	if err != nil {
 		return nil, connectionErr(err)
 	}
-	return connect.NewResponse(&connectionv1.GetConnectionResponse{Connection: connectionProto(c)}), nil
+	return connect.NewResponse(&connectionv1.GetConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Request[connectionv1.UpdateConnectionRequest]) (*connect.Response[connectionv1.UpdateConnectionResponse], error) {
@@ -73,11 +78,20 @@ func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre)
+	var opts []workspace.ConnectionUpdateOption
+	if grant := req.Msg.GetGoogleGrantId(); grant != "" {
+		opts = append(opts, workspace.WithGoogleGrant(grant))
+	}
+	if len(opts) > 0 {
+		// Also when the update fails: a rename refused after the grant's
+		// credentials were written leaves them written.
+		defer s.convergePipelines(ctx, slug, "post-reauthorize pipeline mirror sync")
+	}
+	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre, opts...)
 	if err != nil {
 		return nil, connectionErr(err)
 	}
-	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: connectionProto(c)}), nil
+	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Request[connectionv1.CreateConnectionRequest]) (*connect.Response[connectionv1.CreateConnectionResponse], error) {
@@ -102,7 +116,11 @@ func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Re
 		// Id and name only; the credentials never reach a log line.
 		s.Logger.InfoContext(ctx, "connection created", "slug", slug, "connection", c.ID, "type", c.Type)
 	}
-	return connect.NewResponse(&connectionv1.CreateConnectionResponse{Connection: connectionProto(c)}), nil
+	// A create may have re-authorized an existing connection (the same
+	// account signing in again), whose pipelines carry its old token; for a
+	// new connection the converge has nothing to write.
+	s.convergePipelines(ctx, slug, "post-connect pipeline mirror sync")
+	return connect.NewResponse(&connectionv1.CreateConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) DeleteConnection(ctx context.Context, req *connect.Request[connectionv1.DeleteConnectionRequest]) (*connect.Response[connectionv1.DeleteConnectionResponse], error) {
@@ -125,14 +143,21 @@ func (s *ConnectionServer) DeleteConnection(ctx context.Context, req *connect.Re
 	}
 	// Best-effort converge so any pipeline .age file that referenced the
 	// connection is re-rendered without a resolvable token.
-	if s.Mirror != nil {
-		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		if err := s.Mirror.SyncCustomer(mctx, slug, nil); err != nil && s.Logger != nil {
-			s.Logger.WarnContext(ctx, "post-delete pipeline mirror sync", "slug", slug, "err", err)
-		}
-	}
+	s.convergePipelines(ctx, slug, "post-delete pipeline mirror sync")
 	return connect.NewResponse(&connectionv1.DeleteConnectionResponse{}), nil
+}
+
+// convergePipelines re-renders the tenant's pipeline files, best effort: the
+// change itself is saved, and the next save or converge retries the render.
+func (s *ConnectionServer) convergePipelines(ctx context.Context, slug, what string) {
+	if s.Mirror == nil {
+		return
+	}
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := s.Mirror.SyncCustomer(mctx, slug, nil); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, what, "slug", slug, "err", err)
+	}
 }
 
 // resolve binds the caller to their workspace.
@@ -167,6 +192,14 @@ func connectionErr(err error) error {
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
+}
+
+// toProto is connectionProto with the fingerprint of the stored
+// authorization.
+func (s *ConnectionServer) toProto(c *workspace.Connection) *connectionv1.Connection {
+	out := connectionProto(c)
+	out.CredentialsFingerprint = s.Fingerprints.Of("connection", "credentials", c.Credentials)
+	return out
 }
 
 func connectionProto(c *workspace.Connection) *connectionv1.Connection {

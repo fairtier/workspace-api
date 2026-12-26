@@ -273,6 +273,8 @@ func run() error {
 	workflowMirror.TransformationRenders = repo
 	transformationMirror.WorkflowRenders = repo
 
+	// Secret fingerprints for the reads (none without the credential key).
+	readFingerprints := buildReadFingerprints()
 	transformationSvc := &workspace.TransformationService{
 		Workspaces:      resolver,
 		Transformations: repo,
@@ -286,7 +288,7 @@ func run() error {
 		RepoFiles: repo,
 		Logger:    logger,
 	}
-	transformationServer := &server.TransformationServer{Service: transformationSvc}
+	transformationServer := &server.TransformationServer{Service: transformationSvc, Fingerprints: readFingerprints}
 
 	workflowSvc := &workspace.WorkflowService{
 		Workspaces:      resolver,
@@ -307,6 +309,8 @@ func run() error {
 		Users:           commitUsers,
 		NewClient:       gitea.NewClient,
 		NewMirrorClient: gitea.NewMirrorClient,
+		Mirrors:         repo,
+		Fingerprints:    readFingerprints,
 		Logger:          logger,
 	}
 
@@ -340,11 +344,12 @@ func run() error {
 		Logger:     logger,
 	}
 	warehouseSvc := &workspace.WarehouseService{
-		Workspaces: resolver,
-		Lakekeeper: lkClient,
-		Tokens:     tokenProvider,
-		Labels:     repo,
-		Logger:     logger,
+		Workspaces:   resolver,
+		Lakekeeper:   lkClient,
+		Tokens:       tokenProvider,
+		Labels:       repo,
+		Fingerprints: readFingerprints,
+		Logger:       logger,
 	}
 
 	// Box-local "Sign in with Google": for a cut-over tenant the central
@@ -367,7 +372,7 @@ func run() error {
 	assistServer.Service.PipelineRuns = pipelineSvc
 	assistServer.Service.TransformationRuns = transformationSvc
 
-	pipelineServer := &server.PipelineServer{Service: pipelineSvc, FileDrop: fileDropSvc, SourceTests: sourceTestSvc}
+	pipelineServer := &server.PipelineServer{Service: pipelineSvc, FileDrop: fileDropSvc, SourceTests: sourceTestSvc, Fingerprints: readFingerprints}
 	boxRepoServer := &server.BoxRepoServer{Service: boxRepoSvc}
 	dashboardServer := buildDashboards(logger, resolver, boxRepoSvc, boxCreds)
 	notificationServer := &server.NotificationServer{Service: notificationSvc}
@@ -444,11 +449,12 @@ func run() error {
 		// OAuth carries the deployment-wide half (redirect URL + state key);
 		// nil when the envs are unset, and GetOAuthClient then reports
 		// flow_available=false exactly as before.
-		OAuthClients: &server.OAuthClientServer{Workspaces: resolver, Clients: repo, OAuth: googleOAuth, Mirror: pipelineMirror, Logger: logger},
+		OAuthClients: &server.OAuthClientServer{Workspaces: resolver, Clients: repo, OAuth: googleOAuth, Mirror: pipelineMirror, Fingerprints: readFingerprints, Logger: logger},
 		// Connections are fully box-local: the consent popup below mints the
 		// grant into THIS database, so CreateConnection redeems it here too.
 		Connections: &server.ConnectionServer{
-			Workspaces: resolver,
+			Workspaces:   resolver,
+			Fingerprints: readFingerprints,
 			Service: &workspace.ConnectionService{
 				Connections: repo,
 				GoogleOAuth: repo,
@@ -1147,6 +1153,15 @@ func buildFingerprinter() workspace.CredentialFingerprinter {
 		return crypto.SHA256Fingerprinter{}
 	}
 	return crypto.NewHMACFingerprinter(key)
+}
+
+// buildReadFingerprints is the reads' secret fingerprints
+// (workspace.SecretFingerprints): keyed with CREDENTIAL_ENCRYPTION_KEY, and
+// none without it.
+func buildReadFingerprints() *workspace.SecretFingerprints {
+	fp := buildFingerprinter()
+	_, keyless := fp.(crypto.SHA256Fingerprinter)
+	return &workspace.SecretFingerprints{FP: fp, Keyed: !keyless}
 }
 
 // buildAuditor is the audit trail's writer. Secret fields are fingerprinted

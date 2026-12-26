@@ -87,9 +87,17 @@ type GetOAuthClientResponse struct {
 	// RFC 3339 timestamp of the last save, empty when never saved.
 	UpdatedAt string `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// Subject of the user who last saved it, empty when never saved.
-	UpdatedBy     string `protobuf:"bytes,7,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	UpdatedBy string `protobuf:"bytes,7,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
+	// The stored pair's version: it changes on every save, through any
+	// client; "0" while none is stored. Opaque: compare it for equality only,
+	// and send it back as expected_version.
+	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
+	// A fingerprint of the stored client secret, never the secret: it changes
+	// whenever the secret does. Keyed with the workspace's credential key;
+	// empty when none is stored or the workspace has no credential key.
+	ClientSecretFingerprint string `protobuf:"bytes,9,opt,name=client_secret_fingerprint,json=clientSecretFingerprint,proto3" json:"client_secret_fingerprint,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *GetOAuthClientResponse) Reset() {
@@ -171,6 +179,20 @@ func (x *GetOAuthClientResponse) GetUpdatedBy() string {
 	return ""
 }
 
+func (x *GetOAuthClientResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *GetOAuthClientResponse) GetClientSecretFingerprint() string {
+	if x != nil {
+		return x.ClientSecretFingerprint
+	}
+	return ""
+}
+
 type SetOAuthClientRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Provider key; empty defaults to "google".
@@ -178,9 +200,15 @@ type SetOAuthClientRequest struct {
 	// OAuth client id from the customer's provider project.
 	ClientId string `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
 	// OAuth client secret. Write-only — never returned by GetOAuthClient.
-	ClientSecret  string `protobuf:"bytes,3,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ClientSecret string `protobuf:"bytes,3,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	// Optional: the version (GetOAuthClientResponse.version) this save was made
+	// against; "0" saves only when none is stored yet. When the pair has
+	// changed since, nothing is written and the call fails with ABORTED and a
+	// pipeline.v1.VersionConflict detail carrying the current version. Empty
+	// is not checked.
+	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SetOAuthClientRequest) Reset() {
@@ -234,6 +262,13 @@ func (x *SetOAuthClientRequest) GetClientSecret() string {
 	return ""
 }
 
+func (x *SetOAuthClientRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 type SetOAuthClientResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The stored state after the save, same shape as GetOAuthClient.
@@ -282,9 +317,12 @@ func (x *SetOAuthClientResponse) GetClient() *GetOAuthClientResponse {
 type DeleteOAuthClientRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Provider key; empty defaults to "google".
-	Provider      string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Optional: the version this delete was made against (see
+	// SetOAuthClientRequest.expected_version). Empty is not checked.
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeleteOAuthClientRequest) Reset() {
@@ -320,6 +358,13 @@ func (*DeleteOAuthClientRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteOAuthClientRequest) GetProvider() string {
 	if x != nil {
 		return x.Provider
+	}
+	return ""
+}
+
+func (x *DeleteOAuthClientRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
 	}
 	return ""
 }
@@ -366,7 +411,7 @@ const file_oauthclient_proto_rawDesc = "" +
 	"\n" +
 	"\x11oauthclient.proto\x12\x0eoauthclient.v1\"3\n" +
 	"\x15GetOAuthClientRequest\x12\x1a\n" +
-	"\bprovider\x18\x01 \x01(\tR\bprovider\"\x86\x02\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\"\xdc\x02\n" +
 	"\x16GetOAuthClientResponse\x12\x1e\n" +
 	"\n" +
 	"configured\x18\x01 \x01(\bR\n" +
@@ -378,15 +423,19 @@ const file_oauthclient_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x06 \x01(\tR\tupdatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_by\x18\a \x01(\tR\tupdatedBy\"z\n" +
+	"updated_by\x18\a \x01(\tR\tupdatedBy\x12\x18\n" +
+	"\aversion\x18\b \x01(\tR\aversion\x12:\n" +
+	"\x19client_secret_fingerprint\x18\t \x01(\tR\x17clientSecretFingerprint\"\xa5\x01\n" +
 	"\x15SetOAuthClientRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1b\n" +
 	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12(\n" +
-	"\rclient_secret\x18\x03 \x01(\tB\x03\x80\x01\x01R\fclientSecret\"X\n" +
+	"\rclient_secret\x18\x03 \x01(\tB\x03\x80\x01\x01R\fclientSecret\x12)\n" +
+	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"X\n" +
 	"\x16SetOAuthClientResponse\x12>\n" +
-	"\x06client\x18\x01 \x01(\v2&.oauthclient.v1.GetOAuthClientResponseR\x06client\"6\n" +
+	"\x06client\x18\x01 \x01(\v2&.oauthclient.v1.GetOAuthClientResponseR\x06client\"a\n" +
 	"\x18DeleteOAuthClientRequest\x12\x1a\n" +
-	"\bprovider\x18\x01 \x01(\tR\bprovider\"\x1b\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x1b\n" +
 	"\x19DeleteOAuthClientResponse2\xc6\x02\n" +
 	"\x12OAuthClientService\x12a\n" +
 	"\x0eGetOAuthClient\x12%.oauthclient.v1.GetOAuthClientRequest\x1a&.oauthclient.v1.GetOAuthClientResponse\"\x00\x12a\n" +

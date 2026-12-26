@@ -19,6 +19,17 @@ service LakekeeperUserService {
 
   // ListUsers returns all data platform service accounts for the tenant.
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {}
+
+  // GetUser returns one service account, by id or by name (import by name).
+  // NOT_FOUND when the workspace has none.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse) {}
+
+  // UpdateUser changes a service account in place: its role, and the
+  // warehouse the role is on (the role is moved, and the account keeps no
+  // role on any other warehouse). A field left empty keeps what the account
+  // has. The name, the id and the OAuth client cannot change: its
+  // credentials stay valid.
+  rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse) {}
 }
 
 message AddUserRequest {
@@ -42,6 +53,40 @@ message AddUserResponse {
 message RemoveUserRequest {
   // ID of the service account to remove (Casdoor app name).
   string user_id = 1;
+  // Optional: the version (LakekeeperUser.version) this removal was made
+  // against. When the account has changed since, nothing is removed and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail
+  // carrying the current version. Empty is not checked.
+  string expected_version = 2;
+}
+
+message GetUserRequest {
+  // Exactly one of id and name.
+  string id = 1;
+  // The name it was added under (LakekeeperUser.name).
+  string name = 2;
+}
+
+message GetUserResponse {
+  LakekeeperUser user = 1;
+}
+
+message UpdateUserRequest {
+  // ID of the service account (LakekeeperUser.id).
+  string user_id = 1;
+  // The new role: "reader", "writer" or "admin"; empty keeps the current one.
+  string role = 2;
+  // The warehouse to hold the role on, by name; empty keeps the current one.
+  string warehouse_name = 3;
+  // Optional: the version (LakekeeperUser.version) this update was made
+  // against. When the account has changed since, nothing is written and the
+  // call fails with ABORTED and a pipeline.v1.VersionConflict detail
+  // carrying the current version. Empty is not checked.
+  string expected_version = 4;
+}
+
+message UpdateUserResponse {
+  LakekeeperUser user = 1;
 }
 
 message RemoveUserResponse {}
@@ -63,4 +108,13 @@ message LakekeeperUser {
   // Lakekeeper warehouse the service account has access to. Empty if the
   // warehouse could not be resolved.
   string warehouse = 4;
+  // OAuth2 client ID it signs in with (not a secret; the secret is shown
+  // only by AddUser).
+  string client_id = 5;
+  // The account's version: it changes when its role, its warehouse or its
+  // client changes, through any client. It is derived from that state, which
+  // the identity provider and the catalog keep, not from a counter: an
+  // account changed and changed back is at its old version again. Opaque:
+  // compare it for equality only, and send it back as expected_version.
+  string version = 6;
 }

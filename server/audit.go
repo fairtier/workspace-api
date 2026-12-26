@@ -145,7 +145,9 @@ var auditRPCs = map[string]auditSpec{
 	// Catalog users hand out client secrets.
 	"/lakekeeper_user.v1.LakekeeperUserService/AddUser":    credential("lakekeeper_user.add", "lakekeeper_user"),
 	"/lakekeeper_user.v1.LakekeeperUserService/RemoveUser": credential("lakekeeper_user.remove", "lakekeeper_user").uid("user_id"),
+	"/lakekeeper_user.v1.LakekeeperUserService/UpdateUser": credential("lakekeeper_user.update", "lakekeeper_user").uid("user_id"),
 	"/lakekeeper_user.v1.LakekeeperUserService/ListUsers":  none,
+	"/lakekeeper_user.v1.LakekeeperUserService/GetUser":    none,
 	// A person's own read marks.
 	"/notification.v1.NotificationService/GetUnreadCount":      none,
 	"/notification.v1.NotificationService/ListNotifications":   none,
@@ -200,6 +202,7 @@ var auditRPCs = map[string]auditSpec{
 	// Warehouses.
 	"/warehouse.v1.WarehouseService/CreateWarehouse": change("warehouse.create", "warehouse"),
 	"/warehouse.v1.WarehouseService/UpdateWarehouse": change("warehouse.update", "warehouse"),
+	"/warehouse.v1.WarehouseService/DeleteWarehouse": change("warehouse.delete", "warehouse"),
 	"/warehouse.v1.WarehouseService/GetWarehouse":    none,
 	"/warehouse.v1.WarehouseService/ListWarehouses":  none,
 	// Workflows.
@@ -504,6 +507,15 @@ func fromResponseField(c *workspace.AuditCompletion, spec auditSpec, name protor
 	case "user":
 		c.ResourceUID = cmpOr(c.ResourceUID, stringField(sub, fieldID))
 		c.ResourceName = cmpOr(c.ResourceName, c.ResourceUID)
+		if v := stringField(sub, fieldVersion); v != "" {
+			c.VersionAfter = v
+		}
+		return
+	case "mirror":
+		// One per repository, named by the request; only the version is new.
+		if v := stringField(sub, fieldVersion); v != "" {
+			c.VersionAfter = v
+		}
 		return
 	}
 	if spec.pathResource || !hasField(sub, fieldID) {

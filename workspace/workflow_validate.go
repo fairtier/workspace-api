@@ -57,6 +57,68 @@ func ValidateWorkflowDefinition(ctx context.Context, pipelines PipelineReader, t
 	return nil
 }
 
+// TransformationNameReader looks a transformation up by its name (slug).
+type TransformationNameReader interface {
+	GetTransformationByName(ctx context.Context, customerSlug, name string) (*Transformation, error)
+}
+
+// resolveStepNames lets an API save name a step's target by its name, as a
+// workflow file does (WorkflowStep.RefName, the wire's ref_slug): a step
+// with a name and no id takes the id of the target of that name, and one
+// with both must name the same target. The workflow is then checked as
+// ever, by id.
+func (s *WorkflowService) resolveStepNames(ctx context.Context, customerSlug string, steps []WorkflowStep) error {
+	for i := range steps {
+		step := &steps[i]
+		name := strings.TrimSpace(step.RefName)
+		step.RefName = ""
+		if name == "" {
+			continue
+		}
+		id, err := s.stepTargetByName(ctx, customerSlug, step.Kind, name)
+		field := fmt.Sprintf("steps[%d].ref_slug", i)
+		switch {
+		case errors.Is(err, ErrPipelineNotFound) || errors.Is(err, ErrTransformationNotFound):
+			return &ErrInvalidWorkflow{Field: field, Msg: fmt.Sprintf("this workspace has no %s named %q", step.Kind, name)}
+		case err != nil:
+			return err
+		case step.RefID() == "":
+			*step = NewWorkflowStep(step.Kind, id)
+		case step.RefID() != id:
+			return &ErrInvalidWorkflow{Field: field, Msg: fmt.Sprintf("ref_slug %q names another %s than ref_id", name, step.Kind)}
+		}
+	}
+	return nil
+}
+
+// stepTargetByName is the id of the pipeline or transformation of a name.
+func (s *WorkflowService) stepTargetByName(ctx context.Context, customerSlug string, kind WorkflowStepKind, name string) (string, error) {
+	switch kind {
+	case StepKindPipeline:
+		r, ok := s.Pipelines.(PipelineNameReader)
+		if !ok {
+			return "", ErrPipelineNotFound
+		}
+		p, err := r.GetPipelineByName(ctx, customerSlug, name)
+		if err != nil {
+			return "", err
+		}
+		return string(p.ID), nil
+	case StepKindTransformation:
+		r, ok := s.Transformations.(TransformationNameReader)
+		if !ok {
+			return "", ErrTransformationNotFound
+		}
+		t, err := r.GetTransformationByName(ctx, customerSlug, name)
+		if err != nil {
+			return "", err
+		}
+		return string(t.ID), nil
+	}
+	// An unknown kind is refused by the shape check.
+	return "", nil
+}
+
 // validateStepShape checks the step list without touching the store: count,
 // kinds, id syntax, and no target twice.
 func validateStepShape(steps []WorkflowStep) error {

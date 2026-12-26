@@ -41,8 +41,16 @@ func (l labelStore) SetWarehouseLabel(_ context.Context, _ string, w core.Wareho
 	if err := pre.Check("warehouse", cur.Version); err != nil {
 		return 0, err
 	}
-	l[w.ID] = workspace.WarehouseLabel{DisplayName: w.DisplayName, Version: cur.Version + 1}
+	l[w.ID] = workspace.WarehouseLabel{DisplayName: w.DisplayName, CredentialFingerprint: w.CredentialFingerprint, Version: cur.Version + 1}
 	return cur.Version + 1, nil
+}
+
+func (l labelStore) DeleteWarehouseLabel(_ context.Context, _, id string, pre workspace.Precondition) error {
+	if err := pre.Check("warehouse", l[id].Version); err != nil {
+		return err
+	}
+	delete(l, id)
+	return nil
 }
 
 func warehouseService(lk *catalogLakekeeper, labels labelStore) *workspace.WarehouseService {

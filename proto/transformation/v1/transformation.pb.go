@@ -102,9 +102,18 @@ type Transformation struct {
 	// repository or the API (its git credentials and schemas included); not by
 	// a run or by changes to the dbt project's own files. Opaque: compare it for equality only, and send
 	// it back as expected_version to update or delete only what was read.
-	Version       string `protobuf:"bytes,21,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version string `protobuf:"bytes,21,opt,name=version,proto3" json:"version,omitempty"`
+	// Whether git credentials for a connected repository are stored. This and
+	// git_credentials_fingerprint are set by GetTransformation and by the
+	// answers of the saves; a list reads no credentials and leaves both unset.
+	HasGitCredentials bool `protobuf:"varint,22,opt,name=has_git_credentials,json=hasGitCredentials,proto3" json:"has_git_credentials,omitempty"`
+	// A fingerprint of the stored git credentials, never the credentials: it
+	// changes whenever they change, and is keyed with the workspace's
+	// credential key (see pipeline.v1.Pipeline.source_credentials_fingerprint).
+	// Empty when none are stored, or when the workspace has no credential key.
+	GitCredentialsFingerprint string `protobuf:"bytes,23,opt,name=git_credentials_fingerprint,json=gitCredentialsFingerprint,proto3" json:"git_credentials_fingerprint,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *Transformation) Reset() {
@@ -280,6 +289,20 @@ func (x *Transformation) GetDeletionRefused() bool {
 func (x *Transformation) GetVersion() string {
 	if x != nil {
 		return x.Version
+	}
+	return ""
+}
+
+func (x *Transformation) GetHasGitCredentials() bool {
+	if x != nil {
+		return x.HasGitCredentials
+	}
+	return false
+}
+
+func (x *Transformation) GetGitCredentialsFingerprint() string {
+	if x != nil {
+		return x.GitCredentialsFingerprint
 	}
 	return ""
 }
@@ -844,8 +867,11 @@ type UpdateTransformationRequest struct {
 	// the current version: read it again and redo the change. Empty is not
 	// checked (a client that sends none overwrites whatever is there).
 	ExpectedVersion string `protobuf:"bytes,14,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Drop the stored git credentials (an empty git_credentials keeps them).
+	// Not together with git_credentials (INVALID_ARGUMENT).
+	ClearGitCredentials bool `protobuf:"varint,15,opt,name=clear_git_credentials,json=clearGitCredentials,proto3" json:"clear_git_credentials,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *UpdateTransformationRequest) Reset() {
@@ -974,6 +1000,13 @@ func (x *UpdateTransformationRequest) GetExpectedVersion() string {
 		return x.ExpectedVersion
 	}
 	return ""
+}
+
+func (x *UpdateTransformationRequest) GetClearGitCredentials() bool {
+	if x != nil {
+		return x.ClearGitCredentials
+	}
+	return false
 }
 
 // SchemaList is a list of catalog namespaces, wrapped so that "not sent" and
@@ -1758,7 +1791,7 @@ var File_transformation_proto protoreflect.FileDescriptor
 
 const file_transformation_proto_rawDesc = "" +
 	"\n" +
-	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\xd3\x05\n" +
+	"\x14transformation.proto\x12\x11transformation.v1\x1a\x0epipeline.proto\"\xc3\x06\n" +
 	"\x0eTransformation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -1783,7 +1816,9 @@ const file_transformation_proto_rawDesc = "" +
 	"\x10refused_blob_sha\x18\x12 \x01(\tR\x0erefusedBlobSha\x12)\n" +
 	"\x10deletion_pending\x18\x13 \x01(\bR\x0fdeletionPending\x12)\n" +
 	"\x10deletion_refused\x18\x14 \x01(\bR\x0fdeletionRefused\x12\x18\n" +
-	"\aversion\x18\x15 \x01(\tR\aversion\"\xbe\x03\n" +
+	"\aversion\x18\x15 \x01(\tR\aversion\x12.\n" +
+	"\x13has_git_credentials\x18\x16 \x01(\bR\x11hasGitCredentials\x12>\n" +
+	"\x1bgit_credentials_fingerprint\x18\x17 \x01(\tR\x19gitCredentialsFingerprint\"\xbe\x03\n" +
 	"\x11TransformationRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11transformation_id\x18\x02 \x01(\tR\x10transformationId\x12\x16\n" +
@@ -1827,7 +1862,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\x19GetTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\x12E\n" +
 	"\vrecent_runs\x18\x02 \x03(\v2$.transformation.v1.TransformationRunR\n" +
-	"recentRuns\"\x93\x04\n" +
+	"recentRuns\"\xc7\x04\n" +
 	"\x1bUpdateTransformationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1843,7 +1878,8 @@ const file_transformation_proto_rawDesc = "" +
 	"\fdisplay_name\x18\v \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\f \x01(\tR\x04slug\x12=\n" +
 	"\x1btrigger_after_pipeline_slug\x18\r \x01(\tR\x18triggerAfterPipelineSlug\x12)\n" +
-	"\x10expected_version\x18\x0e \x01(\tR\x0fexpectedVersion\"\"\n" +
+	"\x10expected_version\x18\x0e \x01(\tR\x0fexpectedVersion\x122\n" +
+	"\x15clear_git_credentials\x18\x0f \x01(\bR\x13clearGitCredentials\"\"\n" +
 	"\n" +
 	"SchemaList\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"i\n" +

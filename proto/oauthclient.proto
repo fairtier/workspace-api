@@ -60,6 +60,14 @@ message GetOAuthClientResponse {
   string updated_at = 6;
   // Subject of the user who last saved it, empty when never saved.
   string updated_by = 7;
+  // The stored pair's version: it changes on every save, through any
+  // client; "0" while none is stored. Opaque: compare it for equality only,
+  // and send it back as expected_version.
+  string version = 8;
+  // A fingerprint of the stored client secret, never the secret: it changes
+  // whenever the secret does. Keyed with the workspace's credential key;
+  // empty when none is stored or the workspace has no credential key.
+  string client_secret_fingerprint = 9;
 }
 
 message SetOAuthClientRequest {
@@ -69,6 +77,12 @@ message SetOAuthClientRequest {
   string client_id = 2;
   // OAuth client secret. Write-only — never returned by GetOAuthClient.
   string client_secret = 3 [debug_redact = true];
+  // Optional: the version (GetOAuthClientResponse.version) this save was made
+  // against; "0" saves only when none is stored yet. When the pair has
+  // changed since, nothing is written and the call fails with ABORTED and a
+  // pipeline.v1.VersionConflict detail carrying the current version. Empty
+  // is not checked.
+  string expected_version = 4;
 }
 
 message SetOAuthClientResponse {
@@ -79,6 +93,9 @@ message SetOAuthClientResponse {
 message DeleteOAuthClientRequest {
   // Provider key; empty defaults to "google".
   string provider = 1;
+  // Optional: the version this delete was made against (see
+  // SetOAuthClientRequest.expected_version). Empty is not checked.
+  string expected_version = 2;
 }
 
 message DeleteOAuthClientResponse {}

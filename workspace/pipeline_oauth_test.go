@@ -34,8 +34,8 @@ type mockOAuthClientStore struct {
 	client *workspace.OAuthClient
 }
 
-func (m *mockOAuthClientStore) UpsertOAuthClient(context.Context, *workspace.OAuthClient) error {
-	return nil
+func (m *mockOAuthClientStore) UpsertOAuthClient(context.Context, *workspace.OAuthClient, workspace.Precondition) (int64, error) {
+	return 1, nil
 }
 
 func (m *mockOAuthClientStore) GetOAuthClient(_ context.Context, _, _ string) (*workspace.OAuthClient, error) {
@@ -45,7 +45,9 @@ func (m *mockOAuthClientStore) GetOAuthClient(_ context.Context, _, _ string) (*
 	return m.client, nil
 }
 
-func (m *mockOAuthClientStore) DeleteOAuthClient(context.Context, string, string) error { return nil }
+func (m *mockOAuthClientStore) DeleteOAuthClient(context.Context, string, string, workspace.Precondition) error {
+	return nil
+}
 
 func acmeOAuthClient(clientID, clientSecret string) *mockOAuthClientStore {
 	return &mockOAuthClientStore{client: &workspace.OAuthClient{

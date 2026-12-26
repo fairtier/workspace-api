@@ -105,7 +105,7 @@ func (s *BoxRepoServer) GetFileAtRef(ctx context.Context, req *connect.Request[b
 
 // SetPushMirror configures (or replaces) a box repo's push mirror to the
 // customer's own remote. The remote credential passes through to the box's
-// Gitea and is never persisted centrally.
+// Gitea and is never persisted centrally; only its fingerprint is kept.
 func (s *BoxRepoServer) SetPushMirror(ctx context.Context, req *connect.Request[boxrepov1.SetPushMirrorRequest]) (*connect.Response[boxrepov1.SetPushMirrorResponse], error) {
 	// A mirror sends the whole repository wherever it points: a person's
 	// act, never a token's.
@@ -116,11 +116,15 @@ func (s *BoxRepoServer) SetPushMirror(ctx context.Context, req *connect.Request[
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-
-	if err := s.Service.SetPushMirror(ctx, callerID, req.Msg.Repo, req.Msg.RemoteUrl, req.Msg.RemoteUsername, req.Msg.RemotePassword); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.Service.SetPushMirror(ctx, callerID, req.Msg.Repo, req.Msg.RemoteUrl, req.Msg.RemoteUsername, req.Msg.RemotePassword, pre)
+	if err != nil {
 		return nil, boxRepoError(err)
 	}
-	return connect.NewResponse(&boxrepov1.SetPushMirrorResponse{}), nil
+	return connect.NewResponse(&boxrepov1.SetPushMirrorResponse{Mirror: pushMirrorProto(m)}), nil
 }
 
 // GetPushMirror returns a box repo's mirror status (credential-stripped).
@@ -135,14 +139,22 @@ func (s *BoxRepoServer) GetPushMirror(ctx context.Context, req *connect.Request[
 		return nil, boxRepoError(err)
 	}
 	if !ok {
-		return connect.NewResponse(&boxrepov1.GetPushMirrorResponse{Configured: false}), nil
+		return connect.NewResponse(&boxrepov1.GetPushMirrorResponse{Configured: false, Version: versionToPB(0)}), nil
 	}
-	return connect.NewResponse(&boxrepov1.GetPushMirrorResponse{
-		Configured: true,
-		RemoteUrl:  mirror.RemoteURL,
-		LastUpdate: mirror.LastUpdate,
-		LastError:  mirror.LastError,
-	}), nil
+	return connect.NewResponse(pushMirrorProto(mirror)), nil
+}
+
+// pushMirrorProto is the wire form of a configured mirror.
+func pushMirrorProto(m *workspace.PushMirror) *boxrepov1.GetPushMirrorResponse {
+	return &boxrepov1.GetPushMirrorResponse{
+		Configured:                true,
+		RemoteUrl:                 m.RemoteURL,
+		LastUpdate:                m.LastUpdate,
+		LastError:                 m.LastError,
+		RemoteUsername:            m.RemoteUsername,
+		RemotePasswordFingerprint: m.PasswordFingerprint,
+		Version:                   versionToPB(m.Version),
+	}
 }
 
 // DeletePushMirror removes a box repo's push mirror.
@@ -151,8 +163,11 @@ func (s *BoxRepoServer) DeletePushMirror(ctx context.Context, req *connect.Reque
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-
-	if err := s.Service.DeletePushMirror(ctx, callerID, req.Msg.Repo); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeletePushMirror(ctx, callerID, req.Msg.Repo, pre); err != nil {
 		return nil, boxRepoError(err)
 	}
 	return connect.NewResponse(&boxrepov1.DeletePushMirrorResponse{}), nil

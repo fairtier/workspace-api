@@ -21,6 +21,9 @@ const (
 	// DependantTransformation is a transformation set to run after the
 	// pipeline (trigger_after_pipeline_id).
 	DependantTransformation DependantKind = "transformation"
+	// DependantLakekeeperUser is a catalog service account granted a role
+	// on the warehouse being deleted.
+	DependantLakekeeperUser DependantKind = "lakekeeper_user"
 )
 
 // Dependant is one resource that still names a pipeline or a transformation:
@@ -71,6 +74,9 @@ func (e *ErrInUse) Wording() string {
 		parts = append(parts, p)
 	}
 	if p := namedList("transformation", "transformations", e.Slugs(DependantTransformation)); p != "" {
+		parts = append(parts, p)
+	}
+	if p := namedList("catalog service account", "catalog service accounts", e.Slugs(DependantLakekeeperUser)); p != "" {
 		parts = append(parts, p)
 	}
 	return strings.Join(parts, " and ")

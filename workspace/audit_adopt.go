@@ -103,20 +103,22 @@ func finishGitChange(ctx context.Context, s *AuditScope, uid string, err error) 
 // beginSystemChange begins the event of a change the workspace makes on its
 // own to a resource's row (not a file): the actor is the scope's component,
 // or the workspace when the work runs under a request.
-func beginSystemChange(ctx context.Context, slug, action, kind, name, uid string) (*AuditScope, error) {
+// It returns the event's context: a commit made under it (the converge that
+// writes the change to the repo) is listed on the event when it is the
+// resource's own file, and is a child event of it otherwise.
+func beginSystemChange(ctx context.Context, slug, action, kind, name, uid string) (context.Context, *AuditScope, error) {
 	scope := AuditScopeFromContext(ctx)
 	if scope == nil || scope.auditor == nil || scope.auditor.Log == nil {
-		return nil, nil
+		return ctx, nil, nil
 	}
 	actor := scope.childActor
 	if actor.Kind == "" {
 		actor = AuditActor{Kind: AuditActorSystem, ID: "workspace", CredentialKind: AuditCredNone, Client: AuditClientSystem}
 	}
-	_, s, err := scope.auditor.Begin(ctx, &AuditEvent{
+	return scope.auditor.Begin(ctx, &AuditEvent{
 		CustomerSlug: slug, ParentID: scope.ID(), Category: AuditSystem, Action: action, Procedure: "system",
 		Actor: actor, ResourceKind: kind, ResourceName: name, ResourceUID: uid,
 	})
-	return s, err
 }
 
 // recordGitRefusal writes the event of a git change the workspace did not

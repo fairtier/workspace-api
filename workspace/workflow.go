@@ -142,7 +142,8 @@ type WorkflowStep struct {
 	TransformationID TransformationID
 
 	// Read-only, filled by the store from the referenced row: its display
-	// name, whether it is enabled and its name (slug).
+	// name, whether it is enabled and its name (slug). On an API save,
+	// RefName may name the target instead of its id (resolveStepNames).
 	Name       string
 	RefEnabled bool
 	RefName    string
@@ -219,10 +220,11 @@ type WorkflowRepository interface {
 	ListWorkflowsByCustomer(ctx context.Context, customerSlug string) ([]Workflow, error)
 	// UpdateWorkflow rewrites the workflow and replaces its steps atomically.
 	UpdateWorkflow(ctx context.Context, w *Workflow) error
-	// SetWorkflowEnabled sets only the enabled flag (and updated_at).
+	// SetWorkflowEnabled sets only the enabled flag (and updated_at), and
+	// returns the version it left the workflow at.
 	// SetWorkflowEnabled and DeleteWorkflow refuse a write against a
 	// version the workflow is not at (*ErrVersionConflict) when pre names one.
-	SetWorkflowEnabled(ctx context.Context, id WorkflowID, enabled bool, at time.Time, pre Precondition) error
+	SetWorkflowEnabled(ctx context.Context, id WorkflowID, enabled bool, at time.Time, pre Precondition) (int64, error)
 	DeleteWorkflow(ctx context.Context, id WorkflowID, pre Precondition) error
 
 	// GetEnabledWorkflows returns every enabled workflow plus any disabled
@@ -355,6 +357,9 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
+		return nil, err
 	}
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
@@ -513,6 +518,9 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := w.IfVersion.Check("workflow", existing.Version); err != nil {
 		return nil, err
 	}
+	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
+		return nil, err
+	}
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
@@ -549,11 +557,14 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 	if err := pre.Check("workflow", w.Version); err != nil {
 		return nil, err
 	}
-	if err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now(), pre); err != nil {
+	version, err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now(), pre)
+	if err != nil {
 		return nil, fmt.Errorf("set workflow enabled: %w", err)
 	}
 	if err := s.commitOrCompensate(ctx, callerID, ws.Slug, "set enabled", id, w.Name, nil, func(ctx context.Context) error {
-		return s.Workflows.SetWorkflowEnabled(ctx, id, w.Enabled, w.UpdatedAt, Precondition{})
+		// Only over this change's own write (see PipelineService.finishUpdate).
+		_, err := s.Workflows.SetWorkflowEnabled(ctx, id, w.Enabled, w.UpdatedAt, IfVersion(version))
+		return err
 	}); err != nil {
 		return nil, err
 	}

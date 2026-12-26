@@ -35,12 +35,7 @@ func (s *LakekeeperUserServer) AddUser(ctx context.Context, req *connect.Request
 	}
 
 	return connect.NewResponse(&lakekeeperuserv1.AddUserResponse{
-		User: &lakekeeperuserv1.LakekeeperUser{
-			Id:        result.ID,
-			Name:      result.Name,
-			Role:      result.Role,
-			Warehouse: result.Warehouse,
-		},
+		User:         lakekeeperUserProto(result),
 		ClientId:     result.ClientID,
 		ClientSecret: result.ClientSecret,
 	}), nil
@@ -59,7 +54,11 @@ func (s *LakekeeperUserServer) RemoveUser(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	if err := s.Service.RemoveUser(ctx, callerID, req.Msg.UserId); err != nil {
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.RemoveUser(ctx, callerID, req.Msg.UserId, pre); err != nil {
 		return nil, domainError(err)
 	}
 
@@ -81,16 +80,62 @@ func (s *LakekeeperUserServer) ListUsers(ctx context.Context, req *connect.Reque
 	}
 
 	users := make([]*lakekeeperuserv1.LakekeeperUser, 0, len(results))
-	for _, r := range results {
-		users = append(users, &lakekeeperuserv1.LakekeeperUser{
-			Id:        r.ID,
-			Name:      r.Name,
-			Role:      r.Role,
-			Warehouse: r.Warehouse,
-		})
+	for i := range results {
+		users = append(users, lakekeeperUserProto(&results[i]))
 	}
 
 	return connect.NewResponse(&lakekeeperuserv1.ListUsersResponse{
 		Users: users,
 	}), nil
+}
+
+func (s *LakekeeperUserServer) GetUser(ctx context.Context, req *connect.Request[lakekeeperuserv1.GetUserRequest]) (*connect.Response[lakekeeperuserv1.GetUserResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
+	if (req.Msg.Id == "") == (req.Msg.Name == "") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("exactly one of id and name is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	u, err := s.Service.GetUser(ctx, callerID, req.Msg.Id, req.Msg.Name)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&lakekeeperuserv1.GetUserResponse{User: lakekeeperUserProto(u)}), nil
+}
+
+func (s *LakekeeperUserServer) UpdateUser(ctx context.Context, req *connect.Request[lakekeeperuserv1.UpdateUserRequest]) (*connect.Response[lakekeeperuserv1.UpdateUserResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
+	if req.Msg.UserId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user_id is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Service.UpdateUser(ctx, callerID, req.Msg.UserId, req.Msg.Role, req.Msg.WarehouseName, pre)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&lakekeeperuserv1.UpdateUserResponse{User: lakekeeperUserProto(u)}), nil
+}
+
+func lakekeeperUserProto(r *workspace.LakekeeperUserResult) *lakekeeperuserv1.LakekeeperUser {
+	return &lakekeeperuserv1.LakekeeperUser{
+		Id:        r.ID,
+		Name:      r.Name,
+		Role:      r.Role,
+		Warehouse: r.Warehouse,
+		ClientId:  r.ClientID,
+		Version:   versionToPB(r.Version),
+	}
 }

@@ -38,10 +38,19 @@ service ConnectionService {
   // different account.
   rpc CreateConnection(CreateConnectionRequest) returns (CreateConnectionResponse) {}
 
-  // UpdateConnection changes a connection's display name. The slug cannot
-  // change: a request whose slug is set and differs is refused
+  // UpdateConnection changes a connection in place: its display name, and
+  // with google_grant_id its authorization (a reconnect of this one
+  // connection, keeping its id and slug, so every pipeline using it follows).
+  // A field left empty keeps what the connection has. The slug and the type
+  // cannot change: a request whose slug is set and differs is refused
   // (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
   // connection, and their files keep naming it by its slug.
+  //
+  // A grant is spent only once the request has passed every other check, the
+  // version included. A grant for a Google account another connection of the
+  // workspace holds is refused with ALREADY_EXISTS (reconnect that one
+  // instead); the grant is spent by then, since which account it is for is
+  // known only once it is redeemed.
   rpc UpdateConnection(UpdateConnectionRequest) returns (UpdateConnectionResponse) {}
 
   // DeleteConnection removes a connection. Refused with FailedPrecondition
@@ -86,6 +95,11 @@ message Connection {
   // credentials). Opaque: compare it for equality only, and send
   // it back as expected_version to update or delete only what was read.
   string version = 10;
+  // A fingerprint of the stored authorization, never the token: it changes
+  // on every reconnect. Keyed with the workspace's credential key, so
+  // nothing outside the workspace can test a guess against it; empty when
+  // the workspace has no credential key. Compare it for equality only.
+  string credentials_fingerprint = 11;
 }
 
 message ListConnectionsRequest {}
@@ -143,6 +157,12 @@ message UpdateConnectionRequest {
   // the current version: read it again and redo the change. Empty is not
   // checked (a client that sends none overwrites whatever is there).
   string expected_version = 4;
+  // A new authorization for this connection; none keeps the current one.
+  oneof source {
+    // A grant_id from the Google consent popup (one-time use), for a
+    // "google" connection only (INVALID_ARGUMENT otherwise).
+    string google_grant_id = 5 [debug_redact = true];
+  }
 }
 
 message UpdateConnectionResponse {

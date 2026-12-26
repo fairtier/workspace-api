@@ -97,7 +97,8 @@ message WorkflowStep {
   // "pipeline" or "transformation".
   string kind = 1;
   // UUID of the pipeline or transformation (per kind) this step runs. It must
-  // belong to the same workspace as the workflow.
+  // belong to the same workspace as the workflow. On input, ref_slug may name
+  // it instead.
   string ref_id = 2;
   // Output only: the referenced pipeline's or transformation's current
   // display name. Ignored on input.
@@ -105,8 +106,10 @@ message WorkflowStep {
   // Output only: zero-based position in the workflow. On input, order is the
   // order of the repeated field.
   int32 position = 4;
-  // Output only: the referenced pipeline's or transformation's slug, the key
-  // a workflow file names it by. Ignored on input.
+  // The referenced pipeline's or transformation's slug, the key a workflow
+  // file names it by. On input it names the target in place of ref_id (by
+  // name, as a file does); given with ref_id, both must name the same one
+  // (INVALID_ARGUMENT otherwise).
   string ref_slug = 5;
 }
 
@@ -226,7 +229,7 @@ message CreateWorkflowRequest {
   string description = 2;
   string schedule = 3;
   // Steps in run order: 1 to 20, each pipeline/transformation at most once.
-  // Only kind and ref_id are read.
+  // Only kind, ref_id and ref_slug are read.
   repeated WorkflowStep steps = 4;
   // Whether the schedule is on. Absent means true (the behaviour before this
   // field existed); set false to create a workflow paused.

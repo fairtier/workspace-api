@@ -25,6 +25,32 @@ type Warehouse struct {
 	// Version is the workspace API's version of the warehouse (its display
 	// name row; 0 while it has none). Lakekeeper has no such field.
 	Version int64
+	// Storage is where the catalog says the warehouse keeps its files; nil
+	// for a storage of another kind than S3.
+	Storage *WarehouseStorage
+	// CredentialFingerprint is the workspace API's fingerprint of the
+	// storage credential it last set ("" when it set none): Lakekeeper never
+	// returns the credential.
+	CredentialFingerprint string
+	// IsDefault marks the workspace's own warehouse (the workspace API's
+	// resolution, not Lakekeeper's).
+	IsDefault bool
+}
+
+// WarehouseStorage is a warehouse's S3 storage profile as Lakekeeper reports
+// it: the half of core.S3Config the catalog keeps readable.
+type WarehouseStorage struct {
+	Bucket          string
+	KeyPrefix       string
+	Endpoint        string
+	Region          string
+	PathStyleAccess bool
+	// StorageProvider is "aws", "cloudflare-r2" (an s3-compat flavour with an
+	// R2 endpoint) or "s3-compat".
+	StorageProvider string
+	// CredentialDelegationMode is "vended", "remote-signing" or "none".
+	CredentialDelegationMode string
+	AssumeRoleARN            string
 }
 
 // LakekeeperUser represents a user registered in Lakekeeper.

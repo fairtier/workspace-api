@@ -65,11 +65,38 @@ func (s *WarehouseServer) UpdateWarehouse(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.Service.UpdateWarehouse(ctx, callerID, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre)
+	var opts []workspace.WarehouseUpdateOption
+	if c := req.Msg.StorageCredential; c != nil {
+		opts = append(opts, workspace.WithStorageCredential(core.S3Config{
+			AccessKeyID:         c.AccessKeyId,
+			SecretAccessKey:     c.SecretAccessKey,
+			CloudflareAPIToken:  c.CloudflareApiToken,
+			CloudflareAccountID: c.CloudflareAccountId,
+		}))
+	}
+	w, err := s.Service.UpdateWarehouse(ctx, callerID, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre, opts...)
 	if err != nil {
 		return nil, domainError(err)
 	}
 	return connect.NewResponse(&warehousev1.UpdateWarehouseResponse{Warehouse: warehouseProto(w)}), nil
+}
+
+func (s *WarehouseServer) DeleteWarehouse(ctx context.Context, req *connect.Request[warehousev1.DeleteWarehouseRequest]) (*connect.Response[warehousev1.DeleteWarehouseResponse], error) {
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Service.DeleteWarehouse(ctx, callerID, req.Msg.Id, pre); err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&warehousev1.DeleteWarehouseResponse{}), nil
 }
 
 func (s *WarehouseServer) CreateWarehouse(ctx context.Context, req *connect.Request[warehousev1.CreateWarehouseRequest]) (*connect.Response[warehousev1.CreateWarehouseResponse], error) {
@@ -107,12 +134,57 @@ func (s *WarehouseServer) CreateWarehouse(ctx context.Context, req *connect.Requ
 // clients that know no slug.
 func warehouseProto(w *core.Warehouse) *warehousev1.Warehouse {
 	return &warehousev1.Warehouse{
-		Id:          w.ID,
-		Name:        w.Name,
-		Slug:        w.Name,
-		DisplayName: cmp.Or(w.DisplayName, w.Name),
-		Version:     versionToPB(w.Version),
+		Id:                           w.ID,
+		Name:                         w.Name,
+		Slug:                         w.Name,
+		DisplayName:                  cmp.Or(w.DisplayName, w.Name),
+		Version:                      versionToPB(w.Version),
+		Storage:                      warehouseStorageProto(w.Storage),
+		StorageCredentialFingerprint: w.CredentialFingerprint,
+		IsDefault:                    w.IsDefault,
 	}
+}
+
+// warehouseStorageProto is the wire form of a warehouse's storage; nil for
+// none.
+func warehouseStorageProto(st *core.WarehouseStorage) *warehousev1.WarehouseStorage {
+	if st == nil {
+		return nil
+	}
+	return &warehousev1.WarehouseStorage{
+		Bucket:                   st.Bucket,
+		KeyPrefix:                st.KeyPrefix,
+		Endpoint:                 st.Endpoint,
+		Region:                   st.Region,
+		PathStyleAccess:          st.PathStyleAccess,
+		StorageProvider:          warehouseStorageProviderFromString(st.StorageProvider),
+		CredentialDelegationMode: warehouseCredModeFromString(st.CredentialDelegationMode),
+		AssumeRoleArn:            st.AssumeRoleARN,
+	}
+}
+
+func warehouseCredModeFromString(m string) warehousev1.CredentialDelegationMode {
+	switch m {
+	case "vended":
+		return warehousev1.CredentialDelegationMode_CREDENTIAL_DELEGATION_MODE_VENDED
+	case "remote-signing":
+		return warehousev1.CredentialDelegationMode_CREDENTIAL_DELEGATION_MODE_REMOTE_SIGNING
+	case "none":
+		return warehousev1.CredentialDelegationMode_CREDENTIAL_DELEGATION_MODE_NONE
+	}
+	return warehousev1.CredentialDelegationMode_CREDENTIAL_DELEGATION_MODE_UNSPECIFIED
+}
+
+func warehouseStorageProviderFromString(p string) warehousev1.StorageProvider {
+	switch p {
+	case "aws":
+		return warehousev1.StorageProvider_STORAGE_PROVIDER_AWS
+	case "cloudflare-r2":
+		return warehousev1.StorageProvider_STORAGE_PROVIDER_CLOUDFLARE_R2
+	case "s3-compat":
+		return warehousev1.StorageProvider_STORAGE_PROVIDER_S3_COMPAT
+	}
+	return warehousev1.StorageProvider_STORAGE_PROVIDER_UNSPECIFIED
 }
 
 // warehouseS3ToCore converts the warehouse proto's S3Config (a wire-compatible

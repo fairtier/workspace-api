@@ -46,24 +46,26 @@ func (r *Repository) CreateConnection(ctx context.Context, c *workspace.Connecti
 // connection by id, so re-authorizing must reach every one of them without
 // touching a single pipeline row. Creating a second connection instead would
 // leave every existing pipeline pointing at the dead token.
-func (r *Repository) ReauthorizeConnection(ctx context.Context, customerSlug, id string, credentials json.RawMessage) error {
+func (r *Repository) ReauthorizeConnection(ctx context.Context, customerSlug, id string, credentials json.RawMessage, pre workspace.Precondition) (int64, error) {
 	encCreds, err := r.encryptCredentials(credentials)
 	if err != nil {
-		return fmt.Errorf("postgres: encrypt connection credentials: %w", err)
+		return 0, fmt.Errorf("postgres: encrypt connection credentials: %w", err)
 	}
-	res, err := r.DB.ExecContext(ctx,
+	var version int64
+	err = r.DB.QueryRowContext(ctx,
 		`UPDATE connections SET credentials = $1, status = 'active', updated_at = now()
-		 WHERE customer_slug = $2 AND id = $3`,
-		encCreds, customerSlug, id,
-	)
+		 WHERE customer_slug = $2 AND id = $3 AND (NOT $4 OR version = $5)
+		 RETURNING version`,
+		encCreds, customerSlug, id, pre.Set(), pre.Version(),
+	).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, writeRefused(ctx, r.DB, "connection", pre, workspace.ErrConnectionNotFound,
+			`SELECT version FROM connections WHERE customer_slug = $1 AND id = $2`, customerSlug, id)
+	}
 	if err != nil {
-		return fmt.Errorf("postgres: reauthorize connection: %w", err)
+		return 0, fmt.Errorf("postgres: reauthorize connection: %w", err)
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return workspace.ErrConnectionNotFound
-	}
-	return nil
+	return version, nil
 }
 
 // UpdateConnectionDisplayName renames a connection's display name; its name

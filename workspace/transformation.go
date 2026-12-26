@@ -69,6 +69,9 @@ type Transformation struct {
 	// KeepSchemas, on an update, keeps the stored Schemas instead of
 	// replacing them (the caller didn't send any).
 	KeepSchemas bool
+	// ClearGitCredentials, on an update, drops the stored git credentials
+	// instead of keeping them (an empty GitCredentials keeps).
+	ClearGitCredentials bool
 
 	// wantedDisplayName: the import pass took the name as the display name
 	// because the file's, this, was held by another transformation.
@@ -334,6 +337,13 @@ func checkKeptGitCredentials(existing *Transformation, repoURL string) error {
 // keepGitCredentials preserves existing's credentials in t unless t carries
 // new ones — and only while t's repo_url keeps their destination.
 func keepGitCredentials(existing, t *Transformation) error {
+	if t.ClearGitCredentials {
+		if !isEmptyJSON(t.GitCredentials) {
+			return &ErrInvalidSourceCredentials{Field: "clear_git_credentials", Msg: "clear_git_credentials cannot be given with git_credentials"}
+		}
+		t.GitCredentials = nil
+		return nil
+	}
 	if !isEmptyJSON(t.GitCredentials) {
 		return nil
 	}

@@ -67,3 +67,22 @@ func TestCheckKeptGitCredentials(t *testing.T) {
 		t.Errorf("no stored credentials: %v", err)
 	}
 }
+
+// clear_git_credentials drops the stored credentials, also on a move to
+// another host; it is not given with new ones.
+func TestKeepGitCredentials_Clear(t *testing.T) {
+	existing := &Transformation{RepoURL: "https://git.example.com/a", GitCredentials: []byte(`{"username":"x","token":"t"}`)}
+	tr := &Transformation{RepoURL: "https://other.example.com/b", ClearGitCredentials: true}
+	if err := keepGitCredentials(existing, tr); err != nil || tr.GitCredentials != nil {
+		t.Fatalf("clear: %v, creds %s", err, tr.GitCredentials)
+	}
+	tr = &Transformation{RepoURL: existing.RepoURL, ClearGitCredentials: true, GitCredentials: []byte(`{"token":"n"}`)}
+	var invalid *ErrInvalidSourceCredentials
+	if err := keepGitCredentials(existing, tr); !errors.As(err, &invalid) || invalid.Field != "clear_git_credentials" {
+		t.Fatalf("clear with new ones: err = %v", err)
+	}
+	tr = &Transformation{RepoURL: existing.RepoURL}
+	if err := keepGitCredentials(existing, tr); err != nil || string(tr.GitCredentials) != string(existing.GitCredentials) {
+		t.Fatalf("keep: %v, creds %s", err, tr.GitCredentials)
+	}
+}

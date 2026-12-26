@@ -57,9 +57,14 @@ type Connection struct {
 	// through any client (a reconnect included, which replaces its
 	// credentials). Opaque: compare it for equality only, and send
 	// it back as expected_version to update or delete only what was read.
-	Version       string `protobuf:"bytes,10,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version string `protobuf:"bytes,10,opt,name=version,proto3" json:"version,omitempty"`
+	// A fingerprint of the stored authorization, never the token: it changes
+	// on every reconnect. Keyed with the workspace's credential key, so
+	// nothing outside the workspace can test a guess against it; empty when
+	// the workspace has no credential key. Compare it for equality only.
+	CredentialsFingerprint string `protobuf:"bytes,11,opt,name=credentials_fingerprint,json=credentialsFingerprint,proto3" json:"credentials_fingerprint,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *Connection) Reset() {
@@ -158,6 +163,13 @@ func (x *Connection) GetSlug() string {
 func (x *Connection) GetVersion() string {
 	if x != nil {
 		return x.Version
+	}
+	return ""
+}
+
+func (x *Connection) GetCredentialsFingerprint() string {
+	if x != nil {
+		return x.CredentialsFingerprint
 	}
 	return ""
 }
@@ -501,8 +513,14 @@ type UpdateConnectionRequest struct {
 	// the current version: read it again and redo the change. Empty is not
 	// checked (a client that sends none overwrites whatever is there).
 	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// A new authorization for this connection; none keeps the current one.
+	//
+	// Types that are valid to be assigned to Source:
+	//
+	//	*UpdateConnectionRequest_GoogleGrantId
+	Source        isUpdateConnectionRequest_Source `protobuf_oneof:"source"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateConnectionRequest) Reset() {
@@ -562,6 +580,34 @@ func (x *UpdateConnectionRequest) GetExpectedVersion() string {
 	}
 	return ""
 }
+
+func (x *UpdateConnectionRequest) GetSource() isUpdateConnectionRequest_Source {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *UpdateConnectionRequest) GetGoogleGrantId() string {
+	if x != nil {
+		if x, ok := x.Source.(*UpdateConnectionRequest_GoogleGrantId); ok {
+			return x.GoogleGrantId
+		}
+	}
+	return ""
+}
+
+type isUpdateConnectionRequest_Source interface {
+	isUpdateConnectionRequest_Source()
+}
+
+type UpdateConnectionRequest_GoogleGrantId struct {
+	// A grant_id from the Google consent popup (one-time use), for a
+	// "google" connection only (INVALID_ARGUMENT otherwise).
+	GoogleGrantId string `protobuf:"bytes,5,opt,name=google_grant_id,json=googleGrantId,proto3,oneof"`
+}
+
+func (*UpdateConnectionRequest_GoogleGrantId) isUpdateConnectionRequest_Source() {}
 
 type UpdateConnectionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -704,7 +750,7 @@ var File_connection_proto protoreflect.FileDescriptor
 
 const file_connection_proto_rawDesc = "" +
 	"\n" +
-	"\x10connection.proto\x12\rconnection.v1\"\xfa\x01\n" +
+	"\x10connection.proto\x12\rconnection.v1\"\xb3\x02\n" +
 	"\n" +
 	"Connection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -718,7 +764,8 @@ const file_connection_proto_rawDesc = "" +
 	"\fdisplay_name\x18\b \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\t \x01(\tR\x04slug\x12\x18\n" +
 	"\aversion\x18\n" +
-	" \x01(\tR\aversion\"\x18\n" +
+	" \x01(\tR\aversion\x127\n" +
+	"\x17credentials_fingerprint\x18\v \x01(\tR\x16credentialsFingerprint\"\x18\n" +
 	"\x16ListConnectionsRequest\"V\n" +
 	"\x17ListConnectionsResponse\x12;\n" +
 	"\vconnections\x18\x01 \x03(\v2\x19.connection.v1.ConnectionR\vconnections\":\n" +
@@ -738,12 +785,14 @@ const file_connection_proto_rawDesc = "" +
 	"\x18CreateConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
-	"connection\"\x8b\x01\n" +
+	"connection\"\xc4\x01\n" +
 	"\x17UpdateConnectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12)\n" +
-	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"U\n" +
+	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\x12-\n" +
+	"\x0fgoogle_grant_id\x18\x05 \x01(\tB\x03\x80\x01\x01H\x00R\rgoogleGrantIdB\b\n" +
+	"\x06source\"U\n" +
 	"\x18UpdateConnectionResponse\x129\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x19.connection.v1.ConnectionR\n" +
@@ -814,6 +863,9 @@ func file_connection_proto_init() {
 	}
 	file_connection_proto_msgTypes[5].OneofWrappers = []any{
 		(*CreateConnectionRequest_GoogleGrantId)(nil),
+	}
+	file_connection_proto_msgTypes[7].OneofWrappers = []any{
+		(*UpdateConnectionRequest_GoogleGrantId)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -132,7 +132,38 @@ func (m *PipelineMirror) checkDefinitionWrite(ctx context.Context, customerSlug 
 	if err := refuseDefinitionWrite(w, owner, reason); err != nil {
 		return err
 	}
-	return refuseEnabling(w.Content, owner)
+	enabled := false
+	if owner != nil {
+		if enabled, err = m.enabledInRepo(ctx, st, w.Path, row, owner); err != nil {
+			return err
+		}
+	}
+	return refuseEnabling(w.Content, owner, enabled)
+}
+
+// enabledInRepo is whether owner, the pipeline whose file filePath is,
+// counts as enabled for the write: its row says so, and so does the file as
+// it is now in the repo. A push not taken in yet that disables it (or
+// deletes the file) holds until the next sweep, and a write made meanwhile
+// must not undo it unseen. The file is read only when it is not the one the
+// workspace last rendered or took in.
+func (m *PipelineMirror) enabledInRepo(ctx context.Context, st *pipelineAdoptState, filePath string, row PipelineDefinitionRender, owner *Pipeline) (bool, error) {
+	if !owner.Enabled {
+		return false, nil
+	}
+	sha, inTree := st.yamlTree[filePath]
+	switch {
+	case !inTree:
+		return false, nil
+	case sha == row.BlobSHA:
+		return true, nil
+	}
+	content, _, err := st.client.GetContents(ctx, pipelinesRepo, filePath)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", filePath, err)
+	}
+	// The worker reads a missing enabled as false (pipelineFile.Enabled).
+	return currentFileEnabled(content, true, true, false), nil
 }
 
 // Messages of refuseEnabling.
@@ -148,8 +179,9 @@ const (
 // existing connection named, stays as git allows it. Why: an agent acting on
 // data that carries instructions must not set a new load running on its own
 // (docs/mcp.md § "A pipeline as a file"). Runs on a file the checks passed,
-// so it parses.
-func refuseEnabling(content string, owner *Pipeline) error {
+// so it parses. ownerEnabled is whether owner counts as enabled
+// (enabledInRepo).
+func refuseEnabling(content string, owner *Pipeline, ownerEnabled bool) error {
 	doc, reason := decodeDefinition(content)
 	if reason != "" {
 		return &ErrInvalidSourceConfig{Field: "content", Msg: reason}
@@ -158,7 +190,7 @@ func refuseEnabling(content string, owner *Pipeline) error {
 	switch {
 	case owner == nil && (!set || enabled != false):
 		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgNewFileEnabled}
-	case owner != nil && !owner.Enabled && set && enabled == true:
+	case owner != nil && !ownerEnabled && set && enabled == true:
 		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgEditEnables}
 	}
 	return nil

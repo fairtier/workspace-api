@@ -1,8 +1,11 @@
 # Dashboards: does a save load?
 
 A workspace's dashboards are a [Rill](https://www.rilldata.com) project kept in
-the workspace's `rill` git repository. A save from the Console's editor, or a
-`write_repo_file` from an agent, is a commit to that repo. Rill runs on a
+the workspace's `rill` git repository. A save from the Console's editor is a
+commit to that repo's default branch. An agent's `write_repo_file` is a
+proposal: a commit to a branch `proposal/<name>` that Rill never reads, until
+a person merges its pull request ([docs/mcp.md](./mcp.md#code-an-agent-writes-is-a-proposal));
+the merged file is then a commit like the Console's. Rill runs on a
 separate clone of it, which the Rill project's snapshot sidecar fast-forwards
 every few seconds; Rill's file watcher then reparses the project and
 reconciles what changed. So a successful commit says nothing yet about
@@ -10,8 +13,9 @@ whether Rill accepted the file.
 
 `dashboard.v1.DashboardService.GetChangeStatus` asks Rill. The Console shows
 the answer under the editor after every save to `rill`; the MCP
-`write_repo_file` waits up to 20 s for it, and `get_repo_file_status` asks
-again later.
+`get_repo_file_status` asks for a merged file (path and blob sha), and
+`write_repo_file` would wait up to 20 s for it after a commit to the default
+branch, which an agent's write no longer is.
 
 Everything it talks to runs next to the API: Rill, the snapshot sidecar and
 Gitea. It adds no process and reaches no FairTier service.

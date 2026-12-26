@@ -11,13 +11,16 @@ import "context"
 // sends can set it.
 //
 // One rule holds on every agent route: an agent starts no data flow. A
-// pipeline or workflow it creates starts disabled, it may not turn a
-// disabled one on, and it may not run a disabled one (docs/mcp.md § "No new
-// data flow from an agent"). Why: an agent acts on what it reads (table
-// contents, files, error messages), and data that carries instructions must
-// not be enough to start loading from somewhere new or on a schedule nobody
-// chose. Disabling, editing what already runs, and testing a source's
-// connection stay open. A person enables and runs in the Console.
+// pipeline, workflow or transformation it creates starts disabled, it may
+// not turn a disabled one on, it may not run a disabled one, and it may not
+// point a transformation at other code (docs/mcp.md § "No new data flow
+// from an agent"). Code an engine runs, which has no off switch, it changes
+// only as a proposal a person merges (proposal.go). Why: an agent acts on
+// what it reads (table contents, files, error messages), and data that
+// carries instructions must not be enough to start loading from somewhere
+// new or on a schedule nobody chose. Disabling, editing what already runs,
+// and testing a source's connection stay open. A person enables and runs in
+// the Console, and merges in git.
 
 type agentCallKey struct{}
 

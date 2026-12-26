@@ -67,7 +67,8 @@ type BoxRepoServiceClient interface {
 	// GetFile returns one file's content and its blob sha (used as the
 	// optimistic-concurrency token for PutFile).
 	GetFile(context.Context, *connect.Request[v1.GetFileRequest]) (*connect.Response[v1.GetFileResponse], error)
-	// PutFile creates or updates one file as a commit on the default branch.
+	// PutFile creates or updates one file as a commit on the default branch,
+	// or on a proposal's branch (PutFileRequest.proposal).
 	// sha must be the blob sha from GetFile when updating (empty = create);
 	// a mismatch returns ABORTED ("changed outside the Console").
 	PutFile(context.Context, *connect.Request[v1.PutFileRequest]) (*connect.Response[v1.PutFileResponse], error)
@@ -227,7 +228,8 @@ type BoxRepoServiceHandler interface {
 	// GetFile returns one file's content and its blob sha (used as the
 	// optimistic-concurrency token for PutFile).
 	GetFile(context.Context, *connect.Request[v1.GetFileRequest]) (*connect.Response[v1.GetFileResponse], error)
-	// PutFile creates or updates one file as a commit on the default branch.
+	// PutFile creates or updates one file as a commit on the default branch,
+	// or on a proposal's branch (PutFileRequest.proposal).
 	// sha must be the blob sha from GetFile when updating (empty = create);
 	// a mismatch returns ABORTED ("changed outside the Console").
 	PutFile(context.Context, *connect.Request[v1.PutFileRequest]) (*connect.Response[v1.PutFileResponse], error)

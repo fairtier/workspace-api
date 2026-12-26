@@ -886,13 +886,16 @@ func (x *SecretField) GetFingerprint() string {
 }
 
 type FileChange struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	BlobBefore    string                 `protobuf:"bytes,3,opt,name=blob_before,json=blobBefore,proto3" json:"blob_before,omitempty"`
-	BlobAfter     string                 `protobuf:"bytes,4,opt,name=blob_after,json=blobAfter,proto3" json:"blob_after,omitempty"`
-	Commit        string                 `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
-	Deleted       bool                   `protobuf:"varint,6,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Repo       string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Path       string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	BlobBefore string                 `protobuf:"bytes,3,opt,name=blob_before,json=blobBefore,proto3" json:"blob_before,omitempty"`
+	BlobAfter  string                 `protobuf:"bytes,4,opt,name=blob_after,json=blobAfter,proto3" json:"blob_after,omitempty"`
+	Commit     string                 `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
+	Deleted    bool                   `protobuf:"varint,6,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// The branch the commit is on, when it is not the default branch (a
+	// proposal's).
+	Branch        string `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -967,6 +970,13 @@ func (x *FileChange) GetDeleted() bool {
 		return x.Deleted
 	}
 	return false
+}
+
+func (x *FileChange) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
 }
 
 type SqlStatement struct {
@@ -1110,7 +1120,7 @@ const file_audit_proto_rawDesc = "" +
 	"\ttruncated\x18\x0e \x01(\bR\ttruncated\"E\n" +
 	"\vSecretField\x12\x14\n" +
 	"\x05field\x18\x01 \x01(\tR\x05field\x12 \n" +
-	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xa6\x01\n" +
+	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xbe\x01\n" +
 	"\n" +
 	"FileChange\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
@@ -1120,7 +1130,8 @@ const file_audit_proto_rawDesc = "" +
 	"\n" +
 	"blob_after\x18\x04 \x01(\tR\tblobAfter\x12\x16\n" +
 	"\x06commit\x18\x05 \x01(\tR\x06commit\x12\x18\n" +
-	"\adeleted\x18\x06 \x01(\bR\adeleted\"8\n" +
+	"\adeleted\x18\x06 \x01(\bR\adeleted\x12\x16\n" +
+	"\x06branch\x18\a \x01(\tR\x06branch\"8\n" +
 	"\fSqlStatement\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x05R\x05bytes2\xbc\x01\n" +

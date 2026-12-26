@@ -315,9 +315,11 @@ func run() error {
 		// definition files only, each one checked and taken in as the adopt
 		// pass takes a git push.
 		PipelineFiles: pipelineMirror,
-		// An agent's write of a workflow file starts no data flow.
-		WorkflowFiles: workflowMirror,
-		Logger:        logger,
+		// An agent's write of a workflow or transformation file starts no
+		// data flow; its change to the dbt or Rill project is a proposal.
+		WorkflowFiles:       workflowMirror,
+		TransformationFiles: transformationMirror,
+		Logger:              logger,
 	}
 
 	demoServer := &server.DemoServer{Service: &workspace.DemoService{

@@ -25,7 +25,13 @@ func (s *BoxRepoServer) ListFiles(ctx context.Context, req *connect.Request[boxr
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	entries, err := s.Service.ListFiles(ctx, callerID, req.Msg.Repo)
+	var entries []workspace.RepoFileEntry
+	var err error
+	if req.Msg.Proposal != "" {
+		entries, err = s.Service.ListProposalFiles(ctx, callerID, req.Msg.Repo, req.Msg.Proposal)
+	} else {
+		entries, err = s.Service.ListFiles(ctx, callerID, req.Msg.Repo)
+	}
 	if err != nil {
 		return nil, boxRepoError(err)
 	}
@@ -44,7 +50,13 @@ func (s *BoxRepoServer) GetFile(ctx context.Context, req *connect.Request[boxrep
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	f, err := s.Service.GetRepoFile(ctx, callerID, req.Msg.Repo, req.Msg.Path)
+	var f workspace.RepoFile
+	var err error
+	if req.Msg.Proposal != "" {
+		f, err = s.Service.GetProposalFile(ctx, callerID, req.Msg.Repo, req.Msg.Proposal, req.Msg.Path)
+	} else {
+		f, err = s.Service.GetRepoFile(ctx, callerID, req.Msg.Repo, req.Msg.Path)
+	}
 	if err != nil {
 		return nil, boxRepoError(err)
 	}
@@ -55,11 +67,15 @@ func (s *BoxRepoServer) GetFile(ctx context.Context, req *connect.Request[boxrep
 	return connect.NewResponse(resp), nil
 }
 
-// PutFile creates or updates one file as a commit on the default branch.
+// PutFile creates or updates one file as a commit on the default branch,
+// or on a proposal's branch.
 func (s *BoxRepoServer) PutFile(ctx context.Context, req *connect.Request[boxrepov1.PutFileRequest]) (*connect.Response[boxrepov1.PutFileResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Proposal != "" {
+		return s.propose(ctx, callerID, req.Msg)
 	}
 
 	pre, err := optionalVersion(req.Msg.ExpectedVersion)
@@ -73,6 +89,22 @@ func (s *BoxRepoServer) PutFile(ctx context.Context, req *connect.Request[boxrep
 	resp := &boxrepov1.PutFileResponse{Sha: res.SHA, CommitSha: res.CommitSHA}
 	if p := res.Pipeline; p != nil && p.Adopted {
 		resp.Adopted, resp.PipelineId, resp.Version = true, string(p.PipelineID), versionToPB(p.Version)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// propose is PutFile with a proposal.
+func (s *BoxRepoServer) propose(ctx context.Context, callerID core.UserID, m *boxrepov1.PutFileRequest) (*connect.Response[boxrepov1.PutFileResponse], error) {
+	if m.ExpectedVersion != "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expected_version applies to pipeline definition files, which are not proposed"))
+	}
+	res, err := s.Service.ProposeFile(ctx, callerID, m.Repo, m.Proposal, m.Path, m.Content, m.Sha, m.Message)
+	if err != nil {
+		return nil, boxRepoError(err)
+	}
+	resp := &boxrepov1.PutFileResponse{Sha: res.SHA, CommitSha: res.CommitSHA, Branch: res.Branch}
+	if pr := res.PullRequest; pr != nil {
+		resp.PullRequestNumber, resp.PullRequestUrl = pr.Number, pr.URL
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -206,6 +238,8 @@ func boxRepoError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, workspace.ErrRepoFileChanged):
 		return connect.NewError(connect.CodeAborted, err)
+	case errors.As(err, new(*workspace.ErrProposalClosed)):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return domainError(err)
 	}

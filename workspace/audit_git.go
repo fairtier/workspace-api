@@ -229,3 +229,64 @@ func (c *auditedRepoClient) DeleteContents(ctx context.Context, repo, path, sha,
 	t.done(ctx, AuditFile{Repo: repo, Path: path, BlobBefore: sha, Commit: commit, Deleted: true}, err)
 	return err
 }
+
+// errNoBranches is a proposal asked of a client that cannot work on
+// branches.
+var errNoBranches = ErrBoxRepoUnavailable
+
+func (c *auditedRepoClient) branches() (RepoBranchClient, error) {
+	bc, ok := c.RepoFileClient.(RepoBranchClient)
+	if !ok {
+		return nil, errNoBranches
+	}
+	return bc, nil
+}
+
+func (c *auditedRepoClient) ListTreeAt(ctx context.Context, repo, ref string) ([]RepoFileEntry, error) {
+	bc, err := c.branches()
+	if err != nil {
+		return nil, err
+	}
+	return bc.ListTreeAt(ctx, repo, ref)
+}
+
+func (c *auditedRepoClient) BranchExists(ctx context.Context, repo, branch string) (bool, error) {
+	bc, err := c.branches()
+	if err != nil {
+		return false, err
+	}
+	return bc.BranchExists(ctx, repo, branch)
+}
+
+// PutContentsOnBranch is PutContentsCommit's audit on a branch: the commit
+// carries the trailer, and the event records the branch with the file.
+func (c *auditedRepoClient) PutContentsOnBranch(ctx context.Context, repo, path, content, sha, message string, author *CommitAuthor, branch string, newBranch bool) (RepoPutResult, error) {
+	bc, err := c.branches()
+	if err != nil {
+		return RepoPutResult{}, err
+	}
+	t, err := c.target(ctx, repo, path)
+	if err != nil {
+		return RepoPutResult{}, err
+	}
+	msg := WithAuditTrailer(message, t.eventID(), t.via())
+	res, err := bc.PutContentsOnBranch(ctx, repo, path, content, sha, msg, author, branch, newBranch)
+	t.done(ctx, AuditFile{Repo: repo, Path: path, Branch: branch, BlobBefore: sha, BlobAfter: res.SHA, Commit: res.CommitSHA}, err)
+	return res, err
+}
+
+func (c *auditedRepoClient) PullRequestFor(ctx context.Context, repo, branch string) (*PullRequest, error) {
+	bc, err := c.branches()
+	if err != nil {
+		return nil, err
+	}
+	return bc.PullRequestFor(ctx, repo, branch)
+}
+
+func (c *auditedRepoClient) OpenPullRequest(ctx context.Context, repo, branch, title, body string) (*PullRequest, error) {
+	bc, err := c.branches()
+	if err != nil {
+		return nil, err
+	}
+	return bc.OpenPullRequest(ctx, repo, branch, title, body)
+}

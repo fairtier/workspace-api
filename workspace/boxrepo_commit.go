@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/fairtier/workspace-api/core"
@@ -72,7 +73,10 @@ func (s *BoxRepoService) PutFileChecked(ctx context.Context, callerID core.UserI
 		if pre.Set() {
 			return RepoWriteResult{}, &ErrInvalidSourceConfig{Field: "expected_version", Msg: "expected_version applies to pipeline definition files (pipelines/<name>.yaml) only; a file's own version is its sha"}
 		}
-		res, err := s.putOtherFile(ctx, slug, repo, filePath, content, commit)
+		if err := refuseAgentDirectWrite(ctx, repo, filePath); err != nil {
+			return RepoWriteResult{}, err
+		}
+		res, err := s.putOtherFile(ctx, client, slug, repo, filePath, content, sha, commit)
 		return RepoWriteResult{RepoPutResult: res}, err
 	}
 	if err := validatePipelinesWrite(filePath); err != nil {
@@ -88,15 +92,51 @@ func (s *BoxRepoService) PutFileChecked(ctx context.Context, callerID core.UserI
 }
 
 // putOtherFile commits a file outside the pipelines repo; an agent's
-// workflow file goes through WorkflowFiles first (agentcall.go).
-func (s *BoxRepoService) putOtherFile(ctx context.Context, slug, repo, filePath, content string, commit func(context.Context) (RepoPutResult, error)) (RepoPutResult, error) {
-	if !IsAgentCall(ctx) || !isWorkflowFilePath(repo, filePath) {
+// workflow or transformation definition file goes through its guard first
+// (agent_definition_write.go).
+func (s *BoxRepoService) putOtherFile(ctx context.Context, client RepoFileClient, slug, repo, filePath, content, sha string, commit func(context.Context) (RepoPutResult, error)) (RepoPutResult, error) {
+	if !IsAgentCall(ctx) {
 		return commit(ctx)
 	}
-	if s.WorkflowFiles == nil {
-		return RepoPutResult{}, ErrBoxRepoUnavailable
+	w := AgentFileWrite{
+		Path: filePath, Content: content, Commit: commit,
+		Current: func(ctx context.Context) (string, bool, error) {
+			return currentFile(ctx, client, repo, filePath, sha)
+		},
 	}
-	return s.WorkflowFiles.GuardAgentWorkflowWrite(ctx, slug, filePath, content, commit)
+	switch {
+	case isWorkflowFilePath(repo, filePath):
+		if s.WorkflowFiles == nil {
+			return RepoPutResult{}, ErrBoxRepoUnavailable
+		}
+		return s.WorkflowFiles.GuardAgentWorkflowWrite(ctx, slug, w)
+	case isTransformationFilePath(repo, filePath):
+		if s.TransformationFiles == nil {
+			return RepoPutResult{}, ErrBoxRepoUnavailable
+		}
+		return s.TransformationFiles.GuardAgentTransformationWrite(ctx, slug, w)
+	}
+	return commit(ctx)
+}
+
+// currentFile is the file at filePath as it is now on the default branch,
+// which a write based on sha replaces; a write whose sha is not that file's
+// (or that creates a file there is) is refused as the commit would be.
+func currentFile(ctx context.Context, client RepoFileClient, repo, filePath, sha string) (string, bool, error) {
+	content, current, err := client.GetContents(ctx, repo, filePath)
+	if errors.Is(err, ErrRepoFileNotFound) {
+		if sha != "" {
+			return "", false, ErrRepoFileChanged
+		}
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read %s: %w", filePath, err)
+	}
+	if current != sha {
+		return "", false, ErrRepoFileChanged
+	}
+	return content, true, nil
 }
 
 // commitFile makes one file write's commit, telling the WriteObserver.

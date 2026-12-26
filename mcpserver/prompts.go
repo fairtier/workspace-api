@@ -175,7 +175,7 @@ func profileTablePrompt(args map[string]string, _ bool) string {
 }
 
 func reviewTransformationPrompt(args map[string]string, write bool) string {
-	edit := "Do not edit files unless the person asks; when they do, use write_repo_file with the sha read_repo_file returned, one focused change per commit with a message that says why."
+	edit := "Do not edit files unless the person asks; when they do, use write_repo_file with a proposal name (one proposal for the whole change) and the sha read_repo_file returned, one focused change per commit with a message that says why. The change runs only once a person merges its pull request: say so, and name the pull request."
 	if !write {
 		edit = "This token cannot write files; give the suggested changes as diffs."
 	}

@@ -37,6 +37,8 @@ permissions:
 jobs:
   breaking:
     name: buf breaking
+    # `edited` also fires on a closed PR, whose merge ref is gone.
+    if: github.event_name != 'pull_request' || github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       # The base commit has to be in the clone; buf reads it from .git.

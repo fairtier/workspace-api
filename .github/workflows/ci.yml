@@ -9,7 +9,7 @@ on:
   # once it recovers, and unlike a tag a branch commit cannot be re-pushed to
   # mint a fresh event. Run it from the branch (`gh workflow run CI --ref
   # master`); a dispatched run covers what a master push covers, except
-  # `buf breaking`, which is proto-breaking.yml and runs on push alone.
+  # `buf breaking` (proto-breaking.yml), which has no dispatch trigger.
   #
   # It only works for commits after this line, because the dispatch is checked
   # against the trigger present *on the requested ref*. An earlier commit stays

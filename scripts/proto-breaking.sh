@@ -10,9 +10,9 @@
 # `proto-break-accepted`. On a pull_request the PR's labels are read live from
 # the API, not from the event, so re-running an old run can't replay a label
 # since removed (adding or removing it re-runs the workflow); on a push to
-# master they are read from the merged PR the pushed commit belongs to, so merging an accepted break
-# does not turn master red. An accepted break still prints every finding and a
-# warning, and says so in the job summary.
+# master they are read from the merged PR the pushed commit belongs to, so
+# merging an accepted break does not turn master red. An accepted break still
+# prints every finding and a warning, and says so in the job summary.
 #
 # The base is always a full commit SHA, and the script refuses one equal to
 # HEAD. Don't pass buf `ref=FETCH_HEAD`: buf clones .git into a scratch copy
@@ -36,14 +36,21 @@ case "${GITHUB_EVENT_NAME:-}" in
 pull_request)
   : "${PR_NUMBER:?PR_NUMBER is required on pull_request}"
   # actions/checkout checks out the merge commit. Its first parent is the
-  # base-branch tip it merges into; the event's base.sha can lag behind that
-  # on a labeled event or a re-run and would blame the PR for master's own
-  # changes.
+  # base-branch commit it was built on, so the base always matches the commit
+  # under test; the event's base.sha can differ from it (a labeled event) and
+  # would blame the PR for master's own changes.
   if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -ne 3 ]; then
     echo "::error::HEAD is not a two-parent merge commit; check out refs/pull/N/merge (the actions/checkout default)"
     exit 1
   fi
   base=$(git rev-parse HEAD^1)
+  # After a change of base branch GitHub rebuilds the merge ref asynchronously;
+  # a merge commit still built on the old base must not pass for the new one.
+  if [ -n "${GITHUB_BASE_REF:-}" ] &&
+    ! git merge-base --is-ancestor "$base" "refs/remotes/origin/$GITHUB_BASE_REF"; then
+    echo "::error::the merge commit is not built on origin/$GITHUB_BASE_REF (stale merge ref after a base change?); re-run the check"
+    exit 1
+  fi
   ;;
 push)
   : "${PUSH_BEFORE:?PUSH_BEFORE is required on push}"

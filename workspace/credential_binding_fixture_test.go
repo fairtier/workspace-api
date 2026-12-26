@@ -44,7 +44,7 @@ var bindingFixtureInputs = []struct{ name, sourceType, config string }{
 	{"rest_api: YAML 1.1 special keys", "rest_api", `{"client":{"base_url":"https://example.com","headers":{"<<":"a","=":"b","yes":"y","1:20":"t","x":{"<<":"c"}}},"resources":[{"name":"r","endpoint":{"path":"r"}}]}`},
 	{"sql_database: no binding", "sql_database", `{"tables":["orders"]}`},
 	{"sql_database: the connection in the config", "sql_database", `{"host":"db.example.com","port":6432,"database":"shop","username":"reader","sslmode":"require","tables":["orders"]}`},
-	{"sql_database: host alone", "sql_database", `{"host":"10.0.0.5"}`},
+	{"sql_database: host and username alone", "sql_database", `{"host":"10.0.0.5","username":"reader"}`},
 }
 
 func buildBindingFixture(t *testing.T) []byte {

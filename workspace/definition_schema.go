@@ -447,12 +447,12 @@ func sqlDatabaseConfigSchema() *jsonschema.Schema {
 	// The connection without its password (sqlDatabaseConnection): with
 	// host, the credentials are the password alone.
 	s.Properties["host"] = &jsonschema.Schema{
-		Type: "string", Pattern: `^[^\s/@?#]+$`,
+		Type: "string", Pattern: sqlDatabaseHostPattern,
 		Description: "The database server's host name or address. Set it, and the credentials are the password alone; leave it out, and they are a whole connection_string.",
 	}
 	s.Properties["port"] = &jsonschema.Schema{Type: "integer", Minimum: ptr(1.0), Maximum: ptr(65535.0), Description: "The server's port; 5432 when absent."}
-	describe(prop(s, "database"), "The database to read; the server's default for the user when absent.")
-	describe(prop(s, "username"), "The user to sign in as.")
+	describe(prop(s, "database"), "The database to read; the server's default for the user when absent.").Pattern = sqlDatabaseNamePattern
+	describe(prop(s, "username"), "The user to sign in as; required with host.").Pattern = sqlDatabaseNamePattern
 	s.Properties["sslmode"] = &jsonschema.Schema{
 		Type: "string", Enum: enumOf(sqlDatabaseSSLModes...),
 		Description: "libpq's sslmode; the driver's default (prefer) when absent.",
@@ -461,6 +461,7 @@ func sqlDatabaseConfigSchema() *jsonschema.Schema {
 	for _, k := range sqlDatabaseConnectionKeys {
 		s.DependentRequired[k] = []string{"host"}
 	}
+	s.DependentRequired["host"] = []string{"username"}
 	return s
 }
 

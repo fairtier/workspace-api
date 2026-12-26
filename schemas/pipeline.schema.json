@@ -2332,7 +2332,7 @@
         "host": {
           "type": "string",
           "description": "The database server's host name or address. Set it, and the credentials are the password alone; leave it out, and they are a whole connection_string.",
-          "pattern": "^[^\\s/@?#]+$"
+          "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\\.([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*$"
         },
         "port": {
           "type": "integer",
@@ -2342,11 +2342,13 @@
         },
         "database": {
           "type": "string",
-          "description": "The database to read; the server's default for the user when absent."
+          "description": "The database to read; the server's default for the user when absent.",
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
         },
         "username": {
           "type": "string",
-          "description": "The user to sign in as."
+          "description": "The user to sign in as; required with host.",
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
         },
         "sslmode": {
           "type": "string",
@@ -2365,6 +2367,9 @@
       "dependentRequired": {
         "database": [
           "host"
+        ],
+        "host": [
+          "username"
         ],
         "port": [
           "host"

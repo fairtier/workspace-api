@@ -1046,23 +1046,35 @@ either direction; an older worker ignores it and reads with `sqlalchemy`.
 
 A `sql_database` pipeline names its database one of two ways, never both:
 
-- **In the definition** (since 0.79.0): `host` (required for
-  the rest), `port` (5432 when absent), `database`, `username` and
-  `sslmode` (libpq's: `disable` … `verify-full`) in `source_config`, so they
-  are in the pipeline file like any other setting, and the credentials are
-  `{"password": "…"}` alone. The password is bound to those five fields: a
-  change to any of them, in the Console or the repository, needs the password
-  again, and the worker refuses a file whose connection differs from the one
-  the password was saved for (`destination` in the credentials and the poll).
-- **As a whole credential**: no `host` in `source_config`, and the
+- **In the definition** (since 0.79.0): `host` and `username`
+  (required together; the others need `host`), `port` (5432 when absent),
+  `database` (the user's default when absent) and `sslmode` (libpq's:
+  `disable` … `verify-full`) in `source_config`, so they are in the pipeline
+  file like any other setting, and the credentials are `{"password": "…"}`
+  and nothing else. `host` is one host name or IP address: no libpq host
+  list, port or socket path. The password is bound to those five fields
+  (an absent port binds as 0, so writing `port: 5432` in counts as a
+  change): a change to any of them, in the Console, the API or the
+  repository, needs the password again.
+- **As a whole credential**: no connection field in `source_config`, and the
   credentials are `{"connection_string": "postgresql://user:password@host:5432/db?sslmode=…"}`,
   as before. Nothing is bound: the host is inside the encrypted string.
 
-A `password` without `host`, or a `connection_string` beside `host`, is
-refused, so what a run connects to is never a choice between the two. The
-worker builds the URL from the fields and the password from dlt-worker
-0.37.0; an older worker reads only `connection_string`, so publish that
-worker before a pipeline is saved in the new form.
+A `password` without `host`, or a `connection_string` (even an empty one)
+beside `host`, is refused, so what a run connects to is never a choice
+between the two.
+
+What the worker does with it, from dlt-worker 0.37.0 (an older worker reads
+only `connection_string`, so a pipeline in the new form fails there without
+connecting anywhere; publish that worker before saving one):
+
+- it builds the URL from the fields with escaping (SQLAlchemy's
+  `URL.create`), never by joining strings, and with `host` set never reads a
+  `connection_string`;
+- it checks the binding only when `host` is in the definition, against the
+  one in the credentials (`destination`) and the one the poll serves, and
+  refuses a run with neither, as for `filesystem`; a definition without
+  `host` has no binding to check.
 
 ### The duckdb source's query
 

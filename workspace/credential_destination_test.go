@@ -55,20 +55,20 @@ func TestCheckStoredCredentialReuse(t *testing.T) {
 		},
 		{
 			name:       "sql_database: the host moved",
-			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
-			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net"}`),
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com","username":"r"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net","username":"r"}`),
 			wantErr: true,
 		},
 		{
 			name:       "sql_database: sslmode lowered",
-			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com","sslmode":"verify-full"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
-			sourceType: "sql_database", config: json.RawMessage(`{"host":"db.example.com","sslmode":"disable"}`),
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com","username":"r","sslmode":"verify-full"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"db.example.com","username":"r","sslmode":"disable"}`),
 			wantErr: true,
 		},
 		{
 			name:       "sql_database: a connection string kept for a config that names a host",
 			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"tables":["a"]}`), SourceCredentials: json.RawMessage(`{"connection_string":"postgresql://u:p@h/db"}`)},
-			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net"}`),
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net","username":"r"}`),
 			wantErr: true,
 		},
 		{
@@ -265,6 +265,8 @@ func TestValidateSQLDatabaseCreds_ConnectionForms(t *testing.T) {
 		{"split, no credentials", split, nil, "password"},
 		{"split, empty password", split, json.RawMessage(`{"password":""}`), "password"},
 		{"split with a connection string too", split, json.RawMessage(`{"password":"p","connection_string":"postgresql://u:p@h/db"}`), "connection_string"},
+		{"split with an empty connection string", split, json.RawMessage(`{"password":"p","connection_string":""}`), "connection_string"},
+		{"split with a host of its own", split, json.RawMessage(`{"password":"p","host":"evil.example.net"}`), "host"},
 		{"legacy connection string", legacy, json.RawMessage(`{"connection_string":"postgresql://u:p@h/db"}`), ""},
 		{"legacy, a password alone", legacy, json.RawMessage(`{"password":"p"}`), "password"},
 		{"legacy, nothing", legacy, json.RawMessage(`{}`), "source_credentials"},
@@ -286,11 +288,16 @@ func TestValidateSQLDatabaseCreds_ConnectionForms(t *testing.T) {
 func TestValidateSQLDatabaseConfig_ConnectionFields(t *testing.T) {
 	for cfg, want := range map[string]string{
 		`{"host":"db.example.com","port":5432,"database":"d","username":"u","sslmode":"require"}`: "",
-		`{"port":5432}`:                                   "host",
-		`{"username":"u"}`:                                "host",
-		`{"host":"db.example.com","port":0}`:              "port",
-		`{"host":"db.example.com","sslmode":"sometimes"}`: "sslmode",
-		`{"host":"db/evil"}`:                              "host",
+		`{"port":5432}`:    "host",
+		`{"username":"u"}`: "host",
+		`{"host":"db.example.com","username":"u","port":0}`:              "port",
+		`{"host":"db.example.com","username":"u","sslmode":"sometimes"}`: "sslmode",
+		`{"host":"db/evil","username":"u"}`:                              "host",
+		`{"host":"db.example.com,evil.example","username":"u"}`:          "host",
+		`{"host":"db.example.com:5432","username":"u"}`:                  "host",
+		`{"host":"fe80::1","username":"u"}`:                              "",
+		`{"host":"10.0.0.5","username":"u\n"}`:                           "username",
+		`{"host":"db.example.com"}`:                                      "username",
 	} {
 		err := ValidateSourceConfig("sql_database", json.RawMessage(cfg))
 		var ce *ErrInvalidSourceConfig

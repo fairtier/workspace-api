@@ -130,7 +130,7 @@ func (st DefinitionFileState) clause(kind string) string {
 	case FileDeleted:
 		return "its file was deleted from the default branch, a change not taken in yet"
 	case FileUnreadable:
-		return "its current file on the default branch is unreadable (not a YAML mapping, or enabled is not true or false)"
+		return "its current file on the default branch is unreadable (not a definition file the workspace reads, or enabled is not true or false)"
 	case FileWithoutEnabled:
 		return "its current file on the default branch has no enabled value, which a " + kind + " reads as false"
 	}
@@ -153,7 +153,7 @@ func (v agentView) enableRefusal(kind, msgEnable string) string {
 	if !v.rowEnabled {
 		return msgEnable + msgKeepDisabled
 	}
-	return "this " + kind + " counts as disabled: " + v.file.clause(kind) + "; an agent may not enable it" + msgKeepDisabled
+	return "this " + kind + " counts as disabled: " + v.file.clause(kind) + "; an agent may not enable it, a person does in the Console" + msgKeepDisabled
 }
 
 // agentRunVerdict refuses an agent's run of a resource of kind whose row is

@@ -170,7 +170,6 @@ func (m *PipelineMirror) agentViewInRepo(ctx context.Context, st *pipelineAdoptS
 const (
 	msgNewFileEnabled = "a pipeline an agent creates starts disabled; a person enables it: write enabled: false in the file"
 	msgEditEnables    = "this edit enables a disabled pipeline; enabling stays a person's act: keep enabled: false in the file; a person enables the pipeline in the Console"
-	msgPersonEnables  = "; a person enables the pipeline in the Console"
 )
 
 // refuseEnabling holds the one rule this write path adds to a push's: it
@@ -194,7 +193,7 @@ func refuseEnabling(content string, owner *Pipeline, view agentView) error {
 		if view.rowEnabled {
 			// The row is on, the current file is not: say why it counts as
 			// off.
-			return &ErrInvalidSourceConfig{Field: "enabled", Msg: view.enableRefusal("pipeline", "") + msgPersonEnables}
+			return &ErrInvalidSourceConfig{Field: "enabled", Msg: view.enableRefusal("pipeline", "")}
 		}
 		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgEditEnables}
 	}

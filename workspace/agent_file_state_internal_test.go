@@ -37,8 +37,8 @@ func TestCurrentFileState(t *testing.T) {
 func TestAgentEnablingRefusalSaysWhy(t *testing.T) {
 	doc := map[string]any{"enabled": true}
 	for st, want := range map[DefinitionFileState]string{
-		FileUnreadable:     "this transformation counts as disabled: its current file on the default branch is unreadable (not a YAML mapping, or enabled is not true or false); an agent may not enable it: keep enabled: false in the file",
-		FileWithoutEnabled: "this transformation counts as disabled: its current file on the default branch has no enabled value, which a transformation reads as false; an agent may not enable it",
+		FileUnreadable:     "this transformation counts as disabled: its current file on the default branch is unreadable (not a definition file the workspace reads, or enabled is not true or false); an agent may not enable it, a person does in the Console: keep enabled: false in the file",
+		FileWithoutEnabled: "this transformation counts as disabled: its current file on the default branch has no enabled value, which a transformation reads as false; an agent may not enable it, a person does in the Console",
 		FileDeleted:        "its file was deleted from the default branch",
 		FileSaysDisabled:   "its file on the default branch says enabled: false",
 	} {

@@ -119,8 +119,15 @@ func TestClient_PullRequestFor(t *testing.T) {
 			t.Errorf("request %s", r.URL)
 		}
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if !noLink && page < len(pages) {
+		switch {
+		case noLink:
+		case page < len(pages):
 			w.Header().Set("Link", fmt.Sprintf(`<http://elsewhere.test/pulls?page=%d>; rel="next",<http://elsewhere.test/pulls?page=%d>; rel="last"`, page+1, len(pages)))
+		case page == len(pages):
+			// Gitea's last page names first and prev only.
+			w.Header().Set("Link", fmt.Sprintf(`<http://elsewhere.test/pulls?page=1>; rel="first",<http://elsewhere.test/pulls?page=%d>; rel="prev"`, page-1))
+		default:
+			t.Errorf("page %d read past the last page", page)
 		}
 		out := []map[string]any{}
 		if page >= 1 && page <= len(pages) {

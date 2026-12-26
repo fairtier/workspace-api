@@ -150,7 +150,9 @@ taken in yet; …"), and a failure to read the file refuses the run too. The
 checks and the commit, and the triggers, run under the saves hold the API's
 saves and the adopt passes take: a disable a person is saving at that moment
 is seen, never run past. A person's "Run now" reads the row only. What
-remains: a workflow an agent may run (row and file enabled) runs its steps
+remains: the update tools (`update_pipeline`, `update_workflow`) judge an
+enable by the row alone, so an update that keeps a row's `enabled: true`
+over a disable pushed a minute ago re-renders the file and undoes it; and a workflow an agent may run (row and file enabled) runs its steps
 as the worker finds them, and the worker reads the rows, so a step whose
 pipeline a person disabled in git a minute ago still runs until the sweep.
 

@@ -89,7 +89,7 @@ type createPipelineIn struct {
 	SourceType       string     `json:"source_type" jsonschema:"rest_api, sql_database, filesystem, google_sheets, duckdb or file_upload"`
 	SourceConfig     jsonObject `json:"source_config,omitempty" jsonschema:"the source's non-secret configuration as a JSON object, its shape set by source_type; credentials only as {\"$secret\": \"<name>\"} references (rest_api)"`
 	DatasetName      string     `json:"dataset_name" jsonschema:"the namespace the tables are loaded into, e.g. stripe; a new one unless you mean to load into an existing pipeline's tables"`
-	Schedule         string     `json:"schedule,omitempty" jsonschema:"cron expression (e.g. 0 2 * * *); omit for manual runs only"`
+	Schedule         string     `json:"schedule,omitempty" jsonschema:"five-field cron expression, UTC (e.g. 0 2 * * *; no @daily shortcuts, no seconds); omit for manual runs only"`
 	WriteDisposition string     `json:"write_disposition,omitempty" jsonschema:"append (the default), replace (each run replaces the tables' contents) or merge (needs a primary key)"`
 	MergeStrategy    string     `json:"merge_strategy,omitempty" jsonschema:"with merge only: upsert or insert-only; omit for the default"`
 	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"omit, or false: a pipeline an agent creates starts disabled, and true is refused"`
@@ -100,7 +100,7 @@ type updatePipelineIn struct {
 	Name             *string    `json:"name,omitempty" jsonschema:"new name; omit to keep"`
 	SourceConfig     jsonObject `json:"source_config,omitempty" jsonschema:"the complete new configuration as a JSON object (no [redacted] values); omit to keep"`
 	DatasetName      *string    `json:"dataset_name,omitempty" jsonschema:"new namespace; omit to keep"`
-	Schedule         *string    `json:"schedule,omitempty" jsonschema:"new cron expression; \"\" for manual runs only; omit to keep"`
+	Schedule         *string    `json:"schedule,omitempty" jsonschema:"new five-field cron expression, UTC (no @daily shortcuts, no seconds); \"\" for manual runs only; omit to keep"`
 	WriteDisposition *string    `json:"write_disposition,omitempty" jsonschema:"append, replace or merge; omit to keep"`
 	MergeStrategy    *string    `json:"merge_strategy,omitempty" jsonschema:"upsert, insert-only or \"\" for the default; omit to keep"`
 	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true (or omitted, on an enabled one) is refused on a pipeline that counts as disabled: its row, or a disable pushed to its file and not yet taken in (a person enables it); omit to keep"`

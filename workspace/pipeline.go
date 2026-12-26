@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -696,6 +697,7 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
 		return err
 	}
+	p.Schedule = trimSchedule(p.Schedule)
 	if err := validatePipelineSchedule(p.Schedule); err != nil {
 		return err
 	}
@@ -705,13 +707,18 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	return checkPipelineDocument(p)
 }
 
+// trimSchedule drops the spaces and tabs around a schedule, as a workflow's
+// are (ValidateWorkflowDefinition): the schema's pattern takes them, so a
+// blank schedule is no schedule.
+func trimSchedule(s string) string { return strings.Trim(s, " \t") }
+
 // validatePipelineSchedule holds a pipeline's schedule to the rule a
 // workflow's has (ValidateCronSchedule): empty, or five cron fields of "*",
 // values, ranges, lists and steps. The published schema carries it as a
 // pattern, all but a range that runs backwards; every write path runs this
 // too, the API's saves and the adopt, import and move of a file.
 func validatePipelineSchedule(schedule string) error {
-	if err := ValidateCronSchedule(schedule); err != nil {
+	if err := ValidateCronSchedule(trimSchedule(schedule)); err != nil {
 		return &ErrInvalidSourceConfig{Field: "schedule", Msg: err.Error()}
 	}
 	return nil

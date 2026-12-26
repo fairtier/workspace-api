@@ -12,7 +12,7 @@ import (
 // wired), a rendered definition file that is gone from its repo — not moved,
 // not on an empty listing — deletes its resource: a pipeline is archived (its
 // run history and load state kept; the file coming back un-archives it), a
-// transformation or a workflow is deleted. Three things stop a deletion:
+// transformation or a workflow is deleted. Four things stop a deletion:
 //
 //   - The mass-deletion guard. massDeletionFiles or more definition files of
 //     one repository missing at once hold every one of them (persisted on
@@ -27,6 +27,10 @@ import (
 //     (ErrInUse); the user is told once per set of dependants, and the
 //     deletion is tried again on every pass, so a commit that removes the
 //     reference too goes through once that edit is adopted.
+//   - A refused move (pipelines). An untracked file carrying the pipeline's
+//     dlt_name is its file moved, by a move the restore pass refused; the
+//     deletion is refused as a reference's is, until that file is fixed
+//     (the move completes) or removed (pipelinemirror_delete.go).
 //   - A save of that same resource, which is newer intent (savedResource).
 //
 // A single missing file goes through at once. A tree listing cannot tell a
@@ -39,7 +43,7 @@ import (
 //
 // A file present but invalid is never a deletion: the resource keeps its
 // last good state and the refused blob is recorded instead. While a deletion
-// is refused for a reference, no converge writes the file back (that would
+// is refused for a reference or a refused move, no converge writes the file back (that would
 // undo the commit that removed it) unless the resource itself is being saved
 // or the importer is off. A held file is written back by the next converge
 // of its kind, which releases the hold: a mass deletion is treated as an
@@ -85,7 +89,8 @@ func isSavedResource(ctx context.Context, plane, id string) bool {
 }
 
 // waitsOnReference reports whether a converge must leave a missing file
-// missing: its deletion from git is refused for a reference (refused), and
+// missing: its deletion from git is refused, for a reference or a refused
+// move (refused), and
 // the resource is not the one being saved, which is newer intent. Only with
 // the importer wired (importing): with WORKSPACE_IMPORT_FROM_REPO off
 // no pass re-reads the flag, so the database wins and the file comes back.
@@ -164,7 +169,8 @@ func filesMissing(n int, kind string) string {
 type RepoFileState struct {
 	RefusedBlobSHA  string
 	DeletionPending bool
-	// DeletionRefused: the deletion is refused for a reference (ErrInUse).
+	// DeletionRefused: the deletion is refused for a reference (ErrInUse) or,
+	// a pipeline's, for a refused move.
 	// A held file is never reference-checked (the guard comes first), and a
 	// hold rewrites the row as held and not refused; the !DeletionHeld in
 	// the readers is only defensive.

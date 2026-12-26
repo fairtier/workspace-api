@@ -305,7 +305,7 @@ func (s *TransformationService) validateTrigger(ctx context.Context, customerSlu
 // rule a workflow's has (ValidateCronSchedule), as validatePipelineSchedule
 // does a pipeline's; the file's schema carries it as a pattern.
 func validateTransformationSchedule(schedule string) error {
-	if err := ValidateCronSchedule(schedule); err != nil {
+	if err := ValidateCronSchedule(trimSchedule(schedule)); err != nil {
 		return &ErrInvalidTransformation{Field: "schedule", Msg: err.Error()}
 	}
 	return nil
@@ -376,6 +376,7 @@ func repoOrigin(repoURL string) string {
 
 // validateRepoAndTrigger runs a save's schedule, repo_url and trigger checks.
 func (s *TransformationService) validateRepoAndTrigger(ctx context.Context, customerSlug string, t *Transformation) error {
+	t.Schedule = trimSchedule(t.Schedule)
 	if err := validateTransformationSchedule(t.Schedule); err != nil {
 		return err
 	}

@@ -265,12 +265,13 @@ A delete an agent meets is therefore one made elsewhere: a definition file
 removed in git while something still names the resource is kept, and the
 deletion retried (README § "Deleting a pipeline archives it"). `get_pipeline`
 and `get_transformation` show it as `deletion_pending`, `deletion_refused`
-says why (true: it waits for its dependants; false: the mass-deletion guard
-holds it), and `used_by` lists the dependants (`kind`, `id`, `slug`,
-`display_name`, from `ListPipelineDependants` /
-`ListTransformationDependants`, the delete's own query).
-`list_notifications` says the same in a sentence, a different one for each
-of the two cases.
+says why (true: it waits for its dependants, or, for a pipeline with no
+dependants, its file was moved to one the workspace refused and waits for
+that file to be fixed or removed; false: the mass-deletion guard holds it),
+and `used_by` lists the dependants (`kind`, `id`, `slug`, `display_name`,
+from `ListPipelineDependants` / `ListTransformationDependants`, the delete's
+own query). `list_notifications` says the same in a sentence, a different
+one for each case.
 
 ### Prompts
 

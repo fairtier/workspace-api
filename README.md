@@ -240,7 +240,10 @@ render. What the schema says:
   API save, an adopted edit, an import and a move are held to it alike.
   Pipelines' and transformations' schedules were not checked before
   (workflows' always were): a row saved then with a schedule only the
-  worker's croniter reads keeps running, and its next save must fix it.
+  worker's croniter reads keeps running, and its next save must fix it, a
+  save that only disables it (the MCP `update_pipeline` with `enabled:
+  false`) included. Spaces and tabs around a schedule are trimmed, and a
+  blank one is none.
 - Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
   step name the resource by its name (a lowercase DNS label), never an id or
   a display name. `id:` and `name:` are gone (release B stopped writing them,
@@ -514,9 +517,10 @@ the same list beforehand, read by the very query the delete refuses on
 never keeps its own copy of the reference rules. Why a `deletion_pending`
 resource waits is `deletion_refused`: true, the deletion from git was
 refused for its dependants, or (a pipeline) for a refused move, below, and
-goes through once neither holds; false, the mass-deletion guard holds it. A held file is never
-reference-checked, so a held resource may have dependants too — they do not
-explain the hold, and removing them does not release it.
+goes through once neither holds; false, the mass-deletion guard holds it.
+A held file is never reference-checked, so a held resource may have
+dependants too — they do not explain the hold, and removing them does not
+release it.
 An archived pipeline is listed apart (`ListPipelines` with
 `archived`) and readable by id with its runs; nothing edits, runs or tests
 it, and by name it is not found.
@@ -552,12 +556,16 @@ a late report by `dlt_name` then reaches.
   (its schema, a changed `source_type`, a name another pipeline has, …: the
   import or the move says why in its own notification), the deletion of the
   path it left is refused too, rather than archiving the pipeline: it stays
-  live under its old name with its history, and the user is told once. It
+  live under its old name with its history, and the user is told once (once
+  per process: a restart may tell again). It
   reads `deletion_pending` and `deletion_refused`, and no converge writes the
   old file back over the commit that moved it. Fixing the moved file
   completes the move; removing it as well lets the deletion through on the
   next pass. A file is taken for the move when it carries the pipeline's
-  `dlt_name`, read from any YAML mapping, valid or not.
+  `dlt_name`, read from any plain YAML mapping, valid against the schema or
+  not; a file that is not readable YAML at all (or uses anchors) is not
+  recognised, so the pipeline is archived, and fixing the file brings it
+  back by `dlt_name`.
 - Both run before the import pass, which would refuse such a file because
   the `dlt_name` is taken, and before deletions.
 - **A file deleted in git archives its pipeline** (box only), as

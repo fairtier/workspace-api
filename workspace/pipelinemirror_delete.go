@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -79,21 +80,62 @@ func (st *pipelineAdoptState) pipeline(id PipelineID) *Pipeline {
 func (m *PipelineMirror) untrackedDltNames(ctx context.Context, st *pipelineAdoptState) (map[string]string, error) {
 	tracked := trackedPaths(st.renders, func(r PipelineDefinitionRender) string { return r.Path })
 	out := map[string]string{}
+	keep := map[string]bool{}
 	for _, filePath := range sortedPaths(st.yamlTree) {
 		if tracked[filePath] {
 			continue
 		}
-		content, _, err := st.client.GetContents(ctx, pipelinesRepo, filePath)
-		if err != nil {
-			return nil, fmt.Errorf("get %s: %w", filePath, err)
-		}
-		if name := fileDltName(content, filePath); name != "" {
-			if _, dup := out[name]; !dup {
-				out[name] = filePath
+		key := filePath + "@" + st.yamlTree[filePath]
+		keep[key] = true
+		name, ok := m.fileDltNames.get(key)
+		if !ok {
+			content, _, err := st.client.GetContents(ctx, pipelinesRepo, filePath)
+			if err != nil {
+				return nil, fmt.Errorf("get %s: %w", filePath, err)
 			}
+			name = fileDltName(content, filePath)
+			m.fileDltNames.put(key, name)
+		}
+		if _, dup := out[name]; name != "" && !dup {
+			out[name] = filePath
 		}
 	}
+	m.fileDltNames.retain(keep)
 	return out, nil
+}
+
+// blobCache maps a file at one blob ("<path>@<sha>") to what was read from
+// it; a blob never changes, so an entry is only ever dropped.
+type blobCache struct {
+	mu   sync.Mutex
+	vals map[string]string
+}
+
+func (c *blobCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.vals[key]
+	return v, ok
+}
+
+func (c *blobCache) put(key, val string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.vals == nil {
+		c.vals = map[string]string{}
+	}
+	c.vals[key] = val
+}
+
+// retain drops every entry not in keep: the files a pass no longer sees.
+func (c *blobCache) retain(keep map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.vals {
+		if !keep[k] {
+			delete(c.vals, k)
+		}
+	}
 }
 
 // fileDltName is the dlt_name a definition file carries, as the restore pass

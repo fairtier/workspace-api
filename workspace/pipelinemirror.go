@@ -120,8 +120,13 @@ type PipelineMirror struct {
 	// sweeps, keyed by pipeline → the reserved folder it loads into.
 	reservedDatasets importSkips
 	// deletionSkips dedupes the held and refused deletion notifications:
-	// pipelinesDir → the held set, a file path → its dependants.
+	// pipelinesDir → the held set, a file path → its dependants or the
+	// file it was moved to.
 	deletionSkips importSkips
+	// fileDltNames caches the dlt_name of an untracked definition file by
+	// its blob sha (untrackedDltNames), so a deletion held across passes
+	// does not read every untracked file again on each.
+	fileDltNames blobCache
 }
 
 // credentialFingerprintContext domain-separates the mirror's fingerprints

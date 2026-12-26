@@ -307,6 +307,7 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 	if err != nil {
 		return nil, "the file's source_config cannot be read"
 	}
+	adopted.Schedule = trimSchedule(adopted.Schedule)
 	if err := validatePipelineSchedule(adopted.Schedule); err != nil {
 		return nil, "its schedule is not valid: " + refusalReason(adopted.SourceType, err)
 	}

@@ -311,13 +311,19 @@ name's form and the schema refuses it.
 The reference this service keeps is `pipelines.connection_id`
 (migration `000021`, a foreign key to `connections`), which the line is
 rendered from and which every read returns (`GetPipelineResponse.connection_id`,
-MCP `get_pipeline`), lists included. Every write of a pipeline's credentials
-sets it from their `oauth.connection_id`, which they keep too: the poll and
-the `.credentials.age` render resolve the token from there, and a rollback
-to a release without the column finds the reference where it looks. A
+MCP `get_pipeline`), lists included. Since 0.66.0 the column is the source of
+truth: the poll, the `.credentials.age` render (a `duckdb` source's `gdrive`
+secret included), the file's line and every save read the connection from
+it, and a save stores the connection it ends with back in it. The encrypted
+credentials still keep a copy (`oauth.connection_id`), written on every save
+but never read, for a rollback to 0.65 or earlier, which reads it there. A
 reference to a connection the workspace does not have stores no
-`connection_id`. The service fills the column from the credentials when it
-starts, for rows written before it.
+`connection_id`, and a copy the column does not back (a connection deleted
+since) is not used. At start the service fills an empty column from the
+copy, for rows written before the column, and never clears or replaces one;
+and where the column names a connection the stored copy does not, it
+writes the copy back (the version moves, nothing renders anew), so a
+rollback past this release to one that reads the copy finds it.
 
 - A file edit that names another connection the workspace has switches the
   pipeline to it, with the checks a Console save makes (a `duckdb` source
@@ -358,9 +364,9 @@ starts, for rows written before it.
   it was being saved") when the delete is still in flight as the write
   runs: the foreign key refuses it, and the save can be repeated with
   another connection. A delete that commits between the save's check and its
-  write is not caught: the pipeline is stored without a `connection_id`, its
-  credentials still name the deleted connection, and its runs fail until
-  another connection is chosen.
+  write is not caught: the pipeline is stored without a `connection_id`
+  (its credentials' copy names the deleted connection, and is not read), and
+  its runs fail until another connection is chosen.
 
 ### Transformation and workflow names
 
@@ -1067,6 +1073,22 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.66.0 (the pipeline's connection column is the source of truth) adds no
+migration: rolling back to 0.65.x or 0.64.x is the older binary alone, since
+0.66.0 still writes the credentials' `oauth.connection_id` copy on every
+save, where those releases read the connection. 0.66.0 is itself the release
+to roll back to from one that stops writing the copy: it reads the
+connection from the column only, its startup sync never clears a column
+whose copy is missing (0.65.x's and earlier ones' do, detaching every
+pipeline whose credentials have no copy), and at start it writes the copy
+back into every row that lacks it. So from a release without the copy,
+roll back to 0.66.x first and let it start once; from there 0.65.x is the
+binary alone again. A release after it must clear the copy whenever it
+clears the column (a detach), since 0.66.x fills an empty column from a
+copy naming a connection the workspace has. A pipeline whose copy names a
+connection deleted mid-save renders its `.credentials.age` without the
+stale reference once, on the way up.
 
 0.65.0 (definition file schemas) adds no migration: rolling back to 0.64.x is
 the older binary alone. Its startup converge renders every file without the

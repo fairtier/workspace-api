@@ -32,8 +32,11 @@ display name for old clients); `DisplayName` is the label a rename changes —
 see README § "Pipeline names and the name dlt gets". The mirror writes no
 `id:` into a pipeline file (release B); its connection is a top-level
 `connection: <name>` rendered from `pipelines.connection_id` (migration
-000021; the store writes it from `oauth.connection_id` in the credentials on
-every write, and the credentials keep that copy for rollback), and a file's
+000021), the source of truth since 0.66.0: the store reads it into the
+credentials' `oauth.connection_id` on every read
+(`CredentialsWithConnection`), so the poll, the render and the saves see
+the column, never the stored copy, which every write still keeps for a
+rollback to ≤ 0.65; the startup sync only fills an empty column), and a file's
 line is applied back through one function,
 `applyFileConnection` (`workspace/pipelineconnection.go`; README § "The
 connection a pipeline uses"). Connections and warehouses have the same

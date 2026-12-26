@@ -17,10 +17,11 @@ import (
 // published (plan step 8); the converge renders the name.
 //
 // The reference is pipelines.connection_id (Pipeline.ConnectionID, migration
-// 000021), which the file's line is rendered from; the store writes it from
-// oauth.connection_id in the stored credentials, which the poll and the
-// .credentials.age render resolve into the connection's refresh token, and
-// which a file's line is applied to:
+// 000021), the source of truth, which the file's line is rendered from. A
+// read hands it to this package as oauth.connection_id in the pipeline's
+// credentials (CredentialsWithConnection), the shape the poll and the
+// .credentials.age render resolve into the connection's refresh token and a
+// file's line is applied to, and a write stores that back in the column:
 //
 //   - a name the workspace has attaches that connection (the oauth member of
 //     the credentials becomes {connection_id}; a google_sheets pipeline whose

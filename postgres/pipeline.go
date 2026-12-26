@@ -109,11 +109,23 @@ func (r *Repository) getPipeline(ctx context.Context, where string, args ...any)
 	}
 	p.ArchivedAt = timePtr(archivedAt)
 
-	p.SourceCredentials, err = r.decryptCredentials(storedCreds)
+	p.SourceCredentials, err = r.readCredentials(storedCreds, p.SourceType, p.ConnectionID)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: decrypt credentials: %w", err)
 	}
 	return &p, nil
+}
+
+// readCredentials decrypts a pipeline's stored credentials and gives them
+// the connection its connection_id column names, the one source of which
+// connection a pipeline uses (workspace.CredentialsWithConnection): the
+// copy the credentials keep is not read.
+func (r *Repository) readCredentials(stored, sourceType, connectionID string) (json.RawMessage, error) {
+	creds, err := r.decryptCredentials(stored)
+	if err != nil {
+		return nil, err
+	}
+	return workspace.CredentialsWithConnection(sourceType, creds, connectionID), nil
 }
 
 // ListPipelinesByCustomer returns a workspace's live pipelines, oldest first.
@@ -168,14 +180,15 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 	return pipelines, rows.Err()
 }
 
-// ListPipelineCredentialsByCustomer returns decrypted source credentials
-// keyed by pipeline id — the pipeline mirror's read path for rendering
+// ListPipelineCredentialsByCustomer returns decrypted source credentials,
+// with the connection their connection_id names (readCredentials), keyed by
+// pipeline id — the pipeline mirror's read path for rendering
 // pipelines/<name>.credentials.age (pipelines-as-files Phase 3).
 // Deliberately separate from ListPipelinesByCustomer, which never selects
 // credentials (Console list path).
 func (r *Repository) ListPipelineCredentialsByCustomer(ctx context.Context, customerSlug string) (map[workspace.PipelineID]json.RawMessage, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, source_credentials FROM pipelines WHERE customer_slug = $1 AND archived_at IS NULL`,
+		`SELECT id, source_type, source_credentials, COALESCE(connection_id, '') FROM pipelines WHERE customer_slug = $1 AND archived_at IS NULL`,
 		customerSlug,
 	)
 	if err != nil {
@@ -186,11 +199,11 @@ func (r *Repository) ListPipelineCredentialsByCustomer(ctx context.Context, cust
 	out := make(map[workspace.PipelineID]json.RawMessage)
 	for rows.Next() {
 		var id workspace.PipelineID
-		var stored string
-		if err := rows.Scan(&id, &stored); err != nil {
+		var sourceType, stored, connectionID string
+		if err := rows.Scan(&id, &sourceType, &stored, &connectionID); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline credentials: %w", err)
 		}
-		creds, err := r.decryptCredentials(stored)
+		creds, err := r.readCredentials(stored, sourceType, connectionID)
 		if err != nil {
 			return nil, fmt.Errorf("postgres: decrypt credentials for %s: %w", id, err)
 		}
@@ -307,7 +320,7 @@ func (r *Repository) GetEnabledPipelines(ctx context.Context, customerSlug strin
 			&pendingRunID, &lastRunAt, &p.DltName, &p.ConnectionID); err != nil {
 			return nil, fmt.Errorf("postgres: scan enabled pipeline: %w", err)
 		}
-		p.SourceCredentials, err = r.decryptCredentials(storedCreds)
+		p.SourceCredentials, err = r.readCredentials(storedCreds, p.SourceType, p.ConnectionID)
 		if err != nil {
 			return nil, fmt.Errorf("postgres: decrypt credentials for pipeline %s: %w", p.ID, err)
 		}

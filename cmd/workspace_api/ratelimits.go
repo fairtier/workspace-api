@@ -22,8 +22,9 @@ import (
 //	ACCESS_TOKEN_RATE_OWNER_FACTOR    a person's cap over all their
 //	                                  credentials, as a multiple of one's
 //
-// <CLASS> is READ, QUERY, TRIGGER or WRITE. A value that does not parse (or
-// is negative) is warned about and the default kept. Nil when off.
+// <CLASS> is READ, QUERY, TRIGGER or WRITE. A value that does not parse, is
+// negative, not finite or above a million is warned about and the default
+// kept. Nil when off.
 func loadTokenRateLimits(getenv func(string) string, logger *slog.Logger) *workspace.TokenRateLimiter {
 	if strings.EqualFold(strings.TrimSpace(getenv("ACCESS_TOKEN_RATE_LIMITS")), "off") {
 		logger.Warn("access token rate limits are off (ACCESS_TOKEN_RATE_LIMITS=off)")
@@ -36,7 +37,7 @@ func loadTokenRateLimits(getenv func(string) string, logger *slog.Logger) *works
 			return fallback
 		}
 		n, err := strconv.ParseFloat(v, 64)
-		if err != nil || n < 0 {
+		if err != nil || !(n >= 0) || n > 1e6 { // NaN, Inf and nonsense too
 			logger.Warn("invalid rate limit env, using the default", "name", name, "value", v, "default", fallback)
 			return fallback
 		}

@@ -128,7 +128,26 @@ func TestToolRateClasses(t *testing.T) {
 			t.Errorf("write tool %s spends %s", name, got)
 		}
 	}
-	if toolRateClass("run_query", false) != workspace.RateQuery {
-		t.Error("run_query is not a query")
+	// Every tool that runs SQL on the query engine spends the query budget.
+	for _, name := range []string{"run_query", "list_tables", "describe_table"} {
+		if toolRateClass(name, false) != workspace.RateQuery {
+			t.Errorf("%s is not a query", name)
+		}
+	}
+}
+
+// A person's access token and their OAuth grant spend the same person's
+// bucket.
+func TestMCPRateLimit_PersonSharedAcrossTokenAndGrant(t *testing.T) {
+	env := limitedTestEnv(t, map[workspace.RateClass]workspace.RateBudget{
+		workspace.RateRead: {PerMinute: 1, Burst: 1},
+	})
+	pat, _ := env.mintPAT(t, workspace.ScopeWorkspaceRead)
+	if res := call(t, env.connect(t, pat), "list_pipelines", nil); res.IsError {
+		t.Fatalf("token's read: %s", text(res))
+	}
+	res := call(t, env.connect(t, env.oauth("customer-acme/alice", "workspace:read")), "list_pipelines", nil)
+	if !res.IsError || !strings.Contains(text(res), "this person's credentials together") {
+		t.Errorf("the grant's read after the token spent alice's bucket: %s", text(res))
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,9 @@ func TestTokenRateLimiter_BucketRefillsAndSaysWhen(t *testing.T) {
 	_ = refusal(t, l.Allow(ctx, c, RateQuery))
 
 	out := logs.String()
-	if strings.Count(out, "access token rate limited") != 3 || !strings.Contains(out, "credential=token:t1") ||
+	// One line a minute per bucket: the refusal 10s after the first is
+	// counted, not logged.
+	if strings.Count(out, "access token rate limited") != 2 || !strings.Contains(out, "credential=token:t1") ||
 		!strings.Contains(out, "class=query") || !strings.Contains(out, "surface=mcp") {
 		t.Errorf("log lines:\n%s", out)
 	}
@@ -158,5 +161,43 @@ func TestDefaultTokenRateLimits_EveryClass(t *testing.T) {
 	}
 	if d.OwnerFactor < 1 {
 		t.Errorf("owner factor %v", d.OwnerFactor)
+	}
+}
+
+// A refusal waits for the slower of the two dry buckets.
+func TestTokenRateLimiter_RetryAfterIsTheLongerWait(t *testing.T) {
+	l, now, _ := testRateLimiter(t, TokenRateLimits{Budgets: map[RateClass]RateBudget{
+		RateWrite: {PerMinute: 6, Burst: 1}, // credential: one every 10s; owner (x1): the same
+	}, OwnerFactor: 1})
+	ctx := context.Background()
+	a := RateCaller{Credential: "token:a", Owner: "alice"}
+	b := RateCaller{Credential: "token:b", Owner: "alice"}
+	if err := l.Allow(ctx, a, RateWrite); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(5 * time.Second)
+	// b's bucket is full; alice's has 0.5, 5s from one.
+	if rl := refusal(t, l.Allow(ctx, b, RateWrite)); rl.Scope != "owner" || rl.RetryAfterSeconds() != 5 {
+		t.Errorf("b: %+v, want owner/5s", rl)
+	}
+	*now = now.Add(4 * time.Second)
+	// a's bucket: 0.9 (1s); alice's: 0.9 (1s). Both dry; at most the longer.
+	rl := refusal(t, l.Allow(ctx, a, RateWrite))
+	if rl.RetryAfterSeconds() != 1 {
+		t.Errorf("a: retry %ds, want 1", rl.RetryAfterSeconds())
+	}
+}
+
+func TestNewTokenRateLimiter_OwnsItsBudgets(t *testing.T) {
+	budgets := map[RateClass]RateBudget{RateRead: {PerMinute: 1, Burst: 1}}
+	l := NewTokenRateLimiter(TokenRateLimits{Budgets: budgets, OwnerFactor: math.NaN()}, nil)
+	budgets[RateRead] = RateBudget{}
+	got := l.Limits()
+	got.Budgets[RateRead] = RateBudget{}
+	if l.Limits().Budgets[RateRead].PerMinute != 1 {
+		t.Error("the limiter's budgets changed through a map it was given or gave out")
+	}
+	if l.Limits().OwnerFactor != 1 {
+		t.Errorf("a NaN owner factor became %v, want 1", l.Limits().OwnerFactor)
 	}
 }

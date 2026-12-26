@@ -68,9 +68,13 @@ func toolset() []tool {
 
 // toolRateClasses are the tools whose rate budget is not the default one
 // (workspace.RateRead for a read tool, workspace.RateWrite for a write tool):
-// SQL, and the triggers, which start work on the machine.
+// SQL on the query engine (list_tables and describe_table run SQL there too,
+// and a describe binds the table in the catalog), and the triggers, which
+// start work on the machine.
 var toolRateClasses = map[string]workspace.RateClass{
 	"run_query":              workspace.RateQuery,
+	"list_tables":            workspace.RateQuery,
+	"describe_table":         workspace.RateQuery,
 	"trigger_pipeline":       workspace.RateTrigger,
 	"trigger_transformation": workspace.RateTrigger,
 	"trigger_workflow":       workspace.RateTrigger,

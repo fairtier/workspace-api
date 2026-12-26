@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -124,6 +125,9 @@ type TokenRateLimiter struct {
 	mu        sync.Mutex
 	buckets   map[rateKey]*tokenBucket
 	lastSweep time.Time
+	// logged is when a refusal of each bucket was last logged: one line a
+	// minute per bucket, so a flood is a counter, not a log of its own.
+	logged map[rateKey]time.Time
 
 	limited metric.Int64Counter
 }
@@ -141,7 +145,9 @@ type tokenBucket struct {
 
 // NewTokenRateLimiter returns a limiter with these limits. logger may be nil.
 func NewTokenRateLimiter(limits TokenRateLimits, logger *slog.Logger) *TokenRateLimiter {
-	if limits.OwnerFactor < 1 {
+	limits.Budgets = maps.Clone(limits.Budgets)
+	if !(limits.OwnerFactor >= 1) || math.IsInf(limits.OwnerFactor, 0) { // NaN too
+
 		limits.OwnerFactor = 1
 	}
 	if logger == nil {
@@ -155,12 +161,17 @@ func NewTokenRateLimiter(limits TokenRateLimits, logger *slog.Logger) *TokenRate
 		logger:  logger,
 		now:     time.Now,
 		buckets: make(map[rateKey]*tokenBucket),
+		logged:  make(map[rateKey]time.Time),
 		limited: limited,
 	}
 }
 
 // Limits are the limiter's configuration.
-func (l *TokenRateLimiter) Limits() TokenRateLimits { return l.limits }
+func (l *TokenRateLimiter) Limits() TokenRateLimits {
+	out := l.limits
+	out.Budgets = maps.Clone(out.Budgets)
+	return out
+}
 
 // Allow takes one call of class from the caller's buckets, or returns a
 // *RateLimitedError and takes nothing. A nil limiter, an unlimited class and
@@ -173,43 +184,66 @@ func (l *TokenRateLimiter) Allow(ctx context.Context, c RateCaller, class RateCl
 	if budget.PerMinute <= 0 {
 		return nil
 	}
+	refused, logIt := l.take(c, class)
+	if refused == nil {
+		return nil
+	}
+
+	l.limited.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("workspace.rate.class", string(class)),
+		attribute.String("workspace.rate.scope", refused.Scope),
+		attribute.String("workspace.rate.surface", c.Surface),
+	))
+	if !logIt {
+		return refused
+	}
+	// The credential's key names a token by its id, never its secret.
+	l.logger.WarnContext(ctx, "access token rate limited",
+		"class", class, "scope", refused.Scope, "surface", c.Surface,
+		"credential", c.Credential, "retry_after_s", refused.RetryAfterSeconds())
+	return refused
+}
+
+// take takes one call of class from c's buckets, or says why not and
+// whether to log the refusal.
+func (l *TokenRateLimiter) take(c RateCaller, class RateClass) (*RateLimitedError, bool) {
 	cred, owner := l.rule(class, false), l.rule(class, true)
 
-	now := l.now()
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
 	l.sweep(now)
 	cb := l.bucket(rateKey{id: c.Credential, class: class}, cred, now)
 	var ob *tokenBucket
 	if c.Owner != "" {
 		ob = l.bucket(rateKey{owner: true, id: c.Owner, class: class}, owner, now)
 	}
+	// Refused, the wait is the longer of the two dry buckets', so a client
+	// that honours it is not refused again by the other.
 	var refused *RateLimitedError
-	switch {
-	case cb.tokens < 1:
+	var logKey rateKey
+	if cb.tokens < 1 {
 		refused = &RateLimitedError{Class: class, Scope: "credential", RetryAfter: cred.wait(cb)}
-	case ob != nil && ob.tokens < 1:
-		refused = &RateLimitedError{Class: class, Scope: "owner", RetryAfter: owner.wait(ob)}
-	default:
+		logKey = rateKey{id: c.Credential, class: class}
+	}
+	if ob != nil && ob.tokens < 1 {
+		if w := owner.wait(ob); refused == nil || w > refused.RetryAfter {
+			refused = &RateLimitedError{Class: class, Scope: "owner", RetryAfter: w}
+			logKey = rateKey{owner: true, id: c.Owner, class: class}
+		}
+	}
+	if refused == nil {
 		cb.tokens--
 		if ob != nil {
 			ob.tokens--
 		}
+		return nil, false
 	}
-	l.mu.Unlock()
-
-	if refused == nil {
-		return nil
+	logIt := now.Sub(l.logged[logKey]) >= rateLogEvery
+	if logIt {
+		l.logged[logKey] = now
 	}
-	l.limited.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("workspace.rate.class", string(class)),
-		attribute.String("workspace.rate.scope", refused.Scope),
-		attribute.String("workspace.rate.surface", c.Surface),
-	))
-	// The credential's key names a token by its id, never its secret.
-	l.logger.WarnContext(ctx, "access token rate limited",
-		"class", class, "scope", refused.Scope, "surface", c.Surface,
-		"credential", c.Credential, "retry_after_s", refused.RetryAfterSeconds())
-	return refused
+	return refused, logIt
 }
 
 type rateRule struct {
@@ -249,8 +283,12 @@ func (l *TokenRateLimiter) bucket(key rateKey, r rateRule, now time.Time) *token
 	return b
 }
 
-// rateSweepEvery is how often idle buckets are dropped.
-const rateSweepEvery = time.Minute
+// rateSweepEvery is how often idle buckets are dropped; rateLogEvery, how
+// often a bucket's refusals are logged.
+const (
+	rateSweepEvery = time.Minute
+	rateLogEvery   = time.Minute
+)
 
 // sweep drops the buckets that have refilled completely, which a new one
 // would equal, so the map holds only the callers active lately. l.mu is
@@ -260,6 +298,11 @@ func (l *TokenRateLimiter) sweep(now time.Time) {
 		return
 	}
 	l.lastSweep = now
+	for k, t := range l.logged {
+		if now.Sub(t) >= rateLogEvery {
+			delete(l.logged, k)
+		}
+	}
 	for k, b := range l.buckets {
 		r := l.rule(k.class, k.owner)
 		if b.tokens+now.Sub(b.last).Seconds()*r.perSec >= r.burst {

@@ -15,7 +15,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
+const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings: the first five, with last_run_warning_count the total; get_pipeline has them all). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
 
 // statusErrorLen caps each error message in workspace_status: enough to
 // recognise the failure, short enough that a workspace with many failing
@@ -195,8 +195,8 @@ func statusWarnings(in []*pipelinev1.RunWarning) []runWarning {
 }
 
 // maxStatusWarnings bounds the warnings workspace_status lists per pipeline,
-// and maxStatusWarningResources the resources its attention line names per
-// code: a run may report up to 100, and the overview must stay short.
+// and maxStatusWarningResources the codes its attention line names and the
+// resources it names per code: a run may report up to 100, and the overview must stay short.
 const (
 	maxStatusWarnings         = 5
 	maxStatusWarningResources = 5
@@ -218,23 +218,31 @@ func warningCodes(ws []runWarning) string {
 			resources[w.Code] = append(resources[w.Code], r)
 		}
 	}
-	parts := make([]string, 0, len(codes))
-	for _, c := range codes {
-		if rs := resources[c]; len(rs) > 0 {
-			shown := make([]string, 0, maxStatusWarningResources)
-			for _, r := range rs[:min(len(rs), maxStatusWarningResources)] {
-				shown = append(shown, strconv.Quote(r))
-			}
-			part := c + ": " + strings.Join(shown, ", ")
-			if more := len(rs) - len(shown); more > 0 {
-				part += fmt.Sprintf(" and %d more", more)
-			}
-			parts = append(parts, part)
-		} else {
-			parts = append(parts, c)
-		}
+	parts := make([]string, 0, maxStatusWarningResources+1)
+	for _, c := range codes[:min(len(codes), maxStatusWarningResources)] {
+		parts = append(parts, codeWithResources(c, resources[c]))
+	}
+	if more := len(codes) - maxStatusWarningResources; more > 0 {
+		parts = append(parts, fmt.Sprintf("%d more kinds", more))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// codeWithResources is one code of warningCodes with its quoted resources,
+// at most maxStatusWarningResources of them.
+func codeWithResources(code string, rs []string) string {
+	if len(rs) == 0 {
+		return code
+	}
+	shown := make([]string, 0, maxStatusWarningResources)
+	for _, r := range rs[:min(len(rs), maxStatusWarningResources)] {
+		shown = append(shown, strconv.Quote(r))
+	}
+	part := code + ": " + strings.Join(shown, ", ")
+	if more := len(rs) - len(shown); more > 0 {
+		part += fmt.Sprintf(" and %d more", more)
+	}
+	return part
 }
 
 // workflowRunError names the failed step, which says more than the run's own

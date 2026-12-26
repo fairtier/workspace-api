@@ -960,6 +960,16 @@ func TestWorkspaceStatusBoundsWarnings(t *testing.T) {
 	if len(st.attention) != 1 || st.attention[0] != want {
 		t.Errorf("attention = %q, want %q", st.attention, want)
 	}
+
+	// Codes are bounded too, and a resource name cannot pass for two.
+	var kinds []runWarning
+	for i := range 8 {
+		kinds = append(kinds, runWarning{Code: fmt.Sprintf("code_%d", i)})
+	}
+	kinds[0].Params = map[string]string{"resource": `a", "b`}
+	if got, want := warningCodes(kinds), `code_0: "a\", \"b"; code_1; code_2; code_3; code_4; 3 more kinds`; got != want {
+		t.Errorf("warningCodes = %s, want %s", got, want)
+	}
 }
 
 type manyWarningsPipelines struct {

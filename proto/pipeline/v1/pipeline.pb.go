@@ -132,8 +132,8 @@ type Pipeline struct {
 	// have loaded less than the source holds without a GetPipeline per row.
 	// Empty when that run reported none or there is no run, and while a newer
 	// run is pending or running: that run has reported nothing yet, though the
-	// tables may still hold the earlier run's partial load (recent_runs keeps
-	// its warnings).
+	// tables may still hold the earlier run's partial load (GetPipeline's
+	// recent_runs keeps its warnings).
 	LastRunWarnings []*RunWarning `protobuf:"bytes,28,rep,name=last_run_warnings,json=lastRunWarnings,proto3" json:"last_run_warnings,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

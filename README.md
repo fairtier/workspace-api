@@ -215,7 +215,8 @@ render. What the schema says:
   string, so `repo_ref: 1.0`, `dataset_name: 2024` or `enabled: yes` (which
   YAML reads as a number or a boolean of another kind) are refused; quote
   them (`repo_ref: "1.0"`). `null` is the same as leaving out an optional
-  list, map or object. A schedule holds plain spaces and tabs only.
+  list or map (not a required one, and not `incremental`, which the worker
+  reads as a mapping when it is there). A schedule holds plain spaces and tabs only.
 - Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
   step name the resource by its name (a lowercase DNS label), never an id or
   a display name. `id:` and `name:` are gone (release B stopped writing them,

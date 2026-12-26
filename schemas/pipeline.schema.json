@@ -2033,10 +2033,7 @@
           "description": "An ATTACH template; its {placeholders} are filled from the credentials' attach_params."
         },
         "tables": {
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": "array",
           "items": {
             "type": "object",
             "properties": {
@@ -2291,10 +2288,7 @@
                 "minLength": 1
               },
               "incremental": {
-                "type": [
-                  "object",
-                  "null"
-                ],
+                "type": "object",
                 "properties": {
                   "cursor_path": {
                     "type": "string",

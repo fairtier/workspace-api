@@ -2,8 +2,6 @@ source_type: sql_database
 source_config:
     tables: null
     chunk_size: null
-    tables_config:
-        - name: orders
-          incremental: null
+    tables_config: null
 dataset_name: raw
 enabled: true

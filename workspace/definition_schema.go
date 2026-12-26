@@ -433,6 +433,8 @@ func sqlDatabaseConfigSchema() *jsonschema.Schema {
 	tc.Required = []string{"name"}
 	prop(tc, "name").MinLength = ptr(1)
 	inc := prop(tc, "incremental")
+	// Not null: the worker reads a present incremental as a mapping.
+	inc.Types, inc.Type = nil, "object"
 	inc.Required = []string{"cursor_path"}
 	describe(prop(inc, "cursor_path"), "The column whose highest loaded value the next run starts after.").MinLength = ptr(1)
 	describe(prop(inc, "initial_value"), "Where the first run starts.")
@@ -522,6 +524,7 @@ func duckdbConfigSchema() *jsonschema.Schema {
 		{Required: []string{"extensions"}, Properties: map[string]*jsonschema.Schema{"extensions": {Type: "array", MinItems: ptr(1)}}},
 	}
 	describe(prop(s, "attach"), "An ATTACH template; its {placeholders} are filled from the credentials' attach_params.")
+	s.Properties["tables"].Types, s.Properties["tables"].Type = nil, "array" // required: null is no tables
 	s.Properties["tables"].MinItems = ptr(1)
 	t := prop(s, "tables").Items
 	t.Required = []string{"name"}

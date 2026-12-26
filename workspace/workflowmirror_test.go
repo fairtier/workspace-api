@@ -1140,6 +1140,15 @@ func TestWorkflowMirror_GuardAgentWorkflowWrite(t *testing.T) {
 			t.Errorf("new file %q: err = %v", content, err)
 		}
 	}
+	// An unknown key the adopt pass refuses today is still held to the rule,
+	// and a file that is not YAML is refused.
+	if err := guard("workflows/new.yaml", "colour: red\n"+step); !errors.As(err, &refused) {
+		t.Errorf("new file with an unknown key: err = %v", err)
+	}
+	var invalid *workspace.ErrInvalidWorkflow
+	if err := guard("workflows/new.yaml", "steps: [\n"); !errors.As(err, &invalid) {
+		t.Errorf("not YAML: err = %v", err)
+	}
 	if err := guard("workflows/new.yaml", "enabled: false\n"+step); err != nil {
 		t.Errorf("new disabled file: %v", err)
 	}

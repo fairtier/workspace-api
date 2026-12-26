@@ -23,23 +23,28 @@ func isWorkflowFilePath(repo, p string) bool {
 
 // GuardAgentWorkflowWrite refuses a file that would enable a workflow: one
 // not on record that does not say enabled: false (a missing enabled is
-// enabled), or an edit that turns a disabled workflow on. A file that does
-// not parse is let through; the adopt pass refuses it.
+// enabled), or an edit that turns a disabled workflow on. enabled is read
+// from the plain YAML decode, so a file the adopt pass refuses today (an
+// unknown key) is held to the rule too, in case a release later takes it;
+// a file that is not YAML at all is refused.
 func (m *WorkflowMirror) GuardAgentWorkflowWrite(ctx context.Context, customerSlug, filePath, content string, commit func(context.Context) (RepoPutResult, error)) (RepoPutResult, error) {
 	ctx, unlock := m.Schemas.HoldSaves(ctx)
 	defer unlock()
-	if f, reason := parseWorkflowFile(content); reason == "" {
-		enables := f.Enabled == nil || *f.Enabled
-		was, tracked, err := m.workflowEnabledAt(ctx, customerSlug, filePath)
-		if err != nil {
-			return RepoPutResult{}, err
-		}
-		switch {
-		case !tracked && enables:
-			return RepoPutResult{}, &ErrAgentMayNotStart{Msg: msgAgentCreatesDisabledWorkflow + ": write enabled: false in the file"}
-		case tracked && !was && enables:
-			return RepoPutResult{}, &ErrAgentMayNotStart{Msg: msgAgentEnablesWorkflow + ": keep enabled: false in the file"}
-		}
+	doc, reason := decodeDefinition(content)
+	if reason != "" {
+		return RepoPutResult{}, &ErrInvalidWorkflow{Field: "content", Msg: reason}
+	}
+	enabled, set := doc.(map[string]any)["enabled"]
+	enables := !set || enabled != false
+	was, tracked, err := m.workflowEnabledAt(ctx, customerSlug, filePath)
+	if err != nil {
+		return RepoPutResult{}, err
+	}
+	switch {
+	case !tracked && enables:
+		return RepoPutResult{}, &ErrAgentMayNotStart{Msg: msgAgentCreatesDisabledWorkflow + ": write enabled: false in the file"}
+	case tracked && !was && enables:
+		return RepoPutResult{}, &ErrAgentMayNotStart{Msg: msgAgentEnablesWorkflow + ": keep enabled: false in the file"}
 	}
 	return commit(ctx)
 }

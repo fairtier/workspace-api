@@ -93,9 +93,13 @@ every route an agent has the services hold it to one rule:
 Refusals are `permission_denied` (for a file, `invalid_argument` on
 `enabled` in the pipelines repository, `permission_denied` for a workflow
 file), and nothing is written. Open to the agent: disabling, editing and
-running what a person has enabled, and a source's connection test, which
-loads nothing. A workflow step never runs a disabled pipeline either (the
+running what a person has enabled (an edit of an enabled pipeline, its source
+or schedule included, is not held back: the person enabled that pipeline). A workflow step never runs a disabled pipeline either (the
 worker fails the step), so an enabled workflow cannot reach one.
+
+*What it does not cover.* Transformations (`trigger_transformation`, a
+`transformations/<name>.yaml` file) and Rill sources in the `rill`
+repository are outside the rule, and a Rill source can read external data.
 
 *Why.* An agent acts on what it reads, and what it reads (table contents,
 files, run errors, notifications) can carry instructions written by somebody
@@ -864,7 +868,8 @@ calling a tool, and the write tools are annotated as destructive),
 and use a read-only token for exploratory work. On the server side, one
 control holds whatever the agent is talked into: it
 [starts no data flow](#no-new-data-flow-from-an-agent), so a pipeline or
-workflow it creates or changes runs only once a person has enabled it.
+workflow it creates, or one a person disabled, runs only once a person has
+enabled it.
 
 **Read-only SQL: two layers.** <a id="read-only-sql"></a><a id="the-sql-guard"></a>
 `run_query`, `list_tables` and `describe_table` reach the query engine

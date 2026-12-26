@@ -15,6 +15,14 @@ option go_package = "github.com/fairtier/workspace-api/proto/boxrepo/v1;boxrepov
 // dashboard.v1.DashboardService.GetChangeStatus. Concurrent edits surface as
 // ABORTED (stale sha) — refresh and retry.
 //
+// The "pipelines" repo is read-only but for its definition files: its
+// credential files (*.age) are never listed or read, and only
+// pipelines/<name>.yaml is written, each write checked as the workspace
+// checks a pushed file before it is committed (INVALID_ARGUMENT with the
+// reason when it would not be taken in) and taken in at once. Nothing is
+// deleted there. Available where the workspace API serves the repo editor
+// for pipelines (the workspace's own machine).
+//
 // Workspaces on their own machine only (the retired shared substrate had no
 // Gitea).
 // Requires JWT auth (available on the public port only).
@@ -59,8 +67,8 @@ service BoxRepoService {
   rpc SyncPushMirror(SyncPushMirrorRequest) returns (SyncPushMirrorResponse) {}
 }
 
-// Repo names are an allowlist — "rill" or "transformations" — not arbitrary
-// Gitea repos.
+// Repo names are an allowlist — "rill", "transformations" or "pipelines" —
+// not arbitrary Gitea repos.
 message ListFilesRequest {
   string repo = 1;
 }
@@ -84,6 +92,11 @@ message GetFileRequest {
 message GetFileResponse {
   string content = 1;
   string sha = 2;
+  // For a pipeline's definition file (repo "pipelines",
+  // pipelines/<name>.yaml): that pipeline's id and its version, the
+  // expected_version to send with PutFile. Empty for any other file.
+  string pipeline_id = 3;
+  string version = 4;
 }
 
 message PutFileRequest {
@@ -94,6 +107,11 @@ message PutFileRequest {
   string sha = 4;
   // Commit message; a default is used when empty.
   string message = 5;
+  // For a pipeline's definition file: the pipeline's version the edit was
+  // made against (GetFileResponse.version). When it has moved on, ABORTED
+  // with a pipeline.v1.VersionConflict detail and nothing is committed.
+  // Optional; empty for a new file and for every other repo.
+  string expected_version = 6;
 }
 
 message PutFileResponse {
@@ -102,6 +120,13 @@ message PutFileResponse {
   // The commit the save made. Empty from a Gitea that does not report it.
   // Pass it with sha to dashboard.v1.DashboardService.GetChangeStatus.
   string commit_sha = 2;
+  // For a pipeline definition file: whether the workspace took the commit
+  // in, and then the pipeline it is and that pipeline's version. When false
+  // the commit is in the repo and the workspace's next sweep takes it in.
+  // sha is then the file's blob sha after the workspace took it in.
+  bool adopted = 3;
+  string pipeline_id = 4;
+  string version = 5;
 }
 
 message ListFileHistoryRequest {

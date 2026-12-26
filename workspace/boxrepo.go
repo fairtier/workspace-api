@@ -139,12 +139,16 @@ type RepoFileClient interface {
 	GetContentsAt(ctx context.Context, repo, path, ref string) (content string, sha string, err error)
 }
 
-// boxRepos is the allowlist of box repos the Console may edit, mapping the
-// public repo name to gating logic. Both live under the box's fixed Gitea
-// admin owner.
+// boxRepoAllowlist is the allowlist of box repos the Console and the MCP
+// tools may read and edit. All live under the box's fixed Gitea admin owner.
+// The pipelines repo is on it only where PipelineFiles is wired, and only on
+// its own terms (boxrepo_pipelines.go): its credential files are never read,
+// and only its definition files are written, each one through the adopt pass
+// a git push goes through.
 var boxRepoAllowlist = map[string]struct{}{
 	"rill":            {},
 	"transformations": {},
+	pipelinesRepo:     {},
 }
 
 // boxRepoMirrorAllowlist is the (wider) allowlist of box repos a customer may
@@ -250,7 +254,12 @@ type BoxRepoService struct {
 	Mirrors PushMirrorStore
 	// Fingerprints fingerprints the mirror password for that record.
 	Fingerprints *SecretFingerprints
-	Logger       *slog.Logger
+	// PipelineFiles, optional, opens the pipelines repo to these file
+	// methods (boxrepo_pipelines.go): it checks and takes in a definition
+	// file written there as the adopt pass takes a git push. Nil keeps the
+	// repo closed to them (it can still be push-mirrored).
+	PipelineFiles PipelineDefinitionWriter
+	Logger        *slog.Logger
 
 	// mirrorWrites serializes SetPushMirror and DeletePushMirror: the record
 	// and Gitea share no transaction, so two of them interleaving could
@@ -262,7 +271,7 @@ type BoxRepoService struct {
 // ListFiles returns the customer-authored file tree of repo, hiding dotfiles
 // and platform-managed files.
 func (s *BoxRepoService) ListFiles(ctx context.Context, callerID core.UserID, repo string) ([]RepoFileEntry, error) {
-	client, err := s.clientFor(ctx, callerID, repo)
+	client, _, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +281,7 @@ func (s *BoxRepoService) ListFiles(ctx context.Context, callerID core.UserID, re
 	}
 	visible := entries[:0]
 	for _, e := range entries {
-		if isHiddenRepoPath(e.Path) {
+		if isHiddenRepoPath(e.Path) || unreadableRepoPath(repo, e.Path) {
 			continue
 		}
 		visible = append(visible, e)
@@ -282,14 +291,44 @@ func (s *BoxRepoService) ListFiles(ctx context.Context, callerID core.UserID, re
 
 // GetFile returns one file's content and blob sha.
 func (s *BoxRepoService) GetFile(ctx context.Context, callerID core.UserID, repo, filePath string) (content, sha string, err error) {
-	client, err := s.clientFor(ctx, callerID, repo)
+	f, err := s.GetRepoFile(ctx, callerID, repo, filePath)
+	return f.Content, f.SHA, err
+}
+
+// RepoFile is one file as GetRepoFile reads it.
+type RepoFile struct {
+	Content string
+	SHA     string
+	// PipelineID and Version are, for a pipeline's definition file in the
+	// pipelines repo, that pipeline and its version: what a write of the
+	// file is checked against (PutFileChecked). Empty and 0 otherwise.
+	PipelineID PipelineID
+	Version    int64
+}
+
+// GetRepoFile is GetFile with, for a pipeline definition file, its
+// pipeline's id and version.
+func (s *BoxRepoService) GetRepoFile(ctx context.Context, callerID core.UserID, repo, filePath string) (RepoFile, error) {
+	client, slug, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
-		return "", "", err
+		return RepoFile{}, err
 	}
-	if err := validateRepoPath(filePath); err != nil {
-		return "", "", err
+	if err := validateRepoRead(repo, filePath); err != nil {
+		return RepoFile{}, err
 	}
-	return client.GetContents(ctx, repo, filePath)
+	content, sha, err := client.GetContents(ctx, repo, filePath)
+	if err != nil {
+		return RepoFile{}, err
+	}
+	f := RepoFile{Content: content, SHA: sha}
+	if _, ok := pipelineDefinitionName(repo, filePath); ok {
+		// Read after the file: a version newer than the content can only
+		// refuse a write, never let a stale one through.
+		if f.PipelineID, f.Version, _, err = s.PipelineFiles.PipelineDefinitionVersion(ctx, slug, filePath); err != nil {
+			return RepoFile{}, err
+		}
+	}
+	return f, nil
 }
 
 // PutFile creates or updates one file as a commit on the default branch and
@@ -304,7 +343,12 @@ func (s *BoxRepoService) PutFile(ctx context.Context, callerID core.UserID, repo
 // files; the Console editor itself never deletes. A stale sha yields
 // ErrRepoFileChanged.
 func (s *BoxRepoService) DeleteFile(ctx context.Context, callerID core.UserID, repo, filePath, sha, message string) error {
-	client, err := s.clientFor(ctx, callerID, repo)
+	if repo == pipelinesRepo {
+		// A deleted definition file archives its pipeline: that is the
+		// pipeline API's delete, with its reference checks, not a file's.
+		return &ErrInvalidSourceConfig{Field: "repo", Msg: "files in the pipelines repo are not deleted here; delete the pipeline instead"}
+	}
+	client, _, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
 		return err
 	}
@@ -325,11 +369,11 @@ const fileHistoryLimit = 20
 // Console's "version history"; git-centric gaps #2). Follows the current
 // path only — a renamed file's history starts at the rename.
 func (s *BoxRepoService) ListFileHistory(ctx context.Context, callerID core.UserID, repo, filePath string) ([]RepoCommit, error) {
-	client, err := s.clientFor(ctx, callerID, repo)
+	client, _, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateRepoPath(filePath); err != nil {
+	if err := validateRepoRead(repo, filePath); err != nil {
 		return nil, err
 	}
 	commits, err := client.ListCommits(ctx, repo, filePath, fileHistoryLimit)
@@ -344,11 +388,11 @@ func (s *BoxRepoService) ListFileHistory(ctx context.Context, callerID core.User
 // content guarded by the CURRENT blob sha — a forward commit, never a git
 // revert, so the conflict policy is untouched.
 func (s *BoxRepoService) GetFileAtRef(ctx context.Context, callerID core.UserID, repo, filePath, ref string) (string, error) {
-	client, err := s.clientFor(ctx, callerID, repo)
+	client, _, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
 		return "", err
 	}
-	if err := validateRepoPath(filePath); err != nil {
+	if err := validateRepoRead(repo, filePath); err != nil {
 		return "", err
 	}
 	if !isCommitSHA(ref) {
@@ -376,16 +420,25 @@ func isCommitSHA(ref string) bool {
 }
 
 // clientFor runs the shared gates (tenant, substrate, app enablement,
-// deposited credential) and returns a Gitea client for the caller's box.
-func (s *BoxRepoService) clientFor(ctx context.Context, callerID core.UserID, repo string) (RepoFileClient, error) {
-	if _, ok := boxRepoAllowlist[repo]; !ok {
-		return nil, &ErrInvalidSourceConfig{Field: "repo", Msg: fmt.Sprintf("repo must be one of: rill, transformations (got %q)", repo)}
+// deposited credential) and returns a Gitea client for the caller's box and
+// the workspace's slug.
+func (s *BoxRepoService) clientFor(ctx context.Context, callerID core.UserID, repo string) (RepoFileClient, string, error) {
+	_, ok := boxRepoAllowlist[repo]
+	if repo == pipelinesRepo && s.PipelineFiles == nil {
+		ok = false
 	}
-	baseURL, cred, _, err := s.boxGitea(ctx, callerID, repo)
+	if !ok {
+		names := "rill, transformations"
+		if s.PipelineFiles != nil {
+			names += ", pipelines"
+		}
+		return nil, "", &ErrInvalidSourceConfig{Field: "repo", Msg: fmt.Sprintf("repo must be one of: %s (got %q)", names, repo)}
+	}
+	baseURL, cred, slug, err := s.boxGitea(ctx, callerID, repo)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return auditRepoClient(s.NewClient(baseURL, cred.Username, cred.Token), s.Logger), nil
+	return auditRepoClient(s.NewClient(baseURL, cred.Username, cred.Token), s.Logger), slug, nil
 }
 
 // mirrorClientFor is clientFor's twin for the push-mirror surface, with its

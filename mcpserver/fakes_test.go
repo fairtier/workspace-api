@@ -233,6 +233,9 @@ func (f *fakeWorkspace) GetFile(ctx context.Context, req *connect.Request[boxrep
 	if err := f.record(ctx, "GetFile"); err != nil {
 		return nil, err
 	}
+	if req.Msg.Repo == "pipelines" {
+		return connect.NewResponse(&boxrepov1.GetFileResponse{Content: "source_type: rest_api\n", Sha: "a1", PipelineId: "p1", Version: "7"}), nil
+	}
 	return connect.NewResponse(&boxrepov1.GetFileResponse{Content: "select 1 -- " + req.Msg.Path, Sha: "a1"}), nil
 }
 
@@ -243,6 +246,9 @@ func (f *fakeWorkspace) PutFile(ctx context.Context, req *connect.Request[boxrep
 	f.mu.Lock()
 	f.puts = append(f.puts, req.Msg)
 	f.mu.Unlock()
+	if req.Msg.Repo == "pipelines" {
+		return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: "b2", CommitSha: "c2", Adopted: true, PipelineId: "p1", Version: "8"}), nil
+	}
 	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: "b2", CommitSha: "c2"}), nil
 }
 

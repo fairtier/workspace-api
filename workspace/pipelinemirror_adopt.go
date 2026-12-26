@@ -527,6 +527,14 @@ type AdoptSweeper struct {
 	// release's shape (id:, name:) is rendered in this one's. After the adopt
 	// pass, so an out-of-band edit is taken in before the converge would
 	// overwrite it; each kind only where its own pass succeeded.
+	//
+	// It is also what moves the credential files to a new box age key or
+	// storage pair: both reach the process as its environment, so a change
+	// is a restart, and the converge encrypts every file the workspace owns
+	// again (the render fingerprint covers the recipient and the plaintext).
+	// So a kind whose pass or converge fails (Gitea not up yet when the box
+	// boots) is converged at a later sweep, once, rather than left to the
+	// next save.
 	ConvergeOnStart bool
 
 	// reRender is the workspaces a pass attached a connection in and that
@@ -535,6 +543,9 @@ type AdoptSweeper struct {
 	// Mirror.RenderPending set the database keeps the same mark across a
 	// restart. Sweeps run one at a time (Run, SweepOnce), so no lock.
 	reRender map[string]bool
+	// startConverged is, per workspace, the kinds the startup converge has
+	// rendered in this process (ConvergeOnStart).
+	startConverged map[string]*adoptedKinds
 }
 
 // Run sweeps immediately, then on every tick until ctx is done — same shape
@@ -543,13 +554,11 @@ type AdoptSweeper struct {
 func (s *AdoptSweeper) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	first := true
 	for {
 		adopted := s.sweep(ctx)
-		if first && s.ConvergeOnStart {
+		if s.ConvergeOnStart {
 			s.converge(ctx, adopted)
 		}
-		first = false
 		select {
 		case <-ctx.Done():
 			return
@@ -569,29 +578,47 @@ type adoptedKinds struct {
 }
 
 // converge renders, for each workspace, the kinds whose adopt pass just
-// succeeded (ConvergeOnStart): pipelines, then transformations, then
-// workflows, whose steps name both. A kind whose pass failed is left alone:
-// rendering it from the database would overwrite the repo edits the pass did
-// not get to take in. Errors are logged; the next save converges.
+// succeeded and that this process has not rendered yet (ConvergeOnStart):
+// pipelines, then transformations, then workflows, whose steps name both. A
+// kind whose pass failed is left alone: rendering it from the database would
+// overwrite the repo edits the pass did not get to take in. It and a kind
+// whose converge failed (logged) are tried again after the next sweep.
 func (s *AdoptSweeper) converge(ctx context.Context, adopted []adoptedKinds) {
+	if s.startConverged == nil {
+		s.startConverged = map[string]*adoptedKinds{}
+	}
 	for _, a := range adopted {
-		for _, k := range []struct {
-			ok   bool
-			sync RepoSyncer
-			name string
-		}{
-			{a.pipelines && s.Mirror != nil, s.Mirror, planePipelines},
-			{a.transformations && s.Transformations != nil, s.Transformations, planeTransformations},
-			{a.workflows && s.Workflows != nil, s.Workflows, planeWorkflows},
-		} {
-			if !k.ok {
-				continue
-			}
-			cctx := ContextWithAuditSlug(s.Audit.SystemScope(ctx, "converge", "converge.startup"), a.slug)
-			if err := k.sync.SyncCustomer(cctx, a.slug, nil); err != nil {
-				s.Logger.WarnContext(ctx, "startup converge", "customer", a.slug, "repo_plane", k.name, "err", err)
-			}
+		done := s.startConverged[a.slug]
+		if done == nil {
+			done = &adoptedKinds{slug: a.slug}
+			s.startConverged[a.slug] = done
 		}
+		s.convergeSlug(ctx, a, done)
+	}
+}
+
+// convergeSlug is converge for one workspace: a is which of its passes just
+// succeeded, done which kinds are converged already (it records more).
+func (s *AdoptSweeper) convergeSlug(ctx context.Context, a adoptedKinds, done *adoptedKinds) {
+	for _, k := range []struct {
+		ok   bool
+		done *bool
+		sync RepoSyncer
+		name string
+	}{
+		{a.pipelines && s.Mirror != nil, &done.pipelines, s.Mirror, planePipelines},
+		{a.transformations && s.Transformations != nil, &done.transformations, s.Transformations, planeTransformations},
+		{a.workflows && s.Workflows != nil, &done.workflows, s.Workflows, planeWorkflows},
+	} {
+		if !k.ok || *k.done {
+			continue
+		}
+		cctx := ContextWithAuditSlug(s.Audit.SystemScope(ctx, "converge", "converge.startup"), a.slug)
+		if err := k.sync.SyncCustomer(cctx, a.slug, nil); err != nil {
+			s.Logger.WarnContext(ctx, "startup converge", "customer", a.slug, "repo_plane", k.name, "err", err)
+			continue
+		}
+		*k.done = true
 	}
 }
 

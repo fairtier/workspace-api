@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -660,6 +661,52 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 		content, _ := repoFile(t, yamlPath)
 		if !strings.Contains(content, "15 * * * *") || strings.Contains(content, "not yaml") {
 			t.Fatalf("Console save must overwrite the broken file:\n%s", content)
+		}
+	})
+
+	// The MCP repo tools' path (BoxRepoService with PipelineFiles): a
+	// definition file is checked before Gitea sees it, committed through the
+	// real contents API, and taken in at once.
+	t.Run("a definition file written through the repo service is taken in", func(t *testing.T) {
+		repoSvc := &workspace.BoxRepoService{
+			Workspaces:    &soakResolver{ws: ws},
+			Credentials:   &soakCredStore{cred: &workspace.BoxGitCredential{Username: gitea.Owner, Token: token}},
+			PipelineFiles: mirror,
+			NewClient: func(url, username, tok string) workspace.RepoFileClient {
+				return &gitea.Client{BaseURL: baseURL, Username: username, Token: tok}
+			},
+		}
+		content, sha := repoFile(t, yamlPath)
+		bad := content + "retries: 3\n"
+		if _, err := repoSvc.PutFileChecked(ctx, "user-1", "pipelines", yamlPath, bad, sha, "bad", workspace.Precondition{}); err == nil {
+			t.Fatal("a file the schema refuses was written")
+		}
+		if _, now := repoFile(t, yamlPath); now != sha {
+			t.Fatal("a refused write reached Gitea")
+		}
+		edited := strings.Replace(content, "15 * * * *", "5 * * * *", 1)
+		res, err := repoSvc.PutFileChecked(ctx, "user-1", "pipelines", yamlPath, edited, sha, "every hour at :05", workspace.Precondition{})
+		if err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if res.Pipeline == nil || !res.Pipeline.Adopted || res.Pipeline.PipelineID != orders.ID {
+			t.Fatalf("write result %+v", res.Pipeline)
+		}
+		if got, _ := store.GetPipeline(ctx, orders.ID); got.Schedule != "5 * * * *" {
+			t.Fatalf("written file not taken in: schedule %q", got.Schedule)
+		}
+		if _, now := repoFile(t, yamlPath); now != res.SHA {
+			t.Fatalf("result sha %s, file %s", res.SHA, now)
+		}
+		if _, err := repoSvc.PutFileChecked(ctx, "user-1", "pipelines", yamlPath, edited, sha, "stale", workspace.Precondition{}); !errors.Is(err, workspace.ErrRepoFileChanged) {
+			t.Fatalf("a stale sha: %v", err)
+		}
+		files, err := repoSvc.ListFiles(ctx, "user-1", "pipelines")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(files, func(e workspace.RepoFileEntry) bool { return e.Path == yamlPath }) {
+			t.Fatalf("list misses %s: %+v", yamlPath, files)
 		}
 	})
 

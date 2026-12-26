@@ -17,8 +17,11 @@ cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
 
+# Two tree entries a page (Gitea's default is 1000): every ListTree of the
+# soak reads a paged tree, as a large repo's is.
 docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:3000" \
   -e GITEA__security__INSTALL_LOCK=true \
+  -e GITEA__api__DEFAULT_GIT_TREES_PER_PAGE=2 \
   -e GITEA__server__ROOT_URL="${URL}/" \
   "$IMAGE" >/dev/null
 

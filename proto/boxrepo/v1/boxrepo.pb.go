@@ -21,8 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Repo names are an allowlist — "rill" or "transformations" — not arbitrary
-// Gitea repos.
+// Repo names are an allowlist — "rill", "transformations" or "pipelines" —
+// not arbitrary Gitea repos.
 type ListFilesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
@@ -218,9 +218,14 @@ func (x *GetFileRequest) GetPath() string {
 }
 
 type GetFileResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Content       string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	Sha           string                 `protobuf:"bytes,2,opt,name=sha,proto3" json:"sha,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Content string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
+	Sha     string                 `protobuf:"bytes,2,opt,name=sha,proto3" json:"sha,omitempty"`
+	// For a pipeline's definition file (repo "pipelines",
+	// pipelines/<name>.yaml): that pipeline's id and its version, the
+	// expected_version to send with PutFile. Empty for any other file.
+	PipelineId    string `protobuf:"bytes,3,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	Version       string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -269,6 +274,20 @@ func (x *GetFileResponse) GetSha() string {
 	return ""
 }
 
+func (x *GetFileResponse) GetPipelineId() string {
+	if x != nil {
+		return x.PipelineId
+	}
+	return ""
+}
+
+func (x *GetFileResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
 type PutFileRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Repo    string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
@@ -277,9 +296,14 @@ type PutFileRequest struct {
 	// Blob sha the edit was based on; empty when creating a new file.
 	Sha string `protobuf:"bytes,4,opt,name=sha,proto3" json:"sha,omitempty"`
 	// Commit message; a default is used when empty.
-	Message       string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Message string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	// For a pipeline's definition file: the pipeline's version the edit was
+	// made against (GetFileResponse.version). When it has moved on, ABORTED
+	// with a pipeline.v1.VersionConflict detail and nothing is committed.
+	// Optional; empty for a new file and for every other repo.
+	ExpectedVersion string `protobuf:"bytes,6,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PutFileRequest) Reset() {
@@ -347,13 +371,27 @@ func (x *PutFileRequest) GetMessage() string {
 	return ""
 }
 
+func (x *PutFileRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
 type PutFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New blob sha after the commit.
 	Sha string `protobuf:"bytes,1,opt,name=sha,proto3" json:"sha,omitempty"`
 	// The commit the save made. Empty from a Gitea that does not report it.
 	// Pass it with sha to dashboard.v1.DashboardService.GetChangeStatus.
-	CommitSha     string `protobuf:"bytes,2,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
+	CommitSha string `protobuf:"bytes,2,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
+	// For a pipeline definition file: whether the workspace took the commit
+	// in, and then the pipeline it is and that pipeline's version. When false
+	// the commit is in the repo and the workspace's next sweep takes it in.
+	// sha is then the file's blob sha after the workspace took it in.
+	Adopted       bool   `protobuf:"varint,3,opt,name=adopted,proto3" json:"adopted,omitempty"`
+	PipelineId    string `protobuf:"bytes,4,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	Version       string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -398,6 +436,27 @@ func (x *PutFileResponse) GetSha() string {
 func (x *PutFileResponse) GetCommitSha() string {
 	if x != nil {
 		return x.CommitSha
+	}
+	return ""
+}
+
+func (x *PutFileResponse) GetAdopted() bool {
+	if x != nil {
+		return x.Adopted
+	}
+	return false
+}
+
+func (x *PutFileResponse) GetPipelineId() string {
+	if x != nil {
+		return x.PipelineId
+	}
+	return ""
+}
+
+func (x *PutFileResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
 	}
 	return ""
 }
@@ -1156,20 +1215,28 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\x05files\x18\x01 \x03(\v2\x15.boxrepo.v1.FileEntryR\x05files\"8\n" +
 	"\x0eGetFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"=\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"x\n" +
 	"\x0fGetFileResponse\x12\x18\n" +
 	"\acontent\x18\x01 \x01(\tR\acontent\x12\x10\n" +
-	"\x03sha\x18\x02 \x01(\tR\x03sha\"~\n" +
+	"\x03sha\x18\x02 \x01(\tR\x03sha\x12\x1f\n" +
+	"\vpipeline_id\x18\x03 \x01(\tR\n" +
+	"pipelineId\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\tR\aversion\"\xa9\x01\n" +
 	"\x0ePutFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\tR\acontent\x12\x10\n" +
 	"\x03sha\x18\x04 \x01(\tR\x03sha\x12\x18\n" +
-	"\amessage\x18\x05 \x01(\tR\amessage\"B\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\x12)\n" +
+	"\x10expected_version\x18\x06 \x01(\tR\x0fexpectedVersion\"\x97\x01\n" +
 	"\x0fPutFileResponse\x12\x10\n" +
 	"\x03sha\x18\x01 \x01(\tR\x03sha\x12\x1d\n" +
 	"\n" +
-	"commit_sha\x18\x02 \x01(\tR\tcommitSha\"@\n" +
+	"commit_sha\x18\x02 \x01(\tR\tcommitSha\x12\x18\n" +
+	"\aadopted\x18\x03 \x01(\bR\aadopted\x12\x1f\n" +
+	"\vpipeline_id\x18\x04 \x01(\tR\n" +
+	"pipelineId\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\"@\n" +
 	"\x16ListFileHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x90\x01\n" +

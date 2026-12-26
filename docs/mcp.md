@@ -39,8 +39,8 @@ A workspace, as the tools describe it to the agent:
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause. |
 | `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced). |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
-| `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`) or `rill`. |
-| `read_repo_file` | read | One file's content and blob sha (files up to 256 KB). |
+| `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`), `rill` or `pipelines` (the definition files `pipelines/<name>.yaml`; never a credential file), nested paths included. |
+| `read_repo_file` | read | One file's content and blob sha (files up to 256 KB); for a pipeline's definition file also its pipeline's id and version. Credential files (`*.age`) are refused. |
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
@@ -52,7 +52,7 @@ A workspace, as the tools describe it to the agent:
 | `trigger_workflow` | write | Queue a workflow run now (an already-pending run is returned instead). |
 | `create_workflow` | write | Create a workflow from steps that reference existing pipeline/transformation ids. |
 | `update_workflow` | write | Change name, description, schedule, enabled flag or the whole step list; omitted fields are kept. |
-| `write_repo_file` | write | Commit one file to `transformations` or `rill` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. |
+| `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. In `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
 
 The get and list tools show each pipeline's, transformation's and workflow's
 `version`. `update_pipeline` and `update_workflow` take an optional
@@ -177,6 +177,45 @@ belongs to as author, as a Console save does, and like every commit the
 workspace makes it ends with the trailer of the call's audit event
 (§ Audit): `FairTier-Via: mcp, access token …` tells it apart from a Console
 save.
+
+### A pipeline as a file
+
+The `pipelines` repository is on the repo tools' allowlist with rules of its
+own (`workspace/boxrepo_pipelines.go`), because it holds what the worker runs
+and the pipelines' encrypted credentials:
+
+- **Read:** every file but the credential files (`*.age`, which are never
+  listed or read back) and dotfiles (`.fairtier/`). `read_repo_file` on
+  `pipelines/<name>.yaml` returns the pipeline's `pipeline_id` and `version`
+  besides the blob sha.
+- **Write:** `pipelines/<name>.yaml` only — never a credential file, a dotfile
+  or anything else in the repo; credentials stay a person's to enter
+  ([above](#authoring-a-pipeline-credentials-stay-a-persons)). A write is a git
+  push that is checked before it is committed: under the lock every API save
+  and adopt sweep takes, the file is run through the adopt pass's own checks
+  (the published pipeline schema, which refuses a key it does not name and the
+  retired `id:`/`name:` lines; the source type's validators; the dataset,
+  `dlt_name`, credential-destination and connection rules), and refused with
+  `invalid_argument` and the reason the pass would have put in a notification.
+  A file that passes is committed and the adopt pass runs at once, so the
+  pipeline is updated, or created for a new `pipelines/<name>.yaml` (write
+  `enabled: false` in one: a new file is enabled otherwise), before the call
+  returns with `adopted: true` and the pipeline's new `version`.
+- **Versions:** the blob sha guards the file as in any repository; pass the
+  `version` read with it as `expected_version` and the write is also refused
+  (`aborted`, with the current version) if the pipeline changed since in a way
+  the file does not show, such as its credentials. A new file names no version.
+- **Nothing is deleted** through the repo tools: a removed definition file
+  archives its pipeline, which stays a person's act in git or the Console.
+
+The file route holds to git's rules, which are looser than `update_pipeline`'s
+in one way: a file may reference a `$secret` nobody has entered yet (git can
+not ask for it either), and the pipeline's runs are then refused by the
+worker until a person enters it. Prefer `create_pipeline` / `update_pipeline`
+for a pipeline that needs credentials; the file is the right path when the
+change should read as a commit or edits what the tools have no field for. The
+commit carries the call's audit event in its trailer, and the adoption is
+recorded as the git change it is (§ Audit).
 
 ### Authoring a workflow: tool or file
 

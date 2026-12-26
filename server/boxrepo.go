@@ -44,11 +44,15 @@ func (s *BoxRepoServer) GetFile(ctx context.Context, req *connect.Request[boxrep
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	content, sha, err := s.Service.GetFile(ctx, callerID, req.Msg.Repo, req.Msg.Path)
+	f, err := s.Service.GetRepoFile(ctx, callerID, req.Msg.Repo, req.Msg.Path)
 	if err != nil {
 		return nil, boxRepoError(err)
 	}
-	return connect.NewResponse(&boxrepov1.GetFileResponse{Content: content, Sha: sha}), nil
+	resp := &boxrepov1.GetFileResponse{Content: f.Content, Sha: f.SHA}
+	if f.PipelineID != "" {
+		resp.PipelineId, resp.Version = string(f.PipelineID), versionToPB(f.Version)
+	}
+	return connect.NewResponse(resp), nil
 }
 
 // PutFile creates or updates one file as a commit on the default branch.
@@ -58,11 +62,19 @@ func (s *BoxRepoServer) PutFile(ctx context.Context, req *connect.Request[boxrep
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	res, err := s.Service.PutFileCommit(ctx, callerID, req.Msg.Repo, req.Msg.Path, req.Msg.Content, req.Msg.Sha, req.Msg.Message)
+	pre, err := optionalVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.Service.PutFileChecked(ctx, callerID, req.Msg.Repo, req.Msg.Path, req.Msg.Content, req.Msg.Sha, req.Msg.Message, pre)
 	if err != nil {
 		return nil, boxRepoError(err)
 	}
-	return connect.NewResponse(&boxrepov1.PutFileResponse{Sha: res.SHA, CommitSha: res.CommitSHA}), nil
+	resp := &boxrepov1.PutFileResponse{Sha: res.SHA, CommitSha: res.CommitSHA}
+	if p := res.Pipeline; p != nil && p.Adopted {
+		resp.Adopted, resp.PipelineId, resp.Version = true, string(p.PipelineID), versionToPB(p.Version)
+	}
+	return connect.NewResponse(resp), nil
 }
 
 // ListFileHistory returns the newest-first commit history of one file.

@@ -408,3 +408,53 @@ func TestAdoptSweeperConvergesOnStart(t *testing.T) {
 		})
 	}
 }
+
+// sweepLister lists "acme" for sweeps sweeps, then ends Run.
+type sweepLister struct {
+	sweeps, n int
+	cancel    func()
+}
+
+func (l *sweepLister) ListVMWorkspaceSlugs(context.Context) ([]string, error) {
+	if l.n++; l.n >= l.sweeps {
+		l.cancel()
+	}
+	return []string{"acme"}, nil
+}
+
+// A startup converge that could not run at the first sweep (the adopt pass
+// failed: Gitea or the database not up yet when the box boots) runs at the
+// next one, so files a changed age key or storage pair must be rendered
+// again do not wait for a save.
+func TestAdoptSweeperConvergesOnStartAfterAFailedFirstPass(t *testing.T) {
+	pipe := workspace.Pipeline{
+		ID: "11111111-aaaa", Name: "orders", DisplayName: "Orders", SourceType: "rest_api",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"users","endpoint":{"path":"users"}}]}`),
+		DatasetName:  "raw", Enabled: true,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	repo := newFakeMirrorRepo(nil)
+	m := mirrorFor(boxCustomer(), repo, []workspace.Pipeline{pipe})
+	m.DefinitionRenders = newFakeDefRenderStore()
+	lists := 0
+	m.Pipelines = &mockPipelineRepo{
+		listPipelinesByCustomerFn: func(context.Context, string) ([]workspace.Pipeline, error) {
+			if lists++; lists == 1 {
+				return nil, errors.New("database unavailable")
+			}
+			return []workspace.Pipeline{pipe}, nil
+		},
+	}
+	s := &workspace.AdoptSweeper{
+		Workspaces: &sweepLister{sweeps: 3, cancel: cancel}, Mirror: m, ConvergeOnStart: true,
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	s.Run(ctx, time.Millisecond)
+	if _, rendered := repo.files["pipelines/orders.yaml"]; !rendered {
+		t.Fatal("the startup converge did not run after the first pass failed")
+	}
+	if repo.puts != len(repo.files) {
+		t.Errorf("%d commits for %d files: a file was rendered twice", repo.puts, len(repo.files))
+	}
+}

@@ -38,17 +38,57 @@ type RepoWriteObserver interface {
 // PutFileCommit creates or updates one file as a commit on the default branch
 // and reports the new blob sha and the commit.
 func (s *BoxRepoService) PutFileCommit(ctx context.Context, callerID core.UserID, repo, filePath, content, sha, message string) (RepoPutResult, error) {
-	client, err := s.clientFor(ctx, callerID, repo)
+	res, err := s.PutFileChecked(ctx, callerID, repo, filePath, content, sha, message, Precondition{})
+	return res.RepoPutResult, err
+}
+
+// RepoWriteResult is what PutFileChecked made: the commit, and for a
+// pipeline definition file what the workspace took it in as.
+type RepoWriteResult struct {
+	RepoPutResult
+	// Pipeline is set for a write to the pipelines repo.
+	Pipeline *PipelineDefinitionWriteResult
+}
+
+// PutFileChecked is PutFileCommit with the version a pipeline definition
+// file's write is made against (pre; see PipelineDefinitionWrite). A write
+// to the pipelines repo goes through PipelineFiles; pre names no version
+// for any other file.
+func (s *BoxRepoService) PutFileChecked(ctx context.Context, callerID core.UserID, repo, filePath, content, sha, message string, pre Precondition) (RepoWriteResult, error) {
+	client, slug, err := s.clientFor(ctx, callerID, repo)
 	if err != nil {
-		return RepoPutResult{}, err
+		return RepoWriteResult{}, err
 	}
 	if err := validateRepoPath(filePath); err != nil {
-		return RepoPutResult{}, err
+		return RepoWriteResult{}, err
 	}
 	if message == "" {
 		message = fmt.Sprintf("Update %s", filePath)
 	}
-	var res RepoPutResult
+	commit := func(ctx context.Context) (RepoPutResult, error) {
+		return s.commitFile(ctx, client, callerID, repo, filePath, content, sha, message)
+	}
+	if repo != pipelinesRepo {
+		if pre.Set() {
+			return RepoWriteResult{}, &ErrInvalidSourceConfig{Field: "expected_version", Msg: "expected_version applies to pipeline definition files (pipelines/<name>.yaml) only; a file's own version is its sha"}
+		}
+		res, err := commit(ctx)
+		return RepoWriteResult{RepoPutResult: res}, err
+	}
+	if err := validatePipelinesWrite(filePath); err != nil {
+		return RepoWriteResult{}, err
+	}
+	pw, err := s.PipelineFiles.WritePipelineDefinition(ctx, slug, PipelineDefinitionWrite{
+		Path: filePath, Content: content, Pre: pre, Commit: commit,
+	})
+	if err != nil {
+		return RepoWriteResult{}, err
+	}
+	return RepoWriteResult{RepoPutResult: pw.RepoPutResult, Pipeline: &pw}, nil
+}
+
+// commitFile makes one file write's commit, telling the WriteObserver.
+func (s *BoxRepoService) commitFile(ctx context.Context, client RepoFileClient, callerID core.UserID, repo, filePath, content, sha, message string) (res RepoPutResult, err error) {
 	if s.WriteObserver != nil {
 		if after := s.WriteObserver.BeforeRepoWrite(ctx, repo, filePath); after != nil {
 			// Deferred so a panicking client still releases it; "" when the

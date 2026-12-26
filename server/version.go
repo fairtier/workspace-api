@@ -37,6 +37,16 @@ func requiredVersion(s string) (workspace.Precondition, error) {
 	return workspace.IfVersion(v), nil
 }
 
+// optionalVersion is requiredVersion for a request whose expected_version
+// may be left out: a pipeline definition file's write (BoxRepoService.PutFile),
+// whose blob sha already guards the file.
+func optionalVersion(s string) (workspace.Precondition, error) {
+	if s == "" {
+		return workspace.Precondition{}, nil
+	}
+	return requiredVersion(s)
+}
+
 // versionConflictError is the ABORTED of a write refused as stale, with the
 // current version in a VersionConflict detail.
 func versionConflictError(err error, conflict *workspace.ErrVersionConflict) error {

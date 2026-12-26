@@ -127,8 +127,16 @@ type Pipeline struct {
 	// when there are none, or when the workspace has no credential key.
 	// Compare it for equality only.
 	SourceCredentialsFingerprint string `protobuf:"bytes,27,opt,name=source_credentials_fingerprint,json=sourceCredentialsFingerprint,proto3" json:"source_credentials_fingerprint,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// Warnings of the most recent run (the run last_run_status describes; see
+	// PipelineRun.warnings), so that a list shows a run that succeeded but may
+	// have loaded less than the source holds without a GetPipeline per row.
+	// Empty when that run reported none or there is no run, and while a newer
+	// run is pending or running: that run has reported nothing yet, though the
+	// tables may still hold the earlier run's partial load (GetPipeline's
+	// recent_runs keeps its warnings).
+	LastRunWarnings []*RunWarning `protobuf:"bytes,28,rep,name=last_run_warnings,json=lastRunWarnings,proto3" json:"last_run_warnings,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -348,6 +356,13 @@ func (x *Pipeline) GetSourceCredentialsFingerprint() string {
 		return x.SourceCredentialsFingerprint
 	}
 	return ""
+}
+
+func (x *Pipeline) GetLastRunWarnings() []*RunWarning {
+	if x != nil {
+		return x.LastRunWarnings
+	}
+	return nil
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -3319,7 +3334,7 @@ var File_pipeline_proto protoreflect.FileDescriptor
 
 const file_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x0epipeline.proto\x12\vpipeline.v1\"\xcb\a\n" +
+	"\x0epipeline.proto\x12\vpipeline.v1\"\x90\b\n" +
 	"\bPipeline\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -3352,7 +3367,8 @@ const file_pipeline_proto_rawDesc = "" +
 	"\rconnection_id\x18\x18 \x01(\tR\fconnectionId\x12'\n" +
 	"\x0fconnection_slug\x18\x19 \x01(\tR\x0econnectionSlug\x12'\n" +
 	"\x0fhas_credentials\x18\x1a \x01(\bR\x0ehasCredentials\x12D\n" +
-	"\x1esource_credentials_fingerprint\x18\x1b \x01(\tR\x1csourceCredentialsFingerprint\"\xb2\x02\n" +
+	"\x1esource_credentials_fingerprint\x18\x1b \x01(\tR\x1csourceCredentialsFingerprint\x12C\n" +
+	"\x11last_run_warnings\x18\x1c \x03(\v2\x17.pipeline.v1.RunWarningR\x0flastRunWarnings\"\xb2\x02\n" +
 	"\vPipelineRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vpipeline_id\x18\x02 \x01(\tR\n" +
@@ -3654,66 +3670,67 @@ var file_pipeline_proto_goTypes = []any{
 	nil,                                    // 49: pipeline.v1.RunWarning.ParamsEntry
 }
 var file_pipeline_proto_depIdxs = []int32{
-	2,  // 0: pipeline.v1.PipelineRun.warnings:type_name -> pipeline.v1.RunWarning
-	49, // 1: pipeline.v1.RunWarning.params:type_name -> pipeline.v1.RunWarning.ParamsEntry
-	3,  // 2: pipeline.v1.ValidationErrors.violations:type_name -> pipeline.v1.FieldViolation
-	5,  // 3: pipeline.v1.InUse.dependants:type_name -> pipeline.v1.Dependant
-	0,  // 4: pipeline.v1.CreatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	0,  // 5: pipeline.v1.ListPipelinesResponse.pipelines:type_name -> pipeline.v1.Pipeline
-	0,  // 6: pipeline.v1.GetPipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	1,  // 7: pipeline.v1.GetPipelineResponse.recent_runs:type_name -> pipeline.v1.PipelineRun
-	0,  // 8: pipeline.v1.UpdatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	5,  // 9: pipeline.v1.ListPipelineDependantsResponse.dependants:type_name -> pipeline.v1.Dependant
-	1,  // 10: pipeline.v1.TriggerPipelineResponse.run:type_name -> pipeline.v1.PipelineRun
-	25, // 11: pipeline.v1.ListPipelineVersionsResponse.versions:type_name -> pipeline.v1.PipelineVersion
-	0,  // 12: pipeline.v1.RestorePipelineVersionResponse.pipeline:type_name -> pipeline.v1.Pipeline
-	29, // 13: pipeline.v1.ListUploadedFilesResponse.files:type_name -> pipeline.v1.UploadedFile
-	36, // 14: pipeline.v1.GetPipelineConfigsResponse.pipelines:type_name -> pipeline.v1.PipelineConfigItem
-	2,  // 15: pipeline.v1.ReportPipelineRunRequest.warnings:type_name -> pipeline.v1.RunWarning
-	39, // 16: pipeline.v1.TestSourceConnectionResponse.test:type_name -> pipeline.v1.SourceTest
-	39, // 17: pipeline.v1.GetSourceTestResponse.test:type_name -> pipeline.v1.SourceTest
-	44, // 18: pipeline.v1.GetPendingSourceTestsResponse.tests:type_name -> pipeline.v1.PendingSourceTest
-	8,  // 19: pipeline.v1.PipelineService.CreatePipeline:input_type -> pipeline.v1.CreatePipelineRequest
-	10, // 20: pipeline.v1.PipelineService.ListPipelines:input_type -> pipeline.v1.ListPipelinesRequest
-	12, // 21: pipeline.v1.PipelineService.GetPipeline:input_type -> pipeline.v1.GetPipelineRequest
-	14, // 22: pipeline.v1.PipelineService.UpdatePipeline:input_type -> pipeline.v1.UpdatePipelineRequest
-	16, // 23: pipeline.v1.PipelineService.DeletePipeline:input_type -> pipeline.v1.DeletePipelineRequest
-	18, // 24: pipeline.v1.PipelineService.ListPipelineDependants:input_type -> pipeline.v1.ListPipelineDependantsRequest
-	20, // 25: pipeline.v1.PipelineService.PurgePipeline:input_type -> pipeline.v1.PurgePipelineRequest
-	22, // 26: pipeline.v1.PipelineService.TriggerPipeline:input_type -> pipeline.v1.TriggerPipelineRequest
-	24, // 27: pipeline.v1.PipelineService.ListPipelineVersions:input_type -> pipeline.v1.ListPipelineVersionsRequest
-	27, // 28: pipeline.v1.PipelineService.RestorePipelineVersion:input_type -> pipeline.v1.RestorePipelineVersionRequest
-	30, // 29: pipeline.v1.PipelineService.ListUploadedFiles:input_type -> pipeline.v1.ListUploadedFilesRequest
-	32, // 30: pipeline.v1.PipelineService.DeleteUploadedFile:input_type -> pipeline.v1.DeleteUploadedFileRequest
-	40, // 31: pipeline.v1.PipelineService.TestSourceConnection:input_type -> pipeline.v1.TestSourceConnectionRequest
-	42, // 32: pipeline.v1.PipelineService.GetSourceTest:input_type -> pipeline.v1.GetSourceTestRequest
-	45, // 33: pipeline.v1.PipelineService.GetPendingSourceTests:input_type -> pipeline.v1.GetPendingSourceTestsRequest
-	47, // 34: pipeline.v1.PipelineService.ReportSourceTest:input_type -> pipeline.v1.ReportSourceTestRequest
-	34, // 35: pipeline.v1.PipelineService.GetPipelineConfigs:input_type -> pipeline.v1.GetPipelineConfigsRequest
-	37, // 36: pipeline.v1.PipelineService.ReportPipelineRun:input_type -> pipeline.v1.ReportPipelineRunRequest
-	9,  // 37: pipeline.v1.PipelineService.CreatePipeline:output_type -> pipeline.v1.CreatePipelineResponse
-	11, // 38: pipeline.v1.PipelineService.ListPipelines:output_type -> pipeline.v1.ListPipelinesResponse
-	13, // 39: pipeline.v1.PipelineService.GetPipeline:output_type -> pipeline.v1.GetPipelineResponse
-	15, // 40: pipeline.v1.PipelineService.UpdatePipeline:output_type -> pipeline.v1.UpdatePipelineResponse
-	17, // 41: pipeline.v1.PipelineService.DeletePipeline:output_type -> pipeline.v1.DeletePipelineResponse
-	19, // 42: pipeline.v1.PipelineService.ListPipelineDependants:output_type -> pipeline.v1.ListPipelineDependantsResponse
-	21, // 43: pipeline.v1.PipelineService.PurgePipeline:output_type -> pipeline.v1.PurgePipelineResponse
-	23, // 44: pipeline.v1.PipelineService.TriggerPipeline:output_type -> pipeline.v1.TriggerPipelineResponse
-	26, // 45: pipeline.v1.PipelineService.ListPipelineVersions:output_type -> pipeline.v1.ListPipelineVersionsResponse
-	28, // 46: pipeline.v1.PipelineService.RestorePipelineVersion:output_type -> pipeline.v1.RestorePipelineVersionResponse
-	31, // 47: pipeline.v1.PipelineService.ListUploadedFiles:output_type -> pipeline.v1.ListUploadedFilesResponse
-	33, // 48: pipeline.v1.PipelineService.DeleteUploadedFile:output_type -> pipeline.v1.DeleteUploadedFileResponse
-	41, // 49: pipeline.v1.PipelineService.TestSourceConnection:output_type -> pipeline.v1.TestSourceConnectionResponse
-	43, // 50: pipeline.v1.PipelineService.GetSourceTest:output_type -> pipeline.v1.GetSourceTestResponse
-	46, // 51: pipeline.v1.PipelineService.GetPendingSourceTests:output_type -> pipeline.v1.GetPendingSourceTestsResponse
-	48, // 52: pipeline.v1.PipelineService.ReportSourceTest:output_type -> pipeline.v1.ReportSourceTestResponse
-	35, // 53: pipeline.v1.PipelineService.GetPipelineConfigs:output_type -> pipeline.v1.GetPipelineConfigsResponse
-	38, // 54: pipeline.v1.PipelineService.ReportPipelineRun:output_type -> pipeline.v1.ReportPipelineRunResponse
-	37, // [37:55] is the sub-list for method output_type
-	19, // [19:37] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	2,  // 0: pipeline.v1.Pipeline.last_run_warnings:type_name -> pipeline.v1.RunWarning
+	2,  // 1: pipeline.v1.PipelineRun.warnings:type_name -> pipeline.v1.RunWarning
+	49, // 2: pipeline.v1.RunWarning.params:type_name -> pipeline.v1.RunWarning.ParamsEntry
+	3,  // 3: pipeline.v1.ValidationErrors.violations:type_name -> pipeline.v1.FieldViolation
+	5,  // 4: pipeline.v1.InUse.dependants:type_name -> pipeline.v1.Dependant
+	0,  // 5: pipeline.v1.CreatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	0,  // 6: pipeline.v1.ListPipelinesResponse.pipelines:type_name -> pipeline.v1.Pipeline
+	0,  // 7: pipeline.v1.GetPipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	1,  // 8: pipeline.v1.GetPipelineResponse.recent_runs:type_name -> pipeline.v1.PipelineRun
+	0,  // 9: pipeline.v1.UpdatePipelineResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	5,  // 10: pipeline.v1.ListPipelineDependantsResponse.dependants:type_name -> pipeline.v1.Dependant
+	1,  // 11: pipeline.v1.TriggerPipelineResponse.run:type_name -> pipeline.v1.PipelineRun
+	25, // 12: pipeline.v1.ListPipelineVersionsResponse.versions:type_name -> pipeline.v1.PipelineVersion
+	0,  // 13: pipeline.v1.RestorePipelineVersionResponse.pipeline:type_name -> pipeline.v1.Pipeline
+	29, // 14: pipeline.v1.ListUploadedFilesResponse.files:type_name -> pipeline.v1.UploadedFile
+	36, // 15: pipeline.v1.GetPipelineConfigsResponse.pipelines:type_name -> pipeline.v1.PipelineConfigItem
+	2,  // 16: pipeline.v1.ReportPipelineRunRequest.warnings:type_name -> pipeline.v1.RunWarning
+	39, // 17: pipeline.v1.TestSourceConnectionResponse.test:type_name -> pipeline.v1.SourceTest
+	39, // 18: pipeline.v1.GetSourceTestResponse.test:type_name -> pipeline.v1.SourceTest
+	44, // 19: pipeline.v1.GetPendingSourceTestsResponse.tests:type_name -> pipeline.v1.PendingSourceTest
+	8,  // 20: pipeline.v1.PipelineService.CreatePipeline:input_type -> pipeline.v1.CreatePipelineRequest
+	10, // 21: pipeline.v1.PipelineService.ListPipelines:input_type -> pipeline.v1.ListPipelinesRequest
+	12, // 22: pipeline.v1.PipelineService.GetPipeline:input_type -> pipeline.v1.GetPipelineRequest
+	14, // 23: pipeline.v1.PipelineService.UpdatePipeline:input_type -> pipeline.v1.UpdatePipelineRequest
+	16, // 24: pipeline.v1.PipelineService.DeletePipeline:input_type -> pipeline.v1.DeletePipelineRequest
+	18, // 25: pipeline.v1.PipelineService.ListPipelineDependants:input_type -> pipeline.v1.ListPipelineDependantsRequest
+	20, // 26: pipeline.v1.PipelineService.PurgePipeline:input_type -> pipeline.v1.PurgePipelineRequest
+	22, // 27: pipeline.v1.PipelineService.TriggerPipeline:input_type -> pipeline.v1.TriggerPipelineRequest
+	24, // 28: pipeline.v1.PipelineService.ListPipelineVersions:input_type -> pipeline.v1.ListPipelineVersionsRequest
+	27, // 29: pipeline.v1.PipelineService.RestorePipelineVersion:input_type -> pipeline.v1.RestorePipelineVersionRequest
+	30, // 30: pipeline.v1.PipelineService.ListUploadedFiles:input_type -> pipeline.v1.ListUploadedFilesRequest
+	32, // 31: pipeline.v1.PipelineService.DeleteUploadedFile:input_type -> pipeline.v1.DeleteUploadedFileRequest
+	40, // 32: pipeline.v1.PipelineService.TestSourceConnection:input_type -> pipeline.v1.TestSourceConnectionRequest
+	42, // 33: pipeline.v1.PipelineService.GetSourceTest:input_type -> pipeline.v1.GetSourceTestRequest
+	45, // 34: pipeline.v1.PipelineService.GetPendingSourceTests:input_type -> pipeline.v1.GetPendingSourceTestsRequest
+	47, // 35: pipeline.v1.PipelineService.ReportSourceTest:input_type -> pipeline.v1.ReportSourceTestRequest
+	34, // 36: pipeline.v1.PipelineService.GetPipelineConfigs:input_type -> pipeline.v1.GetPipelineConfigsRequest
+	37, // 37: pipeline.v1.PipelineService.ReportPipelineRun:input_type -> pipeline.v1.ReportPipelineRunRequest
+	9,  // 38: pipeline.v1.PipelineService.CreatePipeline:output_type -> pipeline.v1.CreatePipelineResponse
+	11, // 39: pipeline.v1.PipelineService.ListPipelines:output_type -> pipeline.v1.ListPipelinesResponse
+	13, // 40: pipeline.v1.PipelineService.GetPipeline:output_type -> pipeline.v1.GetPipelineResponse
+	15, // 41: pipeline.v1.PipelineService.UpdatePipeline:output_type -> pipeline.v1.UpdatePipelineResponse
+	17, // 42: pipeline.v1.PipelineService.DeletePipeline:output_type -> pipeline.v1.DeletePipelineResponse
+	19, // 43: pipeline.v1.PipelineService.ListPipelineDependants:output_type -> pipeline.v1.ListPipelineDependantsResponse
+	21, // 44: pipeline.v1.PipelineService.PurgePipeline:output_type -> pipeline.v1.PurgePipelineResponse
+	23, // 45: pipeline.v1.PipelineService.TriggerPipeline:output_type -> pipeline.v1.TriggerPipelineResponse
+	26, // 46: pipeline.v1.PipelineService.ListPipelineVersions:output_type -> pipeline.v1.ListPipelineVersionsResponse
+	28, // 47: pipeline.v1.PipelineService.RestorePipelineVersion:output_type -> pipeline.v1.RestorePipelineVersionResponse
+	31, // 48: pipeline.v1.PipelineService.ListUploadedFiles:output_type -> pipeline.v1.ListUploadedFilesResponse
+	33, // 49: pipeline.v1.PipelineService.DeleteUploadedFile:output_type -> pipeline.v1.DeleteUploadedFileResponse
+	41, // 50: pipeline.v1.PipelineService.TestSourceConnection:output_type -> pipeline.v1.TestSourceConnectionResponse
+	43, // 51: pipeline.v1.PipelineService.GetSourceTest:output_type -> pipeline.v1.GetSourceTestResponse
+	46, // 52: pipeline.v1.PipelineService.GetPendingSourceTests:output_type -> pipeline.v1.GetPendingSourceTestsResponse
+	48, // 53: pipeline.v1.PipelineService.ReportSourceTest:output_type -> pipeline.v1.ReportSourceTestResponse
+	35, // 54: pipeline.v1.PipelineService.GetPipelineConfigs:output_type -> pipeline.v1.GetPipelineConfigsResponse
+	38, // 55: pipeline.v1.PipelineService.ReportPipelineRun:output_type -> pipeline.v1.ReportPipelineRunResponse
+	38, // [38:56] is the sub-list for method output_type
+	20, // [20:38] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_pipeline_proto_init() }

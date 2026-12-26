@@ -248,6 +248,17 @@ func TestPipelineToPB_LastRun(t *testing.T) {
 	if pb.LastRunStatus != "failed" {
 		t.Errorf("LastRunStatus = %q, want %q", pb.LastRunStatus, "failed")
 	}
+	if pb.LastRunWarnings != nil {
+		t.Errorf("LastRunWarnings = %+v, want none", pb.LastRunWarnings)
+	}
+
+	p.LastRunStatus = "success"
+	p.LastRunWarnings = []workspace.RunWarning{{Code: "paginator_fallback", Message: "single page", Params: map[string]string{"resource": "users"}}}
+	pb = pipelineToPB(p)
+	if len(pb.LastRunWarnings) != 1 || pb.LastRunWarnings[0].Code != "paginator_fallback" ||
+		pb.LastRunWarnings[0].Message != "single page" || pb.LastRunWarnings[0].Params["resource"] != "users" {
+		t.Errorf("LastRunWarnings = %+v, want the paginator_fallback warning", pb.LastRunWarnings)
+	}
 }
 
 func TestPipelineRunToPB(t *testing.T) {

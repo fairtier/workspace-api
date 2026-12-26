@@ -126,12 +126,25 @@ func (f *fakeWorkspace) ListPipelines(ctx context.Context, _ *connect.Request[pi
 	return connect.NewResponse(&pipelinev1.ListPipelinesResponse{Pipelines: []*pipelinev1.Pipeline{
 		{Id: "p1", Name: "orders", SourceType: "rest_api", DatasetName: "sales", Enabled: true, Schedule: "0 0 * * *", LastRunStatus: "failed", LastRunAt: "2026-01-02T03:04:05Z"},
 		{Id: "p2", Name: "customers", SourceType: "sql_database", DatasetName: "crm", Enabled: true, Schedule: "0 * * * *"},
+		{
+			Id: "p3", Name: "events", SourceType: "rest_api", DatasetName: "web", Enabled: true, LastRunStatus: "success", LastRunAt: "2026-01-02T04:00:00Z",
+			LastRunWarnings: eventsWarnings,
+		},
 	}}), nil
 }
 
 func (f *fakeWorkspace) GetPipeline(ctx context.Context, req *connect.Request[pipelinev1.GetPipelineRequest]) (*connect.Response[pipelinev1.GetPipelineResponse], error) {
 	if err := f.record(ctx, "GetPipeline"); err != nil {
 		return nil, err
+	}
+	if req.Msg.Id == "p3" {
+		return connect.NewResponse(&pipelinev1.GetPipelineResponse{
+			Pipeline: &pipelinev1.Pipeline{
+				Id: "p3", Name: "events", SourceType: "rest_api", DatasetName: "web", Enabled: true, LastRunStatus: "success",
+				SourceConfig: `{}`, LastRunWarnings: eventsWarnings,
+			},
+			RecentRuns: []*pipelinev1.PipelineRun{{Id: "r3", Status: "success", Warnings: eventsWarnings}},
+		}), nil
 	}
 	if req.Msg.Id != "p1" {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("pipeline not found"))
@@ -298,6 +311,12 @@ func (f *fakeWorkspace) GetWorkflow(ctx context.Context, req *connect.Request[wo
 				{Position: 0, Kind: "pipeline", RefId: "p1", Name: "orders", Status: "failed", PipelineRunId: "r1", ErrorMessage: dltStepError},
 				{Position: 1, Kind: "transformation", RefId: "t1", Name: "marts", Status: "skipped"},
 			},
+		}, {
+			Id: "wr0", WorkflowId: "w1", Status: "success", Trigger: "schedule",
+			StepRuns: []*workflowv1.WorkflowStepRun{
+				{Position: 0, Kind: "pipeline", RefId: "p1", Name: "orders", Status: "success", PipelineRunId: "r0", Warnings: eventsWarnings},
+				{Position: 1, Kind: "transformation", RefId: "t1", Name: "marts", Status: "success"},
+			},
 		}},
 	}), nil
 }
@@ -408,3 +427,10 @@ func testJWKS(t *testing.T) (keyfunc.Keyfunc, func(claims jwt.MapClaims) string)
 const dltStepError = "Pipeline execution failed at `step=extract` when processing package with `load_id=1.2` with exception:\n\n" +
 	"<class 'dlt.extract.exceptions.ResourceExtractionError'>\n" +
 	"connect postgresql://app:s3cret@db.example.test/x: refused"
+
+// eventsWarnings is a load that took only the first page of two resources,
+// one message carrying a credential in a URL.
+var eventsWarnings = []*pipelinev1.RunWarning{
+	{Code: "paginator_fallback", Message: "Resource clicks loaded a single page from https://app:s3cret@api.example.test/clicks", Params: map[string]string{"resource": "clicks"}},
+	{Code: "paginator_fallback", Message: "Resource views loaded a single page only", Params: map[string]string{"resource": "views"}},
+}

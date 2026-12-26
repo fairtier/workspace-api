@@ -198,6 +198,10 @@ type WorkflowStepRun struct {
 	StartedAt           *time.Time
 	CompletedAt         *time.Time
 	ErrorMessage        string
+	// Warnings are those of the pipeline run the step produced
+	// (PipelineRun.Warnings), read from that run: never stored with the step
+	// and never taken from a report.
+	Warnings []RunWarning
 }
 
 // WorkflowRunCursor is a keyset position in a workflow's newest-first run

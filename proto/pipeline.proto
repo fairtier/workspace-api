@@ -240,6 +240,14 @@ message Pipeline {
   // when there are none, or when the workspace has no credential key.
   // Compare it for equality only.
   string source_credentials_fingerprint = 27;
+  // Warnings of the most recent run (the run last_run_status describes; see
+  // PipelineRun.warnings), so that a list shows a run that succeeded but may
+  // have loaded less than the source holds without a GetPipeline per row.
+  // Empty when that run reported none or there is no run, and while a newer
+  // run is pending or running: that run has reported nothing yet, though the
+  // tables may still hold the earlier run's partial load (GetPipeline's
+  // recent_runs keeps its warnings).
+  repeated RunWarning last_run_warnings = 28;
 }
 
 // PipelineRun records a single execution of a pipeline.

@@ -127,6 +127,8 @@ type Pipeline struct {
 	// recent run regardless of status, for the list view.
 	LastRunTime   *time.Time
 	LastRunStatus string
+	// LastRunWarnings are that run's warnings (PipelineRun.Warnings).
+	LastRunWarnings []RunWarning
 }
 
 // PipelineRun records the result of a single pipeline execution.

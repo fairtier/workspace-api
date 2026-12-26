@@ -200,3 +200,26 @@ func TestCreateWorkflowEnabledPresence(t *testing.T) {
 		}
 	}
 }
+
+// A pipeline step's run carries that pipeline run's warnings on the wire; a
+// step without any carries none.
+func TestWorkflowRunToPB_StepWarnings(t *testing.T) {
+	run := &workspace.WorkflowRun{ID: "run-1", WorkflowID: "wf-1", Status: "success", StepRuns: []workspace.WorkflowStepRun{
+		{
+			Position: 0, Kind: workspace.StepKindPipeline, Status: "success", PipelineRunID: "pr-1",
+			Warnings: []workspace.RunWarning{{Code: "paginator_fallback", Message: "single page", Params: map[string]string{"resource": "users"}}},
+		},
+		{Position: 1, Kind: workspace.StepKindTransformation, Status: "success", TransformationRunID: "tr-1"},
+	}}
+	pb := workflowRunToPB(run)
+	if len(pb.StepRuns) != 2 {
+		t.Fatalf("step runs = %+v", pb.StepRuns)
+	}
+	w := pb.StepRuns[0].Warnings
+	if len(w) != 1 || w[0].Code != "paginator_fallback" || w[0].Params["resource"] != "users" {
+		t.Errorf("step 1 warnings = %+v, want the paginator_fallback warning", w)
+	}
+	if pb.StepRuns[1].Warnings != nil {
+		t.Errorf("step 2 warnings = %+v, want none", pb.StepRuns[1].Warnings)
+	}
+}

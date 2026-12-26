@@ -19,7 +19,7 @@ Lists every workflow with its steps (in run order), schedule (empty = manual onl
 
 const getWorkflowDesc = workflowModel + `
 
-Gets one workflow by id with its 10 most recent runs, newest first, each with its step runs: which step failed, its error message, and the pipeline or transformation run it produced (inspect that with get_pipeline / get_transformation).`
+Gets one workflow by id with its 10 most recent runs, newest first, each with its step runs: which step failed, its error message, the pipeline or transformation run it produced (inspect that with get_pipeline / get_transformation), and a pipeline step's warnings (a step that succeeded with a warning may have loaded less than the source holds).`
 
 const listWorkflowRunsDesc = `Page through one workflow's run history, newest first, step runs included. Pass next_page_token from the previous page to continue; an empty next_page_token means there are no more runs. get_workflow already returns the 10 most recent runs — use this only to look further back.`
 
@@ -77,6 +77,8 @@ type workflowStepRun struct {
 	StartedAt           string `json:"started_at,omitempty"`
 	CompletedAt         string `json:"completed_at,omitempty"`
 	ErrorMessage        string `json:"error_message,omitempty"`
+	// Warnings are those of the pipeline run the step produced.
+	Warnings []runWarning `json:"warnings,omitempty"`
 }
 
 type workflowRun struct {
@@ -169,6 +171,7 @@ func workflowRunOf(r *workflowv1.WorkflowRun) workflowRun {
 			PipelineRunID: sr.PipelineRunId, TransformationRunID: sr.TransformationRunId,
 			StartedAt: sr.StartedAt, CompletedAt: sr.CompletedAt,
 			ErrorMessage: truncate(redactString(sr.ErrorMessage), maxErrorMessageLen),
+			Warnings:     runWarningsOf(sr.Warnings),
 		})
 	}
 	return out

@@ -4,6 +4,8 @@ package workflow.v1;
 
 option go_package = "github.com/fairtier/workspace-api/proto/workflow/v1;workflowv1";
 
+import "pipeline.proto";
+
 // WorkflowService manages workflows: a named, ordered, linear list of steps,
 // each step running an existing pipeline or transformation. A workflow has at
 // most one cron schedule (empty = manual only), runs its steps one after the
@@ -199,6 +201,12 @@ message WorkflowStepRun {
   string started_at = 8;
   string completed_at = 9;
   string error_message = 10;
+  // Warnings of the pipeline run this step produced (kind "pipeline"; see
+  // pipeline.v1.PipelineRun.warnings): a step can succeed and still have
+  // loaded less than the source holds. Read from that pipeline run, so empty
+  // for a transformation step, a step that has not produced a run yet, and
+  // a run that reported none.
+  repeated pipeline.v1.RunWarning warnings = 11;
 }
 
 // WorkflowRun records one execution of a workflow.

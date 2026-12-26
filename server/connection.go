@@ -82,12 +82,14 @@ func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Re
 	if grant := req.Msg.GetGoogleGrantId(); grant != "" {
 		opts = append(opts, workspace.WithGoogleGrant(grant))
 	}
+	if len(opts) > 0 {
+		// Also when the update fails: a rename refused after the grant's
+		// credentials were written leaves them written.
+		defer s.convergePipelines(ctx, slug, "post-reauthorize pipeline mirror sync")
+	}
 	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre, opts...)
 	if err != nil {
 		return nil, connectionErr(err)
-	}
-	if len(opts) > 0 {
-		s.convergePipelines(ctx, slug, "post-reauthorize pipeline mirror sync")
 	}
 	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: s.toProto(c)}), nil
 }

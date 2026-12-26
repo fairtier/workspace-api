@@ -46,7 +46,6 @@ service AccessTokenService {
   // CreateAccessToken mints a token. The plaintext secret is returned exactly
   // once, in this response; only its hash is stored, so it cannot be shown
   // again — a lost token is revoked and replaced, not recovered.
-  rpc CreateAccessToken(CreateAccessTokenRequest) returns (CreateAccessTokenResponse) {}
 
   // ListAccessTokens returns the caller's tokens, newest first, revoked and
   // expired ones included (their state is in the fields). Never returns a

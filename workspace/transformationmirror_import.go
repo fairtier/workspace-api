@@ -152,7 +152,7 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		DisplayName:              displayName,
 		RepoURL:                  f.RepoURL,
 		RepoRef:                  cmp.Or(f.RepoRef, "main"),
-		Schedule:                 f.Schedule,
+		Schedule:                 trimSchedule(f.Schedule),
 		TriggerAfterPipelineID:   trigger.id,
 		TriggerAfterPipelineName: trigger.name,
 		DBTSelector:              f.DBTSelector,

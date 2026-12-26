@@ -3,6 +3,7 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,7 +33,11 @@ type WarehouseService struct {
 	// Labels keeps display names. Nil: every warehouse shows its name, and
 	// a display name is neither stored nor changed.
 	Labels WarehouseLabelStore
-	Logger *slog.Logger
+	// Fingerprints fingerprints the storage credentials this service sets,
+	// which Lakekeeper never returns (secret_fingerprint.go). Nil records
+	// none.
+	Fingerprints *SecretFingerprints
+	Logger       *slog.Logger
 }
 
 // WarehouseLabelStore keeps the display names of a workspace's warehouses,
@@ -41,21 +46,27 @@ type WarehouseService struct {
 type WarehouseLabelStore interface {
 	// ListWarehouseLabels returns warehouse id → its label.
 	ListWarehouseLabels(ctx context.Context, customerSlug string) (map[string]WarehouseLabel, error)
-	// SetWarehouseLabel stores the display name of the warehouse with that id
+	// SetWarehouseLabel stores the display name and the storage credential
+	// fingerprint (w.CredentialFingerprint) of the warehouse with that id
 	// and name, replacing a label another id left under the same name (a
 	// warehouse deleted and created again outside this service), and returns
 	// the version it left the warehouse at. When pre is set the label must
 	// be at that version (0: there is none yet), or it is refused with
 	// *ErrVersionConflict.
 	SetWarehouseLabel(ctx context.Context, customerSlug string, w core.Warehouse, pre Precondition) (int64, error)
+	// DeleteWarehouseLabel drops the label of a deleted warehouse; none is
+	// not an error.
+	DeleteWarehouseLabel(ctx context.Context, customerSlug, id string) error
 }
 
 // WarehouseLabel is what the workspace API keeps beside a warehouse: its
-// display name, and the version of both (resource_version.go). A warehouse
-// with no label is at version 0.
+// display name, the fingerprint of the storage credential it last set, and
+// the version of all three (resource_version.go). A warehouse with no label
+// is at version 0.
 type WarehouseLabel struct {
-	DisplayName string
-	Version     int64
+	DisplayName           string
+	CredentialFingerprint string
+	Version               int64
 }
 
 // WarehouseNames is what a create asks a new warehouse to be called.
@@ -110,12 +121,21 @@ func (s *WarehouseService) list(ctx context.Context, c *warehouseCatalog) ([]cor
 			return nil, fmt.Errorf("list warehouse labels: %w", err)
 		}
 	}
+	def := defaultWarehouseName(c.ws)
 	for i := range warehouses {
 		l := labels[warehouses[i].ID]
 		warehouses[i].DisplayName = cmp.Or(l.DisplayName, warehouses[i].Name)
 		warehouses[i].Version = l.Version
+		warehouses[i].CredentialFingerprint = l.CredentialFingerprint
+		warehouses[i].IsDefault = warehouses[i].Name == def
 	}
 	return warehouses, nil
+}
+
+// defaultWarehouseName is the warehouse pipelines and transformations write
+// to: the workspace's, "default" unless it names another.
+func defaultWarehouseName(ws *Workspace) string {
+	return cmp.Or(ws.LakekeeperWarehouse, "default")
 }
 
 // GetWarehouse returns one warehouse by id, or with id empty by name (its
@@ -141,28 +161,49 @@ func (s *WarehouseService) get(ctx context.Context, c *warehouseCatalog, id, nam
 	return nil, ErrWarehouseNotFound
 }
 
-// UpdateWarehouse renames a warehouse's display name; an empty one keeps it.
+// WarehouseUpdateOption adds to what UpdateWarehouse changes.
+type WarehouseUpdateOption func(*warehouseUpdate)
+
+type warehouseUpdate struct{ credential *core.S3Config }
+
+// WithStorageCredential rotates the warehouse's storage credential: the
+// access key pair and, for R2 with vended credentials, the Cloudflare
+// account and token of cred; its other fields are ignored, since the storage
+// itself cannot change in place.
+func WithStorageCredential(cred core.S3Config) WarehouseUpdateOption {
+	return func(u *warehouseUpdate) { u.credential = &cred }
+}
+
+// UpdateWarehouse changes a warehouse in place: its display name (an empty
+// one keeps it) and, WithStorageCredential, its storage credential.
 // expectedName, when set, must be the warehouse's name, which never changes:
 // a different one is refused and nothing is saved. pre, when set, must be its
-// version (*ErrVersionConflict otherwise), also for a rename that changes
+// version (*ErrVersionConflict otherwise), also for an update that changes
 // nothing.
-func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string, pre Precondition) (*core.Warehouse, error) {
+//
+// A rotation records the new credential's fingerprint against pre first,
+// then hands the credential to the catalog; when the catalog refuses it, the
+// fingerprint is put back over that write only. A rotation made while the
+// catalog is unreachable is refused, and nothing changes.
+func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string, pre Precondition, opts ...WarehouseUpdateOption) (*core.Warehouse, error) {
+	u, err := warehouseUpdateOf(opts)
+	if err != nil {
+		return nil, err
+	}
 	c, err := s.catalog(ctx, callerID)
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.get(ctx, c, id, "")
+	w, err := s.warehouseToUpdate(ctx, c, id, expectedName, pre)
 	if err != nil {
 		return nil, err
 	}
-	if expectedName != "" && expectedName != w.Name {
-		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("warehouse", w.Name)}
-	}
-	if err := pre.Check("warehouse", w.Version); err != nil {
-		return nil, err
-	}
 	displayName = strings.TrimSpace(displayName)
-	if displayName == "" || displayName == w.DisplayName {
+	rename := displayName != "" && displayName != w.DisplayName
+	if u.credential != nil {
+		return w, s.rotateCredential(ctx, c, w, cmp.Or(displayName, w.DisplayName), *u.credential, pre)
+	}
+	if !rename {
 		return w, nil
 	}
 	if s.Labels == nil {
@@ -173,6 +214,154 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 		return nil, err
 	}
 	return w, nil
+}
+
+// warehouseUpdateOf applies the options, refusing half a key pair.
+func warehouseUpdateOf(opts []WarehouseUpdateOption) (warehouseUpdate, error) {
+	var u warehouseUpdate
+	for _, o := range opts {
+		o(&u)
+	}
+	if u.credential != nil && (u.credential.AccessKeyID == "" || u.credential.SecretAccessKey == "") {
+		return u, ErrInvalidStorageCredential
+	}
+	return u, nil
+}
+
+// warehouseToUpdate reads the warehouse an update changes, refusing a slug
+// change and a stale version.
+func (s *WarehouseService) warehouseToUpdate(ctx context.Context, c *warehouseCatalog, id, expectedName string, pre Precondition) (*core.Warehouse, error) {
+	w, err := s.get(ctx, c, id, "")
+	if err != nil {
+		return nil, err
+	}
+	if expectedName != "" && expectedName != w.Name {
+		return nil, &ErrInvalidName{Field: "slug", Msg: nameChangeMsg("warehouse", w.Name)}
+	}
+	if err := pre.Check("warehouse", w.Version); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// rotateCredential is UpdateWarehouse with a new storage credential (and
+// perhaps a display name): the label first, against pre, then the catalog,
+// and the label back when the catalog refuses.
+func (s *WarehouseService) rotateCredential(ctx context.Context, c *warehouseCatalog, w *core.Warehouse, displayName string, cred core.S3Config, pre Precondition) error {
+	if w.Storage != nil {
+		// The credential's kind follows the warehouse's delegation (an R2
+		// token is only used with vended credentials).
+		cred.CredentialDelegationMode = w.Storage.CredentialDelegationMode
+	}
+	before := *w
+	if s.Labels != nil {
+		w.DisplayName = displayName
+		w.CredentialFingerprint = storageCredentialFingerprint(s.Fingerprints, cred)
+		if err := s.relabel(ctx, c.ws.Slug, w, pre); err != nil {
+			*w = before
+			return err
+		}
+	}
+	if err := s.Lakekeeper.UpdateWarehouseCredential(ctx, c.url, c.token, w.ID, cred); err != nil {
+		if s.Labels != nil {
+			if _, uerr := s.Labels.SetWarehouseLabel(ctx, c.ws.Slug, before, IfVersion(w.Version)); uerr != nil && s.Logger != nil {
+				s.Logger.WarnContext(ctx, "put back warehouse credential fingerprint", "warehouse", w.ID, "err", uerr)
+			}
+		}
+		*w = before
+		return fmt.Errorf("update warehouse credential: %w", err)
+	}
+	return nil
+}
+
+// storageCredentialFingerprint is the read's fingerprint of a storage
+// credential: the key pair and the R2 account and token together.
+func storageCredentialFingerprint(f *SecretFingerprints, s3 core.S3Config) string {
+	if s3.AccessKeyID == "" && s3.SecretAccessKey == "" && s3.CloudflareAPIToken == "" {
+		return ""
+	}
+	raw, err := json.Marshal([]string{s3.AccessKeyID, s3.SecretAccessKey, s3.CloudflareAccountID, s3.CloudflareAPIToken})
+	if err != nil {
+		return ""
+	}
+	return f.Of("warehouse", "storage_credential", raw)
+}
+
+// DeleteWarehouse removes an empty warehouse from the catalog. Refused, and
+// nothing deleted: the workspace's own warehouse (ErrWarehouseIsDefault), a
+// warehouse with namespaces (ErrWarehouseNotEmpty), and one a catalog
+// service account holds a role on (*ErrInUse, naming each). pre, when set,
+// must be its version (*ErrVersionConflict otherwise). A warehouse already
+// gone is not an error.
+//
+// The version is checked against the label as read: the catalog and this
+// database share no transaction, so a rename landing between the read and
+// the delete is deleted with the warehouse.
+func (s *WarehouseService) DeleteWarehouse(ctx context.Context, callerID core.UserID, id string, pre Precondition) error {
+	c, err := s.catalog(ctx, callerID)
+	if err != nil {
+		return err
+	}
+	w, err := s.get(ctx, c, id, "")
+	if errors.Is(err, ErrWarehouseNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := pre.Check("warehouse", w.Version); err != nil {
+		return err
+	}
+	if err := s.checkDeletable(ctx, c, w); err != nil {
+		return err
+	}
+	if err := s.Lakekeeper.DeleteWarehouse(ctx, c.url, c.token, w.ID); err != nil {
+		return fmt.Errorf("delete warehouse: %w", err)
+	}
+	if s.Labels != nil {
+		if err := s.Labels.DeleteWarehouseLabel(ctx, c.ws.Slug, w.ID); err != nil && s.Logger != nil {
+			// A label whose warehouse is gone is never shown.
+			s.Logger.WarnContext(ctx, "drop deleted warehouse's label", "warehouse", w.ID, "err", err)
+		}
+	}
+	return nil
+}
+
+// checkDeletable refuses a delete that would take something with it.
+func (s *WarehouseService) checkDeletable(ctx context.Context, c *warehouseCatalog, w *core.Warehouse) error {
+	if w.IsDefault {
+		return ErrWarehouseIsDefault
+	}
+	namespaces, err := s.Lakekeeper.ListNamespaces(ctx, c.url, c.token, w.ID)
+	if err != nil {
+		return fmt.Errorf("list namespaces: %w", err)
+	}
+	if len(namespaces) > 0 {
+		return ErrWarehouseNotEmpty
+	}
+	assignments, err := s.Lakekeeper.GetWarehouseAssignments(ctx, c.url, c.token, w.ID)
+	if err != nil {
+		return fmt.Errorf("get warehouse assignments: %w", err)
+	}
+	return InUse(warehouseUserDependants(c.ws.Slug, assignments))
+}
+
+// warehouseUserDependants are the catalog service accounts among a
+// warehouse's assignments, each once, sorted by name.
+func warehouseUserDependants(slug string, assignments []core.WarehouseAssignment) []Dependant {
+	seen := map[string]bool{}
+	var out []Dependant
+	for _, a := range assignments {
+		app, ok := strings.CutPrefix(a.UserID, "oidc~admin/")
+		if !ok || !isDataPlatformApp(slug, app) || seen[app] {
+			continue
+		}
+		seen[app] = true
+		name := displayName(slug, app)
+		out = append(out, Dependant{Kind: DependantLakekeeperUser, ID: app, Slug: name, DisplayName: name})
+	}
+	slices.SortFunc(out, func(a, b Dependant) int { return strings.Compare(a.Slug, b.Slug) })
+	return out
 }
 
 // relabel stores w's display name against pre and takes the version it
@@ -220,15 +409,22 @@ func (s *WarehouseService) CreateWarehouse(ctx context.Context, callerID core.Us
 		return nil, fmt.Errorf("get warehouse ID: %w", err)
 	}
 
-	w := &core.Warehouse{ID: warehouseID, Name: warehouseName, DisplayName: cmp.Or(names.DisplayName, warehouseName)}
+	w := &core.Warehouse{
+		ID: warehouseID, Name: warehouseName, DisplayName: cmp.Or(names.DisplayName, warehouseName),
+		CredentialFingerprint: storageCredentialFingerprint(s.Fingerprints, s3),
+	}
 	s.labelNew(ctx, c.ws.Slug, w)
+	if fresh, err := s.get(ctx, c, w.ID, ""); err == nil {
+		w = fresh // the storage as the catalog keeps it
+	}
 	return w, nil
 }
 
-// labelNew stores a new warehouse's display name. The warehouse exists
-// either way; a lost label shows its name, and an update sets it again.
+// labelNew stores a new warehouse's display name and credential
+// fingerprint. The warehouse exists either way; a lost label shows its name
+// and no fingerprint, and an update sets them again.
 func (s *WarehouseService) labelNew(ctx context.Context, customerSlug string, w *core.Warehouse) {
-	if s.Labels == nil || w.DisplayName == w.Name {
+	if s.Labels == nil || (w.DisplayName == w.Name && w.CredentialFingerprint == "") {
 		return
 	}
 	version, err := s.Labels.SetWarehouseLabel(ctx, customerSlug, *w, Precondition{})
@@ -236,7 +432,7 @@ func (s *WarehouseService) labelNew(ctx context.Context, customerSlug string, w 
 		if s.Logger != nil {
 			s.Logger.WarnContext(ctx, "store warehouse display name", "warehouse", w.ID, "err", err)
 		}
-		w.DisplayName = w.Name
+		w.DisplayName, w.CredentialFingerprint = w.Name, ""
 		return
 	}
 	w.Version = version

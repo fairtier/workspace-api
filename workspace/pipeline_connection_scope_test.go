@@ -20,8 +20,8 @@ func (m *mockConnectionStore) CreateConnection(context.Context, *workspace.Conne
 	return nil
 }
 
-func (m *mockConnectionStore) ReauthorizeConnection(context.Context, string, string, json.RawMessage) error {
-	return nil
+func (m *mockConnectionStore) ReauthorizeConnection(context.Context, string, string, json.RawMessage, workspace.Precondition) (int64, error) {
+	return 0, nil
 }
 
 func (m *mockConnectionStore) GetConnection(_ context.Context, _, id string) (*workspace.Connection, error) {
@@ -168,5 +168,47 @@ func TestCreatePipeline_SheetsConnectionNeedsNoDriveScope(t *testing.T) {
 	}
 	if _, err := svc.CreatePipeline(context.Background(), "user-1", p); err != nil {
 		t.Fatalf("CreatePipeline() error = %v", err)
+	}
+}
+
+// connection_slug attaches a connection by its name: what a file or a
+// provider knows, where the id is the server's.
+func TestCreatePipeline_AttachesConnectionBySlug(t *testing.T) {
+	var stored *workspace.Pipeline
+	svc := scopeSvc(googleConnection("c-1", "openid", "email", core.GoogleSheetsReadonlyScope, core.GoogleDriveFileScope), &stored)
+
+	p := driveP("ignored")
+	p.SourceCredentials = nil
+	p.AttachConnection = "user@gmail.com"
+	if _, err := svc.CreatePipeline(context.Background(), "user-1", p); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(stored.SourceCredentials); got != `{"oauth":{"connection_id":"c-1"}}` {
+		t.Fatalf("stored creds = %s", got)
+	}
+
+	var invalid *workspace.ErrInvalidSourceCredentials
+	for name, mutate := range map[string]func(*workspace.Pipeline){
+		"unknown name":     func(p *workspace.Pipeline) { p.AttachConnection = "nobody@gmail.com" },
+		"with credentials": func(p *workspace.Pipeline) {},
+		"no connection source": func(p *workspace.Pipeline) {
+			p.SourceType, p.SourceCredentials = "rest_api", nil
+			p.SourceConfig = json.RawMessage(`{"client":{"base_url":"https://example.com"},"resources":[{"name":"u","endpoint":{"path":"u"}}]}`)
+		},
+	} {
+		stored = nil
+		p := driveP("c-1")
+		p.AttachConnection = "user@gmail.com"
+		if name != "with credentials" {
+			p.SourceCredentials = nil
+		}
+		mutate(p)
+		_, err := svc.CreatePipeline(context.Background(), "user-1", p)
+		if !errors.As(err, &invalid) || invalid.Field != "connection_slug" {
+			t.Errorf("%s: err = %v, want a connection_slug field error", name, err)
+		}
+		if stored != nil {
+			t.Errorf("%s: stored despite the refusal", name)
+		}
 	}
 }

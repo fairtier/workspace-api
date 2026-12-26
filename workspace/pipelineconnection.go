@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -389,4 +390,51 @@ func (m *PipelineMirror) notifyNeedsConnection(ctx context.Context, p *Pipeline,
 			filePath, p.UnresolvedConnection, p.UnresolvedConnection),
 		Link: "/pipelines?pipeline=" + string(p.ID),
 	})
+}
+
+// attachConnectionByName turns a save's AttachConnection (the API's
+// connection_slug) into the credentials that name the connection by id, the
+// one form the rest of a save knows, so it is checked as every other
+// connection reference is (checkGoogleConnection). It comes alone: with
+// credentials typed in the same request, or a clear, it is refused.
+func (s *PipelineService) attachConnectionByName(ctx context.Context, customerSlug string, p *Pipeline, clearing bool) error {
+	name := strings.TrimSpace(p.AttachConnection)
+	if name == "" {
+		return nil
+	}
+	const field = "connection_slug"
+	if !isEmptyJSON(p.SourceCredentials) || clearing {
+		return &ErrInvalidSourceCredentials{Field: field, Msg: "connection_slug cannot be given with source_credentials or clear_credentials"}
+	}
+	if s.Connections == nil {
+		return &ErrInvalidSourceCredentials{Field: field, Msg: "connections are not enabled on this server"}
+	}
+	conn, err := s.Connections.GetConnectionByName(ctx, customerSlug, name)
+	if errors.Is(err, ErrConnectionNotFound) {
+		return &ErrInvalidSourceCredentials{Field: field, Msg: fmt.Sprintf("this workspace has no connection named %q", name)}
+	}
+	if err != nil {
+		return fmt.Errorf("resolve connection: %w", err)
+	}
+	creds, err := json.Marshal(map[string]map[string]string{"oauth": {"connection_id": conn.ID}})
+	if err != nil {
+		return fmt.Errorf("build connection reference: %w", err)
+	}
+	if _, ok := googleConnectionRef(p.SourceType, creds); !ok {
+		return &ErrInvalidSourceCredentials{Field: field, Msg: p.SourceType + ": this source type does not take its credentials from a connection"}
+	}
+	p.SourceCredentials = creds
+	return nil
+}
+
+// CredentialsFingerprint is a read's fingerprint of the pipeline's stored
+// credentials (secret_fingerprint.go): of the box-managed .credentials.age
+// file's blob SHA while the credentials live only there, else of the stored
+// credentials. "" when there are none, or for a row read without them (a
+// list).
+func (p *Pipeline) CredentialsFingerprint(f *SecretFingerprints) string {
+	if p.CredentialsExternal && p.CredentialsExternalSHA != "" {
+		return f.Of("pipeline", "credentials_file", []byte(p.CredentialsExternalSHA))
+	}
+	return f.Of("pipeline", "source_credentials", p.SourceCredentials)
 }

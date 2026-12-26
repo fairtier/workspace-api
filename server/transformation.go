@@ -25,6 +25,9 @@ import (
 // only from a NewInternalTransformationServer instance (see workerAuth).
 type TransformationServer struct {
 	Service *workspace.TransformationService
+	// Fingerprints fingerprints the stored git credentials a read shows;
+	// nil shows none.
+	Fingerprints *workspace.SecretFingerprints
 
 	worker workerAuth
 }
@@ -74,7 +77,7 @@ func (s *TransformationServer) CreateTransformation(ctx context.Context, req *co
 	}
 
 	return connect.NewResponse(&transformationv1.CreateTransformationResponse{
-		Transformation: transformationToPB(result),
+		Transformation: s.detailToPB(result),
 	}), nil
 }
 
@@ -139,7 +142,7 @@ func (s *TransformationServer) GetTransformation(ctx context.Context, req *conne
 	}
 
 	return connect.NewResponse(&transformationv1.GetTransformationResponse{
-		Transformation: transformationToPB(t),
+		Transformation: s.detailToPB(t),
 		RecentRuns:     runsPB,
 	}), nil
 }
@@ -178,8 +181,9 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 		DBTSelector:              req.Msg.DbtSelector,
 		Enabled:                  req.Msg.Enabled,
 		// Not sent: keep. A client from before the field can't clear it.
-		KeepSchemas: req.Msg.Schemas == nil,
-		Schemas:     req.Msg.Schemas.GetNames(),
+		KeepSchemas:         req.Msg.Schemas == nil,
+		Schemas:             req.Msg.Schemas.GetNames(),
+		ClearGitCredentials: req.Msg.ClearGitCredentials,
 	}
 
 	result, err := s.Service.UpdateTransformation(ctx, callerID, t)
@@ -188,7 +192,7 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 	}
 
 	return connect.NewResponse(&transformationv1.UpdateTransformationResponse{
-		Transformation: transformationToPB(result),
+		Transformation: s.detailToPB(result),
 	}), nil
 }
 
@@ -381,6 +385,16 @@ func transformationToPB(t *workspace.Transformation) *transformationv1.Transform
 	if t.LastRunTime != nil {
 		pb.LastRunAt = t.LastRunTime.UTC().Format(time.RFC3339)
 	}
+	return pb
+}
+
+// detailToPB is transformationToPB for a transformation read with its git
+// credentials (a Get, a save's answer); a list reads none and leaves what
+// they tell unset.
+func (s *TransformationServer) detailToPB(t *workspace.Transformation) *transformationv1.Transformation {
+	pb := transformationToPB(t)
+	pb.HasGitCredentials = !workspace.IsEmptySecret(t.GitCredentials)
+	pb.GitCredentialsFingerprint = s.Fingerprints.Of("transformation", "git_credentials", t.GitCredentials)
 	return pb
 }
 

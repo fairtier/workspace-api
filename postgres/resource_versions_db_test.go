@@ -188,10 +188,11 @@ func TestResourceVersion_StaleWritesRefused(t *testing.T) {
 	t.Run("workflow", func(t *testing.T) {
 		w := f.workflow(t, "hourly")
 		stale := w.Version
-		if err := f.r.SetWorkflowEnabled(ctx, w.ID, false, time.Now(), workspace.IfVersion(stale)); err != nil {
+		if _, err := f.r.SetWorkflowEnabled(ctx, w.ID, false, time.Now(), workspace.IfVersion(stale)); err != nil {
 			t.Fatal(err)
 		}
-		conflictAt(t, f.r.SetWorkflowEnabled(ctx, w.ID, true, time.Now(), workspace.IfVersion(stale)))
+		_, err := f.r.SetWorkflowEnabled(ctx, w.ID, true, time.Now(), workspace.IfVersion(stale))
+		conflictAt(t, err)
 		w.IfVersion = workspace.IfVersion(stale)
 		conflictAt(t, f.r.UpdateWorkflow(ctx, w))
 		conflictAt(t, f.r.DeleteWorkflow(ctx, w.ID, workspace.IfVersion(stale)))
@@ -216,7 +217,7 @@ func TestResourceVersion_StaleWritesRefused(t *testing.T) {
 		}
 		conflictAt(t, f.r.DeleteConnection(ctx, f.slug, c.ID, workspace.IfVersion(c.Version)))
 		// Reconnecting replaces the credentials: a change.
-		if err := f.r.ReauthorizeConnection(ctx, f.slug, c.ID, []byte(`{"refresh_token":"new"}`)); err != nil {
+		if _, err := f.r.ReauthorizeConnection(ctx, f.slug, c.ID, []byte(`{"refresh_token":"new"}`), workspace.Precondition{}); err != nil {
 			t.Fatal(err)
 		}
 		conflictAt(t, f.r.DeleteConnection(ctx, f.slug, c.ID, workspace.IfVersion(v)))

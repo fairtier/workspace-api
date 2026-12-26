@@ -110,19 +110,19 @@ func (r *Repository) UpdateWorkflow(ctx context.Context, w *workspace.Workflow) 
 
 // SetWorkflowEnabled sets only the enabled flag, unless pre names a version
 // the workflow is not at (*workspace.ErrVersionConflict).
-func (r *Repository) SetWorkflowEnabled(ctx context.Context, id workspace.WorkflowID, enabled bool, at time.Time, pre workspace.Precondition) error {
+func (r *Repository) SetWorkflowEnabled(ctx context.Context, id workspace.WorkflowID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
 	var version int64
 	err := r.DB.QueryRowContext(ctx,
 		`UPDATE workflows SET enabled = $1, updated_at = $2 WHERE id = $3 AND (NOT $4 OR version = $5) RETURNING version`,
 		enabled, at, id, pre.Set(), pre.Version()).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return writeRefused(ctx, r.DB, "workflow", pre, workspace.ErrWorkflowNotFound,
+		return 0, writeRefused(ctx, r.DB, "workflow", pre, workspace.ErrWorkflowNotFound,
 			`SELECT version FROM workflows WHERE id = $1`, id)
 	}
 	if err != nil {
-		return fmt.Errorf("postgres: set workflow enabled: %w", err)
+		return 0, fmt.Errorf("postgres: set workflow enabled: %w", err)
 	}
-	return nil
+	return version, nil
 }
 
 func insertWorkflowSteps(ctx context.Context, tx *sql.Tx, id workspace.WorkflowID, steps []workspace.WorkflowStep) error {

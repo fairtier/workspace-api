@@ -26,6 +26,9 @@ import (
 // internal mux (see workerAuth).
 type PipelineServer struct {
 	Service *workspace.PipelineService
+	// Fingerprints fingerprints the stored credentials a read shows; nil
+	// shows none.
+	Fingerprints *workspace.SecretFingerprints
 	// FileDrop backs the file_upload RPCs (ListUploadedFiles,
 	// DeleteUploadedFile). Nil returns UNIMPLEMENTED, keeping the internal
 	// mux (which never serves these) honest.
@@ -79,6 +82,7 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 		Schedule:          req.Msg.Schedule,
 		WriteDisposition:  req.Msg.WriteDisposition,
 		MergeStrategy:     req.Msg.MergeStrategy,
+		AttachConnection:  req.Msg.ConnectionSlug,
 	}
 
 	result, err := s.Service.CreatePipeline(ctx, callerID, p)
@@ -87,7 +91,7 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 	}
 
 	return connect.NewResponse(&pipelinev1.CreatePipelineResponse{
-		Pipeline: pipelineToPB(result),
+		Pipeline: s.detailToPB(result),
 	}), nil
 }
 
@@ -159,7 +163,7 @@ func (s *PipelineServer) GetPipeline(ctx context.Context, req *connect.Request[p
 	// only: the list path never selects credentials, so deriving them there
 	// would silently report "no connection" for every pipeline.
 	return connect.NewResponse(&pipelinev1.GetPipelineResponse{
-		Pipeline:       pipelineToPB(pipeline),
+		Pipeline:       s.detailToPB(pipeline),
 		RecentRuns:     runsPB,
 		ConnectionId:   pipeline.ConnectionID,
 		HasCredentials: pipeline.HasCredentials(),
@@ -198,6 +202,7 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 		WriteDisposition:  req.Msg.WriteDisposition,
 		MergeStrategy:     req.Msg.MergeStrategy,
 		Enabled:           req.Msg.Enabled,
+		AttachConnection:  req.Msg.ConnectionSlug,
 	}
 
 	var opts []workspace.UpdateOption
@@ -211,7 +216,7 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 	}
 
 	return connect.NewResponse(&pipelinev1.UpdatePipelineResponse{
-		Pipeline: pipelineToPB(result),
+		Pipeline: s.detailToPB(result),
 	}), nil
 }
 
@@ -343,7 +348,7 @@ func (s *PipelineServer) RestorePipelineVersion(ctx context.Context, req *connec
 		return nil, domainError(err)
 	}
 	return connect.NewResponse(&pipelinev1.RestorePipelineVersionResponse{
-		Pipeline: pipelineToPB(restored),
+		Pipeline: s.detailToPB(restored),
 	}), nil
 }
 
@@ -653,6 +658,9 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 		DeletionRefused:      p.RepoFile.DeletionRefused,
 		UnresolvedConnection: p.UnresolvedConnection,
 		Version:              versionToPB(p.Version),
+		DltName:              p.DltName,
+		ConnectionId:         p.ConnectionID,
+		ConnectionSlug:       p.ConnectionName,
 	}
 	if p.LastRunTime != nil {
 		pb.LastRunAt = p.LastRunTime.UTC().Format(time.RFC3339)
@@ -660,6 +668,16 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 	if p.ArchivedAt != nil {
 		pb.ArchivedAt = p.ArchivedAt.UTC().Format(time.RFC3339)
 	}
+	return pb
+}
+
+// detailToPB is pipelineToPB for a pipeline read with its credentials (a
+// Get, a save's answer): with what only they tell, which a list, reading
+// none, leaves unset.
+func (s *PipelineServer) detailToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
+	pb := pipelineToPB(p)
+	pb.HasCredentials = p.HasCredentials()
+	pb.SourceCredentialsFingerprint = p.CredentialsFingerprint(s.Fingerprints)
 	return pb
 }
 

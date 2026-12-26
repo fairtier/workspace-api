@@ -412,8 +412,11 @@ type UpdateWarehouseRequest struct {
 	// the current version: read it again and redo the change. Empty is not
 	// checked (a client that sends none overwrites whatever is there).
 	ExpectedVersion string `protobuf:"bytes,4,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// A new storage credential; unset keeps the current one. The storage it
+	// is for stays as it is.
+	StorageCredential *StorageCredential `protobuf:"bytes,5,opt,name=storage_credential,json=storageCredential,proto3" json:"storage_credential,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *UpdateWarehouseRequest) Reset() {
@@ -474,6 +477,13 @@ func (x *UpdateWarehouseRequest) GetExpectedVersion() string {
 	return ""
 }
 
+func (x *UpdateWarehouseRequest) GetStorageCredential() *StorageCredential {
+	if x != nil {
+		return x.StorageCredential
+	}
+	return nil
+}
+
 type UpdateWarehouseResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Warehouse     *Warehouse             `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
@@ -516,6 +526,277 @@ func (x *UpdateWarehouseResponse) GetWarehouse() *Warehouse {
 		return x.Warehouse
 	}
 	return nil
+}
+
+type DeleteWarehouseRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Optional: the version (Warehouse.version) this delete was made
+	// against. When the warehouse has changed since, nothing is deleted and
+	// the call fails with ABORTED and a pipeline.v1.VersionConflict detail
+	// carrying the current version. Empty is not checked.
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *DeleteWarehouseRequest) Reset() {
+	*x = DeleteWarehouseRequest{}
+	mi := &file_warehouse_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWarehouseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWarehouseRequest) ProtoMessage() {}
+
+func (x *DeleteWarehouseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_warehouse_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWarehouseRequest.ProtoReflect.Descriptor instead.
+func (*DeleteWarehouseRequest) Descriptor() ([]byte, []int) {
+	return file_warehouse_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DeleteWarehouseRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteWarehouseRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
+type DeleteWarehouseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteWarehouseResponse) Reset() {
+	*x = DeleteWarehouseResponse{}
+	mi := &file_warehouse_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWarehouseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWarehouseResponse) ProtoMessage() {}
+
+func (x *DeleteWarehouseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_warehouse_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWarehouseResponse.ProtoReflect.Descriptor instead.
+func (*DeleteWarehouseResponse) Descriptor() ([]byte, []int) {
+	return file_warehouse_proto_rawDescGZIP(), []int{8}
+}
+
+// StorageCredential is the credential the catalog reaches a warehouse's
+// storage with: an access key pair, or for Cloudflare R2 with vended
+// credentials the account and an API token besides. Write-only: a read
+// shows Warehouse.storage_credential_fingerprint instead.
+type StorageCredential struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	AccessKeyId     string                 `protobuf:"bytes,1,opt,name=access_key_id,json=accessKeyId,proto3" json:"access_key_id,omitempty"`
+	SecretAccessKey string                 `protobuf:"bytes,2,opt,name=secret_access_key,json=secretAccessKey,proto3" json:"secret_access_key,omitempty"`
+	// Cloudflare R2 with vended credentials only.
+	CloudflareApiToken  string `protobuf:"bytes,3,opt,name=cloudflare_api_token,json=cloudflareApiToken,proto3" json:"cloudflare_api_token,omitempty"`
+	CloudflareAccountId string `protobuf:"bytes,4,opt,name=cloudflare_account_id,json=cloudflareAccountId,proto3" json:"cloudflare_account_id,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *StorageCredential) Reset() {
+	*x = StorageCredential{}
+	mi := &file_warehouse_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StorageCredential) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StorageCredential) ProtoMessage() {}
+
+func (x *StorageCredential) ProtoReflect() protoreflect.Message {
+	mi := &file_warehouse_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StorageCredential.ProtoReflect.Descriptor instead.
+func (*StorageCredential) Descriptor() ([]byte, []int) {
+	return file_warehouse_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *StorageCredential) GetAccessKeyId() string {
+	if x != nil {
+		return x.AccessKeyId
+	}
+	return ""
+}
+
+func (x *StorageCredential) GetSecretAccessKey() string {
+	if x != nil {
+		return x.SecretAccessKey
+	}
+	return ""
+}
+
+func (x *StorageCredential) GetCloudflareApiToken() string {
+	if x != nil {
+		return x.CloudflareApiToken
+	}
+	return ""
+}
+
+func (x *StorageCredential) GetCloudflareAccountId() string {
+	if x != nil {
+		return x.CloudflareAccountId
+	}
+	return ""
+}
+
+// WarehouseStorage is where a warehouse keeps its files, as the catalog
+// reports it. Fixed at create (see UpdateWarehouse).
+type WarehouseStorage struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Bucket    string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	KeyPrefix string                 `protobuf:"bytes,2,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
+	// Empty: the region's AWS S3 endpoint.
+	Endpoint        string `protobuf:"bytes,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	Region          string `protobuf:"bytes,4,opt,name=region,proto3" json:"region,omitempty"`
+	PathStyleAccess bool   `protobuf:"varint,5,opt,name=path_style_access,json=pathStyleAccess,proto3" json:"path_style_access,omitempty"`
+	// AWS for the AWS flavour, CLOUDFLARE_R2 for an R2 endpoint, S3_COMPAT
+	// otherwise (the catalog keeps only the flavour; R2 is told by its
+	// endpoint).
+	StorageProvider          StorageProvider          `protobuf:"varint,6,opt,name=storage_provider,json=storageProvider,proto3,enum=warehouse.v1.StorageProvider" json:"storage_provider,omitempty"`
+	CredentialDelegationMode CredentialDelegationMode `protobuf:"varint,7,opt,name=credential_delegation_mode,json=credentialDelegationMode,proto3,enum=warehouse.v1.CredentialDelegationMode" json:"credential_delegation_mode,omitempty"`
+	AssumeRoleArn            string                   `protobuf:"bytes,8,opt,name=assume_role_arn,json=assumeRoleArn,proto3" json:"assume_role_arn,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *WarehouseStorage) Reset() {
+	*x = WarehouseStorage{}
+	mi := &file_warehouse_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WarehouseStorage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WarehouseStorage) ProtoMessage() {}
+
+func (x *WarehouseStorage) ProtoReflect() protoreflect.Message {
+	mi := &file_warehouse_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WarehouseStorage.ProtoReflect.Descriptor instead.
+func (*WarehouseStorage) Descriptor() ([]byte, []int) {
+	return file_warehouse_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *WarehouseStorage) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+func (x *WarehouseStorage) GetKeyPrefix() string {
+	if x != nil {
+		return x.KeyPrefix
+	}
+	return ""
+}
+
+func (x *WarehouseStorage) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *WarehouseStorage) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *WarehouseStorage) GetPathStyleAccess() bool {
+	if x != nil {
+		return x.PathStyleAccess
+	}
+	return false
+}
+
+func (x *WarehouseStorage) GetStorageProvider() StorageProvider {
+	if x != nil {
+		return x.StorageProvider
+	}
+	return StorageProvider_STORAGE_PROVIDER_UNSPECIFIED
+}
+
+func (x *WarehouseStorage) GetCredentialDelegationMode() CredentialDelegationMode {
+	if x != nil {
+		return x.CredentialDelegationMode
+	}
+	return CredentialDelegationMode_CREDENTIAL_DELEGATION_MODE_UNSPECIFIED
+}
+
+func (x *WarehouseStorage) GetAssumeRoleArn() string {
+	if x != nil {
+		return x.AssumeRoleArn
+	}
+	return ""
 }
 
 // S3Config mirrors provisioning.v1.S3Config field-for-field (same numbers and
@@ -562,7 +843,7 @@ type S3Config struct {
 
 func (x *S3Config) Reset() {
 	*x = S3Config{}
-	mi := &file_warehouse_proto_msgTypes[7]
+	mi := &file_warehouse_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -574,7 +855,7 @@ func (x *S3Config) String() string {
 func (*S3Config) ProtoMessage() {}
 
 func (x *S3Config) ProtoReflect() protoreflect.Message {
-	mi := &file_warehouse_proto_msgTypes[7]
+	mi := &file_warehouse_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -587,7 +868,7 @@ func (x *S3Config) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3Config.ProtoReflect.Descriptor instead.
 func (*S3Config) Descriptor() ([]byte, []int) {
-	return file_warehouse_proto_rawDescGZIP(), []int{7}
+	return file_warehouse_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *S3Config) GetBucket() string {
@@ -705,7 +986,7 @@ type CreateWarehouseResponse struct {
 
 func (x *CreateWarehouseResponse) Reset() {
 	*x = CreateWarehouseResponse{}
-	mi := &file_warehouse_proto_msgTypes[8]
+	mi := &file_warehouse_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -717,7 +998,7 @@ func (x *CreateWarehouseResponse) String() string {
 func (*CreateWarehouseResponse) ProtoMessage() {}
 
 func (x *CreateWarehouseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_warehouse_proto_msgTypes[8]
+	mi := &file_warehouse_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -730,7 +1011,7 @@ func (x *CreateWarehouseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWarehouseResponse.ProtoReflect.Descriptor instead.
 func (*CreateWarehouseResponse) Descriptor() ([]byte, []int) {
-	return file_warehouse_proto_rawDescGZIP(), []int{8}
+	return file_warehouse_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CreateWarehouseResponse) GetWarehouse() *Warehouse {
@@ -755,17 +1036,31 @@ type Warehouse struct {
 	// What the Console shows and renames. Mutable; the slug until one is set.
 	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The warehouse's version, as the workspace API keeps it: it changes on
-	// every change made through this API ("0" until its display name is first
-	// set). Its storage, kept by the catalog, is fixed at create. Opaque:
+	// every change made through this API, a display name or a storage
+	// credential ("0" until one is first set). Its storage, kept by the
+	// catalog, is fixed at create. Opaque:
 	// compare it for equality only, and send it back as expected_version.
-	Version       string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	Version string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	// Where the warehouse keeps its files. Unset when the catalog reports a
+	// storage of another kind than S3.
+	Storage *WarehouseStorage `protobuf:"bytes,6,opt,name=storage,proto3" json:"storage,omitempty"`
+	// A fingerprint of the storage credential this API last set (at create or
+	// by UpdateWarehouse), never the credential: it changes on every rotation.
+	// Keyed with the workspace's credential key; empty when this API never set
+	// one (a warehouse the machine was provisioned with) or the workspace has
+	// no credential key. A credential changed in the catalog directly is not
+	// seen here.
+	StorageCredentialFingerprint string `protobuf:"bytes,7,opt,name=storage_credential_fingerprint,json=storageCredentialFingerprint,proto3" json:"storage_credential_fingerprint,omitempty"`
+	// The workspace's own warehouse, which pipelines and transformations
+	// write to: it cannot be deleted.
+	IsDefault     bool `protobuf:"varint,8,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Warehouse) Reset() {
 	*x = Warehouse{}
-	mi := &file_warehouse_proto_msgTypes[9]
+	mi := &file_warehouse_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -777,7 +1072,7 @@ func (x *Warehouse) String() string {
 func (*Warehouse) ProtoMessage() {}
 
 func (x *Warehouse) ProtoReflect() protoreflect.Message {
-	mi := &file_warehouse_proto_msgTypes[9]
+	mi := &file_warehouse_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -790,7 +1085,7 @@ func (x *Warehouse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Warehouse.ProtoReflect.Descriptor instead.
 func (*Warehouse) Descriptor() ([]byte, []int) {
-	return file_warehouse_proto_rawDescGZIP(), []int{9}
+	return file_warehouse_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Warehouse) GetId() string {
@@ -828,6 +1123,27 @@ func (x *Warehouse) GetVersion() string {
 	return ""
 }
 
+func (x *Warehouse) GetStorage() *WarehouseStorage {
+	if x != nil {
+		return x.Storage
+	}
+	return nil
+}
+
+func (x *Warehouse) GetStorageCredentialFingerprint() string {
+	if x != nil {
+		return x.StorageCredentialFingerprint
+	}
+	return ""
+}
+
+func (x *Warehouse) GetIsDefault() bool {
+	if x != nil {
+		return x.IsDefault
+	}
+	return false
+}
+
 var File_warehouse_proto protoreflect.FileDescriptor
 
 const file_warehouse_proto_rawDesc = "" +
@@ -849,14 +1165,34 @@ const file_warehouse_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\"M\n" +
 	"\x14GetWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x8a\x01\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\xda\x01\n" +
 	"\x16UpdateWarehouseRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12)\n" +
-	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"P\n" +
+	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\x12N\n" +
+	"\x12storage_credential\x18\x05 \x01(\v2\x1f.warehouse.v1.StorageCredentialR\x11storageCredential\"P\n" +
 	"\x17UpdateWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x83\x06\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"S\n" +
+	"\x16DeleteWarehouseRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x19\n" +
+	"\x17DeleteWarehouseResponse\"\xd3\x01\n" +
+	"\x11StorageCredential\x12\"\n" +
+	"\raccess_key_id\x18\x01 \x01(\tR\vaccessKeyId\x12/\n" +
+	"\x11secret_access_key\x18\x02 \x01(\tB\x03\x80\x01\x01R\x0fsecretAccessKey\x125\n" +
+	"\x14cloudflare_api_token\x18\x03 \x01(\tB\x03\x80\x01\x01R\x12cloudflareApiToken\x122\n" +
+	"\x15cloudflare_account_id\x18\x04 \x01(\tR\x13cloudflareAccountId\"\x81\x03\n" +
+	"\x10WarehouseStorage\x12\x16\n" +
+	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x1d\n" +
+	"\n" +
+	"key_prefix\x18\x02 \x01(\tR\tkeyPrefix\x12\x1a\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\x12\x16\n" +
+	"\x06region\x18\x04 \x01(\tR\x06region\x12*\n" +
+	"\x11path_style_access\x18\x05 \x01(\bR\x0fpathStyleAccess\x12H\n" +
+	"\x10storage_provider\x18\x06 \x01(\x0e2\x1d.warehouse.v1.StorageProviderR\x0fstorageProvider\x12d\n" +
+	"\x1acredential_delegation_mode\x18\a \x01(\x0e2&.warehouse.v1.CredentialDelegationModeR\x18credentialDelegationMode\x12&\n" +
+	"\x0fassume_role_arn\x18\b \x01(\tR\rassumeRoleArn\"\x83\x06\n" +
 	"\bS3Config\x12\x16\n" +
 	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x1d\n" +
 	"\n" +
@@ -880,13 +1216,17 @@ const file_warehouse_proto_rawDesc = "" +
 	"\f_sts_enabledB\x19\n" +
 	"\x17_remote_signing_enabled\"P\n" +
 	"\x17CreateWarehouseResponse\x125\n" +
-	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x80\x01\n" +
+	"\twarehouse\x18\x01 \x01(\v2\x17.warehouse.v1.WarehouseR\twarehouse\"\x9f\x02\n" +
 	"\tWarehouse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x03 \x01(\tR\x04slug\x12!\n" +
 	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\x12\x18\n" +
-	"\aversion\x18\x05 \x01(\tR\aversion*\xc1\x01\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x128\n" +
+	"\astorage\x18\x06 \x01(\v2\x1e.warehouse.v1.WarehouseStorageR\astorage\x12D\n" +
+	"\x1estorage_credential_fingerprint\x18\a \x01(\tR\x1cstorageCredentialFingerprint\x12\x1d\n" +
+	"\n" +
+	"is_default\x18\b \x01(\bR\tisDefault*\xc1\x01\n" +
 	"\x18CredentialDelegationMode\x12*\n" +
 	"&CREDENTIAL_DELEGATION_MODE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CREDENTIAL_DELEGATION_MODE_VENDED\x10\x01\x12-\n" +
@@ -896,12 +1236,13 @@ const file_warehouse_proto_rawDesc = "" +
 	"\x1cSTORAGE_PROVIDER_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14STORAGE_PROVIDER_AWS\x10\x01\x12\"\n" +
 	"\x1eSTORAGE_PROVIDER_CLOUDFLARE_R2\x10\x02\x12\x1e\n" +
-	"\x1aSTORAGE_PROVIDER_S3_COMPAT\x10\x032\x8e\x03\n" +
+	"\x1aSTORAGE_PROVIDER_S3_COMPAT\x10\x032\xf0\x03\n" +
 	"\x10WarehouseService\x12]\n" +
 	"\x0eListWarehouses\x12#.warehouse.v1.ListWarehousesRequest\x1a$.warehouse.v1.ListWarehousesResponse\"\x00\x12`\n" +
 	"\x0fCreateWarehouse\x12$.warehouse.v1.CreateWarehouseRequest\x1a%.warehouse.v1.CreateWarehouseResponse\"\x00\x12W\n" +
 	"\fGetWarehouse\x12!.warehouse.v1.GetWarehouseRequest\x1a\".warehouse.v1.GetWarehouseResponse\"\x00\x12`\n" +
-	"\x0fUpdateWarehouse\x12$.warehouse.v1.UpdateWarehouseRequest\x1a%.warehouse.v1.UpdateWarehouseResponse\"\x00BBZ@github.com/fairtier/workspace-api/proto/warehouse/v1;warehousev1b\x06proto3"
+	"\x0fUpdateWarehouse\x12$.warehouse.v1.UpdateWarehouseRequest\x1a%.warehouse.v1.UpdateWarehouseResponse\"\x00\x12`\n" +
+	"\x0fDeleteWarehouse\x12$.warehouse.v1.DeleteWarehouseRequest\x1a%.warehouse.v1.DeleteWarehouseResponse\"\x00BBZ@github.com/fairtier/workspace-api/proto/warehouse/v1;warehousev1b\x06proto3"
 
 var (
 	file_warehouse_proto_rawDescOnce sync.Once
@@ -916,7 +1257,7 @@ func file_warehouse_proto_rawDescGZIP() []byte {
 }
 
 var file_warehouse_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_warehouse_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_warehouse_proto_goTypes = []any{
 	(CredentialDelegationMode)(0),   // 0: warehouse.v1.CredentialDelegationMode
 	(StorageProvider)(0),            // 1: warehouse.v1.StorageProvider
@@ -927,31 +1268,41 @@ var file_warehouse_proto_goTypes = []any{
 	(*GetWarehouseResponse)(nil),    // 6: warehouse.v1.GetWarehouseResponse
 	(*UpdateWarehouseRequest)(nil),  // 7: warehouse.v1.UpdateWarehouseRequest
 	(*UpdateWarehouseResponse)(nil), // 8: warehouse.v1.UpdateWarehouseResponse
-	(*S3Config)(nil),                // 9: warehouse.v1.S3Config
-	(*CreateWarehouseResponse)(nil), // 10: warehouse.v1.CreateWarehouseResponse
-	(*Warehouse)(nil),               // 11: warehouse.v1.Warehouse
+	(*DeleteWarehouseRequest)(nil),  // 9: warehouse.v1.DeleteWarehouseRequest
+	(*DeleteWarehouseResponse)(nil), // 10: warehouse.v1.DeleteWarehouseResponse
+	(*StorageCredential)(nil),       // 11: warehouse.v1.StorageCredential
+	(*WarehouseStorage)(nil),        // 12: warehouse.v1.WarehouseStorage
+	(*S3Config)(nil),                // 13: warehouse.v1.S3Config
+	(*CreateWarehouseResponse)(nil), // 14: warehouse.v1.CreateWarehouseResponse
+	(*Warehouse)(nil),               // 15: warehouse.v1.Warehouse
 }
 var file_warehouse_proto_depIdxs = []int32{
-	11, // 0: warehouse.v1.ListWarehousesResponse.warehouses:type_name -> warehouse.v1.Warehouse
-	9,  // 1: warehouse.v1.CreateWarehouseRequest.s3:type_name -> warehouse.v1.S3Config
-	11, // 2: warehouse.v1.GetWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
-	11, // 3: warehouse.v1.UpdateWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
-	0,  // 4: warehouse.v1.S3Config.credential_delegation_mode:type_name -> warehouse.v1.CredentialDelegationMode
-	1,  // 5: warehouse.v1.S3Config.storage_provider:type_name -> warehouse.v1.StorageProvider
-	11, // 6: warehouse.v1.CreateWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
-	2,  // 7: warehouse.v1.WarehouseService.ListWarehouses:input_type -> warehouse.v1.ListWarehousesRequest
-	4,  // 8: warehouse.v1.WarehouseService.CreateWarehouse:input_type -> warehouse.v1.CreateWarehouseRequest
-	5,  // 9: warehouse.v1.WarehouseService.GetWarehouse:input_type -> warehouse.v1.GetWarehouseRequest
-	7,  // 10: warehouse.v1.WarehouseService.UpdateWarehouse:input_type -> warehouse.v1.UpdateWarehouseRequest
-	3,  // 11: warehouse.v1.WarehouseService.ListWarehouses:output_type -> warehouse.v1.ListWarehousesResponse
-	10, // 12: warehouse.v1.WarehouseService.CreateWarehouse:output_type -> warehouse.v1.CreateWarehouseResponse
-	6,  // 13: warehouse.v1.WarehouseService.GetWarehouse:output_type -> warehouse.v1.GetWarehouseResponse
-	8,  // 14: warehouse.v1.WarehouseService.UpdateWarehouse:output_type -> warehouse.v1.UpdateWarehouseResponse
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	15, // 0: warehouse.v1.ListWarehousesResponse.warehouses:type_name -> warehouse.v1.Warehouse
+	13, // 1: warehouse.v1.CreateWarehouseRequest.s3:type_name -> warehouse.v1.S3Config
+	15, // 2: warehouse.v1.GetWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
+	11, // 3: warehouse.v1.UpdateWarehouseRequest.storage_credential:type_name -> warehouse.v1.StorageCredential
+	15, // 4: warehouse.v1.UpdateWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
+	1,  // 5: warehouse.v1.WarehouseStorage.storage_provider:type_name -> warehouse.v1.StorageProvider
+	0,  // 6: warehouse.v1.WarehouseStorage.credential_delegation_mode:type_name -> warehouse.v1.CredentialDelegationMode
+	0,  // 7: warehouse.v1.S3Config.credential_delegation_mode:type_name -> warehouse.v1.CredentialDelegationMode
+	1,  // 8: warehouse.v1.S3Config.storage_provider:type_name -> warehouse.v1.StorageProvider
+	15, // 9: warehouse.v1.CreateWarehouseResponse.warehouse:type_name -> warehouse.v1.Warehouse
+	12, // 10: warehouse.v1.Warehouse.storage:type_name -> warehouse.v1.WarehouseStorage
+	2,  // 11: warehouse.v1.WarehouseService.ListWarehouses:input_type -> warehouse.v1.ListWarehousesRequest
+	4,  // 12: warehouse.v1.WarehouseService.CreateWarehouse:input_type -> warehouse.v1.CreateWarehouseRequest
+	5,  // 13: warehouse.v1.WarehouseService.GetWarehouse:input_type -> warehouse.v1.GetWarehouseRequest
+	7,  // 14: warehouse.v1.WarehouseService.UpdateWarehouse:input_type -> warehouse.v1.UpdateWarehouseRequest
+	9,  // 15: warehouse.v1.WarehouseService.DeleteWarehouse:input_type -> warehouse.v1.DeleteWarehouseRequest
+	3,  // 16: warehouse.v1.WarehouseService.ListWarehouses:output_type -> warehouse.v1.ListWarehousesResponse
+	14, // 17: warehouse.v1.WarehouseService.CreateWarehouse:output_type -> warehouse.v1.CreateWarehouseResponse
+	6,  // 18: warehouse.v1.WarehouseService.GetWarehouse:output_type -> warehouse.v1.GetWarehouseResponse
+	8,  // 19: warehouse.v1.WarehouseService.UpdateWarehouse:output_type -> warehouse.v1.UpdateWarehouseResponse
+	10, // 20: warehouse.v1.WarehouseService.DeleteWarehouse:output_type -> warehouse.v1.DeleteWarehouseResponse
+	16, // [16:21] is the sub-list for method output_type
+	11, // [11:16] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_warehouse_proto_init() }
@@ -959,14 +1310,14 @@ func file_warehouse_proto_init() {
 	if File_warehouse_proto != nil {
 		return
 	}
-	file_warehouse_proto_msgTypes[7].OneofWrappers = []any{}
+	file_warehouse_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_warehouse_proto_rawDesc), len(file_warehouse_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   10,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

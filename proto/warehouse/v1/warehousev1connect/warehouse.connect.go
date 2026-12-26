@@ -45,6 +45,9 @@ const (
 	// WarehouseServiceUpdateWarehouseProcedure is the fully-qualified name of the WarehouseService's
 	// UpdateWarehouse RPC.
 	WarehouseServiceUpdateWarehouseProcedure = "/warehouse.v1.WarehouseService/UpdateWarehouse"
+	// WarehouseServiceDeleteWarehouseProcedure is the fully-qualified name of the WarehouseService's
+	// DeleteWarehouse RPC.
+	WarehouseServiceDeleteWarehouseProcedure = "/warehouse.v1.WarehouseService/DeleteWarehouse"
 )
 
 // WarehouseServiceClient is a client for the warehouse.v1.WarehouseService service.
@@ -57,10 +60,23 @@ type WarehouseServiceClient interface {
 	// GetWarehouse returns one warehouse, by id or by slug (import by name).
 	// NOT_FOUND when the catalog has none.
 	GetWarehouse(context.Context, *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error)
-	// UpdateWarehouse changes a warehouse's display name. The slug cannot
-	// change: a request whose slug is set and differs is refused
+	// UpdateWarehouse changes a warehouse in place: its display name, and with
+	// storage_credential the credential the catalog reaches its storage with
+	// (a rotation). A field left empty keeps what the warehouse has. The slug
+	// and the storage (Warehouse.storage: bucket, key prefix, endpoint,
+	// region, provider, delegation) cannot change in place, since the tables'
+	// metadata points at their files there: a different storage is a new
+	// warehouse. A request whose slug is set and differs is refused
 	// (INVALID_ARGUMENT) and nothing is saved.
 	UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error)
+	// DeleteWarehouse removes an empty warehouse from the catalog. Refused with
+	// FAILED_PRECONDITION, and nothing is deleted, for the workspace's own
+	// warehouse (Warehouse.is_default, which pipelines and transformations
+	// write to), for a warehouse that still has namespaces (drop them first),
+	// and for one a catalog service account is granted on (a
+	// pipeline.v1.InUse detail names each, kind "lakekeeper_user"). Deleting a
+	// warehouse that does not exist is not an error.
+	DeleteWarehouse(context.Context, *connect.Request[v1.DeleteWarehouseRequest]) (*connect.Response[v1.DeleteWarehouseResponse], error)
 }
 
 // NewWarehouseServiceClient constructs a client for the warehouse.v1.WarehouseService service. By
@@ -98,6 +114,12 @@ func NewWarehouseServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(warehouseServiceMethods.ByName("UpdateWarehouse")),
 			connect.WithClientOptions(opts...),
 		),
+		deleteWarehouse: connect.NewClient[v1.DeleteWarehouseRequest, v1.DeleteWarehouseResponse](
+			httpClient,
+			baseURL+WarehouseServiceDeleteWarehouseProcedure,
+			connect.WithSchema(warehouseServiceMethods.ByName("DeleteWarehouse")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -107,6 +129,7 @@ type warehouseServiceClient struct {
 	createWarehouse *connect.Client[v1.CreateWarehouseRequest, v1.CreateWarehouseResponse]
 	getWarehouse    *connect.Client[v1.GetWarehouseRequest, v1.GetWarehouseResponse]
 	updateWarehouse *connect.Client[v1.UpdateWarehouseRequest, v1.UpdateWarehouseResponse]
+	deleteWarehouse *connect.Client[v1.DeleteWarehouseRequest, v1.DeleteWarehouseResponse]
 }
 
 // ListWarehouses calls warehouse.v1.WarehouseService.ListWarehouses.
@@ -129,6 +152,11 @@ func (c *warehouseServiceClient) UpdateWarehouse(ctx context.Context, req *conne
 	return c.updateWarehouse.CallUnary(ctx, req)
 }
 
+// DeleteWarehouse calls warehouse.v1.WarehouseService.DeleteWarehouse.
+func (c *warehouseServiceClient) DeleteWarehouse(ctx context.Context, req *connect.Request[v1.DeleteWarehouseRequest]) (*connect.Response[v1.DeleteWarehouseResponse], error) {
+	return c.deleteWarehouse.CallUnary(ctx, req)
+}
+
 // WarehouseServiceHandler is an implementation of the warehouse.v1.WarehouseService service.
 type WarehouseServiceHandler interface {
 	// ListWarehouses returns all warehouses in the tenant's Lakekeeper catalog.
@@ -139,10 +167,23 @@ type WarehouseServiceHandler interface {
 	// GetWarehouse returns one warehouse, by id or by slug (import by name).
 	// NOT_FOUND when the catalog has none.
 	GetWarehouse(context.Context, *connect.Request[v1.GetWarehouseRequest]) (*connect.Response[v1.GetWarehouseResponse], error)
-	// UpdateWarehouse changes a warehouse's display name. The slug cannot
-	// change: a request whose slug is set and differs is refused
+	// UpdateWarehouse changes a warehouse in place: its display name, and with
+	// storage_credential the credential the catalog reaches its storage with
+	// (a rotation). A field left empty keeps what the warehouse has. The slug
+	// and the storage (Warehouse.storage: bucket, key prefix, endpoint,
+	// region, provider, delegation) cannot change in place, since the tables'
+	// metadata points at their files there: a different storage is a new
+	// warehouse. A request whose slug is set and differs is refused
 	// (INVALID_ARGUMENT) and nothing is saved.
 	UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error)
+	// DeleteWarehouse removes an empty warehouse from the catalog. Refused with
+	// FAILED_PRECONDITION, and nothing is deleted, for the workspace's own
+	// warehouse (Warehouse.is_default, which pipelines and transformations
+	// write to), for a warehouse that still has namespaces (drop them first),
+	// and for one a catalog service account is granted on (a
+	// pipeline.v1.InUse detail names each, kind "lakekeeper_user"). Deleting a
+	// warehouse that does not exist is not an error.
+	DeleteWarehouse(context.Context, *connect.Request[v1.DeleteWarehouseRequest]) (*connect.Response[v1.DeleteWarehouseResponse], error)
 }
 
 // NewWarehouseServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -176,6 +217,12 @@ func NewWarehouseServiceHandler(svc WarehouseServiceHandler, opts ...connect.Han
 		connect.WithSchema(warehouseServiceMethods.ByName("UpdateWarehouse")),
 		connect.WithHandlerOptions(opts...),
 	)
+	warehouseServiceDeleteWarehouseHandler := connect.NewUnaryHandler(
+		WarehouseServiceDeleteWarehouseProcedure,
+		svc.DeleteWarehouse,
+		connect.WithSchema(warehouseServiceMethods.ByName("DeleteWarehouse")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/warehouse.v1.WarehouseService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case WarehouseServiceListWarehousesProcedure:
@@ -186,6 +233,8 @@ func NewWarehouseServiceHandler(svc WarehouseServiceHandler, opts ...connect.Han
 			warehouseServiceGetWarehouseHandler.ServeHTTP(w, r)
 		case WarehouseServiceUpdateWarehouseProcedure:
 			warehouseServiceUpdateWarehouseHandler.ServeHTTP(w, r)
+		case WarehouseServiceDeleteWarehouseProcedure:
+			warehouseServiceDeleteWarehouseHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -209,4 +258,8 @@ func (UnimplementedWarehouseServiceHandler) GetWarehouse(context.Context, *conne
 
 func (UnimplementedWarehouseServiceHandler) UpdateWarehouse(context.Context, *connect.Request[v1.UpdateWarehouseRequest]) (*connect.Response[v1.UpdateWarehouseResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("warehouse.v1.WarehouseService.UpdateWarehouse is not implemented"))
+}
+
+func (UnimplementedWarehouseServiceHandler) DeleteWarehouse(context.Context, *connect.Request[v1.DeleteWarehouseRequest]) (*connect.Response[v1.DeleteWarehouseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("warehouse.v1.WarehouseService.DeleteWarehouse is not implemented"))
 }

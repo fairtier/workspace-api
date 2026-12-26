@@ -57,7 +57,34 @@ func (m *mockTokenProvider) GetClientToken(context.Context, string, string, stri
 type mockLakekeeperClient struct {
 	listWarehousesFn          func(ctx context.Context, url, token string) ([]core.Warehouse, error)
 	getWarehouseAssignmentsFn func(ctx context.Context, url, token, warehouseID string) ([]core.WarehouseAssignment, error)
+	listNamespacesFn          func(warehouseID string) ([]core.CatalogNamespace, error)
+	updateCredentialErr       error
 	deletedUsers              []string
+	// assigned and removed record AssignWarehouseRole ("wh/principal/role")
+	// and RemoveWarehouseRole ("wh/principal") calls.
+	assigned, removed  []string
+	deletedWarehouses  []string
+	updatedCredentials []core.S3Config
+}
+
+func (m *mockLakekeeperClient) UpdateWarehouseCredential(_ context.Context, _, _, _ string, s3 core.S3Config) error {
+	if m.updateCredentialErr != nil {
+		return m.updateCredentialErr
+	}
+	m.updatedCredentials = append(m.updatedCredentials, s3)
+	return nil
+}
+
+func (m *mockLakekeeperClient) DeleteWarehouse(_ context.Context, _, _, id string) error {
+	m.deletedWarehouses = append(m.deletedWarehouses, id)
+	return nil
+}
+
+func (m *mockLakekeeperClient) ListNamespaces(_ context.Context, _, _, id string) ([]core.CatalogNamespace, error) {
+	if m.listNamespacesFn == nil {
+		return nil, nil
+	}
+	return m.listNamespacesFn(id)
 }
 
 func (m *mockLakekeeperClient) CreateWarehouse(context.Context, string, string, string, core.S3Config) (string, error) {
@@ -81,11 +108,13 @@ func (m *mockLakekeeperClient) DeleteUser(_ context.Context, _, _, id string) er
 	return nil
 }
 
-func (m *mockLakekeeperClient) AssignWarehouseRole(context.Context, string, string, string, string, string) error {
+func (m *mockLakekeeperClient) AssignWarehouseRole(_ context.Context, _, _, wh, principal, role string) error {
+	m.assigned = append(m.assigned, wh+"/"+principal+"/"+role)
 	return nil
 }
 
-func (m *mockLakekeeperClient) RemoveWarehouseRole(context.Context, string, string, string, string) error {
+func (m *mockLakekeeperClient) RemoveWarehouseRole(_ context.Context, _, _, wh, principal string) error {
+	m.removed = append(m.removed, wh+"/"+principal)
 	return nil
 }
 
@@ -163,7 +192,7 @@ func TestLakekeeperUsers_UnavailableWithoutOIDCCredentials(t *testing.T) {
 
 	t.Run("RemoveUser", func(t *testing.T) {
 		svc, casdoor, _ := newService()
-		err := svc.RemoveUser(context.Background(), "caller", "lk-acme-jane")
+		err := svc.RemoveUser(context.Background(), "caller", "lk-acme-jane", workspace.Precondition{})
 		if !errors.Is(err, workspace.ErrLakekeeperUsersUnavailable) {
 			t.Errorf("RemoveUser = %v, want ErrLakekeeperUsersUnavailable", err)
 		}
@@ -230,7 +259,7 @@ func TestRemoveUser_RejectsForeignAppNames(t *testing.T) {
 				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
 
-			err := svc.RemoveUser(context.Background(), "caller", userID)
+			err := svc.RemoveUser(context.Background(), "caller", userID, workspace.Precondition{})
 			if !errors.Is(err, core.ErrUserNotFound) {
 				t.Errorf("RemoveUser(%q) = %v, want core.ErrUserNotFound", userID, err)
 			}
@@ -266,7 +295,7 @@ func TestRemoveUser_OwnNamespace(t *testing.T) {
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
-	if err := svc.RemoveUser(context.Background(), "caller", "lk-acme-jane"); err != nil {
+	if err := svc.RemoveUser(context.Background(), "caller", "lk-acme-jane", workspace.Precondition{}); err != nil {
 		t.Fatalf("RemoveUser: %v", err)
 	}
 	if got, want := casdoor.deletedApps, []string{"lk-acme-jane"}; !slices.Equal(got, want) {

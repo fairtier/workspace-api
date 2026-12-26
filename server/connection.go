@@ -27,7 +27,10 @@ type ConnectionServer struct {
 	// token on the next converge. Best-effort, same contract as the other
 	// mirror call sites.
 	Mirror workspace.PipelineMirrorer
-	Logger *slog.Logger
+	// Fingerprints fingerprints the stored authorization a read shows; nil
+	// shows none.
+	Fingerprints *workspace.SecretFingerprints
+	Logger       *slog.Logger
 }
 
 func (s *ConnectionServer) ListConnections(ctx context.Context, _ *connect.Request[connectionv1.ListConnectionsRequest]) (*connect.Response[connectionv1.ListConnectionsResponse], error) {
@@ -41,7 +44,7 @@ func (s *ConnectionServer) ListConnections(ctx context.Context, _ *connect.Reque
 	}
 	out := &connectionv1.ListConnectionsResponse{}
 	for i := range conns {
-		out.Connections = append(out.Connections, connectionProto(&conns[i]))
+		out.Connections = append(out.Connections, s.toProto(&conns[i]))
 	}
 	return connect.NewResponse(out), nil
 }
@@ -58,7 +61,7 @@ func (s *ConnectionServer) GetConnection(ctx context.Context, req *connect.Reque
 	if err != nil {
 		return nil, connectionErr(err)
 	}
-	return connect.NewResponse(&connectionv1.GetConnectionResponse{Connection: connectionProto(c)}), nil
+	return connect.NewResponse(&connectionv1.GetConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Request[connectionv1.UpdateConnectionRequest]) (*connect.Response[connectionv1.UpdateConnectionResponse], error) {
@@ -73,11 +76,15 @@ func (s *ConnectionServer) UpdateConnection(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre)
+	var opts []workspace.ConnectionUpdateOption
+	if grant := req.Msg.GetGoogleGrantId(); grant != "" {
+		opts = append(opts, workspace.WithGoogleGrant(grant))
+	}
+	c, err := s.Service.UpdateConnection(ctx, slug, req.Msg.Id, req.Msg.DisplayName, req.Msg.Slug, pre, opts...)
 	if err != nil {
 		return nil, connectionErr(err)
 	}
-	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: connectionProto(c)}), nil
+	return connect.NewResponse(&connectionv1.UpdateConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Request[connectionv1.CreateConnectionRequest]) (*connect.Response[connectionv1.CreateConnectionResponse], error) {
@@ -102,7 +109,7 @@ func (s *ConnectionServer) CreateConnection(ctx context.Context, req *connect.Re
 		// Id and name only; the credentials never reach a log line.
 		s.Logger.InfoContext(ctx, "connection created", "slug", slug, "connection", c.ID, "type", c.Type)
 	}
-	return connect.NewResponse(&connectionv1.CreateConnectionResponse{Connection: connectionProto(c)}), nil
+	return connect.NewResponse(&connectionv1.CreateConnectionResponse{Connection: s.toProto(c)}), nil
 }
 
 func (s *ConnectionServer) DeleteConnection(ctx context.Context, req *connect.Request[connectionv1.DeleteConnectionRequest]) (*connect.Response[connectionv1.DeleteConnectionResponse], error) {
@@ -167,6 +174,14 @@ func connectionErr(err error) error {
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}
+}
+
+// toProto is connectionProto with the fingerprint of the stored
+// authorization.
+func (s *ConnectionServer) toProto(c *workspace.Connection) *connectionv1.Connection {
+	out := connectionProto(c)
+	out.CredentialsFingerprint = s.Fingerprints.Of("connection", "credentials", c.Credentials)
+	return out
 }
 
 func connectionProto(c *workspace.Connection) *connectionv1.Connection {

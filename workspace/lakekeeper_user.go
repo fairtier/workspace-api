@@ -1,10 +1,14 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/fairtier/workspace-api/core"
@@ -69,8 +73,22 @@ type LakekeeperUserResult struct {
 	Name         string
 	Role         string
 	Warehouse    string // Lakekeeper warehouse the user has access to
-	ClientID     string // Only set on AddUser
+	ClientID     string
 	ClientSecret string // Only set on AddUser
+	// Version is derived from the account's state (lakekeeperUserVersion).
+	Version int64
+}
+
+// lakekeeperUserVersion is a service account's version. Its state lives in
+// Casdoor (the app and its client) and Lakekeeper (the role), which keep no
+// revision of it, so the version is derived from that state rather than
+// counted: it moves whenever the role, the warehouse or the client changes,
+// through any client, and an account changed and changed back is at its old
+// version again (which is the state the caller read). Never 0, which a
+// warehouse uses for "none".
+func lakekeeperUserVersion(r LakekeeperUserResult) int64 {
+	h := sha256.Sum256([]byte(strings.Join([]string{"lakekeeper-user-v1", r.ID, r.Role, r.Warehouse, r.ClientID}, "\x00")))
+	return int64(binary.BigEndian.Uint64(h[:8])>>1) | 1
 }
 
 // appName returns the Casdoor application name for a data platform user.
@@ -158,14 +176,16 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 		return nil, fmt.Errorf("sync audiences: %w", err)
 	}
 
-	return &LakekeeperUserResult{
+	res := &LakekeeperUserResult{
 		ID:           an,
 		Name:         name,
 		Role:         role,
 		Warehouse:    warehouseName,
 		ClientID:     app.ClientID,
 		ClientSecret: app.ClientSecret,
-	}, nil
+	}
+	res.Version = lakekeeperUserVersion(*res)
+	return res, nil
 }
 
 // registerLakekeeperUser creates the Lakekeeper user and assigns it the given
@@ -191,18 +211,17 @@ func (s *LakekeeperUserService) registerLakekeeperUser(ctx context.Context, ws *
 
 // RemoveUser removes a user from Lakekeeper and Casdoor.
 // Removes warehouse roles across all warehouses to ensure full cleanup.
-func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.UserID, userID string) error {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// pre, when set, must be the account's version (*ErrVersionConflict
+// otherwise), and then an account that is gone is core.ErrUserNotFound.
+func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.UserID, userID string, pre Precondition) error {
+	ws, err := s.userWorkspace(ctx, callerID, userID)
 	if err != nil {
-		return fmt.Errorf("get customer: %w", err)
-	}
-
-	if err := s.checkAvailable(ws); err != nil {
 		return err
 	}
-
-	if !isDataPlatformApp(ws.Slug, userID) {
-		return core.ErrUserNotFound
+	if pre.Set() {
+		if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
+			return err
+		}
 	}
 
 	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
@@ -262,9 +281,14 @@ func (s *LakekeeperUserService) ListUsers(ctx context.Context, callerID core.Use
 		return nil, err
 	}
 
-	org := ws.CasdoorOrg
+	return s.list(ctx, ws, false)
+}
 
-	apps, err := s.casdoorAppsFor(ws).ListApps(ctx, org)
+// list is the workspace's service accounts. strict fails when a role cannot
+// be read, rather than showing the account without one: what a version is
+// derived from must be what is there.
+func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict bool) ([]LakekeeperUserResult, error) {
+	apps, err := s.casdoorAppsFor(ws).ListApps(ctx, ws.CasdoorOrg)
 	if err != nil {
 		return nil, fmt.Errorf("list casdoor apps: %w", err)
 	}
@@ -274,39 +298,183 @@ func (s *LakekeeperUserService) ListUsers(ctx context.Context, callerID core.Use
 	roleByPrincipal := make(map[string]string)
 	warehouseByPrincipal := make(map[string]string)
 
-	s.fillWarehouseAssignments(ctx, ws, roleByPrincipal, warehouseByPrincipal)
+	if err := s.fillWarehouseAssignments(ctx, ws, roleByPrincipal, warehouseByPrincipal, strict); err != nil {
+		return nil, err
+	}
 
 	results := make([]LakekeeperUserResult, 0, len(apps))
 	for _, a := range apps {
 		principalID := lakekeeperID(a.Name)
-		results = append(results, LakekeeperUserResult{
+		r := LakekeeperUserResult{
 			ID:        a.Name,
 			Name:      displayName(ws.Slug, a.Name),
 			Role:      roleByPrincipal[principalID],
 			Warehouse: warehouseByPrincipal[principalID],
-		})
+			ClientID:  a.ClientID,
+		}
+		r.Version = lakekeeperUserVersion(r)
+		results = append(results, r)
 	}
 	return results, nil
+}
+
+// lakekeeperUserKind is a service account's kind in a version conflict.
+const lakekeeperUserKind = "lakekeeper_user"
+
+// user is one service account of ws, by id or with id empty by name.
+func (s *LakekeeperUserService) user(ctx context.Context, ws *Workspace, id, name string) (*LakekeeperUserResult, error) {
+	users, err := s.list(ctx, ws, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := range users {
+		u := &users[i]
+		if !isDataPlatformApp(ws.Slug, u.ID) {
+			continue
+		}
+		if (id != "" && u.ID == id) || (id == "" && u.Name == name) {
+			return u, nil
+		}
+	}
+	return nil, core.ErrUserNotFound
+}
+
+// usersWorkspace is the caller's workspace, when it manages service
+// accounts.
+func (s *LakekeeperUserService) usersWorkspace(ctx context.Context, callerID core.UserID) (*Workspace, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	if err := s.checkAvailable(ws); err != nil {
+		return nil, err
+	}
+	return ws, nil
+}
+
+// userWorkspace is usersWorkspace for a change to userID, which must be one
+// of the workspace's own service accounts (core.ErrUserNotFound otherwise).
+func (s *LakekeeperUserService) userWorkspace(ctx context.Context, callerID core.UserID, userID string) (*Workspace, error) {
+	ws, err := s.usersWorkspace(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	if !isDataPlatformApp(ws.Slug, userID) {
+		return nil, core.ErrUserNotFound
+	}
+	return ws, nil
+}
+
+// userAt is the account with that id, refused unless it is at pre.
+func (s *LakekeeperUserService) userAt(ctx context.Context, ws *Workspace, userID string, pre Precondition) (*LakekeeperUserResult, error) {
+	u, err := s.user(ctx, ws, userID, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := pre.Check(lakekeeperUserKind, u.Version); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// GetUser returns one service account, by id or with id empty by the name
+// it was added under.
+func (s *LakekeeperUserService) GetUser(ctx context.Context, callerID core.UserID, id, name string) (*LakekeeperUserResult, error) {
+	ws, err := s.usersWorkspace(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	return s.user(ctx, ws, id, name)
+}
+
+// UpdateUser changes a service account's role and the warehouse it holds it
+// on, in place: the role is assigned on the target warehouse and taken off
+// every other, so the account ends with exactly that one role. An empty role
+// or warehouse keeps the current one. Its Casdoor app and client stay, so
+// its credentials keep working. pre, when set, must be its version
+// (*ErrVersionConflict otherwise), also for an update that changes nothing.
+//
+// The two systems share no transaction: an update that fails half-way (the
+// role on the new warehouse given, the old one not yet taken) leaves the
+// account with both, which its next read shows (the default warehouse's
+// first), and the same update again finishes it.
+func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.UserID, userID, role, warehouseName string, pre Precondition) (*LakekeeperUserResult, error) {
+	if role != "" {
+		if err := validateRole(role); err != nil {
+			return nil, err
+		}
+	}
+	ws, err := s.userWorkspace(ctx, callerID, userID)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := s.userAt(ctx, ws, userID, pre)
+	if err != nil {
+		return nil, err
+	}
+	role, warehouseName = cmp.Or(role, cur.Role), cmp.Or(warehouseName, cur.Warehouse)
+	if role == "" {
+		return nil, ErrInvalidRole
+	}
+	if warehouseName == "" {
+		return nil, ErrWarehouseNotFound
+	}
+	if role == cur.Role && warehouseName == cur.Warehouse {
+		return cur, nil
+	}
+	if err := s.moveRole(ctx, ws, lakekeeperID(userID), role, warehouseName); err != nil {
+		return nil, err
+	}
+	return s.user(ctx, ws, userID, "")
+}
+
+// moveRole gives the principal role on the named warehouse and takes every
+// role it has on the others.
+func (s *LakekeeperUserService) moveRole(ctx context.Context, ws *Workspace, lkID, role, warehouseName string) error {
+	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
+	if err != nil {
+		return fmt.Errorf("get lakekeeper token: %w", err)
+	}
+	serviceURL := ws.LakekeeperServiceURL()
+	warehouses, err := s.Lakekeeper.ListWarehouses(ctx, serviceURL, token)
+	if err != nil {
+		return fmt.Errorf("list warehouses: %w", err)
+	}
+	i := slices.IndexFunc(warehouses, func(w core.Warehouse) bool { return w.Name == warehouseName })
+	if i < 0 {
+		return ErrWarehouseNotFound
+	}
+	if err := s.Lakekeeper.AssignWarehouseRole(ctx, serviceURL, token, warehouses[i].ID, lkID, role); err != nil {
+		return fmt.Errorf("assign warehouse role: %w", err)
+	}
+	for _, w := range warehouses {
+		if w.ID == warehouses[i].ID {
+			continue
+		}
+		if err := s.Lakekeeper.RemoveWarehouseRole(ctx, serviceURL, token, w.ID, lkID); err != nil {
+			return fmt.Errorf("remove warehouse role for %s: %w", w.Name, err)
+		}
+	}
+	return nil
 }
 
 // fillWarehouseAssignments populates roleByPrincipal and warehouseByPrincipal
 // with each user's derived role and the warehouse it applies to. The customer's
 // default warehouse is checked first so that, for users with a role on multiple
 // warehouses, the default wins (stable with the historic single-warehouse
-// behaviour). Errors are logged as warnings; on failure the maps are left as-is.
-func (s *LakekeeperUserService) fillWarehouseAssignments(ctx context.Context, ws *Workspace, roleByPrincipal, warehouseByPrincipal map[string]string) {
+// behaviour). Errors are logged as warnings and the maps left as they are,
+// unless strict, which returns the first.
+func (s *LakekeeperUserService) fillWarehouseAssignments(ctx context.Context, ws *Workspace, roleByPrincipal, warehouseByPrincipal map[string]string, strict bool) error {
 	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
 	if err != nil {
-		s.Logger.WarnContext(ctx, "failed to get token for role lookup, roles will be empty", "error", err)
-		return
+		return s.lookupFailed(ctx, strict, "get lakekeeper token", "failed to get token for role lookup, roles will be empty", err)
 	}
 
 	serviceURL := ws.LakekeeperServiceURL()
 
 	warehouses, err := s.Lakekeeper.ListWarehouses(ctx, serviceURL, token)
 	if err != nil {
-		s.Logger.WarnContext(ctx, "failed to list warehouses for role lookup, roles will be empty", "error", err)
-		return
+		return s.lookupFailed(ctx, strict, "list warehouses", "failed to list warehouses for role lookup, roles will be empty", err)
 	}
 
 	defaultWh := ws.LakekeeperWarehouse
@@ -326,11 +494,14 @@ func (s *LakekeeperUserService) fillWarehouseAssignments(ctx context.Context, ws
 	for _, w := range ordered {
 		assignments, err := s.Lakekeeper.GetWarehouseAssignments(ctx, serviceURL, token, w.ID)
 		if err != nil {
-			s.Logger.WarnContext(ctx, "failed to get warehouse assignments, skipping warehouse", "warehouse", w.Name, "error", err)
+			if err := s.lookupFailed(ctx, strict, "get warehouse assignments of "+w.Name, "failed to get warehouse assignments, skipping warehouse "+w.Name, err); err != nil {
+				return err
+			}
 			continue
 		}
 		applyWarehouseAssignments(w.Name, assignments, roleByPrincipal, warehouseByPrincipal)
 	}
+	return nil
 }
 
 // applyWarehouseAssignments records each user's derived role for one warehouse,
@@ -392,6 +563,16 @@ func validateRole(role string) error {
 	default:
 		return ErrInvalidRole
 	}
+}
+
+// lookupFailed is a failed role lookup: the error when strict, else logged
+// and nil.
+func (s *LakekeeperUserService) lookupFailed(ctx context.Context, strict bool, what, warning string, err error) error {
+	if strict {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	s.Logger.WarnContext(ctx, warning, "error", err)
+	return nil
 }
 
 // relationsToRole maps a set of Lakekeeper warehouse relations to a role name.

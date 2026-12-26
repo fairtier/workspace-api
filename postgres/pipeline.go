@@ -47,7 +47,7 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 		`INSERT INTO pipelines (customer_slug, name, display_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, created_at, updated_at, dlt_name,
 		                        credentials_external, destination_unverified, connection_id)
 		 VALUES ($1, $2, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, ''), $14, $15, `+connectionOf("$1", "$17")+`)
-		 RETURNING id, dlt_name, COALESCE(connection_id, ''), version`,
+		 RETURNING id, dlt_name, COALESCE(connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = pipelines.connection_id), ''), version`,
 		// The two flags are false for a new pipeline; a delete's compensation
 		// re-creates the row it read, and must not reset them (an imported
 		// definition would come back vouched for).
@@ -55,7 +55,7 @@ func (r *Repository) CreatePipeline(ctx context.Context, p *workspace.Pipeline) 
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.CreatedAt, p.UpdatedAt,
 		p.DltName, p.CredentialsExternal, p.DestinationUnverified, p.DisplayName,
 		workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
-	).Scan(&p.ID, &p.DltName, &p.ConnectionID, &p.Version)
+	).Scan(&p.ID, &p.DltName, &p.ConnectionID, &p.ConnectionName, &p.Version)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return workspace.ErrPipelineAlreadyExists
@@ -96,11 +96,11 @@ func (r *Repository) getPipeline(ctx context.Context, where string, args ...any)
 	var storedCreds string
 	var archivedAt sql.NullTime
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, credentials_external_sha, destination_unverified, unresolved_connection, COALESCE(connection_id, ''), created_at, updated_at, archived_at, version
+		`SELECT id, customer_slug, name, display_name, dlt_name, source_type, source_config, source_credentials, dataset_name, schedule, write_disposition, merge_strategy, enabled, credentials_external, credentials_external_sha, destination_unverified, unresolved_connection, COALESCE(connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = pipelines.connection_id), ''), created_at, updated_at, archived_at, version
 		 FROM pipelines `+where,
 		args...,
 	).Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig, &storedCreds,
-		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CredentialsExternalSHA, &p.DestinationUnverified, &p.UnresolvedConnection, &p.ConnectionID, &p.CreatedAt, &p.UpdatedAt, &archivedAt, &p.Version)
+		&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CredentialsExternalSHA, &p.DestinationUnverified, &p.UnresolvedConnection, &p.ConnectionID, &p.ConnectionName, &p.CreatedAt, &p.UpdatedAt, &archivedAt, &p.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, workspace.ErrPipelineNotFound
 	}
@@ -132,7 +132,7 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 	// list view can show real last-run status/time without N+1 GetPipeline calls.
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
-		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.credentials_external_sha, p.unresolved_connection, COALESCE(p.connection_id, ''), p.created_at, p.updated_at, p.version,
+		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.credentials_external_sha, p.unresolved_connection, COALESCE(p.connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = p.connection_id), ''), p.created_at, p.updated_at, p.version,
 		        p.archived_at, lr.last_run_time, lr.last_run_status
 		 FROM pipelines p
 		 LEFT JOIN LATERAL (
@@ -156,7 +156,7 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 		var archivedAt, lastRunTime sql.NullTime
 		var lastRunStatus sql.NullString
 		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig,
-			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CredentialsExternalSHA, &p.UnresolvedConnection, &p.ConnectionID, &p.CreatedAt, &p.UpdatedAt, &p.Version,
+			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CredentialsExternalSHA, &p.UnresolvedConnection, &p.ConnectionID, &p.ConnectionName, &p.CreatedAt, &p.UpdatedAt, &p.Version,
 			&archivedAt, &lastRunTime, &lastRunStatus); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)
 		}
@@ -210,12 +210,12 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 		     destination_unverified = destination_unverified AND NOT $12,
 		     connection_id = `+connectionOf("pipelines.customer_slug", "$13")+`
 		 WHERE id = $11 AND archived_at IS NULL AND (NOT $14 OR version = $15)
-		 RETURNING COALESCE(connection_id, ''), version`,
+		 RETURNING COALESCE(connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = pipelines.connection_id), ''), version`,
 		p.DisplayName, p.SourceType, p.SourceConfig, encCreds,
 		p.DatasetName, p.Schedule, p.WriteDisposition, p.MergeStrategy, p.Enabled, p.UpdatedAt, p.ID, p.CredentialsEntered,
 		workspace.CredentialConnectionRef(p.SourceType, p.SourceCredentials),
 		p.IfVersion.Set(), p.IfVersion.Version(),
-	).Scan(&p.ConnectionID, &p.Version)
+	).Scan(&p.ConnectionID, &p.ConnectionName, &p.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r.pipelineWriteRefused(ctx, p.ID, p.IfVersion, `archived_at IS NULL`)
 	}

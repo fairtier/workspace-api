@@ -98,6 +98,7 @@ var accessTokenRPCs = map[string]bool{
 	"/warehouse.v1.WarehouseService/GetWarehouse":                           true,
 	"/warehouse.v1.WarehouseService/ListWarehouses":                         true,
 	"/warehouse.v1.WarehouseService/UpdateWarehouse":                        true,
+	"/warehouse.v1.WarehouseService/DeleteWarehouse":                        true,
 	"/workflow.v1.WorkflowService/CreateWorkflow":                           true,
 	"/workflow.v1.WorkflowService/DeleteWorkflow":                           true,
 	"/workflow.v1.WorkflowService/GetWorkflow":                              true,

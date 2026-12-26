@@ -378,10 +378,25 @@ from the display name (`-2` … when taken), and refuses one the catalog has
 (`ALREADY_EXISTS`). The **display name** (`display_name`) is the label;
 Lakekeeper has nowhere for one, so this service keeps it (`warehouses`,
 migration `000022`, keyed by Lakekeeper's id), and a warehouse without one,
-made before or outside this service, shows its name. `UpdateWarehouse`
-changes only the display name and refuses a request whose `slug` differs;
-`GetWarehouse` takes the slug instead of the id. Storage settings stay fixed
-at create (plan step 3).
+made before or outside this service, shows its name. `GetWarehouse` takes
+the slug instead of the id.
+
+A read also shows the warehouse's **storage** as the catalog keeps it
+(`storage`: bucket, key prefix, endpoint, region, path style, provider,
+credential delegation, role ARN), whether it is the workspace's own
+(`is_default`), and `storage_credential_fingerprint` (§ "Complete operations").
+The storage is fixed: table metadata points at those locations, so a
+different bucket or prefix is a new warehouse (a provider marks it
+replace-on-change). What may change in place is the display name and the
+**storage credential**: `UpdateWarehouse` with `storage_credential` (the key
+pair, and for R2 with vended credentials the Cloudflare account and token)
+hands it to the catalog and records its fingerprint beside the display name
+(migration `000026`), which moves the version. A request whose `slug`
+differs is refused. `DeleteWarehouse` removes an empty warehouse, and
+refuses (`FAILED_PRECONDITION`, nothing deleted) the workspace's own, one
+that still has namespaces (drop them first: a delete never takes tables
+with it), and one a catalog service account holds a role on (with an
+`InUse` detail naming each, kind `lakekeeper_user`).
 
 ### Deleting a pipeline archives it
 
@@ -498,11 +513,19 @@ what a read reports about the repository (`refused_blob_sha`,
 `deletion_pending`, `deletion_refused`): those describe the file, not the
 resource. Treat it as opaque and compare it for equality only.
 
+Catalog service accounts (`LakekeeperUserService`), the workspace's own OAuth
+client (`OAuthClientService`) and a repository's push mirror
+(`BoxRepoService.GetPushMirror`) carry one too (below).
+
 Every update and delete takes an optional `expected_version`:
 `UpdatePipeline`, `DeletePipeline`, `PurgePipeline`,
 `RestorePipelineVersion`, `UpdateTransformation`, `DeleteTransformation`,
 `UpdateWorkflow`, `SetWorkflowEnabled`, `DeleteWorkflow`, `UpdateConnection`,
-`DeleteConnection`, `UpdateWarehouse`. When the resource has changed since
+`DeleteConnection`, `UpdateWarehouse`, `DeleteWarehouse`, `UpdateUser`,
+`RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror`,
+`DeletePushMirror`. For the last four, which set a thing that may not be
+there, `"0"` means "expect none": a set that must create, a delete that
+must find nothing. When the resource has changed since
 that version, nothing is written (nothing is committed to git either) and
 the call fails with `ABORTED` and a `pipeline.v1.VersionConflict` detail
 carrying the current version: read again, redo the change. A write that sends
@@ -539,13 +562,110 @@ credentials of a pipeline whose `.credentials.age` file is box-managed live
 only in git: the adopt pass records that file's blob SHA in
 `pipelines.credentials_external_sha` on each new commit, and that is what
 moves the version (the first adopt pass after the upgrade records the SHA
-of every such file, so those pipelines move once then). A warehouse's version is that of its display-name row,
-`0` until it first has one; its storage is the catalog's and fixed at
-create.
+of every such file, so those pipelines move once then). A warehouse's version is that of its label row (display
+name and credential fingerprint), `0` until it first has one; its storage
+is the catalog's and fixed at create, so a change made in the catalog
+directly does not move it.
+
+The three kinds whose state is mostly elsewhere (migration `000026`):
+
+- An **OAuth client** pair's version is a column of `customer_oauth_clients`
+  with the same trigger; `"0"` while none is stored. Saving the same pair
+  again is no change.
+- A **push mirror** lives in the box's Gitea, which keeps nothing a version
+  could come from, so `push_mirrors` records what `SetPushMirror` set: the
+  remote, the username, the password's fingerprint (never the password) and
+  a version. The record describes the mirror only while Gitea's mirror has
+  the same remote; a mirror set in Gitea directly reads with no username, no
+  fingerprint and version `0`. The record is written against the version
+  read before Gitea is touched, and put back when Gitea refuses.
+- A **catalog service account** has no row here at all: its app and client
+  are Casdoor's, its role Lakekeeper's, and neither keeps a revision. Its
+  version is derived from its state (id, role, warehouse, client id), so it
+  moves on any change made through any client. An account changed and
+  changed back is at its old version again, which is the state the caller
+  read: accepted, since a write against it changes what is there now.
 
 Versions are not written into files. A file's own version is its blob SHA,
 which `write_repo_file` and git already check, and a server-made number in a
 file would turn every save into a file change.
+
+### Complete operations: what a read shows and an update changes
+
+Every resource a client may manage as code (a Terraform or Pulumi provider,
+or a script) can be read in full, changed in place for each field that may
+change, found by its slug, and written against its version. No field is
+settable only from the Console.
+
+**Updates replace, they don't patch.** An update sends the resource's whole
+desired state, guarded by `expected_version`; there are no field masks. A
+client that manages a resource holds its full state anyway, and the version
+turns an overwrite of someone else's change into `ABORTED`. Masks would not
+reach inside the JSON of a `source_config` either. Three rules make a
+whole-state update safe:
+
+- A **secret** left unset keeps what is stored; a separate flag clears it
+  (`clear_credentials`, `clear_git_credentials`). A read never returns one.
+- A field added after its message was first released has presence, and
+  leaving it unset keeps the stored value, so an older client's update
+  never clears it.
+- An **immutable** field (a slug, a warehouse's storage) must equal the
+  stored value or be left empty; a change is refused, never applied.
+
+The MCP update tools do the same on the agent's behalf: they read the
+resource, merge the agent's fields in, and write with the version they
+read.
+
+**Secrets in reads.** A read shows, for each stored secret, a
+**fingerprint** in its place: `source_credentials_fingerprint` (pipeline),
+`git_credentials_fingerprint` (transformation), `credentials_fingerprint`
+(connection), `storage_credential_fingerprint` (warehouse),
+`client_secret_fingerprint` (OAuth client), `remote_password_fingerprint`
+(push mirror). Equal fingerprints mean equal stored values within one
+workspace, and that is all they mean: a client compares them to tell a
+rotation or someone else's edit from no change. They are an HMAC keyed with
+`CREDENTIAL_ENCRYPTION_KEY`, cut to 128 bits, so a fingerprint is no
+oracle for guessing a short password; without the key there is none (an
+empty field). They are not the audit trail's fingerprints of what a request
+sent, which use their own domain and are not comparable. A box-managed
+pipeline credential (a `.credentials.age` file pushed to git) is
+fingerprinted by its blob SHA. Pipeline and transformation lists read no
+credentials, so `has_credentials`, `has_git_credentials` and their
+fingerprints are set by Get and by the answers of the saves only;
+connections list them too.
+
+Per resource, what this adds:
+
+- **Pipelines**: the read shows `dlt_name` and the connection by id and slug
+  (`connection_id`, `connection_slug`). Create and update take
+  `connection_slug` to attach a connection by name, as a file does; not
+  together with `source_credentials` or `clear_credentials`.
+- **Workflows**: a step may name its target by `ref_slug` instead of
+  `ref_id`; given both, they must name the same one.
+- **Connections**: `UpdateConnection` with `google_grant_id` re-authorizes
+  the connection in place, keeping its id (and every pipeline on it): the
+  grant from a new Google sign-in replaces its credentials, the display name
+  and the version are checked first, and a grant for an account another
+  connection holds is refused (`ALREADY_EXISTS`). Another account no other
+  connection holds is allowed: the connection follows whoever signed in.
+- **Warehouses**: § "Warehouse names" (the storage read, the credential
+  rotation, `DeleteWarehouse`).
+- **Catalog service accounts**: `GetUser` (by id or name), `UpdateUser`
+  (role and warehouse in place; the client and its secret stay), the
+  account's `client_id` and `version` in every read, `expected_version` on
+  `RemoveUser`. A person's act only, never an access token's, like the rest
+  of the service.
+- **OAuth client**: `version`, `client_secret_fingerprint`, and
+  `expected_version` on Set and Delete.
+- **Push mirror**: `remote_username`, `remote_password_fingerprint`,
+  `version`, `expected_version` on Set and Delete, and `SetPushMirror`
+  answers with the mirror.
+- **Access tokens** stay as they are: nothing about a token changes after
+  it is minted, a revoke is final, and minting one takes a person's sign-in,
+  so they are not managed as code.
+- **File uploads** (`UploadFile`, `DeleteUploadedFile`) are data, not
+  configuration: they merge the pipeline's file list against the version
+  they read, and retry, so they take no `expected_version`.
 
 ### The audit trail
 
@@ -587,8 +707,12 @@ What is covered, and how:
   pipeline's save, the demo project's files) is a `system` child event with
   the request's event as `parent_id`. A sweep's or the startup converge's
   commits, and the hourly transformation-schemas pass's
-  (`converge.schemas`, `transformation.import_schemas`), are `system` events
-  of their own. A message line that looks like a trailer, or starts with
+  (`converge.schemas`), are `system` events of their own. The pass's one-off
+  import of the namespaces dbt made itself is one
+  `transformation.import_schemas` event per transformation, a child of the
+  pass, and the converge that writes its file runs under it: that commit is
+  listed on the event, and any other file the converge writes is a child of
+  it. A message line that looks like a trailer, or starts with
   `---`, is indented so it can't pass for one. Anyone with push access can
   write a trailer into a commit of their own, so a trailer is verified, not
   trusted: `GetAuditEvent` with `commit_sha` (the full sha; an abbreviation
@@ -871,7 +995,13 @@ table on the way down, so a rollback never loses the record of what was
 done. `down 1` only lowers the recorded version; the older release ignores
 the table, its changes go unrecorded while it runs, and going up again
 finds the table and the events in it as they were. Every later migration of
-`audit_events` must be additive in the same way. The
+`audit_events` must be additive in the same way. The release after 0.63.0
+adds `000026` (complete operations): `down 1` drops the push mirror records,
+the OAuth client versions and the warehouses' credential fingerprints, and
+nothing an older release reads. The mirrors themselves are Gitea's and
+stay; going up again reads them at version `0` until the next
+`SetPushMirror`, and the warehouses show no fingerprint until their next
+rotation. The
 release after 0.60.1 adds two. `000023` (durable mirror marks) drops a display
 name an imported transformation or workflow still waits for (it keeps its
 name as its display name) and the mark of a pipeline whose credential file an

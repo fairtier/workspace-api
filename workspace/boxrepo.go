@@ -165,7 +165,39 @@ type PushMirror struct {
 	LastUpdate   string
 	LastError    string
 	SyncOnCommit bool
+	// RemoteUsername, PasswordFingerprint and Version come from this API's
+	// record of the mirror (PushMirrorRecord), and are empty and 0 for a
+	// mirror it did not set.
+	RemoteUsername      string
+	PasswordFingerprint string
+	Version             int64
 }
+
+// PushMirrorRecord is what SetPushMirror recorded about a repo's mirror. It
+// describes the mirror only while Gitea's mirror has the same remote: one
+// set some other way (in Gitea directly) is not this record's.
+type PushMirrorRecord struct {
+	RemoteURL           string
+	RemoteUsername      string
+	PasswordFingerprint string
+	Version             int64
+}
+
+// PushMirrorStore keeps the PushMirrorRecord of each repo.
+type PushMirrorStore interface {
+	// GetPushMirrorRecord returns the repo's record, nil when it has none.
+	GetPushMirrorRecord(ctx context.Context, customerSlug, repo string) (*PushMirrorRecord, error)
+	// SetPushMirrorRecord stores the record and returns its version. When
+	// pre is set the stored record must be at that version (0: none), or it
+	// is refused with *ErrVersionConflict.
+	SetPushMirrorRecord(ctx context.Context, customerSlug, repo string, rec PushMirrorRecord, pre Precondition) (int64, error)
+	// DeletePushMirrorRecord drops the record; none is not an error unless
+	// pre names a version.
+	DeletePushMirrorRecord(ctx context.Context, customerSlug, repo string, pre Precondition) error
+}
+
+// pushMirrorKind is a push mirror's kind in a version conflict.
+const pushMirrorKind = "push_mirror"
 
 // pushMirrorInterval is the periodic re-push cadence. Mirrors also push on
 // every commit (sync_on_commit), so this is only the self-heal backstop.
@@ -211,7 +243,13 @@ type BoxRepoService struct {
 	// WriteObserver, optional, is told about each PutFile before it commits
 	// (the dashboard status check; see RepoWriteObserver).
 	WriteObserver RepoWriteObserver
-	Logger        *slog.Logger
+	// Mirrors records what SetPushMirror set (the remote, the username, the
+	// password's fingerprint and a version), which Gitea does not keep in a
+	// readable form. Nil keeps none: a mirror then reads at version 0.
+	Mirrors PushMirrorStore
+	// Fingerprints fingerprints the mirror password for that record.
+	Fingerprints *SecretFingerprints
+	Logger       *slog.Logger
 }
 
 // ListFiles returns the customer-authored file tree of repo, hiding dotfiles
@@ -336,7 +374,7 @@ func (s *BoxRepoService) clientFor(ctx context.Context, callerID core.UserID, re
 	if _, ok := boxRepoAllowlist[repo]; !ok {
 		return nil, &ErrInvalidSourceConfig{Field: "repo", Msg: fmt.Sprintf("repo must be one of: rill, transformations (got %q)", repo)}
 	}
-	baseURL, cred, err := s.boxGitea(ctx, callerID, repo)
+	baseURL, cred, _, err := s.boxGitea(ctx, callerID, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -346,47 +384,53 @@ func (s *BoxRepoService) clientFor(ctx context.Context, callerID core.UserID, re
 // mirrorClientFor is clientFor's twin for the push-mirror surface, with its
 // own (wider) repo allowlist.
 func (s *BoxRepoService) mirrorClientFor(ctx context.Context, callerID core.UserID, repo string) (RepoMirrorClient, error) {
+	c, _, err := s.mirrorClient(ctx, callerID, repo)
+	return c, err
+}
+
+// mirrorClient is mirrorClientFor with the workspace's slug.
+func (s *BoxRepoService) mirrorClient(ctx context.Context, callerID core.UserID, repo string) (RepoMirrorClient, string, error) {
 	if _, ok := boxRepoMirrorAllowlist[repo]; !ok {
-		return nil, &ErrInvalidSourceConfig{Field: "repo", Msg: fmt.Sprintf("repo must be one of: rill, transformations, pipelines (got %q)", repo)}
+		return nil, "", &ErrInvalidSourceConfig{Field: "repo", Msg: fmt.Sprintf("repo must be one of: rill, transformations, pipelines (got %q)", repo)}
 	}
-	baseURL, cred, err := s.boxGitea(ctx, callerID, repo)
+	baseURL, cred, slug, err := s.boxGitea(ctx, callerID, repo)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return s.NewMirrorClient(baseURL, cred.Username, cred.Token), nil
+	return s.NewMirrorClient(baseURL, cred.Username, cred.Token), slug, nil
 }
 
 // boxGitea runs the tenant/substrate/app/credential gates shared by the file
 // and mirror surfaces and returns the box's Gitea base URL plus the
 // deposited credential.
-func (s *BoxRepoService) boxGitea(ctx context.Context, callerID core.UserID, repo string) (string, *BoxGitCredential, error) {
+func (s *BoxRepoService) boxGitea(ctx context.Context, callerID core.UserID, repo string) (baseURL string, cred *BoxGitCredential, slug string, err error) {
 	if s.Credentials == nil {
 		// No credential source at all: this deployment cannot reach any
 		// box's Gitea. That is central after split Phase 3E — the box repo
 		// editor is served by the box's own workspace plane.
-		return "", nil, ErrBoxRepoUnavailable
+		return "", nil, "", ErrBoxRepoUnavailable
 	}
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
-		return "", nil, fmt.Errorf("get customer: %w", err)
+		return "", nil, "", fmt.Errorf("get customer: %w", err)
 	}
 	if !ws.OnVM {
-		return "", nil, ErrBoxRepoUnavailable
+		return "", nil, "", ErrBoxRepoUnavailable
 	}
 	if repo == "rill" && !ws.RillEnabled {
-		return "", nil, ErrBoxRepoUnavailable
+		return "", nil, "", ErrBoxRepoUnavailable
 	}
 	domainName := strings.TrimPrefix(ws.CustomerDomain, "*.")
 	if domainName == "" {
-		return "", nil, ErrBoxRepoUnavailable
+		return "", nil, "", ErrBoxRepoUnavailable
 	}
 
-	cred, err := s.Credentials.GetBoxGitCredential(ctx, ws.Slug)
+	cred, err = s.Credentials.GetBoxGitCredential(ctx, ws.Slug)
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 
-	return ws.BoxGiteaURL(), cred, nil
+	return ws.BoxGiteaURL(), cred, ws.Slug, nil
 }
 
 // ErrBoxRepoUnavailable means the box repo editor does not apply to this
@@ -401,10 +445,63 @@ var ErrBoxRepoUnavailable = errors.New("the box repo editor is not available for
 var ErrBoxUnreachable = errors.New("the box is temporarily unreachable")
 
 // SetPushMirror configures (or replaces) the repo's push mirror to the
-// customer's own remote. Any previously configured mirror is removed first —
-// the Console model is one mirror per repo. The remote credential travels
-// straight through to the box's Gitea and is never stored or logged here.
-func (s *BoxRepoService) SetPushMirror(ctx context.Context, callerID core.UserID, repo, remoteURL, username, password string) error {
+// customer's own remote and returns it. Any previously configured mirror is
+// removed first — the Console model is one mirror per repo. The remote
+// credential travels straight through to the box's Gitea and is never stored
+// or logged here; only its fingerprint is recorded. pre, when set, must be
+// the mirror's version (0: none is set), or it is refused with
+// *ErrVersionConflict and nothing changes.
+//
+// The record is written first, against the version read, so of two
+// concurrent sets one is refused; when Gitea then refuses the mirror, the
+// record is put back.
+func (s *BoxRepoService) SetPushMirror(ctx context.Context, callerID core.UserID, repo, remoteURL, username, password string, pre Precondition) (*PushMirror, error) {
+	if err := validateMirrorSet(remoteURL, username, password); err != nil {
+		return nil, err
+	}
+
+	client, slug, err := s.mirrorClient(ctx, callerID, repo)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := client.ListPushMirrors(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list push mirrors: %w", err)
+	}
+	rec, err := s.mirrorRecord(ctx, slug, repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := pre.Check(pushMirrorKind, mirrorVersion(existing, rec)); err != nil {
+		return nil, err
+	}
+
+	next := PushMirrorRecord{
+		RemoteURL:           remoteURL,
+		RemoteUsername:      username,
+		PasswordFingerprint: s.Fingerprints.Of(pushMirrorKind, "remote_password", []byte(password)),
+	}
+	if s.Mirrors != nil {
+		next.Version, err = s.Mirrors.SetPushMirrorRecord(ctx, slug, repo, next, recordPrecondition(rec, pre))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := s.replaceMirror(ctx, client, repo, existing, remoteURL, username, password); err != nil {
+		s.restoreMirrorRecord(ctx, slug, repo, rec, next.Version)
+		return nil, err
+	}
+	return &PushMirror{
+		RemoteURL:           stripUserinfo(remoteURL),
+		SyncOnCommit:        true,
+		RemoteUsername:      next.RemoteUsername,
+		PasswordFingerprint: next.PasswordFingerprint,
+		Version:             next.Version,
+	}, nil
+}
+
+// validateMirrorSet checks what SetPushMirror is sent.
+func validateMirrorSet(remoteURL, username, password string) error {
 	if err := validateMirrorRemote(remoteURL); err != nil {
 		return err
 	}
@@ -414,32 +511,78 @@ func (s *BoxRepoService) SetPushMirror(ctx context.Context, callerID core.UserID
 	if password == "" {
 		return &ErrInvalidSourceConfig{Field: "remote_password", Msg: "remote token is required"}
 	}
+	return nil
+}
 
-	client, err := s.mirrorClientFor(ctx, callerID, repo)
-	if err != nil {
-		return err
-	}
-
-	existing, err := client.ListPushMirrors(ctx, repo)
-	if err != nil {
-		return fmt.Errorf("list push mirrors: %w", err)
-	}
+// replaceMirror removes the repo's mirrors and adds the new one.
+func (s *BoxRepoService) replaceMirror(ctx context.Context, client RepoMirrorClient, repo string, existing []PushMirror, remoteURL, username, password string) error {
 	for _, m := range existing {
 		if err := client.DeletePushMirror(ctx, repo, m.RemoteName); err != nil {
 			return fmt.Errorf("remove previous mirror: %w", err)
 		}
 	}
-
 	if err := client.AddPushMirror(ctx, repo, remoteURL, username, password, pushMirrorInterval); err != nil {
 		return fmt.Errorf("add push mirror: %w", err)
 	}
 	return nil
 }
 
+// mirrorRecord is the repo's record, nil without a store or a record.
+func (s *BoxRepoService) mirrorRecord(ctx context.Context, slug, repo string) (*PushMirrorRecord, error) {
+	if s.Mirrors == nil {
+		return nil, nil
+	}
+	rec, err := s.Mirrors.GetPushMirrorRecord(ctx, slug, repo)
+	if err != nil {
+		return nil, fmt.Errorf("read push mirror record: %w", err)
+	}
+	return rec, nil
+}
+
+// mirrorVersion is the version of the repo's mirror: its record's while the
+// record describes the mirror Gitea has, else 0 (none, or one this API did
+// not set).
+func mirrorVersion(mirrors []PushMirror, rec *PushMirrorRecord) int64 {
+	if rec == nil || len(mirrors) == 0 || stripUserinfo(mirrors[0].RemoteURL) != stripUserinfo(rec.RemoteURL) {
+		return 0
+	}
+	return rec.Version
+}
+
+// recordPrecondition is the condition a record write runs under: the
+// record as read, when the caller named a version, so that a concurrent
+// write in between is refused; none otherwise.
+func recordPrecondition(rec *PushMirrorRecord, pre Precondition) Precondition {
+	if !pre.Set() {
+		return Precondition{}
+	}
+	if rec == nil {
+		return IfVersion(0)
+	}
+	return IfVersion(rec.Version)
+}
+
+// restoreMirrorRecord puts back the record a failed set replaced, over that
+// write only (version: the version the failed write left).
+func (s *BoxRepoService) restoreMirrorRecord(ctx context.Context, slug, repo string, prev *PushMirrorRecord, version int64) {
+	if s.Mirrors == nil {
+		return
+	}
+	var err error
+	if prev == nil {
+		err = s.Mirrors.DeletePushMirrorRecord(ctx, slug, repo, IfVersion(version))
+	} else {
+		_, err = s.Mirrors.SetPushMirrorRecord(ctx, slug, repo, *prev, IfVersion(version))
+	}
+	if err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "put back push mirror record", "repo", repo, "err", err)
+	}
+}
+
 // GetPushMirror returns the repo's mirror status; ok=false when none is
 // configured.
 func (s *BoxRepoService) GetPushMirror(ctx context.Context, callerID core.UserID, repo string) (*PushMirror, bool, error) {
-	client, err := s.mirrorClientFor(ctx, callerID, repo)
+	client, slug, err := s.mirrorClient(ctx, callerID, repo)
 	if err != nil {
 		return nil, false, err
 	}
@@ -450,15 +593,24 @@ func (s *BoxRepoService) GetPushMirror(ctx context.Context, callerID core.UserID
 	if len(mirrors) == 0 {
 		return nil, false, nil
 	}
+	rec, err := s.mirrorRecord(ctx, slug, repo)
+	if err != nil {
+		return nil, false, err
+	}
 	m := mirrors[0]
+	if v := mirrorVersion(mirrors, rec); v != 0 {
+		m.RemoteUsername, m.PasswordFingerprint, m.Version = rec.RemoteUsername, rec.PasswordFingerprint, v
+	}
 	m.RemoteURL = stripUserinfo(m.RemoteURL)
 	return &m, true, nil
 }
 
-// DeletePushMirror removes the repo's push mirror(s) and the remote
-// credential Gitea stored with them.
-func (s *BoxRepoService) DeletePushMirror(ctx context.Context, callerID core.UserID, repo string) error {
-	client, err := s.mirrorClientFor(ctx, callerID, repo)
+// DeletePushMirror removes the repo's push mirror(s), the remote credential
+// Gitea stored with them, and this API's record. pre, when set, must be the
+// mirror's version (*ErrVersionConflict otherwise; 0 holds while none this
+// API set is there).
+func (s *BoxRepoService) DeletePushMirror(ctx context.Context, callerID core.UserID, repo string, pre Precondition) error {
+	client, slug, err := s.mirrorClient(ctx, callerID, repo)
 	if err != nil {
 		return err
 	}
@@ -466,12 +618,36 @@ func (s *BoxRepoService) DeletePushMirror(ctx context.Context, callerID core.Use
 	if err != nil {
 		return fmt.Errorf("list push mirrors: %w", err)
 	}
+	rec, err := s.mirrorRecord(ctx, slug, repo)
+	if err != nil {
+		return err
+	}
+	if err := pre.Check(pushMirrorKind, mirrorVersion(mirrors, rec)); err != nil {
+		return err
+	}
+	if rec != nil {
+		if err := s.Mirrors.DeletePushMirrorRecord(ctx, slug, repo, recordPrecondition(rec, pre)); err != nil {
+			return err
+		}
+	}
 	for _, m := range mirrors {
 		if err := client.DeletePushMirror(ctx, repo, m.RemoteName); err != nil {
+			s.keepMirrorRecord(ctx, slug, repo, rec)
 			return fmt.Errorf("delete push mirror: %w", err)
 		}
 	}
 	return nil
+}
+
+// keepMirrorRecord puts back the record of a mirror a failed delete left in
+// Gitea (at a new version: its row was gone).
+func (s *BoxRepoService) keepMirrorRecord(ctx context.Context, slug, repo string, rec *PushMirrorRecord) {
+	if rec == nil {
+		return
+	}
+	if _, err := s.Mirrors.SetPushMirrorRecord(ctx, slug, repo, *rec, IfVersion(0)); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "put back push mirror record", "repo", repo, "err", err)
+	}
 }
 
 // SyncPushMirror triggers an immediate push to the repo's mirror remote.

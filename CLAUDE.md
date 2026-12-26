@@ -55,7 +55,13 @@ the `version` column (writing it at all asks for a new one), add a new
 bookkeeping column to the trigger's ignored list if it is not the resource's
 state, and give a new update or delete an `expected_version` checked in its
 own SQL (`Precondition`), not only in the service — README § "Resource
-versions". Transformations and workflows have the same
+versions". A resource state kept outside Postgres gets its version from a
+record of its own here (`push_mirrors`, the warehouse label) or, with no row
+at all, from its state (a catalog service account). Updates replace the
+whole state (no field masks): an unset secret keeps, a flag clears, a field
+added later has presence; a read never returns a secret, only a keyed
+fingerprint (`workspace.SecretFingerprints`, never an unkeyed hash) — README
+§ "Complete operations". Transformations and workflows have the same
 `Name`/`DisplayName` split (README § "Transformation and workflow names",
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.

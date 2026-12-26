@@ -42,6 +42,12 @@ const (
 	// LakekeeperUserServiceListUsersProcedure is the fully-qualified name of the
 	// LakekeeperUserService's ListUsers RPC.
 	LakekeeperUserServiceListUsersProcedure = "/lakekeeper_user.v1.LakekeeperUserService/ListUsers"
+	// LakekeeperUserServiceGetUserProcedure is the fully-qualified name of the LakekeeperUserService's
+	// GetUser RPC.
+	LakekeeperUserServiceGetUserProcedure = "/lakekeeper_user.v1.LakekeeperUserService/GetUser"
+	// LakekeeperUserServiceUpdateUserProcedure is the fully-qualified name of the
+	// LakekeeperUserService's UpdateUser RPC.
+	LakekeeperUserServiceUpdateUserProcedure = "/lakekeeper_user.v1.LakekeeperUserService/UpdateUser"
 )
 
 // LakekeeperUserServiceClient is a client for the lakekeeper_user.v1.LakekeeperUserService service.
@@ -55,6 +61,15 @@ type LakekeeperUserServiceClient interface {
 	RemoveUser(context.Context, *connect.Request[v1.RemoveUserRequest]) (*connect.Response[v1.RemoveUserResponse], error)
 	// ListUsers returns all data platform service accounts for the tenant.
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
+	// GetUser returns one service account, by id or by name (import by name).
+	// NOT_FOUND when the workspace has none.
+	GetUser(context.Context, *connect.Request[v1.GetUserRequest]) (*connect.Response[v1.GetUserResponse], error)
+	// UpdateUser changes a service account in place: its role, and the
+	// warehouse the role is on (the role is moved, and the account keeps no
+	// role on any other warehouse). A field left empty keeps what the account
+	// has. The name, the id and the OAuth client cannot change: its
+	// credentials stay valid.
+	UpdateUser(context.Context, *connect.Request[v1.UpdateUserRequest]) (*connect.Response[v1.UpdateUserResponse], error)
 }
 
 // NewLakekeeperUserServiceClient constructs a client for the
@@ -86,6 +101,18 @@ func NewLakekeeperUserServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(lakekeeperUserServiceMethods.ByName("ListUsers")),
 			connect.WithClientOptions(opts...),
 		),
+		getUser: connect.NewClient[v1.GetUserRequest, v1.GetUserResponse](
+			httpClient,
+			baseURL+LakekeeperUserServiceGetUserProcedure,
+			connect.WithSchema(lakekeeperUserServiceMethods.ByName("GetUser")),
+			connect.WithClientOptions(opts...),
+		),
+		updateUser: connect.NewClient[v1.UpdateUserRequest, v1.UpdateUserResponse](
+			httpClient,
+			baseURL+LakekeeperUserServiceUpdateUserProcedure,
+			connect.WithSchema(lakekeeperUserServiceMethods.ByName("UpdateUser")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -94,6 +121,8 @@ type lakekeeperUserServiceClient struct {
 	addUser    *connect.Client[v1.AddUserRequest, v1.AddUserResponse]
 	removeUser *connect.Client[v1.RemoveUserRequest, v1.RemoveUserResponse]
 	listUsers  *connect.Client[v1.ListUsersRequest, v1.ListUsersResponse]
+	getUser    *connect.Client[v1.GetUserRequest, v1.GetUserResponse]
+	updateUser *connect.Client[v1.UpdateUserRequest, v1.UpdateUserResponse]
 }
 
 // AddUser calls lakekeeper_user.v1.LakekeeperUserService.AddUser.
@@ -111,6 +140,16 @@ func (c *lakekeeperUserServiceClient) ListUsers(ctx context.Context, req *connec
 	return c.listUsers.CallUnary(ctx, req)
 }
 
+// GetUser calls lakekeeper_user.v1.LakekeeperUserService.GetUser.
+func (c *lakekeeperUserServiceClient) GetUser(ctx context.Context, req *connect.Request[v1.GetUserRequest]) (*connect.Response[v1.GetUserResponse], error) {
+	return c.getUser.CallUnary(ctx, req)
+}
+
+// UpdateUser calls lakekeeper_user.v1.LakekeeperUserService.UpdateUser.
+func (c *lakekeeperUserServiceClient) UpdateUser(ctx context.Context, req *connect.Request[v1.UpdateUserRequest]) (*connect.Response[v1.UpdateUserResponse], error) {
+	return c.updateUser.CallUnary(ctx, req)
+}
+
 // LakekeeperUserServiceHandler is an implementation of the lakekeeper_user.v1.LakekeeperUserService
 // service.
 type LakekeeperUserServiceHandler interface {
@@ -123,6 +162,15 @@ type LakekeeperUserServiceHandler interface {
 	RemoveUser(context.Context, *connect.Request[v1.RemoveUserRequest]) (*connect.Response[v1.RemoveUserResponse], error)
 	// ListUsers returns all data platform service accounts for the tenant.
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
+	// GetUser returns one service account, by id or by name (import by name).
+	// NOT_FOUND when the workspace has none.
+	GetUser(context.Context, *connect.Request[v1.GetUserRequest]) (*connect.Response[v1.GetUserResponse], error)
+	// UpdateUser changes a service account in place: its role, and the
+	// warehouse the role is on (the role is moved, and the account keeps no
+	// role on any other warehouse). A field left empty keeps what the account
+	// has. The name, the id and the OAuth client cannot change: its
+	// credentials stay valid.
+	UpdateUser(context.Context, *connect.Request[v1.UpdateUserRequest]) (*connect.Response[v1.UpdateUserResponse], error)
 }
 
 // NewLakekeeperUserServiceHandler builds an HTTP handler from the service implementation. It
@@ -150,6 +198,18 @@ func NewLakekeeperUserServiceHandler(svc LakekeeperUserServiceHandler, opts ...c
 		connect.WithSchema(lakekeeperUserServiceMethods.ByName("ListUsers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	lakekeeperUserServiceGetUserHandler := connect.NewUnaryHandler(
+		LakekeeperUserServiceGetUserProcedure,
+		svc.GetUser,
+		connect.WithSchema(lakekeeperUserServiceMethods.ByName("GetUser")),
+		connect.WithHandlerOptions(opts...),
+	)
+	lakekeeperUserServiceUpdateUserHandler := connect.NewUnaryHandler(
+		LakekeeperUserServiceUpdateUserProcedure,
+		svc.UpdateUser,
+		connect.WithSchema(lakekeeperUserServiceMethods.ByName("UpdateUser")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/lakekeeper_user.v1.LakekeeperUserService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LakekeeperUserServiceAddUserProcedure:
@@ -158,6 +218,10 @@ func NewLakekeeperUserServiceHandler(svc LakekeeperUserServiceHandler, opts ...c
 			lakekeeperUserServiceRemoveUserHandler.ServeHTTP(w, r)
 		case LakekeeperUserServiceListUsersProcedure:
 			lakekeeperUserServiceListUsersHandler.ServeHTTP(w, r)
+		case LakekeeperUserServiceGetUserProcedure:
+			lakekeeperUserServiceGetUserHandler.ServeHTTP(w, r)
+		case LakekeeperUserServiceUpdateUserProcedure:
+			lakekeeperUserServiceUpdateUserHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -177,4 +241,12 @@ func (UnimplementedLakekeeperUserServiceHandler) RemoveUser(context.Context, *co
 
 func (UnimplementedLakekeeperUserServiceHandler) ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lakekeeper_user.v1.LakekeeperUserService.ListUsers is not implemented"))
+}
+
+func (UnimplementedLakekeeperUserServiceHandler) GetUser(context.Context, *connect.Request[v1.GetUserRequest]) (*connect.Response[v1.GetUserResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lakekeeper_user.v1.LakekeeperUserService.GetUser is not implemented"))
+}
+
+func (UnimplementedLakekeeperUserServiceHandler) UpdateUser(context.Context, *connect.Request[v1.UpdateUserRequest]) (*connect.Response[v1.UpdateUserResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lakekeeper_user.v1.LakekeeperUserService.UpdateUser is not implemented"))
 }

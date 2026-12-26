@@ -35,7 +35,10 @@ type OAuthClientServer struct {
 	// its runs keep failing on the stale render with nothing pointing at the
 	// fix.
 	Mirror workspace.PipelineMirrorer
-	Logger *slog.Logger
+	// Fingerprints fingerprints the stored secret for the read; nil shows
+	// none.
+	Fingerprints *workspace.SecretFingerprints
+	Logger       *slog.Logger
 }
 
 // convergePipelines best-effort re-renders the tenant's pipeline .age files
@@ -74,6 +77,10 @@ func (s *OAuthClientServer) SetOAuthClient(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, err
 	}
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
 
 	cc := &workspace.OAuthClient{
 		CustomerSlug: slug,
@@ -85,8 +92,8 @@ func (s *OAuthClientServer) SetOAuthClient(ctx context.Context, req *connect.Req
 	if err := workspace.ValidateOAuthClient(cc); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if err := s.Clients.UpsertOAuthClient(ctx, cc); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if _, err := s.Clients.UpsertOAuthClient(ctx, cc, pre); err != nil {
+		return nil, oauthClientStoreError(err)
 	}
 	if s.Logger != nil {
 		// The client id is not a secret; the secret is never logged.
@@ -107,8 +114,12 @@ func (s *OAuthClientServer) DeleteOAuthClient(ctx context.Context, req *connect.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Clients.DeleteOAuthClient(ctx, slug, provider); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Clients.DeleteOAuthClient(ctx, slug, provider, pre); err != nil {
+		return nil, oauthClientStoreError(err)
 	}
 	if s.Logger != nil {
 		s.Logger.InfoContext(ctx, "oauth client disconnected", "slug", slug, "provider", provider)
@@ -117,6 +128,18 @@ func (s *OAuthClientServer) DeleteOAuthClient(ctx context.Context, req *connect.
 	// secret the customer just asked us to forget.
 	s.convergePipelines(ctx, slug)
 	return connect.NewResponse(&oauthclientv1.DeleteOAuthClientResponse{}), nil
+}
+
+// oauthClientStoreError maps a store refusal: a version conflict is ABORTED
+// with its detail, a pair that is gone NOT_FOUND, anything else INTERNAL.
+func oauthClientStoreError(err error) error {
+	if errors.Is(err, workspace.ErrOAuthClientNotFound) {
+		return connect.NewError(connect.CodeNotFound, err)
+	}
+	if errors.Is(err, workspace.ErrResourceChanged) {
+		return domainError(err)
+	}
+	return connect.NewError(connect.CodeInternal, err)
 }
 
 // resolve binds the caller to their workspace and normalises the provider key.
@@ -138,7 +161,8 @@ func (s *OAuthClientServer) resolve(ctx context.Context, provider string) (slug,
 
 // state builds the response shape shared by Get and Set. The client secret is
 // deliberately absent from it: there is no code path that reads a stored secret
-// back out to a browser.
+// back out to a browser; its keyed fingerprint stands in for it. A workspace
+// with no pair is at version "0".
 func (s *OAuthClientServer) state(ctx context.Context, slug, provider string) (*oauthclientv1.GetOAuthClientResponse, error) {
 	out := &oauthclientv1.GetOAuthClientResponse{
 		// Every scope this server can ask for, not the subset one pipeline
@@ -146,6 +170,7 @@ func (s *OAuthClientServer) state(ctx context.Context, slug, provider string) (*
 		// own app does not declare, so the setup page has to list them all.
 		RequiredScopes: oauthgoogle.AllScopes(),
 		FlowAvailable:  s.OAuth != nil,
+		Version:        versionToPB(0),
 	}
 	if s.OAuth != nil {
 		out.RedirectUri = s.OAuth.RedirectURL()
@@ -161,6 +186,8 @@ func (s *OAuthClientServer) state(ctx context.Context, slug, provider string) (*
 	out.Configured = true
 	out.ClientId = cc.ClientID
 	out.UpdatedBy = cc.UpdatedBy
+	out.Version = versionToPB(cc.Version)
+	out.ClientSecretFingerprint = s.Fingerprints.Of("oauth_client", "client_secret", []byte(cc.ClientSecret))
 	if !cc.UpdatedAt.IsZero() {
 		out.UpdatedAt = cc.UpdatedAt.UTC().Format(time.RFC3339)
 	}

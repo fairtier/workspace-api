@@ -61,7 +61,8 @@ var ErrResourceChanged = errors.New("the resource changed since it was read")
 // changed it since the caller read it. Read it again and redo the change.
 type ErrVersionConflict struct {
 	// Kind is the resource kind: "pipeline", "transformation", "workflow",
-	// "connection" or "warehouse".
+	// "connection", "warehouse", "lakekeeper_user", "oauth_client" or
+	// "push_mirror".
 	Kind string
 	// Current is the version the resource is at now.
 	Current int64

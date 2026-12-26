@@ -79,6 +79,13 @@ type Pipeline struct {
 	// keeping that copy for a rollback to a release without the column; a
 	// reference to a connection the workspace does not have stores as "".
 	ConnectionID string
+	// ConnectionName is the name (slug) of the connection ConnectionID
+	// names, "" with it: read with it.
+	ConnectionName string
+	// AttachConnection is transient: the name of the connection a create or
+	// update attaches (the API's connection_slug), in place of credentials
+	// naming it by id (attachConnectionByName).
+	AttachConnection string
 	// fileConnection is transient: the connection: line of the file the
 	// pipeline was read from (pipelineFromFile).
 	fileConnection string
@@ -373,6 +380,9 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	ctx, unlock := s.Schemas.HoldSaves(ctx)
 	defer unlock()
 	if err := s.namePipeline(ctx, ws.Slug, p); err != nil {
+		return nil, err
+	}
+	if err := s.attachConnectionByName(ctx, ws.Slug, p, false); err != nil {
 		return nil, err
 	}
 	if err := s.validateSave(ctx, ws.Slug, p, ""); err != nil {
@@ -717,7 +727,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	p.CustomerSlug = ws.Slug
 	p.UpdatedAt = time.Now()
 
-	if err := s.validateUpdate(ctx, ws.Slug, p, existing); err != nil {
+	if err := s.attachAndValidateUpdate(ctx, ws.Slug, p, existing, opt.clearCredentials); err != nil {
 		return nil, err
 	}
 	credsProvided := !isEmptyJSON(p.SourceCredentials)
@@ -730,6 +740,15 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("update pipeline: %w", err)
 	}
 	return s.finishUpdate(ctx, callerID, ws.Slug, p, existing, credsProvided || opt.clearCredentials)
+}
+
+// attachAndValidateUpdate attaches a connection named by slug, then checks
+// the update.
+func (s *PipelineService) attachAndValidateUpdate(ctx context.Context, slug string, p, existing *Pipeline, clearing bool) error {
+	if err := s.attachConnectionByName(ctx, slug, p, clearing); err != nil {
+		return err
+	}
+	return s.validateUpdate(ctx, slug, p, existing)
 }
 
 // existingForUpdate reads the row an update replaces, the caller's own, and

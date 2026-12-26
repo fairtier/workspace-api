@@ -213,6 +213,33 @@ message Pipeline {
   // repository rather than the pipeline. Opaque: compare it for equality only, and send
   // it back as expected_version to update or delete only what was read.
   string version = 22;
+  // The name dlt knows the pipeline by: its working directory and the load
+  // state it restores (incremental cursors included). Stamped by the
+  // workspace when the pipeline is created and never changed; it is the
+  // file's dlt_name line. Output only.
+  string dlt_name = 23;
+  // The workspace Connection the pipeline's credentials use (its id), or
+  // empty when it holds credentials of its own or none. The same as
+  // GetPipelineResponse.connection_id, here so that a list shows it too.
+  string connection_id = 24;
+  // That connection's slug (Connection.slug), the name the pipeline's file
+  // gives it (connection: <slug>); empty with connection_id.
+  string connection_slug = 25;
+  // Whether the pipeline has stored source credentials at all (see
+  // GetPipelineResponse.has_credentials). This and
+  // source_credentials_fingerprint are set by GetPipeline and by the answers
+  // of CreatePipeline, UpdatePipeline and RestorePipelineVersion; a list
+  // reads no credentials and leaves both unset.
+  bool has_credentials = 26;
+  // A fingerprint of the stored source credentials, never the credentials:
+  // it changes whenever they change, through any client, and two pipelines
+  // of one workspace with equal credentials have equal fingerprints. Keyed
+  // with the workspace's credential key, so nothing outside the workspace
+  // can test a guess against it. Credentials kept only in the repository's
+  // .credentials.age file are fingerprinted by that file's blob SHA. Empty
+  // when there are none, or when the workspace has no credential key.
+  // Compare it for equality only.
+  string source_credentials_fingerprint = 27;
 }
 
 // PipelineRun records a single execution of a pipeline.
@@ -333,6 +360,12 @@ message CreatePipelineRequest {
   // when taken. Given, it must be a valid, free slug: INVALID_ARGUMENT or
   // ALREADY_EXISTS otherwise.
   string slug = 10;
+  // The workspace Connection to take the credentials from, by its slug
+  // (Connection.slug), in place of source_credentials naming it by id
+  // ({"oauth": {"connection_id": ...}}). Not with source_credentials
+  // (INVALID_ARGUMENT); a slug the workspace has no connection of is
+  // INVALID_ARGUMENT.
+  string connection_slug = 11;
 }
 
 message CreatePipelineResponse {
@@ -405,6 +438,11 @@ message UpdatePipelineRequest {
   // the current version: read it again and redo the change. Empty is not
   // checked (a client that sends none overwrites whatever is there).
   string expected_version = 14;
+  // Attach the workspace Connection of this slug, in place of
+  // source_credentials naming it by id (see CreatePipelineRequest). Empty
+  // keeps the stored credentials, as an empty source_credentials does; not
+  // with source_credentials or clear_credentials (INVALID_ARGUMENT).
+  string connection_slug = 15;
 }
 
 message UpdatePipelineResponse {

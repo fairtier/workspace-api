@@ -721,3 +721,58 @@ func TestTransformationSchemas_RecordedNameMadeAgain(t *testing.T) {
 		t.Errorf("newcomer: withheld %v, grants %v, props %v; want withheld, untouched", res.Withheld, cat.grantsOf("sales"), cat.namespaces["sales"].props)
 	}
 }
+
+// scopeMirror is a converge that records which audit event each sync runs
+// under.
+type scopeMirror struct{ scopes []string }
+
+func (m *scopeMirror) SyncCustomer(ctx context.Context, _ string, _ *workspace.CommitAuthor) error {
+	m.scopes = append(m.scopes, workspace.AuditScopeFromContext(ctx).ID())
+	return nil
+}
+
+// The import's converge runs under each transformation's import_schemas
+// event, so the commit of its file is listed on that event.
+func TestTransformationSchemas_ImportConvergesUnderItsEvent(t *testing.T) {
+	cat := newFakeCatalog()
+	cat.add("staging", nil, "stg_trips")
+	cat.add("marts", nil, "fct_trips")
+	ts := []workspace.Transformation{{ID: "t1", Name: "pulse"}, {ID: "t2", Name: "other"}}
+	runs := map[workspace.TransformationID][]workspace.TransformationRun{
+		"t1": {runWith(map[string]string{"name": "stg_trips", "resource_type": "model", "status": "success"})},
+		"t2": {runWith(map[string]string{"name": "fct_trips", "resource_type": "model", "status": "success"})},
+	}
+	s := newSchemas(cat, &ts, nil, &fakeImports{}, runs)
+	mirror := &scopeMirror{}
+	s.Mirror = mirror
+	log := &workspace.MemoryAuditLog{}
+	a := &workspace.Auditor{Log: log}
+	ctx := workspace.ContextWithAuditSlug(a.SystemScope(context.Background(), "transformation-schemas", "converge.schemas"), "acme")
+
+	if _, err := s.Reconcile(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]workspace.AuditEvent{}
+	for _, ev := range log.Events() {
+		if ev.Action == "transformation.import_schemas" {
+			byID[ev.ID] = ev
+		}
+	}
+	if len(byID) != 2 || len(mirror.scopes) != 2 {
+		t.Fatalf("%d import events, %d syncs; want one each per transformation", len(byID), len(mirror.scopes))
+	}
+	seen := map[string]bool{}
+	for _, id := range mirror.scopes {
+		ev, ok := byID[id]
+		if !ok {
+			t.Fatalf("a sync ran under %q, not an import_schemas event", id)
+		}
+		if ev.Outcome != workspace.AuditOK {
+			t.Errorf("%s: outcome %s", ev.ResourceName, ev.Outcome)
+		}
+		seen[ev.ResourceName] = true
+	}
+	if !seen["pulse"] || !seen["other"] {
+		t.Errorf("syncs ran under %v, want pulse's and other's events", seen)
+	}
+}

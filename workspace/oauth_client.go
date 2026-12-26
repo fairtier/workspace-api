@@ -32,21 +32,28 @@ type OAuthClient struct {
 	UpdatedAt    time.Time
 	// UpdatedBy is the Casdoor sub of whoever last saved the pair.
 	UpdatedBy string
+	// Version is the pair's resource version (resource_version.go): it moves
+	// when the client id or the secret changes.
+	Version int64
 }
 
 // OAuthClientStore persists the per-customer OAuth applications.
 type OAuthClientStore interface {
-	// UpsertOAuthClient stores or replaces the pair for (customer, provider).
-	// The secret is encrypted at rest.
-	UpsertOAuthClient(ctx context.Context, c *OAuthClient) error
+	// UpsertOAuthClient stores or replaces the pair for (customer, provider)
+	// and returns the version it left it at. The secret is encrypted at rest.
+	// When pre is set the stored pair must be at that version (0: there is
+	// none yet), or it is refused with *ErrVersionConflict.
+	UpsertOAuthClient(ctx context.Context, c *OAuthClient, pre Precondition) (int64, error)
 
 	// GetOAuthClient returns the stored pair, or ErrOAuthClientNotFound when the
 	// customer has not connected one.
 	GetOAuthClient(ctx context.Context, customerSlug, provider string) (*OAuthClient, error)
 
 	// DeleteOAuthClient removes the pair. Deleting one that does not exist is
-	// not an error — disconnecting twice is the same as disconnecting once.
-	DeleteOAuthClient(ctx context.Context, customerSlug, provider string) error
+	// not an error — disconnecting twice is the same as disconnecting once —
+	// unless pre is set: then the pair must be at that version
+	// (*ErrVersionConflict otherwise; 0 holds only while there is none).
+	DeleteOAuthClient(ctx context.Context, customerSlug, provider string, pre Precondition) error
 }
 
 // ValidateOAuthClient normalises and checks a pair on the way in. Both halves

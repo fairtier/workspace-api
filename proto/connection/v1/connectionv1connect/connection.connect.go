@@ -72,10 +72,19 @@ type ConnectionServiceClient interface {
 	// refused too. Otherwise ALREADY_EXISTS is a display name taken by a
 	// different account.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
-	// UpdateConnection changes a connection's display name. The slug cannot
-	// change: a request whose slug is set and differs is refused
+	// UpdateConnection changes a connection in place: its display name, and
+	// with google_grant_id its authorization (a reconnect of this one
+	// connection, keeping its id and slug, so every pipeline using it follows).
+	// A field left empty keeps what the connection has. The slug and the type
+	// cannot change: a request whose slug is set and differs is refused
 	// (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
 	// connection, and their files keep naming it by its slug.
+	//
+	// A grant is spent only once the request has passed every other check, the
+	// version included. A grant for a Google account another connection of the
+	// workspace holds is refused with ALREADY_EXISTS (reconnect that one
+	// instead); the grant is spent by then, since which account it is for is
+	// known only once it is redeemed.
 	UpdateConnection(context.Context, *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error)
 	// DeleteConnection removes a connection. Refused with FailedPrecondition
 	// while a pipeline still references it — detach or delete those first.
@@ -183,10 +192,19 @@ type ConnectionServiceHandler interface {
 	// refused too. Otherwise ALREADY_EXISTS is a display name taken by a
 	// different account.
 	CreateConnection(context.Context, *connect.Request[v1.CreateConnectionRequest]) (*connect.Response[v1.CreateConnectionResponse], error)
-	// UpdateConnection changes a connection's display name. The slug cannot
-	// change: a request whose slug is set and differs is refused
+	// UpdateConnection changes a connection in place: its display name, and
+	// with google_grant_id its authorization (a reconnect of this one
+	// connection, keeping its id and slug, so every pipeline using it follows).
+	// A field left empty keeps what the connection has. The slug and the type
+	// cannot change: a request whose slug is set and differs is refused
 	// (INVALID_ARGUMENT) and nothing is saved. Pipelines keep using the
 	// connection, and their files keep naming it by its slug.
+	//
+	// A grant is spent only once the request has passed every other check, the
+	// version included. A grant for a Google account another connection of the
+	// workspace holds is refused with ALREADY_EXISTS (reconnect that one
+	// instead); the grant is spent by then, since which account it is for is
+	// known only once it is redeemed.
 	UpdateConnection(context.Context, *connect.Request[v1.UpdateConnectionRequest]) (*connect.Response[v1.UpdateConnectionResponse], error)
 	// DeleteConnection removes a connection. Refused with FailedPrecondition
 	// while a pipeline still references it — detach or delete those first.

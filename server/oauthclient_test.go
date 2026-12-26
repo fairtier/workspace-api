@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/crypto"
 	oauthclientv1 "github.com/fairtier/workspace-api/proto/oauthclient/v1"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -105,5 +107,40 @@ func TestSetOAuthClientNilMirror(t *testing.T) {
 		ClientId: "cid", ClientSecret: "csecret",
 	})); err != nil {
 		t.Fatalf("SetOAuthClient with nil mirror: %v", err)
+	}
+}
+
+// The read shows the pair's version and a fingerprint of its secret, never
+// the secret; a stale write is ABORTED.
+func TestOAuthClient_VersionAndFingerprint(t *testing.T) {
+	s, clients := testOAuthClientServer(nil)
+	s.Fingerprints = &workspace.SecretFingerprints{FP: crypto.NewHMACFingerprinter([]byte("test-key")), Keyed: true}
+	clients.client.Version = 42
+	ctx := core.ContextWithUserID(context.Background(), "u1")
+	res, err := s.GetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.GetOAuthClientRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Msg.Version != "42" || res.Msg.ClientSecretFingerprint == "" || strings.Contains(res.Msg.String(), "csecret") {
+		t.Fatalf("read = %v", res.Msg)
+	}
+
+	clients.err = &workspace.ErrVersionConflict{Kind: "oauth_client", Current: 42}
+	_, err = s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{ClientId: "cid", ClientSecret: "x", ExpectedVersion: "41"}))
+	if connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("stale set: %v", err)
+	}
+	_, err = s.DeleteOAuthClient(ctx, connect.NewRequest(&oauthclientv1.DeleteOAuthClientRequest{ExpectedVersion: "41"}))
+	if connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("stale delete: %v", err)
+	}
+	if _, err := s.SetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.SetOAuthClientRequest{ClientId: "cid", ClientSecret: "x", ExpectedVersion: "-1"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("bad version: %v", err)
+	}
+
+	clients.client, clients.err = nil, nil
+	res, err = s.GetOAuthClient(ctx, connect.NewRequest(&oauthclientv1.GetOAuthClientRequest{}))
+	if err != nil || res.Msg.Version != "0" || res.Msg.Configured {
+		t.Fatalf("none = %v, %v; want version 0", res.Msg, err)
 	}
 }

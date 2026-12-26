@@ -158,6 +158,15 @@ message Transformation {
   // a run or by changes to the dbt project's own files. Opaque: compare it for equality only, and send
   // it back as expected_version to update or delete only what was read.
   string version = 21;
+  // Whether git credentials for a connected repository are stored. This and
+  // git_credentials_fingerprint are set by GetTransformation and by the
+  // answers of the saves; a list reads no credentials and leaves both unset.
+  bool has_git_credentials = 22;
+  // A fingerprint of the stored git credentials, never the credentials: it
+  // changes whenever they change, and is keyed with the workspace's
+  // credential key (see pipeline.v1.Pipeline.source_credentials_fingerprint).
+  // Empty when none are stored, or when the workspace has no credential key.
+  string git_credentials_fingerprint = 23;
 }
 
 // TransformationRun records a single dbt execution, attributable to an exact
@@ -279,6 +288,9 @@ message UpdateTransformationRequest {
   // the current version: read it again and redo the change. Empty is not
   // checked (a client that sends none overwrites whatever is there).
   string expected_version = 14;
+  // Drop the stored git credentials (an empty git_credentials keeps them).
+  // Not together with git_credentials (INVALID_ARGUMENT).
+  bool clear_git_credentials = 15;
 }
 
 // SchemaList is a list of catalog namespaces, wrapped so that "not sent" and

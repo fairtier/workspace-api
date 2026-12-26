@@ -110,13 +110,13 @@ func (f *fakeWorkflowStore) UpdateWorkflow(_ context.Context, w *workspace.Workf
 	return nil
 }
 
-func (f *fakeWorkflowStore) SetWorkflowEnabled(_ context.Context, id workspace.WorkflowID, enabled bool, at time.Time, _ workspace.Precondition) error {
+func (f *fakeWorkflowStore) SetWorkflowEnabled(_ context.Context, id workspace.WorkflowID, enabled bool, at time.Time, _ workspace.Precondition) (int64, error) {
 	w, ok := f.workflows[id]
 	if !ok {
-		return workspace.ErrWorkflowNotFound
+		return 0, workspace.ErrWorkflowNotFound
 	}
 	w.Enabled, w.UpdatedAt = enabled, at
-	return nil
+	return w.Version, nil
 }
 
 func (f *fakeWorkflowStore) ListRunningWorkflowRuns(_ context.Context, slug string) ([]workspace.WorkflowRun, error) {
@@ -968,5 +968,62 @@ func TestWorkflowSweep_UnboundedWorkerNeverSweepsARunningStep(t *testing.T) {
 	}
 	if n, err := fx.svc.SweepStuckRuns(ctx, "acme", workspace.WorkflowStuckPolicy{}); err != nil || n != 0 {
 		t.Fatalf("swept %d (%v), want none", n, err)
+	}
+}
+
+// namedRefs is fakeRefs that also finds acme's targets by name.
+type namedRefs struct {
+	*fakeRefs
+	pipelines, transformations map[string]string // name → id
+}
+
+func (n namedRefs) GetPipelineByName(_ context.Context, slug, name string) (*workspace.Pipeline, error) {
+	id, ok := n.pipelines[name]
+	if !ok || slug != "acme" {
+		return nil, workspace.ErrPipelineNotFound
+	}
+	return &workspace.Pipeline{ID: workspace.PipelineID(id), CustomerSlug: slug, Name: name}, nil
+}
+
+func (n namedRefs) GetTransformationByName(_ context.Context, slug, name string) (*workspace.Transformation, error) {
+	id, ok := n.transformations[name]
+	if !ok || slug != "acme" {
+		return nil, workspace.ErrTransformationNotFound
+	}
+	return &workspace.Transformation{ID: workspace.TransformationID(id), CustomerSlug: slug, Name: name}, nil
+}
+
+// A step may name its target by slug, as a file does; given with the id, both
+// must name the same one.
+func TestWorkflow_StepsByRefSlug(t *testing.T) {
+	fx := newWorkflowFixture()
+	refs := namedRefs{
+		fakeRefs:        fx.svc.Pipelines.(*fakeRefs),
+		pipelines:       map[string]string{"orders": pipeAcme, "other": pipe2},
+		transformations: map[string]string{"marts": trAcme},
+	}
+	fx.svc.Pipelines, fx.svc.Transformations = refs, refs
+
+	byName := func(kind workspace.WorkflowStepKind, id, name string) workspace.WorkflowStep {
+		s := workspace.NewWorkflowStep(kind, id)
+		s.RefName = name
+		return s
+	}
+	w := fx.create(t, "nightly",
+		byName(workspace.StepKindPipeline, "", "orders"),
+		byName(workspace.StepKindTransformation, trAcme, "marts"))
+	if w.Steps[0].RefID() != pipeAcme || w.Steps[1].RefID() != trAcme {
+		t.Fatalf("steps = %+v", w.Steps)
+	}
+
+	var invalid *workspace.ErrInvalidWorkflow
+	for name, step := range map[string]workspace.WorkflowStep{
+		"unknown slug":       byName(workspace.StepKindPipeline, "", "nope"),
+		"slug and id differ": byName(workspace.StepKindPipeline, pipeAcme, "other"),
+	} {
+		_, err := fx.svc.CreateWorkflow(context.Background(), "user-acme", &workspace.Workflow{DisplayName: name, Steps: []workspace.WorkflowStep{step}})
+		if !errors.As(err, &invalid) || invalid.Field != "steps[0].ref_slug" {
+			t.Errorf("%s: err = %v, want a steps[0].ref_slug error", name, err)
+		}
 	}
 }

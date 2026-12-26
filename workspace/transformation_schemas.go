@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -741,31 +742,36 @@ func (s *TransformationSchemas) importEarlier(ctx context.Context, slug string, 
 }
 
 // addImported adds the imported namespaces to their transformations and
-// writes them to the repo.
+// writes them to the repo, one transformation at a time: each one's
+// converge runs under its import_schemas event, so the commit of its file is
+// listed on that event (and anything else the converge writes is a child of
+// it). The import happens once per workspace, so a converge per
+// transformation is cheap enough.
 func (s *TransformationSchemas) addImported(ctx context.Context, slug string, add map[TransformationID][]string) error {
-	for id, names := range add {
+	ids := slices.Sorted(maps.Keys(add))
+	for _, id := range ids {
 		t, err := s.Transformations.GetTransformation(ctx, id)
 		if err != nil {
 			return fmt.Errorf("get transformation %s: %w", id, err)
 		}
-		t.Schemas = append(t.Schemas, addedSchemas(names, t.Schemas)...)
+		t.Schemas = append(t.Schemas, addedSchemas(add[id], t.Schemas)...)
 		t.UpdatedAt = time.Now()
-		ev, err := beginSystemChange(ctx, slug, "transformation.import_schemas", "transformation", t.Name, string(id))
+		ectx, ev, err := beginSystemChange(ctx, slug, "transformation.import_schemas", "transformation", t.Name, string(id))
 		if err != nil {
 			return fmt.Errorf("update transformation %s: %w", id, err)
 		}
-		err = s.Transformations.UpdateTransformation(ctx, t)
-		finishGitChange(ctx, ev, "", err)
-		if err != nil {
+		if err := s.Transformations.UpdateTransformation(ectx, t); err != nil {
+			finishGitChange(ectx, ev, "", err)
 			return fmt.Errorf("update transformation %s: %w", id, err)
 		}
-	}
-	if len(add) == 0 || s.Mirror == nil {
-		return nil
-	}
-	if err := s.Mirror.SyncCustomer(ctx, slug, nil); err != nil {
-		// The rows hold the schemas; the next save or converge writes them.
-		s.Logger.WarnContext(ctx, "transformation schemas: write imported schemas to the repo", "err", err)
+		if s.Mirror != nil {
+			if err := s.Mirror.SyncCustomer(ectx, slug, nil); err != nil {
+				// The row holds the schemas; the next save or converge
+				// writes them.
+				s.Logger.WarnContext(ctx, "transformation schemas: write imported schemas to the repo", "transformation", t.Name, "err", err)
+			}
+		}
+		finishGitChange(ectx, ev, "", nil)
 	}
 	return nil
 }

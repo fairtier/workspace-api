@@ -19,10 +19,24 @@ service WarehouseService {
   // NOT_FOUND when the catalog has none.
   rpc GetWarehouse(GetWarehouseRequest) returns (GetWarehouseResponse) {}
 
-  // UpdateWarehouse changes a warehouse's display name. The slug cannot
-  // change: a request whose slug is set and differs is refused
+  // UpdateWarehouse changes a warehouse in place: its display name, and with
+  // storage_credential the credential the catalog reaches its storage with
+  // (a rotation). A field left empty keeps what the warehouse has. The slug
+  // and the storage (Warehouse.storage: bucket, key prefix, endpoint,
+  // region, provider, delegation) cannot change in place, since the tables'
+  // metadata points at their files there: a different storage is a new
+  // warehouse. A request whose slug is set and differs is refused
   // (INVALID_ARGUMENT) and nothing is saved.
   rpc UpdateWarehouse(UpdateWarehouseRequest) returns (UpdateWarehouseResponse) {}
+
+  // DeleteWarehouse removes an empty warehouse from the catalog. Refused with
+  // FAILED_PRECONDITION, and nothing is deleted, for the workspace's own
+  // warehouse (Warehouse.is_default, which pipelines and transformations
+  // write to), for a warehouse that still has namespaces (drop them first),
+  // and for one a catalog service account is granted on (a
+  // pipeline.v1.InUse detail names each, kind "lakekeeper_user"). Deleting a
+  // warehouse that does not exist is not an error.
+  rpc DeleteWarehouse(DeleteWarehouseRequest) returns (DeleteWarehouseResponse) {}
 }
 
 message ListWarehousesRequest {}
@@ -75,10 +89,53 @@ message UpdateWarehouseRequest {
   // the current version: read it again and redo the change. Empty is not
   // checked (a client that sends none overwrites whatever is there).
   string expected_version = 4;
+  // A new storage credential; unset keeps the current one. The storage it
+  // is for stays as it is.
+  StorageCredential storage_credential = 5;
 }
 
 message UpdateWarehouseResponse {
   Warehouse warehouse = 1;
+}
+
+message DeleteWarehouseRequest {
+  string id = 1;
+  // Optional: the version (Warehouse.version) this delete was made
+  // against. When the warehouse has changed since, nothing is deleted and
+  // the call fails with ABORTED and a pipeline.v1.VersionConflict detail
+  // carrying the current version. Empty is not checked.
+  string expected_version = 2;
+}
+
+message DeleteWarehouseResponse {}
+
+// StorageCredential is the credential the catalog reaches a warehouse's
+// storage with: an access key pair, or for Cloudflare R2 with vended
+// credentials the account and an API token besides. Write-only: a read
+// shows Warehouse.storage_credential_fingerprint instead.
+message StorageCredential {
+  string access_key_id = 1;
+  string secret_access_key = 2 [debug_redact = true];
+  // Cloudflare R2 with vended credentials only.
+  string cloudflare_api_token = 3 [debug_redact = true];
+  string cloudflare_account_id = 4;
+}
+
+// WarehouseStorage is where a warehouse keeps its files, as the catalog
+// reports it. Fixed at create (see UpdateWarehouse).
+message WarehouseStorage {
+  string bucket = 1;
+  string key_prefix = 2;
+  // Empty: the region's AWS S3 endpoint.
+  string endpoint = 3;
+  string region = 4;
+  bool path_style_access = 5;
+  // AWS for the AWS flavour, CLOUDFLARE_R2 for an R2 endpoint, S3_COMPAT
+  // otherwise (the catalog keeps only the flavour; R2 is told by its
+  // endpoint).
+  StorageProvider storage_provider = 6;
+  CredentialDelegationMode credential_delegation_mode = 7;
+  string assume_role_arn = 8;
 }
 
 // S3Config mirrors provisioning.v1.S3Config field-for-field (same numbers and
@@ -160,8 +217,22 @@ message Warehouse {
   // What the Console shows and renames. Mutable; the slug until one is set.
   string display_name = 4;
   // The warehouse's version, as the workspace API keeps it: it changes on
-  // every change made through this API ("0" until its display name is first
-  // set). Its storage, kept by the catalog, is fixed at create. Opaque:
+  // every change made through this API, a display name or a storage
+  // credential ("0" until one is first set). Its storage, kept by the
+  // catalog, is fixed at create. Opaque:
   // compare it for equality only, and send it back as expected_version.
   string version = 5;
+  // Where the warehouse keeps its files. Unset when the catalog reports a
+  // storage of another kind than S3.
+  WarehouseStorage storage = 6;
+  // A fingerprint of the storage credential this API last set (at create or
+  // by UpdateWarehouse), never the credential: it changes on every rotation.
+  // Keyed with the workspace's credential key; empty when this API never set
+  // one (a warehouse the machine was provisioned with) or the workspace has
+  // no credential key. A credential changed in the catalog directly is not
+  // seen here.
+  string storage_credential_fingerprint = 7;
+  // The workspace's own warehouse, which pipelines and transformations
+  // write to: it cannot be deleted.
+  bool is_default = 8;
 }

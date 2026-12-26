@@ -47,8 +47,8 @@ type stubOAuthClientStore struct {
 	err    error
 }
 
-func (s *stubOAuthClientStore) UpsertOAuthClient(context.Context, *workspace.OAuthClient) error {
-	return s.err
+func (s *stubOAuthClientStore) UpsertOAuthClient(context.Context, *workspace.OAuthClient, workspace.Precondition) (int64, error) {
+	return 1, s.err
 }
 
 func (s *stubOAuthClientStore) GetOAuthClient(_ context.Context, _, _ string) (*workspace.OAuthClient, error) {
@@ -61,7 +61,9 @@ func (s *stubOAuthClientStore) GetOAuthClient(_ context.Context, _, _ string) (*
 	return s.client, nil
 }
 
-func (s *stubOAuthClientStore) DeleteOAuthClient(context.Context, string, string) error { return s.err }
+func (s *stubOAuthClientStore) DeleteOAuthClient(context.Context, string, string, workspace.Precondition) error {
+	return s.err
+}
 
 func testCustomerClients() *stubOAuthClientStore {
 	return &stubOAuthClientStore{client: &workspace.OAuthClient{

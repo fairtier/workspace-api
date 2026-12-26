@@ -16,7 +16,7 @@ var _ workspace.WarehouseLabelStore = (*Repository)(nil)
 // versions by Lakekeeper warehouse id (migrations 000022, 000024).
 func (r *Repository) ListWarehouseLabels(ctx context.Context, customerSlug string) (map[string]workspace.WarehouseLabel, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, display_name, version FROM warehouses WHERE customer_slug = $1`, customerSlug)
+		`SELECT id, display_name, storage_credential_fingerprint, version FROM warehouses WHERE customer_slug = $1`, customerSlug)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list warehouse labels: %w", err)
 	}
@@ -25,7 +25,7 @@ func (r *Repository) ListWarehouseLabels(ctx context.Context, customerSlug strin
 	for rows.Next() {
 		var id string
 		var l workspace.WarehouseLabel
-		if err := rows.Scan(&id, &l.DisplayName, &l.Version); err != nil {
+		if err := rows.Scan(&id, &l.DisplayName, &l.CredentialFingerprint, &l.Version); err != nil {
 			return nil, fmt.Errorf("postgres: scan warehouse label: %w", err)
 		}
 		out[id] = l
@@ -33,7 +33,8 @@ func (r *Repository) ListWarehouseLabels(ctx context.Context, customerSlug strin
 	return out, rows.Err()
 }
 
-// SetWarehouseLabel stores a warehouse's display name and returns the
+// SetWarehouseLabel stores a warehouse's display name and storage credential
+// fingerprint and returns the
 // version it left the warehouse at. A label under the same name with another
 // id belongs to a warehouse that is gone from the catalog (deleted and made
 // again outside this service), and is dropped. With pre set, the label must
@@ -62,26 +63,36 @@ func (r *Repository) SetWarehouseLabel(ctx context.Context, customerSlug string,
 
 // warehouseLabelWrite is the statement SetWarehouseLabel runs for pre.
 func warehouseLabelWrite(customerSlug string, w core.Warehouse, pre workspace.Precondition) (string, []any) {
-	args := []any{w.ID, customerSlug, w.Name, w.DisplayName}
+	args := []any{w.ID, customerSlug, w.Name, w.DisplayName, w.CredentialFingerprint}
 	switch {
 	case pre.Set() && pre.Version() == 0:
 		// No label yet: only a first one may be written. Any conflict,
 		// on the id or the name, is a writer that came first.
-		return `INSERT INTO warehouses (id, customer_slug, name, display_name)
-			 VALUES ($1, $2, $3, $4)
+		return `INSERT INTO warehouses (id, customer_slug, name, display_name, storage_credential_fingerprint)
+			 VALUES ($1, $2, $3, $4, $5)
 			 ON CONFLICT DO NOTHING
 			 RETURNING version`, args
 	case pre.Set():
-		return `UPDATE warehouses SET display_name = $4, updated_at = now()
-			 WHERE id = $1 AND customer_slug = $2 AND name = $3 AND version = $5
+		return `UPDATE warehouses SET display_name = $4, storage_credential_fingerprint = $5, updated_at = now()
+			 WHERE id = $1 AND customer_slug = $2 AND name = $3 AND version = $6
 			 RETURNING version`, append(args, pre.Version())
 	default:
-		return `INSERT INTO warehouses (id, customer_slug, name, display_name)
-			 VALUES ($1, $2, $3, $4)
-			 ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now()
+		return `INSERT INTO warehouses (id, customer_slug, name, display_name, storage_credential_fingerprint)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name,
+			     storage_credential_fingerprint = EXCLUDED.storage_credential_fingerprint, updated_at = now()
 			 WHERE warehouses.customer_slug = EXCLUDED.customer_slug
 			 RETURNING version`, args
 	}
+}
+
+// DeleteWarehouseLabel drops a deleted warehouse's label.
+func (r *Repository) DeleteWarehouseLabel(ctx context.Context, customerSlug, id string) error {
+	if _, err := r.DB.ExecContext(ctx,
+		`DELETE FROM warehouses WHERE customer_slug = $1 AND id = $2`, customerSlug, id); err != nil {
+		return fmt.Errorf("postgres: delete warehouse label: %w", err)
+	}
+	return nil
 }
 
 // warehouseLabelRefused explains a conditional label write that wrote

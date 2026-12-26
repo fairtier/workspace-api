@@ -52,6 +52,7 @@ import (
 	"github.com/fairtier/workspace-api/objstore"
 	"github.com/fairtier/workspace-api/postgres"
 	"github.com/fairtier/workspace-api/proto/boxcredential/v1/boxcredentialv1connect"
+	"github.com/fairtier/workspace-api/proto/machine/v1/machinev1connect"
 	"github.com/fairtier/workspace-api/relay"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/telemetry"
@@ -425,7 +426,7 @@ func run() error {
 	}
 	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
-	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver)}
+	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver, repo)}
 	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
@@ -505,7 +506,7 @@ func run() error {
 		return err
 	}
 	internalMux := http.NewServeMux()
-	internalServers, serviceNames := buildInternalServers(pipelineSvc, sourceTestSvc, transformationSvc, workflowSvc)
+	internalServers, serviceNames := buildInternalServers(pipelineSvc, sourceTestSvc, transformationSvc, workflowSvc, repo)
 	server.RegisterWorkspaceInternal(internalMux, internalServers, internalOpts)
 	capped := connect.WithReadMaxBytes(server.ConnectReadMaxBytes)
 	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...), capped))
@@ -1002,13 +1003,18 @@ func buildInternalServers(
 	sourceTestSvc *workspace.SourceTestService,
 	transformationSvc *workspace.TransformationService,
 	workflowSvc *workspace.WorkflowService,
+	maintenanceRuns workspace.MaintenanceRunStore,
 ) (server.WorkspaceInternalServers, []string) {
 	servers := server.WorkspaceInternalServers{
 		Pipelines:       server.NewInternalPipelineServer(pipelineSvc, sourceTestSvc),
 		Transformations: server.NewInternalTransformationServer(transformationSvc),
 		Workflows:       server.NewInternalWorkflowServer(workflowSvc),
+		// The nightly iceberg-maintenance job's run reports, read back by
+		// the machine status. Same worker token as the dlt-worker's.
+		MaintenanceReports: server.NewMaintenanceReportServer(&workspace.MaintenanceReportService{Runs: maintenanceRuns}),
 	}
-	return servers, workspaceServiceNamesWithoutBoxCredential()
+	names := append(workspaceServiceNamesWithoutBoxCredential(), machinev1connect.MaintenanceReportServiceName)
+	return servers, names
 }
 
 // buildGoogleOAuth wires the box-local "Sign in with Google" consent flow from
@@ -1039,12 +1045,13 @@ func buildGoogleOAuth(logger *slog.Logger) *oauthgoogle.Client {
 // the key the API already holds, the cluster's API with the pod's service
 // account (outside Kubernetes those parts are unknown), and the host's /proc
 // and root filesystem.
-func buildMachineStatus(logger *slog.Logger, resolver workspace.Resolver) *workspace.MachineStatusService {
+func buildMachineStatus(logger *slog.Logger, resolver workspace.Resolver, maintenanceRuns workspace.MaintenanceRunStore) *workspace.MachineStatusService {
 	svc := &workspace.MachineStatusService{
-		Workspaces: resolver,
-		Objects:    objstore.New(),
-		Host:       hoststat.Reader{},
-		Logger:     logger,
+		Workspaces:      resolver,
+		Objects:         objstore.New(),
+		Host:            hoststat.Reader{},
+		MaintenanceRuns: maintenanceRuns,
+		Logger:          logger,
 	}
 	if c, ok := kube.InCluster(os.Getenv); ok {
 		svc.Cluster = c

@@ -14,11 +14,13 @@ import (
 )
 
 // Machine status: what the machine a workspace runs on says about itself —
-// its backups, its two nightly jobs, what Argo CD applied, and its memory,
-// I/O and disk headroom. Read only, and only through three narrow ports: the
-// workspace's own bucket (with the key the API already holds), the cluster's
-// API (get of two CronJobs by name, get/list of Argo CD Applications), and
-// the host's /proc and root filesystem. Nothing here starts, stops or
+// its backups, its two nightly jobs, what Argo CD applied, its memory, I/O
+// and disk headroom, and what the maintenance job reported about its last
+// runs. Read only, and only through four narrow ports: the workspace's own
+// bucket (with the key the API already holds), the cluster's API (get of two
+// CronJobs by name, get/list of Argo CD Applications), the host's /proc and
+// root filesystem, and the maintenance reports in this API's own database
+// (maintenance_runs.go). Nothing here starts, stops or
 // changes anything, and nothing here can: the cluster grants are get/list
 // only (docs/mcp.md § Machine status).
 //
@@ -154,6 +156,13 @@ type MachineStatus struct {
 	MemoryStall  StallStatus
 	IOStall      StallStatus
 	Disk         DiskStatus
+	Maintenance  MaintenanceStatus
+}
+
+// MaintenanceStatus is the maintenance job's newest reports, newest first.
+type MaintenanceStatus struct {
+	UnknownReason string
+	Runs          []MaintenanceRun
 }
 
 // BackupStatus summarises the machine's backups in its bucket.
@@ -217,7 +226,9 @@ type MachineStatusService struct {
 	Objects    ObjectLister
 	Cluster    ClusterReader
 	Host       HostReader
-	Logger     *slog.Logger
+	// MaintenanceRuns holds the maintenance job's reports.
+	MaintenanceRuns MaintenanceRunStore
+	Logger          *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// CacheFor is how long a read is answered again (zero is
@@ -267,6 +278,7 @@ func (st *MachineStatus) clone() *MachineStatus {
 	c.Attention = append([]string{}, st.Attention...)
 	c.Jobs = append([]JobStatus{}, st.Jobs...)
 	c.Applications.Applications = append([]ApplicationStatus{}, st.Applications.Applications...)
+	c.Maintenance.Runs = append([]MaintenanceRun{}, st.Maintenance.Runs...)
 	return &c
 }
 
@@ -287,6 +299,7 @@ func (s *MachineStatusService) read(ctx context.Context, ws *Workspace) *Machine
 	run(func(ctx context.Context) { st.Backups = s.backups(ctx, ws.EffectiveS3) })
 	run(func(ctx context.Context) { st.Jobs = s.jobs(ctx) })
 	run(func(ctx context.Context) { st.Applications = s.applications(ctx) })
+	run(func(ctx context.Context) { st.Maintenance = s.maintenance(ctx, ws.Slug) })
 	s.host(st) // local reads, no network
 	wg.Wait()
 	st.Attention = st.attention()
@@ -344,6 +357,17 @@ func lastRunFailed(cj CronJobState) bool {
 		return false
 	}
 	return cj.LastSuccessfulTime.Before(cj.LastScheduleTime)
+}
+
+func (s *MachineStatusService) maintenance(ctx context.Context, slug string) MaintenanceStatus {
+	if s.MaintenanceRuns == nil {
+		return MaintenanceStatus{UnknownReason: unknownNotConfigured}
+	}
+	runs, err := s.MaintenanceRuns.ListMaintenanceRuns(ctx, slug, machineMaintenanceRuns)
+	if err != nil {
+		return MaintenanceStatus{UnknownReason: s.unknownReason(ctx, "maintenance runs", err)}
+	}
+	return MaintenanceStatus{Runs: runs}
 }
 
 func (s *MachineStatusService) applications(ctx context.Context) ApplicationsStatus {
@@ -446,6 +470,7 @@ func (st *MachineStatus) attention() []string {
 			out = append(out, fmt.Sprintf("Argo CD application %s: %s, %s", a.Name, orUnknown(a.SyncStatus), orUnknown(a.HealthStatus)))
 		}
 	}
+	out = append(out, st.Maintenance.attention()...)
 	return append(out, st.hostAttention()...)
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/hoststat"
 	"github.com/fairtier/workspace-api/kube"
+	machinev1 "github.com/fairtier/workspace-api/proto/machine/v1"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -187,5 +188,33 @@ func TestMCP_MachineStatusAbsent(t *testing.T) {
 	}
 	if st := structured[workspaceStatusOut](t, call(t, s, "workspace_status", map[string]any{})); len(st.Attention) != 3 {
 		t.Errorf("attention = %q", st.Attention)
+	}
+}
+
+// The maintenance runs reach the agent with their counts, only the problem
+// tables, and errors redacted once more on the way out.
+func TestMachineStatusFromPB_Maintenance(t *testing.T) {
+	out := machineStatusFromPB(&machinev1.GetMachineStatusResponse{
+		Maintenance: &machinev1.MaintenanceStatus{Runs: []*machinev1.MaintenanceRun{{
+			Summary: &machinev1.MaintenanceRunSummary{
+				RunId: "r1", Status: "failed", StartedAt: "2026-12-26T01:17:00Z", OrphanSweepMode: "dry-run",
+				OrphanBytesFound: 9, ErrorMessage: "GET https://key:hunter2@bucket.example.test/x refused",
+			},
+			ReceivedAt:           "2026-12-26T01:40:00Z",
+			ProblemTables:        []*machinev1.MaintenanceTable{{Name: "raw.orders", Compaction: "failed", ErrorMessage: "https://u:pw@h.example.test/"}},
+			ProblemTablesOmitted: 2,
+		}}},
+	})
+	if len(out.Maintenance.Runs) != 1 {
+		t.Fatalf("maintenance = %+v", out.Maintenance)
+	}
+	r := out.Maintenance.Runs[0]
+	if r.Status != "failed" || r.OrphanBytesFound != 9 || r.ProblemTablesOmitted != 2 || len(r.ProblemTables) != 1 ||
+		strings.Contains(r.Error, "hunter2") || strings.Contains(r.ProblemTables[0].Error, "pw@") {
+		t.Errorf("run = %+v", r)
+	}
+	// No reports: an empty list, not null.
+	if empty := machineStatusFromPB(&machinev1.GetMachineStatusResponse{}); empty.Maintenance.Runs == nil {
+		t.Error("runs is null")
 	}
 }

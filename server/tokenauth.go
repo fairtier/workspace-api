@@ -13,6 +13,7 @@ import (
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
+	"github.com/fairtier/workspace-api/proto/machine/v1/machinev1connect"
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
@@ -151,6 +152,8 @@ var accessTokenRefused = []string{
 	"/transformation.v1.TransformationService/ReportTransformationRun",
 	"/workflow.v1.WorkflowService/GetWorkflowConfigs",
 	"/workflow.v1.WorkflowService/ReportWorkflowRun",
+	// The maintenance job's: mounted on the internal mux only.
+	"/" + machinev1connect.MaintenanceReportServiceName + "/",
 }
 
 // procedureMatches reports whether a refusal entry covers the procedure: a

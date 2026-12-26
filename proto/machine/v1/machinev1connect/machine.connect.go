@@ -23,6 +23,8 @@ const _ = connect.IsAtLeastVersion1_13_0
 const (
 	// MachineServiceName is the fully-qualified name of the MachineService service.
 	MachineServiceName = "machine.v1.MachineService"
+	// MaintenanceReportServiceName is the fully-qualified name of the MaintenanceReportService service.
+	MaintenanceReportServiceName = "machine.v1.MaintenanceReportService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -36,6 +38,9 @@ const (
 	// MachineServiceGetMachineStatusProcedure is the fully-qualified name of the MachineService's
 	// GetMachineStatus RPC.
 	MachineServiceGetMachineStatusProcedure = "/machine.v1.MachineService/GetMachineStatus"
+	// MaintenanceReportServiceReportMaintenanceRunProcedure is the fully-qualified name of the
+	// MaintenanceReportService's ReportMaintenanceRun RPC.
+	MaintenanceReportServiceReportMaintenanceRunProcedure = "/machine.v1.MaintenanceReportService/ReportMaintenanceRun"
 )
 
 // MachineServiceClient is a client for the machine.v1.MachineService service.
@@ -112,4 +117,79 @@ type UnimplementedMachineServiceHandler struct{}
 
 func (UnimplementedMachineServiceHandler) GetMachineStatus(context.Context, *connect.Request[v1.GetMachineStatusRequest]) (*connect.Response[v1.GetMachineStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("machine.v1.MachineService.GetMachineStatus is not implemented"))
+}
+
+// MaintenanceReportServiceClient is a client for the machine.v1.MaintenanceReportService service.
+type MaintenanceReportServiceClient interface {
+	// ReportMaintenanceRun stores one run's summary. The newest 100 runs are
+	// kept.
+	ReportMaintenanceRun(context.Context, *connect.Request[v1.ReportMaintenanceRunRequest]) (*connect.Response[v1.ReportMaintenanceRunResponse], error)
+}
+
+// NewMaintenanceReportServiceClient constructs a client for the machine.v1.MaintenanceReportService
+// service. By default, it uses the Connect protocol with the binary Protobuf Codec, asks for
+// gzipped responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply
+// the connect.WithGRPC() or connect.WithGRPCWeb() options.
+//
+// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
+// http://api.acme.com or https://acme.com/grpc).
+func NewMaintenanceReportServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) MaintenanceReportServiceClient {
+	baseURL = strings.TrimRight(baseURL, "/")
+	maintenanceReportServiceMethods := v1.File_machine_proto.Services().ByName("MaintenanceReportService").Methods()
+	return &maintenanceReportServiceClient{
+		reportMaintenanceRun: connect.NewClient[v1.ReportMaintenanceRunRequest, v1.ReportMaintenanceRunResponse](
+			httpClient,
+			baseURL+MaintenanceReportServiceReportMaintenanceRunProcedure,
+			connect.WithSchema(maintenanceReportServiceMethods.ByName("ReportMaintenanceRun")),
+			connect.WithClientOptions(opts...),
+		),
+	}
+}
+
+// maintenanceReportServiceClient implements MaintenanceReportServiceClient.
+type maintenanceReportServiceClient struct {
+	reportMaintenanceRun *connect.Client[v1.ReportMaintenanceRunRequest, v1.ReportMaintenanceRunResponse]
+}
+
+// ReportMaintenanceRun calls machine.v1.MaintenanceReportService.ReportMaintenanceRun.
+func (c *maintenanceReportServiceClient) ReportMaintenanceRun(ctx context.Context, req *connect.Request[v1.ReportMaintenanceRunRequest]) (*connect.Response[v1.ReportMaintenanceRunResponse], error) {
+	return c.reportMaintenanceRun.CallUnary(ctx, req)
+}
+
+// MaintenanceReportServiceHandler is an implementation of the machine.v1.MaintenanceReportService
+// service.
+type MaintenanceReportServiceHandler interface {
+	// ReportMaintenanceRun stores one run's summary. The newest 100 runs are
+	// kept.
+	ReportMaintenanceRun(context.Context, *connect.Request[v1.ReportMaintenanceRunRequest]) (*connect.Response[v1.ReportMaintenanceRunResponse], error)
+}
+
+// NewMaintenanceReportServiceHandler builds an HTTP handler from the service implementation. It
+// returns the path on which to mount the handler and the handler itself.
+//
+// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
+// and JSON codecs. They also support gzip compression.
+func NewMaintenanceReportServiceHandler(svc MaintenanceReportServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	maintenanceReportServiceMethods := v1.File_machine_proto.Services().ByName("MaintenanceReportService").Methods()
+	maintenanceReportServiceReportMaintenanceRunHandler := connect.NewUnaryHandler(
+		MaintenanceReportServiceReportMaintenanceRunProcedure,
+		svc.ReportMaintenanceRun,
+		connect.WithSchema(maintenanceReportServiceMethods.ByName("ReportMaintenanceRun")),
+		connect.WithHandlerOptions(opts...),
+	)
+	return "/machine.v1.MaintenanceReportService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case MaintenanceReportServiceReportMaintenanceRunProcedure:
+			maintenanceReportServiceReportMaintenanceRunHandler.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// UnimplementedMaintenanceReportServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedMaintenanceReportServiceHandler struct{}
+
+func (UnimplementedMaintenanceReportServiceHandler) ReportMaintenanceRun(context.Context, *connect.Request[v1.ReportMaintenanceRunRequest]) (*connect.Response[v1.ReportMaintenanceRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("machine.v1.MaintenanceReportService.ReportMaintenanceRun is not implemented"))
 }

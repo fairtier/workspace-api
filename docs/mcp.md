@@ -28,7 +28,7 @@ A workspace, as the tools describe it to the agent:
 
 | Tool | Scope | What it does |
 | --- | --- | --- |
-| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)). |
+| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full, a last maintenance run that failed or had failed operations, orphan bytes that grew over the last three runs), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)). |
 | `list_tables` | read | Every table, as namespace + name. |
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
@@ -45,7 +45,7 @@ A workspace, as the tools describe it to the agent:
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
-| `machine_status` | read | The machine the workspace runs on: its backups in the bucket (count, newest time and size), its nightly `box-backup` and `iceberg-maintenance` jobs (last start, last success, whether the last run failed), each Argo CD application's sync and health status, synced revision and conditions (≤ 300 chars, redacted), the revision the machine is pinned to, and memory, memory/I-O pressure and disk. A part it may not read says so (`unknown: "not permitted"`). See [machine status](#machine-status-read-never-act). |
+| `machine_status` | read | The machine the workspace runs on: its backups in the bucket (count, newest time and size), its nightly `box-backup` and `iceberg-maintenance` jobs (last start, last success, whether the last run failed), each Argo CD application's sync and health status, synced revision and conditions (≤ 300 chars, redacted), the revision the machine is pinned to, memory, memory/I-O pressure and disk, and the maintenance job's own reports of its newest five runs (status, counts, orphan files and bytes with the sweep's mode, the tables with a problem). A part it may not read says so (`unknown: "not permitted"`). See [machine status](#machine-status-read-never-act). |
 | `trigger_pipeline` | write | Queue a run of an **enabled** pipeline now (a run already queued or running is returned instead); a disabled one is refused ([no new data flow](#no-new-data-flow-from-an-agent)). |
 | `create_pipeline` | write | Create a pipeline, **disabled**, through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
 | `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy, or disable it; omitted fields are kept, and so are the stored credentials. It cannot enable a disabled pipeline. |
@@ -468,6 +468,7 @@ with an `unknown` reason instead of failing the call:
 | Jobs | The `box-backup` and `iceberg-maintenance` CronJobs' `lastScheduleTime`, `lastSuccessfulTime` and active runs | The pod's service account: `get` on those two names |
 | Applications | Every Argo CD `Application`'s sync and health status, synced revision and conditions; `box-root`'s `targetRevision` | The pod's service account: `get`, `list` on `applications` in `argocd` |
 | Pressure | `/proc/meminfo`, `/proc/pressure/{memory,io}`, `statfs("/")` (a pod sees the host's) | Nothing |
+| Maintenance | `maintenance_runs` in this API's database: the run reports the iceberg-maintenance job sends | Nothing |
 
 The backups are recognised by their full names, as the backup's own clean-up
 recognises them: a dataset called `backups` keeps its tables under `backups/`
@@ -476,6 +477,23 @@ one time; `newest_at` is the time in its names. An earlier machine's backups,
 which the backup keeps for a while on the same bucket, count too. A
 multi-source application's `revision` is its sources' revisions, joined by
 commas.
+
+The maintenance reports are the job's own account of each run: at the end
+of every run, whether it succeeded, finished with failed operations
+(`partial`) or stopped early (`failed`), the job sends
+`machine.v1.MaintenanceReportService/ReportMaintenanceRun` to the internal
+port with the worker's service token, and keeps a report it could not
+deliver to send with the next run. The API binds the report to the
+workspace of that token, checks its shape, cuts and redacts its error
+messages, stores it by its run id (a resend replaces it) and keeps the
+newest 100 runs. The status shows the newest five, each with only its
+tables that have a problem (an operation failed, compaction cannot run on
+the table, or the orphan sweep refused it; at most 20). They add attention
+lines when the newest run failed or was partial, and when the orphan bytes
+the sweep found rose in each of the last three runs that counted them, by at
+least 100 MiB and 10% in all (a run whose sweep refused a table, or failed on one,
+counts that table as zero, so it ends the comparison). Writing a report is not an action
+on the machine: it is the job telling the API what it already did.
 
 One read answers every caller for 30 seconds, and concurrent callers wait for
 that one read, so `workspace_status` (which asks on every call) and a polling

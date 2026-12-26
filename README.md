@@ -84,7 +84,8 @@ WORKSPACE_CASDOOR_ISSUER=https://auth.customer-acme.example.com \
 ```
 
 The service listens on `:8080` for API clients and on `:8081` (`INTERNAL_PORT`)
-for the local pipeline worker. **Only `:8080` is meant to be reachable from
+for the local pipeline worker (and the nightly maintenance job's run reports,
+`machine.v1.MaintenanceReportService`). **Only `:8080` is meant to be reachable from
 outside the host.** The internal port authenticates its callers, but it exists
 for co-located workers and should not be published. Its requests must carry a
 token of the worker's own Casdoor application (`INTERNAL_WORKER_APP`). Both
@@ -159,7 +160,9 @@ Running in Kubernetes, the machine status (`MachineService`, MCP
 `machine_status`) reads two CronJobs and the Argo CD Applications with the
 pod's own service account; it needs no setting, only the grants
 ([docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). Without them
-those parts say "not permitted".
+those parts say "not permitted". Its maintenance part is the run reports the
+iceberg-maintenance job sends to the internal port; a job that does not send
+them leaves that part empty.
 
 ### Reserved dataset names
 
@@ -1096,6 +1099,15 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.72.0 (the maintenance job's run reports: `MaintenanceReportService` on the
+internal port, `maintenance_runs`, and the newest five runs in the machine
+status with their attention lines) adds migration 000027, which creates
+`maintenance_runs` and nothing else. Its down migration drops that table:
+only the reports are lost, nothing refers to them, and the job sends a new
+one every night. Rolling back to 0.71.0 is that one down migration, then the
+older binary. A job that keeps reporting to an older binary gets
+`unimplemented` and keeps its reports for a while (see the job's README).
 
 0.71.0 (the machine status: `MachineService.GetMachineStatus` and MCP
 `machine_status`, read only, plus its lines in `workspace_status`) adds no

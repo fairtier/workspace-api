@@ -150,6 +150,9 @@ var auditRPCs = map[string]auditSpec{
 	"/lakekeeper_user.v1.LakekeeperUserService/GetUser":    none,
 	// The machine's status: read only.
 	"/machine.v1.MachineService/GetMachineStatus": none,
+	// The maintenance job's run report: served on the internal mux only, and
+	// the report itself is the record.
+	"/machine.v1.MaintenanceReportService/ReportMaintenanceRun": none,
 	// A person's own read marks.
 	"/notification.v1.NotificationService/GetUnreadCount":      none,
 	"/notification.v1.NotificationService/ListNotifications":   none,

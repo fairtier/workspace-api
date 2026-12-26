@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +100,12 @@ type tokenAuthEnv struct {
 // touching one).
 func newTokenAuthEnv(t *testing.T, withTokens bool) *tokenAuthEnv {
 	t.Helper()
+	return newLimitedTokenAuthEnv(t, withTokens, nil)
+}
+
+// newLimitedTokenAuthEnv is newTokenAuthEnv with token rate limits.
+func newLimitedTokenAuthEnv(t *testing.T, withTokens bool, limits *workspace.TokenRateLimiter) *tokenAuthEnv {
+	t.Helper()
 	jwks, sign := testJWKS(t)
 	dir := &workspace.StaticMemberDirectory{Members: []workspace.Member{
 		{Subject: "customer-acme/alice", Name: "alice"},
@@ -113,7 +121,7 @@ func newTokenAuthEnv(t *testing.T, withTokens bool) *tokenAuthEnv {
 		tokens = svc
 	}
 	opts := connect.WithInterceptors(NewWorkspaceAuthInterceptor(
-		core.UserAuth{JWKS: jwks, Issuer: patTestIssuer, Audiences: []string{"console-client"}}, tokens))
+		core.UserAuth{JWKS: jwks, Issuer: patTestIssuer, Audiences: []string{"console-client"}}, tokens, limits))
 	s := &seen{}
 	mux := http.NewServeMux()
 	mux.Handle(pipelinev1connect.NewPipelineServiceHandler(recordingPipelines{seen: s}, opts))
@@ -412,5 +420,56 @@ func TestWorkspaceAuth_WorkspaceOwnedToken(t *testing.T) {
 	wantCode(t, "stream sign-in claiming a token principal", err, connect.CodeUnauthenticated)
 	if env.seen.calls != calls {
 		t.Error("a sign-in claiming a token principal reached a handler")
+	}
+}
+
+func TestWorkspaceAuth_TokenRateLimits(t *testing.T) {
+	limits := workspace.NewTokenRateLimiter(workspace.TokenRateLimits{
+		Budgets: map[workspace.RateClass]workspace.RateBudget{
+			workspace.RateRead:    {PerMinute: 1, Burst: 2},
+			workspace.RateTrigger: {PerMinute: 1, Burst: 1},
+		},
+		OwnerFactor: 1.5,
+	}, nil)
+	env := newLimitedTokenAuthEnv(t, true, limits)
+	ctx := context.Background()
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+	_, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	list := func(bearer string) error {
+		_, err := pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, bearer))
+		return err
+	}
+
+	wantCode(t, "first read", list(secret), 0)
+	wantCode(t, "second read", list(secret), 0)
+	err := list(secret)
+	wantCode(t, "third read", err, connect.CodeResourceExhausted)
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Meta().Get("Retry-After") == "" {
+		t.Fatalf("refusal carries no Retry-After: %v", err)
+	}
+	if s, _ := strconv.Atoi(cerr.Meta().Get("Retry-After")); s < 1 || s > 60 {
+		t.Errorf("Retry-After = %q, want 1..60 seconds", cerr.Meta().Get("Retry-After"))
+	}
+
+	// Another class has its own budget.
+	_, err = pipelines.TriggerPipeline(ctx, withBearer(&pipelinev1.TriggerPipelineRequest{}, secret))
+	if connect.CodeOf(err) == connect.CodeResourceExhausted {
+		t.Errorf("a trigger was refused for the reads' budget: %v", err)
+	}
+
+	// A second token of the same owner has its own bucket, but the owner's
+	// cap (3 reads) is shared: one more read, then refused for the owner.
+	_, second := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceManage)
+	wantCode(t, "second token's first read", list(second), 0)
+	err = list(second)
+	wantCode(t, "second token past the owner's cap", err, connect.CodeResourceExhausted)
+	if !strings.Contains(err.Error(), "this person's credentials") {
+		t.Errorf("owner refusal = %v, want it to name the person's cap", err)
+	}
+
+	// A sign-in is never limited.
+	for i := range 5 {
+		wantCode(t, fmt.Sprintf("sign-in read %d", i), list(env.signIn("customer-acme/alice")), 0)
 	}
 }

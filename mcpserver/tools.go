@@ -66,6 +66,27 @@ func toolset() []tool {
 	}
 }
 
+// toolRateClasses are the tools whose rate budget is not the default one
+// (workspace.RateRead for a read tool, workspace.RateWrite for a write tool):
+// SQL, and the triggers, which start work on the machine.
+var toolRateClasses = map[string]workspace.RateClass{
+	"run_query":              workspace.RateQuery,
+	"trigger_pipeline":       workspace.RateTrigger,
+	"trigger_transformation": workspace.RateTrigger,
+	"trigger_workflow":       workspace.RateTrigger,
+}
+
+// toolRateClass is the rate budget a call of the tool spends.
+func toolRateClass(name string, write bool) workspace.RateClass {
+	if c, ok := toolRateClasses[name]; ok {
+		return c
+	}
+	if write {
+		return workspace.RateWrite
+	}
+	return workspace.RateRead
+}
+
 type handlerFunc[In, Out any] func(ctx context.Context, b Backends, in In) (Out, error)
 
 // effects are a write tool's MCP annotations. Hints only — no client may base
@@ -171,6 +192,13 @@ func newTool[In, Out any](name, desc string, ann *mcp.ToolAnnotations, write boo
 					var zero Out
 					ctx, err := callContext(ctx, req, write)
 					if err != nil {
+						return nil, zero, err
+					}
+					// Before the audit event: a refused call changes
+					// nothing and is counted (metric, log line), not
+					// recorded, so a flood cannot fill the trail.
+					caller, _ := ctx.Value(callerCtxKey{}).(Caller)
+					if err := b.Limits.Allow(ctx, caller.Rate, toolRateClass(name, write)); err != nil {
 						return nil, zero, err
 					}
 					call, err := beginToolCall(ctx, b, name, write, req, in)

@@ -133,6 +133,10 @@ type Backends struct {
 	// workspace_status' attention. Nil: machine_status answers that the
 	// status is not available, and workspace_status leaves them out.
 	Machine MachineBackend
+	// Limits, optional, are the credentials' rate limits: every tool call
+	// spends its class's budget (toolRateClass) before anything else runs.
+	// Nil limits nothing.
+	Limits *workspace.TokenRateLimiter
 }
 
 // SQLSafety is what keeps agent SQL read-only right now.

@@ -1030,6 +1030,65 @@ disabled person. That is the only Casdoor version it was tried with.
     never lists `access` events, so one agent never sees what another read.
 
   A token's `last_used_at` is updated at most about once a minute.
+- **Rate limits.** See [Rate limits](#rate-limits).
+
+## Rate limits
+
+Every call an agent's or a machine's credential makes spends a budget: each
+MCP tool call, and each ConnectRPC call with a `workspace:manage` token. A
+person signed in to the Console is never limited. The budgets are token
+buckets, one per credential and **class**:
+
+| Class | What spends it | Per minute | Burst |
+| --- | --- | --- | --- |
+| `read` | every read tool but `run_query`; the API's `Get*`, `List*`, `Describe*`, `Stream*` | 300 | 60 |
+| `query` | `run_query`; `QueryService/ExecuteQuery` | 30 | 10 |
+| `trigger` | `trigger_pipeline`, `trigger_transformation`, `trigger_workflow`; the API's triggers, `TestSourceConnection`, `TriggerSnapshot`, `SyncPushMirror`, `LoadDemoProject` | 6 | 5 |
+| `write` | every other write tool (`write_repo_file`, `create_*`, `update_*`); every other API call | 30 | 10 |
+
+The **credential** is an access token (by its id), or an OAuth grant: one
+client acting for one person, so the tokens a client refreshes share a
+bucket. Besides its own, each call spends from its **person's** bucket of the
+class, shared by all their tokens and grants, on `/mcp` and the API alike,
+twice the size by default (`ACCESS_TOKEN_RATE_OWNER_FACTOR`): minting more
+tokens does not multiply what one person may spend. A workspace-owned token is
+its own person. A call takes from both buckets or, refused, from neither.
+
+The defaults are sized for the smallest machine (4 GB), where agent SQL has a
+quarter of DuckFlight's memory and a trigger starts a pod: generous for an
+agent working at its model's pace, short of crowding out the Console. Which
+RPC spends which class is `server.accessTokenRPCs`; which tool, `toolRateClass`
+in `mcpserver/tools.go`.
+
+**What a refused call gets.** On the API, `RESOURCE_EXHAUSTED` (HTTP 429) with
+a `Retry-After` header in seconds. On `/mcp`, a tool error the model reads:
+`rate limited: too many query calls by this credential; retry in 7s` (or "by
+this person's credentials together"). Not an HTTP 429: most MCP clients treat
+an HTTP error on `tools/call` as a broken connection, and the agent would never
+learn to wait. The refusal comes before anything else: the backend does not
+run, and a refused call is **not** in the audit trail, so a flood cannot fill
+it. It is counted instead: the metric `workspace.access_token.rate_limited`
+(attributes `workspace.rate.class`, `workspace.rate.scope` = `credential` or
+`owner`, `workspace.rate.surface` = `mcp` or `api`) and a warning, "access
+token rate limited", naming the class, the scope and the credential by its id
+(`token:<id>`, `oauth:<client>|<person>`), never a secret.
+
+**In memory, one process.** The buckets live in the API process. A machine
+runs one replica (workspace-gitops `charts/workspace-api`), so they are the
+workspace's limits. A restart refills them. With N replicas each keeps its
+own buckets, and a caller may spend up to N times the budget; a limit shared
+across replicas would need a shared store, which nothing here uses.
+
+| Variable | Purpose |
+| --- | --- |
+| `ACCESS_TOKEN_RATE_LIMITS` | `off` turns every limit off (logged as a warning). Anything else, or unset: limited. |
+| `ACCESS_TOKEN_RATE_<CLASS>_PER_MINUTE` | A credential's average calls a minute for `READ`, `QUERY`, `TRIGGER` or `WRITE`. `0` leaves the class unlimited. |
+| `ACCESS_TOKEN_RATE_<CLASS>_BURST` | Calls at once after a quiet spell. |
+| `ACCESS_TOKEN_RATE_OWNER_FACTOR` | A person's cap over all their credentials, as a multiple of one credential's rate and burst. Default `2`; below `1` means `1`. |
+
+A value that does not parse, or is negative, is warned about at start and the
+default kept; the limits in force are logged at start ("access token rate
+limits").
 
 ## Threat model
 

@@ -122,11 +122,12 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `BOX_SNAPSHOT_TOKEN` | | Token for the snapshot sidecar. |
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts on every procedure (the maintenance job's, below, gets its run report alone). Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
-| `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. The worker's application may send the report too, so a job still using the worker's client keeps reporting while it moves to its own. |
+| `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. The worker's application may still send the report, **deprecated since 0.75.0**: each such report is logged as a warning ("deprecated: the maintenance run report was sent with the worker's Casdoor application"), so a job still using the worker's client keeps reporting while it moves to its own. That permission is removed in a later release once both hold: the GitOps tree every supported machine pins gives the job its own client (workspace-gitops from commit `97499a6`, PR #127, on: the CronJob reads `iceberg-maintenance-oidc`), and no machine has logged the warning for a release. A self-hosted tree older than that must move the job to its own client before upgrading past the removal. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with, and lets the ConnectRPC API accept `workspace:manage` access tokens ([docs/mcp.md](./docs/mcp.md#tokens-for-the-api-workspacemanage)). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET`, `MCP_OAUTH_INTROSPECTION_URL` | | A Casdoor client pair (tagged `dcr`, signing with the same cert as the allowed clients) and the introspection endpoint with which `/mcp` confirms OAuth access tokens. Both credentials set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on OAuth sign-in for hosted MCP clients such as claude.ai; see [docs/mcp.md](./docs/mcp.md#oauth-sign-in-claudeai-and-other-hosted-clients). |
+| `ACCESS_TOKEN_RATE_LIMITS`, `ACCESS_TOKEN_RATE_<CLASS>_PER_MINUTE`, `ACCESS_TOKEN_RATE_<CLASS>_BURST`, `ACCESS_TOKEN_RATE_OWNER_FACTOR` | | Rate limits on every MCP tool call and every API call with an access token, per token and per person, in classes `READ`, `QUERY`, `TRIGGER`, `WRITE`; never on a Console sign-in. On by default with limits sized for a 4 GB machine; `ACCESS_TOKEN_RATE_LIMITS=off` turns them off. Kept in memory, per replica. See [docs/mcp.md](./docs/mcp.md#rate-limits). |
 | `MCP_REQUIRE_READONLY_ENGINE` | | Agent (MCP) SQL is refused when DuckFlight cannot give it a read-only session (the default). `false` lets it fall back to the read-write engine behind the lexical guard alone, logged as a warning — only for a DuckFlight that predates read-only sessions. Before 0.44.1 the default was the fallback. |
 | `CORS_ALLOWED_ORIGINS` | | Comma-separated browser origins allowed to call the API (your Console's origin). Unset disables cross-origin browser access entirely. |
 | `FILEDROP_MAX_BYTES` | | Upload size ceiling for file drop. |
@@ -1134,6 +1135,11 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.75.0 (rate limits on access tokens and OAuth grants, in memory; the
+worker's maintenance report logged as deprecated) adds no migration: rolling
+back to 0.74.0 is the older binary alone, which limits nothing and ignores
+the `ACCESS_TOKEN_RATE_*` env.
 
 0.74.0 (`member.v1.MemberService/WhoAmI`: the signed-in person's identity
 and role, served whether or not MCP is) adds no migration: rolling back to

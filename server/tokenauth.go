@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -55,82 +56,84 @@ type AccessTokenAuthenticator interface {
 
 // accessTokenRPCs is what a workspace:manage token may call, one procedure
 // at a time, so that a new RPC — even on a service listed here — is refused
-// until someone adds it. TestAccessTokenRPCs_EveryRPCClassified fails on an
+// until someone adds it, and the rate budget each call spends
+// (workspace.RateClass: a cheap read, SQL, a trigger that starts work, a
+// write). TestAccessTokenRPCs_EveryRPCClassified fails on an
 // RPC that is on neither this list nor accessTokenRefused.
-var accessTokenRPCs = map[string]bool{
-	"/connection.v1.ConnectionService/CreateConnection":                     true,
-	"/connection.v1.ConnectionService/DeleteConnection":                     true,
-	"/connection.v1.ConnectionService/GetConnection":                        true,
-	"/connection.v1.ConnectionService/ListConnections":                      true,
-	"/connection.v1.ConnectionService/UpdateConnection":                     true,
-	"/dashboard.v1.DashboardService/GetChangeStatus":                        true,
-	"/demo.v1.DemoService/GetDemoStatus":                                    true,
-	"/demo.v1.DemoService/LoadDemoProject":                                  true,
-	"/demo.v1.DemoService/RemoveDemoProject":                                true,
-	"/notification.v1.NotificationService/GetUnreadCount":                   true,
-	"/notification.v1.NotificationService/ListNotifications":                true,
-	"/notification.v1.NotificationService/MarkAllRead":                      true,
-	"/notification.v1.NotificationService/MarkRead":                         true,
-	"/notification.v1.NotificationService/StreamNotifications":              true,
-	"/pipeline.v1.PipelineService/CreatePipeline":                           true,
-	"/pipeline.v1.PipelineService/DeletePipeline":                           true,
-	"/pipeline.v1.PipelineService/DeleteUploadedFile":                       true,
-	"/pipeline.v1.PipelineService/GetPipeline":                              true,
-	"/pipeline.v1.PipelineService/GetSourceTest":                            true,
-	"/pipeline.v1.PipelineService/ListPipelines":                            true,
-	"/pipeline.v1.PipelineService/ListPipelineDependants":                   true,
-	"/pipeline.v1.PipelineService/ListPipelineVersions":                     true,
-	"/pipeline.v1.PipelineService/ListUploadedFiles":                        true,
-	"/pipeline.v1.PipelineService/RestorePipelineVersion":                   true,
-	"/pipeline.v1.PipelineService/TestSourceConnection":                     true,
-	"/pipeline.v1.PipelineService/TriggerPipeline":                          true,
-	"/pipeline.v1.PipelineService/UpdatePipeline":                           true,
-	"/query.v1.QueryService/DescribeTable":                                  true,
-	"/query.v1.QueryService/ExecuteQuery":                                   true,
-	"/query.v1.QueryService/ListTables":                                     true,
-	"/snapshot.v1.SnapshotService/ListSnapshots":                            true,
-	"/snapshot.v1.SnapshotService/TriggerSnapshot":                          true,
-	"/transformation.v1.TransformationService/CreateTransformation":         true,
-	"/transformation.v1.TransformationService/DeleteTransformation":         true,
-	"/transformation.v1.TransformationService/GetTransformation":            true,
-	"/transformation.v1.TransformationService/ListTransformationDependants": true,
-	"/transformation.v1.TransformationService/ListTransformations":          true,
-	"/transformation.v1.TransformationService/TriggerTransformation":        true,
-	"/transformation.v1.TransformationService/UpdateTransformation":         true,
+var accessTokenRPCs = map[string]workspace.RateClass{
+	"/connection.v1.ConnectionService/CreateConnection":                     workspace.RateWrite,
+	"/connection.v1.ConnectionService/DeleteConnection":                     workspace.RateWrite,
+	"/connection.v1.ConnectionService/GetConnection":                        workspace.RateRead,
+	"/connection.v1.ConnectionService/ListConnections":                      workspace.RateRead,
+	"/connection.v1.ConnectionService/UpdateConnection":                     workspace.RateWrite,
+	"/dashboard.v1.DashboardService/GetChangeStatus":                        workspace.RateRead,
+	"/demo.v1.DemoService/GetDemoStatus":                                    workspace.RateRead,
+	"/demo.v1.DemoService/LoadDemoProject":                                  workspace.RateTrigger,
+	"/demo.v1.DemoService/RemoveDemoProject":                                workspace.RateWrite,
+	"/notification.v1.NotificationService/GetUnreadCount":                   workspace.RateRead,
+	"/notification.v1.NotificationService/ListNotifications":                workspace.RateRead,
+	"/notification.v1.NotificationService/MarkAllRead":                      workspace.RateWrite,
+	"/notification.v1.NotificationService/MarkRead":                         workspace.RateWrite,
+	"/notification.v1.NotificationService/StreamNotifications":              workspace.RateRead,
+	"/pipeline.v1.PipelineService/CreatePipeline":                           workspace.RateWrite,
+	"/pipeline.v1.PipelineService/DeletePipeline":                           workspace.RateWrite,
+	"/pipeline.v1.PipelineService/DeleteUploadedFile":                       workspace.RateWrite,
+	"/pipeline.v1.PipelineService/GetPipeline":                              workspace.RateRead,
+	"/pipeline.v1.PipelineService/GetSourceTest":                            workspace.RateRead,
+	"/pipeline.v1.PipelineService/ListPipelines":                            workspace.RateRead,
+	"/pipeline.v1.PipelineService/ListPipelineDependants":                   workspace.RateRead,
+	"/pipeline.v1.PipelineService/ListPipelineVersions":                     workspace.RateRead,
+	"/pipeline.v1.PipelineService/ListUploadedFiles":                        workspace.RateRead,
+	"/pipeline.v1.PipelineService/RestorePipelineVersion":                   workspace.RateWrite,
+	"/pipeline.v1.PipelineService/TestSourceConnection":                     workspace.RateTrigger,
+	"/pipeline.v1.PipelineService/TriggerPipeline":                          workspace.RateTrigger,
+	"/pipeline.v1.PipelineService/UpdatePipeline":                           workspace.RateWrite,
+	"/query.v1.QueryService/DescribeTable":                                  workspace.RateRead,
+	"/query.v1.QueryService/ExecuteQuery":                                   workspace.RateQuery,
+	"/query.v1.QueryService/ListTables":                                     workspace.RateRead,
+	"/snapshot.v1.SnapshotService/ListSnapshots":                            workspace.RateRead,
+	"/snapshot.v1.SnapshotService/TriggerSnapshot":                          workspace.RateTrigger,
+	"/transformation.v1.TransformationService/CreateTransformation":         workspace.RateWrite,
+	"/transformation.v1.TransformationService/DeleteTransformation":         workspace.RateWrite,
+	"/transformation.v1.TransformationService/GetTransformation":            workspace.RateRead,
+	"/transformation.v1.TransformationService/ListTransformationDependants": workspace.RateRead,
+	"/transformation.v1.TransformationService/ListTransformations":          workspace.RateRead,
+	"/transformation.v1.TransformationService/TriggerTransformation":        workspace.RateTrigger,
+	"/transformation.v1.TransformationService/UpdateTransformation":         workspace.RateWrite,
 	// A warehouse's storage credential is the storage's, not a user's,
 	// role's or the workspace's own: a token may create a warehouse on
 	// storage of its choosing (as its owner can in the Console), so
 	// rotating that credential (UpdateWarehouse) and deleting an empty
 	// warehouse give it nothing more. The storage itself never changes.
-	"/warehouse.v1.WarehouseService/CreateWarehouse":       true,
-	"/warehouse.v1.WarehouseService/GetWarehouse":          true,
-	"/warehouse.v1.WarehouseService/ListWarehouses":        true,
-	"/warehouse.v1.WarehouseService/UpdateWarehouse":       true,
-	"/warehouse.v1.WarehouseService/DeleteWarehouse":       true,
-	"/workflow.v1.WorkflowService/CreateWorkflow":          true,
-	"/workflow.v1.WorkflowService/DeleteWorkflow":          true,
-	"/workflow.v1.WorkflowService/GetWorkflow":             true,
-	"/workflow.v1.WorkflowService/ListWorkflowRuns":        true,
-	"/workflow.v1.WorkflowService/ListWorkflows":           true,
-	"/workflow.v1.WorkflowService/SetWorkflowEnabled":      true,
-	"/workflow.v1.WorkflowService/TriggerWorkflow":         true,
-	"/workflow.v1.WorkflowService/UpdateWorkflow":          true,
-	"/boxrepo.v1.BoxRepoService/ListFiles":                 true,
-	"/boxrepo.v1.BoxRepoService/GetFile":                   true,
-	"/boxrepo.v1.BoxRepoService/PutFile":                   true,
-	"/boxrepo.v1.BoxRepoService/ListFileHistory":           true,
-	"/boxrepo.v1.BoxRepoService/GetFileAtRef":              true,
-	"/boxrepo.v1.BoxRepoService/GetPushMirror":             true,
-	"/boxrepo.v1.BoxRepoService/DeletePushMirror":          true,
-	"/boxrepo.v1.BoxRepoService/SyncPushMirror":            true,
-	"/oauthclient.v1.OAuthClientService/GetOAuthClient":    true,
-	"/oauthclient.v1.OAuthClientService/DeleteOAuthClient": true,
+	"/warehouse.v1.WarehouseService/CreateWarehouse":       workspace.RateWrite,
+	"/warehouse.v1.WarehouseService/GetWarehouse":          workspace.RateRead,
+	"/warehouse.v1.WarehouseService/ListWarehouses":        workspace.RateRead,
+	"/warehouse.v1.WarehouseService/UpdateWarehouse":       workspace.RateWrite,
+	"/warehouse.v1.WarehouseService/DeleteWarehouse":       workspace.RateWrite,
+	"/workflow.v1.WorkflowService/CreateWorkflow":          workspace.RateWrite,
+	"/workflow.v1.WorkflowService/DeleteWorkflow":          workspace.RateWrite,
+	"/workflow.v1.WorkflowService/GetWorkflow":             workspace.RateRead,
+	"/workflow.v1.WorkflowService/ListWorkflowRuns":        workspace.RateRead,
+	"/workflow.v1.WorkflowService/ListWorkflows":           workspace.RateRead,
+	"/workflow.v1.WorkflowService/SetWorkflowEnabled":      workspace.RateWrite,
+	"/workflow.v1.WorkflowService/TriggerWorkflow":         workspace.RateTrigger,
+	"/workflow.v1.WorkflowService/UpdateWorkflow":          workspace.RateWrite,
+	"/boxrepo.v1.BoxRepoService/ListFiles":                 workspace.RateRead,
+	"/boxrepo.v1.BoxRepoService/GetFile":                   workspace.RateRead,
+	"/boxrepo.v1.BoxRepoService/PutFile":                   workspace.RateWrite,
+	"/boxrepo.v1.BoxRepoService/ListFileHistory":           workspace.RateRead,
+	"/boxrepo.v1.BoxRepoService/GetFileAtRef":              workspace.RateRead,
+	"/boxrepo.v1.BoxRepoService/GetPushMirror":             workspace.RateRead,
+	"/boxrepo.v1.BoxRepoService/DeletePushMirror":          workspace.RateWrite,
+	"/boxrepo.v1.BoxRepoService/SyncPushMirror":            workspace.RateTrigger,
+	"/oauthclient.v1.OAuthClientService/GetOAuthClient":    workspace.RateRead,
+	"/oauthclient.v1.OAuthClientService/DeleteOAuthClient": workspace.RateWrite,
 	// Change and system events, plus the token's own (AuditServer).
-	"/audit.v1.AuditService/ListAuditEvents": true,
-	"/audit.v1.AuditService/GetAuditEvent":   true,
+	"/audit.v1.AuditService/ListAuditEvents": workspace.RateRead,
+	"/audit.v1.AuditService/GetAuditEvent":   workspace.RateRead,
 	// The machine's status: backups, nightly jobs, Argo CD, memory and
 	// disk. Read only, and nothing in it is a credential.
-	"/machine.v1.MachineService/GetMachineStatus": true,
+	"/machine.v1.MachineService/GetMachineStatus": workspace.RateRead,
 }
 
 // accessTokenRefused names what a manage token is refused on purpose, for the
@@ -176,7 +179,7 @@ func procedureMatches(list []string, procedure string) bool {
 // AccessTokenMayCall reports whether a workspace:manage token may call the
 // procedure ("/<service>/<method>").
 func AccessTokenMayCall(procedure string) bool {
-	return accessTokenRPCs[procedure]
+	return accessTokenRPCs[procedure] != ""
 }
 
 type accessTokenKey struct{}
@@ -216,14 +219,17 @@ func refuseAccessToken(ctx context.Context, h http.Header) error {
 // core.NewAuthInterceptor does, or, when tokens is non-nil, a workspace access
 // token with the workspace:manage scope on an RPC accessTokenRPCs allows. A
 // nil tokens refuses every access token, as before access tokens were
-// accepted here.
-func NewWorkspaceAuthInterceptor(user core.UserAuth, tokens AccessTokenAuthenticator) connect.Interceptor {
-	return workspaceAuthInterceptor{user: core.NewAuthInterceptor(user), tokens: tokens}
+// accepted here. A token's calls spend its rate budget in limits (by the
+// class accessTokenRPCs gives the procedure); a sign-in's never do. A nil
+// limits limits nothing.
+func NewWorkspaceAuthInterceptor(user core.UserAuth, tokens AccessTokenAuthenticator, limits *workspace.TokenRateLimiter) connect.Interceptor {
+	return workspaceAuthInterceptor{user: core.NewAuthInterceptor(user), tokens: tokens, limits: limits}
 }
 
 type workspaceAuthInterceptor struct {
 	user   connect.Interceptor
 	tokens AccessTokenAuthenticator
+	limits *workspace.TokenRateLimiter
 }
 
 // refuseTokenPrincipal runs after the sign-in verifier: a sign-in whose
@@ -315,5 +321,21 @@ func (i workspaceAuthInterceptor) authenticate(ctx context.Context, secret, proc
 		return nil, connect.NewError(connect.CodePermissionDenied,
 			errors.New("this access token is for /mcp; the API accepts only tokens with the workspace:manage scope"))
 	}
+	if err := i.limits.Allow(ctx, workspace.AccessTokenRateCaller(t, workspace.RateSurfaceAPI), accessTokenRPCs[procedure]); err != nil {
+		return nil, RateLimitedConnectError(err)
+	}
 	return ContextWithAccessToken(ctx, t), nil
+}
+
+// RateLimitedConnectError is a rate limiter's refusal as the API answers
+// it: RESOURCE_EXHAUSTED (HTTP 429) with a Retry-After header in whole
+// seconds. Any other error passes through.
+func RateLimitedConnectError(err error) error {
+	var rl *workspace.RateLimitedError
+	if !errors.As(err, &rl) {
+		return err
+	}
+	cerr := connect.NewError(connect.CodeResourceExhausted, rl)
+	cerr.Meta().Set("Retry-After", strconv.Itoa(rl.RetryAfterSeconds()))
+	return cerr
 }

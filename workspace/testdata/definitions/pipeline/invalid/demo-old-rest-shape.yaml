@@ -1,0 +1,15 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: Basic Auth test
+dlt_name: Basic Auth test
+source_type: rest_api
+source_config:
+    auth_method: bearer
+    base_url: https://api.example.com
+    pagination: none
+    resources:
+        - endpoint: /basic-auth/user/passwd
+          name: authcheck
+dataset_name: basic_auth_test
+schedule: 0 0 */6 * *
+write_disposition: replace
+enabled: true

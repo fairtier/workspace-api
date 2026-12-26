@@ -1,0 +1,8 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: NYC Taxi Pulse
+repo_ref: main
+trigger_after_pipeline: nyc-taxi-trips
+enabled: true
+schemas:
+    - marts
+    - staging

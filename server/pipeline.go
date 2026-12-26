@@ -185,7 +185,7 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 	if displayName == "" {
 		displayName = req.Msg.Name
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Reques
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
 
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func (s *PipelineServer) RestorePipelineVersion(ctx context.Context, req *connec
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pipeline_id and sha are required"))
 	}
 
-	pre, err := expectedVersion(req.Msg.ExpectedVersion)
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}

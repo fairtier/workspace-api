@@ -196,7 +196,7 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 
 	t.Run("a hand-written file with a reserved dataset is refused, with a notification", func(t *testing.T) {
 		repo := newFakeMirrorRepo(nil)
-		repo.files["pipelines/mine.yaml"] = "id: " + importPipelineID + "\nname: Mine\nsource_type: rest_api\ndataset_name: ' UPLOADS'\nenabled: true\n" +
+		repo.files["pipelines/mine.yaml"] = "display_name: Mine\nsource_type: rest_api\ndataset_name: ' UPLOADS'\nenabled: true\n" +
 			"source_config:\n  client: {base_url: https://example.com}\n  resources:\n    - {name: users, endpoint: {path: users}}\n"
 		repo.shas["pipelines/mine.yaml"] = "shamine"
 		imp, notifier := &fakeImporter{}, &fakeNotifier{}
@@ -314,7 +314,7 @@ func TestPipelineMirror_ImportUnrendered(t *testing.T) {
 
 // Files name their pipeline by their path. Until release B the writer still
 // writes id: and name:, but a reader takes a file with neither: the path is
-// the name, display_name: (or name:) the display name, and the id is minted
+// the name, display_name: the display name, and the id is minted
 // on insert.
 func TestPipelineMirror_ImportByPath(t *testing.T) {
 	ctx := context.Background()
@@ -349,10 +349,15 @@ func TestPipelineMirror_ImportByPath(t *testing.T) {
 			t.Fatalf("dlt name = %q", p.DltName)
 		}
 	})
-	t.Run("no id, a legacy name:", func(t *testing.T) {
-		got, _ := importOne(t, "pipelines/orders.yaml", "name: Orders\ndlt_name: pipeline_x\n"+body)
+	t.Run("a display name and a dlt name", func(t *testing.T) {
+		got, _ := importOne(t, "pipelines/orders.yaml", "display_name: Orders\ndlt_name: pipeline_x\n"+body)
 		if len(got) != 1 || got[0].Name != "orders" || got[0].DisplayName != "Orders" || got[0].DltName != "pipeline_x" {
 			t.Fatalf("imported = %+v", got)
+		}
+	})
+	t.Run("a legacy name: is refused (step 8)", func(t *testing.T) {
+		if got, _ := importOne(t, "pipelines/orders.yaml", "name: Orders\ndlt_name: pipeline_x\n"+body); len(got) != 0 {
+			t.Fatalf("imported = %+v, want none", got)
 		}
 	})
 	t.Run("no display name shows the name", func(t *testing.T) {
@@ -363,19 +368,25 @@ func TestPipelineMirror_ImportByPath(t *testing.T) {
 	})
 	t.Run("a display name another pipeline has shows the name", func(t *testing.T) {
 		other := workspace.Pipeline{ID: "5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f", CustomerSlug: "acme", Name: "orders-old", DisplayName: "Orders", DltName: "pipeline_y"}
-		got, _ := importOne(t, "pipelines/orders.yaml", "name: Orders\ndlt_name: pipeline_x\n"+body, other)
+		got, _ := importOne(t, "pipelines/orders.yaml", "display_name: Orders\ndlt_name: pipeline_x\n"+body, other)
 		if len(got) != 1 || got[0].DisplayName != "orders" {
 			t.Fatalf("imported = %+v", got)
 		}
 	})
 	t.Run("a path that is not a name is refused", func(t *testing.T) {
-		got, notes := importOne(t, "pipelines/My_Orders.yaml", "name: Orders\n"+body)
+		got, notes := importOne(t, "pipelines/My_Orders.yaml", "display_name: Orders\n"+body)
 		// Logged, like every file the import cannot parse into a pipeline.
 		if len(got) != 0 || len(notes.notes) != 0 {
 			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
 		}
 	})
-	t.Run("an id that is not a UUID is refused", func(t *testing.T) {
+	t.Run("a file its schema refuses is refused with a notification", func(t *testing.T) {
+		got, notes := importOne(t, "pipelines/orders.yaml", "display_name: Orders\nowner: me\n"+body)
+		if len(got) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "owner") {
+			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
+		}
+	})
+	t.Run("an id: line is refused, a UUID or not", func(t *testing.T) {
 		got, notes := importOne(t, "pipelines/orders.yaml", "id: nope\n"+body)
 		if len(got) != 0 {
 			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
@@ -388,9 +399,8 @@ func TestPipelineMirror_ImportByPath(t *testing.T) {
 			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
 		}
 	})
-	t.Run("the name taken by another id is refused", func(t *testing.T) {
-		mine := workspace.Pipeline{ID: importPipelineID, CustomerSlug: "acme", Name: "orders", DisplayName: "Orders"}
-		got, notes := importOne(t, "pipelines/orders.yaml", "id: 5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f\n"+body, mine)
+	t.Run("an id: line is refused, its own pipeline's or not", func(t *testing.T) {
+		got, notes := importOne(t, "pipelines/orders.yaml", "id: 5b1c7d2e-1f3a-4c6b-8e9d-0a1b2c3d4e5f\n"+body)
 		if len(got) != 0 {
 			t.Fatalf("imported = %+v, notes = %+v", got, notes.notes)
 		}

@@ -1,0 +1,8 @@
+source_type: rest_api
+source_config:
+    client:
+        base_url: https://api.example.com
+        base: x
+    resources: [posts]
+dataset_name: raw
+enabled: true

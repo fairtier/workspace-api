@@ -233,6 +233,8 @@ var auditHTTPRoutes = map[string]auditSpec{
 	"/readyz":                 none,
 	// Discovery documents.
 	"GET /.well-known/fairtier-workspace": none,
+	// The definition files' JSON Schemas, the same for every workspace.
+	definitionSchemaRoute: none,
 }
 
 // auditSpecFor is the classification of a procedure; an unknown one is

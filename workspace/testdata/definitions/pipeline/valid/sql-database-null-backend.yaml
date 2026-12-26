@@ -1,0 +1,5 @@
+source_type: sql_database
+source_config:
+    backend: null
+dataset_name: shop
+enabled: true

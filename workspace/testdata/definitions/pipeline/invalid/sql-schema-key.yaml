@@ -1,0 +1,5 @@
+source_type: sql_database
+source_config:
+    schema: public
+dataset_name: raw
+enabled: true

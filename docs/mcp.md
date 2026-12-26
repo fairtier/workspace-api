@@ -42,6 +42,7 @@ A workspace, as the tools describe it to the agent:
 | `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`) or `rill`. |
 | `read_repo_file` | read | One file's content and blob sha (files up to 256 KB). |
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
+| `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
 | `trigger_pipeline` | write | Queue a pipeline run now (a run already queued or running is returned instead). |
@@ -183,7 +184,9 @@ Workflows are files too (`workflows/<name>.yaml` in the `transformations`
 repository, see [workflows.md](./workflows.md#workflows-as-files)), and that
 repository is on the repo tools' allowlist, so an agent with the write scope
 *can* author one with `write_repo_file`: the path is the workflow's name, and
-steps name targets by theirs (`pipeline: orders`), no id needed. Agents should still use
+steps name targets by theirs (`pipeline: orders`), no id needed, and
+`get_file_schema` gives the file's JSON Schema (an unknown key is refused).
+Agents should still use
 **`create_workflow` / `update_workflow`**, and the tool descriptions say so:
 
 - the API validates **on the call** and answers with the offending field; a

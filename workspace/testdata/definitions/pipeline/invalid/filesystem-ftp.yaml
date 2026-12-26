@@ -1,0 +1,5 @@
+source_type: filesystem
+source_config:
+    bucket_url: ftp://example.com/x/
+dataset_name: raw
+enabled: true

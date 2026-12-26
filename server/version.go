@@ -31,6 +31,21 @@ func expectedVersion(s string) (workspace.Precondition, error) {
 	return workspace.IfVersion(v), nil
 }
 
+// requiredVersion is expectedVersion for the writes that must name the
+// version they were made against (workspace as code, step 8): an update or
+// delete of a pipeline, transformation, workflow, connection or warehouse.
+// Every client of the release sends it: the Console since 0.30.0, the MCP
+// tools, which read before they write. The push mirror, the OAuth client and
+// the catalog service accounts still take an empty one, because the Console
+// does not send theirs yet.
+func requiredVersion(s string) (workspace.Precondition, error) {
+	if s == "" {
+		return workspace.Precondition{}, connect.NewError(connect.CodeInvalidArgument,
+			errors.New("expected_version is required: send the version the resource had when you read it (its version field), so a change made since is refused rather than overwritten"))
+	}
+	return expectedVersion(s)
+}
+
 // versionConflictError is the ABORTED of a write refused as stale, with the
 // current version in a VersionConflict detail.
 func versionConflictError(err error, conflict *workspace.ErrVersionConflict) error {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -137,14 +136,11 @@ type WorkflowMirror struct {
 }
 
 // workflowFile is the YAML shape of one workflow definition. The file names
-// its workflow by its path (workflows/<name>.yaml). Since release B of
-// workspace as code the mirror writes no id: and no name:, and the display
-// name as display_name:. Readers still take id: (ignored: the path is the
-// identity) and name: as the display name of an older file, until strict
-// schemas.
+// its workflow by its path (workflows/<name>.yaml), carries its display name
+// as display_name:, and no id: (release B of workspace as code). Its schema
+// is the published one (definition_schema.go), checked before a file is read
+// (parseWorkflowFile).
 type workflowFile struct {
-	ID          string `yaml:"id,omitempty"`
-	Name        string `yaml:"name,omitempty"`
 	DisplayName string `yaml:"display_name,omitempty"`
 	Description string `yaml:"description,omitempty"`
 	// Schedule is a five-field cron expression (UTC); empty = manual only.
@@ -152,6 +148,9 @@ type workflowFile struct {
 	// Enabled defaults to true when left out, as CreateWorkflow does.
 	Enabled *bool              `yaml:"enabled,omitempty"`
 	Steps   []workflowFileStep `yaml:"steps"`
+
+	// doc is the file as its schema checks it (parseWorkflowFile).
+	doc any
 }
 
 // workflowFileStep names exactly one target by its file slug.
@@ -251,6 +250,9 @@ func (m *WorkflowMirror) converge(ctx context.Context, client RepoFileClient, cu
 		return fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
 	existing := workflowTreeYAML(tree)
+	if err := convergeDefinitionSchema(ctx, client, transformationsRepo, tree, DefinitionWorkflow); err != nil {
+		return err
+	}
 	for _, filePath := range sortedPaths(desired) {
 		if err := m.upsertFile(ctx, client, customerSlug, filePath, desired[filePath], existing, defRenders, author); err != nil {
 			return err
@@ -259,27 +261,21 @@ func (m *WorkflowMirror) converge(ctx context.Context, client RepoFileClient, cu
 	return m.deleteStale(ctx, client, existing, desired, ours, author)
 }
 
-// ownedWorkflows identifies the files a converge may collect: those of the
-// workflows this database has (a stale copy after a move) or has just
-// deleted — by id, or by the name its path gives it for a hand-written file
-// that never carried an id (the adopt pass imported it under a minted one).
+// ownedWorkflows identifies the files a converge may collect: those at the
+// path of a workflow this database has or has just deleted.
 type ownedWorkflows struct {
-	ids, names map[string]bool
+	names map[string]bool
 }
 
 func newOwnedWorkflows(workflows []Workflow) ownedWorkflows {
-	o := ownedWorkflows{ids: map[string]bool{}, names: map[string]bool{}}
+	o := ownedWorkflows{names: map[string]bool{}}
 	for _, w := range workflows {
-		o.ids[string(w.ID)] = true
 		o.names[w.Name] = true
 	}
 	return o
 }
 
-func (o ownedWorkflows) owns(id, filePath string) bool {
-	if id != "" {
-		return o.ids[id]
-	}
+func (o ownedWorkflows) owns(filePath string) bool {
 	return o.names[fileStem(workflowsDir, filePath)]
 }
 
@@ -294,14 +290,7 @@ func (m *WorkflowMirror) deleteStale(ctx context.Context, client RepoFileClient,
 		if _, ok := desired[filePath]; ok {
 			continue
 		}
-		content, _, err := client.GetContents(ctx, transformationsRepo, filePath)
-		if err != nil {
-			return fmt.Errorf("get %s: %w", filePath, err)
-		}
-		var f struct {
-			ID string `yaml:"id"`
-		}
-		if yaml.Unmarshal([]byte(content), &f) != nil || !ours.owns(f.ID, filePath) {
+		if !ours.owns(filePath) {
 			continue // not provably ours to delete
 		}
 		msg := fmt.Sprintf("Delete %s", filePath)
@@ -447,7 +436,9 @@ func (m *WorkflowMirror) loadTargetKeys(ctx context.Context, customerSlug string
 
 // pipelineKey is the key a rendered file names a pipeline step by. A target
 // the listing did not include (created between the two reads) falls back to
-// its id, which resolve accepts too.
+// its id. resolve no longer accepts an id (step 8), so such a file would be
+// refused if adopted; it is a render of this converge, which the next one
+// rewrites by name before anything reads it back as an edit.
 func (k *workflowTargetKeys) pipelineKey(id PipelineID) string {
 	if slug, ok := k.pipelineSlug[id]; ok {
 		return slug
@@ -463,9 +454,8 @@ func (k *workflowTargetKeys) transformationKey(id TransformationID) string {
 }
 
 // resolve maps a file step to a WorkflowStep, or returns the user-facing
-// reason it cannot. A key is a target's name (its file slug); a target's id
-// is still accepted, as in files before release B of workspace as code,
-// until strict schemas.
+// reason it cannot. A key is a target's name (its file slug), never its id
+// (since step 8 of workspace as code).
 func (k *workflowTargetKeys) resolve(i int, s workflowFileStep) (WorkflowStep, string) {
 	switch {
 	case s.Pipeline != "" && s.Transformation != "":
@@ -474,16 +464,10 @@ func (k *workflowTargetKeys) resolve(i int, s workflowFileStep) (WorkflowStep, s
 		if id, ok := k.pipelineBySlug[s.Pipeline]; ok {
 			return NewWorkflowStep(StepKindPipeline, string(id)), ""
 		}
-		if _, ok := k.pipelineSlug[PipelineID(s.Pipeline)]; ok {
-			return NewWorkflowStep(StepKindPipeline, s.Pipeline), ""
-		}
 		return WorkflowStep{}, fmt.Sprintf("step %d names pipeline %q, which does not exist in this workspace (use the file name of pipelines/<name>.yaml without .yaml)", i+1, s.Pipeline)
 	case s.Transformation != "":
 		if id, ok := k.transformBySlug[s.Transformation]; ok {
 			return NewWorkflowStep(StepKindTransformation, string(id)), ""
-		}
-		if _, ok := k.transformationSlug[TransformationID(s.Transformation)]; ok {
-			return NewWorkflowStep(StepKindTransformation, s.Transformation), ""
 		}
 		return WorkflowStep{}, fmt.Sprintf("step %d names transformation %q, which does not exist in this workspace (use the file name of transformations/<name>.yaml without .yaml)", i+1, s.Transformation)
 	default:
@@ -538,7 +522,7 @@ func renderWorkflowFile(w *Workflow, keys *workflowTargetKeys) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
-	return pipelineFileHeader + string(out), nil
+	return definitionFileHeader(DefinitionWorkflow) + string(out), nil
 }
 
 // workflowFileSlugs assigns each workflow its file slug: its name, which is
@@ -560,15 +544,21 @@ var yamlTypeNoise = regexp.MustCompile(` in type \S+`)
 
 // parseWorkflowFile strictly parses a workflow file: an unknown key (a
 // misspelt "pipline:") is an error rather than a silently dropped step. It
-// returns the user-facing reason on failure.
+// returns the user-facing reason on failure. The published schema is checked
+// once the validator has passed (workflowFromFile), so its messages, which
+// name the workflow's own rules, come first.
 func parseWorkflowFile(content string) (*workflowFile, string) {
+	doc, reason := decodeDefinition(content)
+	if reason != "" {
+		return nil, reason
+	}
+	if reason := retiredKeyReason(DefinitionWorkflow, doc); reason != "" {
+		return nil, reason
+	}
 	dec := yaml.NewDecoder(strings.NewReader(content))
 	dec.KnownFields(true)
-	var f workflowFile
+	f := workflowFile{doc: doc}
 	if err := dec.Decode(&f); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, "the file is empty"
-		}
 		return nil, "the file is not a valid workflow definition (" + yamlTypeNoise.ReplaceAllString(err.Error(), "") + ")"
 	}
 	return &f, ""
@@ -585,7 +575,7 @@ func (m *WorkflowMirror) workflowFromFile(ctx context.Context, f *workflowFile, 
 		ID:           id,
 		CustomerSlug: customerSlug,
 		Name:         name,
-		DisplayName:  cmp.Or(strings.TrimSpace(f.DisplayName), strings.TrimSpace(f.Name), displayFallback),
+		DisplayName:  cmp.Or(strings.TrimSpace(f.DisplayName), displayFallback),
 		Description:  f.Description,
 		Schedule:     f.Schedule,
 		Enabled:      f.Enabled == nil || *f.Enabled,
@@ -604,6 +594,9 @@ func (m *WorkflowMirror) workflowFromFile(ctx context.Context, f *workflowFile, 
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("validate workflow file: %w", err)
+	}
+	if reason, err := schemaReason(DefinitionWorkflow, f.doc); err != nil || reason != "" {
+		return nil, reason, err
 	}
 	return w, "", nil
 }

@@ -687,7 +687,10 @@ func validateDefinition(p *Pipeline, currentDataset string) error {
 	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
 		return err
 	}
-	return validatePipelineSourceConfig(p)
+	if err := validatePipelineSourceConfig(p); err != nil {
+		return err
+	}
+	return checkPipelineDocument(p)
 }
 
 // validateUpdate is validateSave for an update, which then carries over the

@@ -10,7 +10,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"gopkg.in/yaml.v3"
 )
 
 // Adopt-on-drift (control-plane/workspace-split Phase 2B): the box's
@@ -297,9 +296,9 @@ func (m *PipelineMirror) datasetTaken(ctx context.Context, customerSlug, dataset
 // the current row. It returns the pipeline to store, or nil with a
 // user-facing reason the edit cannot be adopted.
 func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, string) {
-	var f pipelineFile
-	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
-		return nil, "the file is not valid YAML"
+	f, reason, err := parsePipelineFile(content)
+	if err != nil || reason != "" {
+		return nil, cmpOr(reason, "its schema could not be checked")
 	}
 	if reason := adoptedIdentityChange(f, current); reason != "" {
 		return nil, reason
@@ -346,17 +345,13 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 // adoptedIdentityChange is why an edit cannot be adopted because it changes
 // what the pipeline is rather than how it runs, or "" when it does not.
 func adoptedIdentityChange(f pipelineFile, current *Pipeline) string {
-	// The path names the pipeline; an id: the file still carries must be its.
-	if f.ID != "" && f.ID != string(current.ID) {
-		return "the file's id field does not match this pipeline"
-	}
 	// The worker reads the file, not this row, and without a dlt_name line it
 	// runs the pipeline under its display name (or its id's name): a file
 	// rendered before the field existed is fine while that is the same name.
 	// Any other name makes the worker start the pipeline over, without its
 	// load state; putting the line back keeps the state it had. (Postgres
 	// names every row, so only a test's row has no dlt name to compare.)
-	if name, _ := importedDltName(f.DltName, &Pipeline{ID: current.ID, Name: current.Name, DisplayName: fileDisplayName(f)}); current.DltName != "" && name != current.DltName {
+	if name, _ := importedDltName(f.DltName, &Pipeline{ID: current.ID, Name: current.Name, DisplayName: f.DisplayName}); current.DltName != "" && name != current.DltName {
 		return "the file changes the name dlt keeps the pipeline's load state under, which cannot change; put back the line dlt_name: " + current.DltName
 	}
 	if f.SourceType != current.SourceType {

@@ -1260,11 +1260,12 @@ type UpdatePipelineRequest struct {
 	// cannot change, so any other value is refused (INVALID_ARGUMENT) and
 	// nothing is saved; empty is not checked.
 	Slug string `protobuf:"bytes,13,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Optional: the version (Pipeline.version) this update was made
+	// Required: the version (Pipeline.version) this update was made
 	// against. When the pipeline has changed since, nothing is written and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-	// the current version: read it again and redo the change. Empty is not
-	// checked (a client that sends none overwrites whatever is there).
+	// the current version: read it again and redo the change. Empty is refused
+	// with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,14,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	// Attach the workspace Connection of this slug, in place of
 	// source_credentials naming it by id (see CreatePipelineRequest). Empty
@@ -1457,11 +1458,12 @@ func (x *UpdatePipelineResponse) GetPipeline() *Pipeline {
 type DeletePipelineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Optional: the version (Pipeline.version) this delete was made
+	// Required: the version (Pipeline.version) this delete was made
 	// against. When the pipeline has changed since, nothing is written and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-	// the current version: read it again and redo the change. Empty is not
-	// checked (a client that sends none overwrites whatever is there).
+	// the current version: read it again and redo the change. Empty is refused
+	// with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -1639,11 +1641,12 @@ func (x *ListPipelineDependantsResponse) GetDependants() []*Dependant {
 type PurgePipelineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Optional: the version (Pipeline.version) this purge was made
+	// Required: the version (Pipeline.version) this purge was made
 	// against. When the pipeline has changed since, nothing is written and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-	// the current version: read it again and redo the change. Empty is not
-	// checked (a client that sends none overwrites whatever is there).
+	// the current version: read it again and redo the change. Empty is refused
+	// with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -1991,11 +1994,12 @@ type RestorePipelineVersionRequest struct {
 	PipelineId string                 `protobuf:"bytes,1,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
 	// Commit sha from ListPipelineVersions.
 	Sha string `protobuf:"bytes,2,opt,name=sha,proto3" json:"sha,omitempty"`
-	// Optional: the version (Pipeline.version) this restore was made
+	// Required: the version (Pipeline.version) this restore was made
 	// against. When the pipeline has changed since, nothing is written and the
 	// call fails with ABORTED and a pipeline.v1.VersionConflict detail carrying
-	// the current version: read it again and redo the change. Empty is not
-	// checked (a client that sends none overwrites whatever is there).
+	// the current version: read it again and redo the change. Empty is refused
+	// with INVALID_ARGUMENT (since workspace-api 0.65.0; before, it was not
+	// checked).
 	ExpectedVersion string `protobuf:"bytes,3,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

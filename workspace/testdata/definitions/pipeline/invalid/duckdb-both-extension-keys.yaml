@@ -1,0 +1,6 @@
+source_type: duckdb
+source_config:
+    extension: mysql
+    extensions: [mysql]
+dataset_name: raw
+enabled: true

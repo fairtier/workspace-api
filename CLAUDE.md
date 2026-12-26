@@ -13,13 +13,20 @@ model, the workflow file format and the worker contract;
 `docs/dashboards.md` for how a save to the `rill` repo is checked against Rill;
 `docs/pipeline-sources.md` for the rest_api source format, its `$secret`
 references and the origin binding of its credentials — its JSON Schema is
-generated in dlt-worker and vendored, never edited here). Pipelines,
+generated in dlt-worker and vendored, never edited here). The three file
+kinds' own JSON Schemas are generated here from the validators
+(`workspace/definition_schema.go`), committed in `schemas/` (`make schemas`)
+and checked against a corpus (`workspace/testdata/definitions`): a rule added
+to a validator goes into the schema builder too, or into
+`definitionSchemaGaps` when a schema cannot state it; README § "Definition
+file schemas". Pipelines,
 transformations and workflows are all mirrored to the box's git repos and
 adopted back (`workspace/*mirror*.go`); workflow files name steps by the
 targets' file slugs, never ids — keep the mirror and the API on the one
 validator (`ValidateWorkflowDefinition`). Transformation and workflow files
 carry no `id:` either (release B): the path is the identity, so a moved file
-is a create plus a delete; readers ignore an `id:` line on an edit. A pipeline's file slug is its
+is a create plus a delete; since step 8 (0.65.0) the readers refuse `id:`
+and `name:` lines, ids where a name belongs and unknown keys. A pipeline's file slug is its
 immutable `Name` (`slug` on the wire; the proto's `name` field stays the
 display name for old clients); `DisplayName` is the label a rename changes —
 see README § "Pipeline names and the name dlt gets". The mirror writes no
@@ -31,8 +38,8 @@ line is applied back through one function,
 `applyFileConnection` (`workspace/pipelineconnection.go`; README § "The
 connection a pipeline uses"). Connections and warehouses have the same
 `Name`/`DisplayName` split (migration 000022): the line names the
-connection's immutable name, and `connectionIndex.resolve` still takes a
-display name until the file format is published. What the adopt passes
+connection's immutable name, the only form `connectionIndex.resolve`
+takes. What the adopt passes
 must not lose across a restart is in the database, never in a mirror's
 memory: a held display name on the render row (`PendingDisplayName`), a
 pipeline whose credential file an attach has not reached

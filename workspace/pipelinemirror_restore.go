@@ -7,8 +7,6 @@ import (
 	"path"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Archive is reversible by dlt_name (workspace as code, "Rename, delete,
@@ -104,11 +102,13 @@ type restoreTarget struct {
 // or carrying no dlt_name a row can be brought back by.
 func findRestoreTarget(content, filePath string, c restoreCandidates) (restoreTarget, bool) {
 	var t restoreTarget
-	if yaml.Unmarshal([]byte(content), &t.file) != nil {
+	f, reason, err := parsePipelineFile(content)
+	if err != nil || reason != "" {
 		return t, false
 	}
+	t.file = f
 	t.name = strings.TrimSuffix(path.Base(filePath), ".yaml")
-	dltName, ok := importedDltName(t.file.DltName, &Pipeline{ID: PipelineID(t.file.ID), Name: t.name, DisplayName: fileDisplayName(t.file)})
+	dltName, ok := importedDltName(t.file.DltName, &Pipeline{Name: t.name, DisplayName: t.file.DisplayName})
 	if !ok {
 		return t, false
 	}
@@ -229,12 +229,9 @@ func (m *PipelineMirror) storeRestored(ctx context.Context, client RepoFileClien
 }
 
 // restorablePipeline is the row a file brings back: the file's definition,
-// checked as an adopted edit is, on the row's id, dlt_name and credentials,
+// checked as an adopted edit is, on the row's dlt_name and credentials,
 // under the file's name. nil with a reason when the file can't bring it back.
 func (m *PipelineMirror) restorablePipeline(ctx context.Context, t restoreTarget, current *Pipeline, taken importedSet[PipelineID]) (*Pipeline, string, error) {
-	if t.file.ID != "" && t.file.ID != string(current.ID) {
-		return nil, "it carries the dlt_name of the pipeline " + current.DisplayName + " but another pipeline's id; remove the id line or put back " + string(current.ID), nil
-	}
 	p, err := pipelineFromFile(current.ID, t.file)
 	if err != nil {
 		return nil, "the file's source_config cannot be read", nil

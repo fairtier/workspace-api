@@ -57,11 +57,11 @@ func TestPipelineServer_Archive(t *testing.T) {
 		t.Fatalf("archived list: %+v, %v", gone, err)
 	}
 
-	_, err = srv.PurgePipeline(ctx, connect.NewRequest(&pipelinev1.PurgePipelineRequest{Id: "gone-1"}))
+	_, err = srv.PurgePipeline(ctx, connect.NewRequest(&pipelinev1.PurgePipelineRequest{Id: "gone-1", ExpectedVersion: "0"}))
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("purge by a member: %v", err)
 	}
-	_, err = srv.PurgePipeline(ctx, connect.NewRequest(&pipelinev1.PurgePipelineRequest{}))
+	_, err = srv.PurgePipeline(ctx, connect.NewRequest(&pipelinev1.PurgePipelineRequest{ExpectedVersion: "0"}))
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("purge without an id: %v", err)
 	}

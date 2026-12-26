@@ -217,7 +217,8 @@ func TestReleaseB_StartupConvergeRewritesReleaseAFiles(t *testing.T) {
 	}
 	stampRenders(t, f)
 
-	// other.yaml moved by hand to other-2.yaml with its release A id: line.
+	// other.yaml moved by hand to other-2.yaml with its release A id: line
+	// (and enabled:, which every rendered file carries).
 	repo["transformations/other-2.yaml"] = "id: " + string(other.ID) + "\nname: other\nrepo_ref: main\nenabled: true\n"
 	delete(repo, "transformations/other.yaml")
 
@@ -237,12 +238,22 @@ func TestReleaseB_StartupConvergeRewritesReleaseAFiles(t *testing.T) {
 	if _, err := f.r.GetTransformation(ctx, other.ID); !errors.Is(err, workspace.ErrTransformationNotFound) {
 		t.Errorf("the moved transformation's old row: err = %v, want deleted", err)
 	}
-	moved, err := f.r.GetTransformationByName(ctx, f.slug, "other-2")
-	if err != nil || moved.ID == other.ID {
-		t.Fatalf("moved = %+v, %v; want a new transformation", moved, err)
+	// The hand-moved file kept its release A id: line, which step 8 refuses:
+	// it is kept for its author and said once.
+	if _, err := f.r.GetTransformationByName(ctx, f.slug, "other-2"); !errors.Is(err, workspace.ErrTransformationNotFound) {
+		t.Errorf("a file with an id: line was imported: err = %v", err)
 	}
-	if c := repo["transformations/other-2.yaml"]; strings.Contains(c, "id:") {
-		t.Errorf("startup converge kept the id: line:\n%s", c)
+	if c := repo["transformations/other-2.yaml"]; !strings.Contains(c, "id: ") {
+		t.Errorf("the refused file was rewritten:\n%s", c)
+	}
+	refused := 0
+	for _, n := range f.notes.notes {
+		if strings.Contains(n.Body, "other-2.yaml") && strings.Contains(n.Body, "has an id: line") {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Errorf("want the refusal said once, got %+v", f.notes.notes)
 	}
 }
 

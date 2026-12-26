@@ -7,15 +7,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
-	"gopkg.in/yaml.v3"
 )
 
 // Hydration for transformations — the twin of the pipeline import pass (see
 // pipelinemirror_import.go): every transformations/<name>.yaml this database
-// does not track yet becomes a row named by the file's stem, keeping the
-// file's id when it has one that no other transformation has (importID). Read-only toward
+// does not track yet becomes a row named by the file's stem, under a minted
+// id. Read-only toward
 // the repo, never deletes, and enabled only by wiring Importer (the box binary
 // does; central does not).
 //
@@ -87,7 +84,11 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 		return false, err
 	}
 	if t == nil {
-		m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
+		if schemaRefusal(DefinitionTransformation, content, reason) {
+			m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
+		} else {
+			m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
+		}
 		return false, nil
 	}
 	ev, err := beginGitChange(ctx, client, customerSlug, gitImport, transformationsRepo, filePath, "", blobSHA)
@@ -124,17 +125,16 @@ func (m *TransformationMirror) importFile(ctx context.Context, client RepoFileCl
 // in the adopt path.
 //
 // The path names the transformation: transformations/<name>.yaml, a lowercase
-// DNS label. id: is optional (a file without one, or with another
-// transformation's, gets an id minted on insert); the display name is
-// display_name:, else name:, else the name.
+// DNS label; its id is minted on insert, and the display name is
+// display_name:, else the name.
 func (m *TransformationMirror) parseImportableTransformation(ctx context.Context, content, customerSlug, filePath string, taken importedSet[TransformationID], trackedNames map[string]bool) (*Transformation, string, error) {
-	var f transformationFile
-	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
-		return nil, "the file is not valid YAML", nil
-	}
 	name := fileStem(transformationsDir, filePath)
-	if skip, reason := importTransformationIdentity(f, name, taken, trackedNames); skip {
+	if skip, reason := importTransformationIdentity(name, taken, trackedNames); skip {
 		return nil, reason, nil
+	}
+	f, reason, err := parseTransformationFile(content)
+	if err != nil || reason != "" {
+		return nil, reason, err
 	}
 	trigger, reason, err := m.fileRepoAndTrigger(ctx, f, customerSlug)
 	if err != nil || reason != "" {
@@ -145,18 +145,8 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 		return nil, reason, err
 	}
 
-	// Display names are unique (as names were before migration 000018): one
-	// already taken, or none, shows the name instead; a taken one is tried
-	// again after this pass's deletions (pendingDisplayNames).
-	displayName, wanted := f.displayName(), ""
-	if displayName == "" || taken.displayNames[displayName] {
-		if displayName != name {
-			wanted = displayName
-		}
-		displayName = name
-	}
+	displayName, wanted := importedDisplayName(f.displayName(), name, taken.displayNames)
 	t := &Transformation{
-		ID:                       importID(f, taken),
 		CustomerSlug:             customerSlug,
 		Name:                     name,
 		DisplayName:              displayName,
@@ -177,18 +167,29 @@ func (m *TransformationMirror) parseImportableTransformation(ctx context.Context
 	return t, "", nil
 }
 
-// importTransformationIdentity checks the file's name and id. skip says not
+// importedDisplayName is the display name an imported file gets, and the one
+// it waits for. Display names are unique (as names were before migration
+// 000018): one already taken, or none, shows the name instead; a taken one is
+// tried again after this pass's deletions (pendingDisplayNames).
+func importedDisplayName(fromFile, name string, taken map[string]bool) (displayName, wanted string) {
+	if fromFile != "" && !taken[fromFile] {
+		return fromFile, ""
+	}
+	if fromFile != name {
+		wanted = fromFile
+	}
+	return name, wanted
+}
+
+// importTransformationIdentity checks the file's name. skip says not
 // to import it: with a reason, a refusal; without one, the file of a
 // transformation that already has its row.
-func importTransformationIdentity(f transformationFile, name string, taken importedSet[TransformationID], trackedNames map[string]bool) (skip bool, reason string) {
+func importTransformationIdentity(name string, taken importedSet[TransformationID], trackedNames map[string]bool) (skip bool, reason string) {
 	if name == "" {
 		return true, nestedFileMsg("transformation", transformationsDir)
 	}
 	if !ValidResourceName(name) {
 		return true, "the file name is not a valid transformation name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
-	}
-	if f.ID != "" && uuid.Validate(f.ID) != nil {
-		return true, "the file's id is not a valid id; remove the line or put back the one it had"
 	}
 	if taken.names[name] {
 		if !trackedNames[name] {
@@ -197,18 +198,6 @@ func importTransformationIdentity(f transformationFile, name string, taken impor
 		return true, fmt.Sprintf("another transformation already has the name %q", name)
 	}
 	return false, ""
-}
-
-// importID is the id a new transformation takes from its file: the file's
-// id: when no transformation has it, else none (one is minted on insert). A
-// file moved or copied from another transformation's path still carries that
-// one's id (files before release B of workspace as code do), and is a new
-// transformation: the path is the identity.
-func importID(f transformationFile, taken importedSet[TransformationID]) TransformationID {
-	if f.ID == "" || taken.ids[TransformationID(f.ID)] {
-		return ""
-	}
-	return TransformationID(f.ID)
 }
 
 // importSchemas checks a file's schemas for import. A clash with a pipeline
@@ -244,9 +233,8 @@ type triggerPipeline struct {
 	name string
 }
 
-// importableTrigger resolves the file's trigger_after_pipeline: the pipeline's
-// name, as the mirror writes it since release B, or its id, as files before
-// it carry it. The pipeline
+// importableTrigger resolves the file's trigger_after_pipeline, the pipeline's
+// name (since step 8 of workspace as code, never its id). The pipeline
 // import runs first in the same sweep, so a chained pipeline is normally
 // already there; a missing one would violate the FK, and a cross-tenant one is
 // refused for the same reason the adopt path refuses it.
@@ -255,16 +243,6 @@ func (m *TransformationMirror) importableTrigger(ctx context.Context, ref, custo
 		return triggerPipeline{}, "", nil
 	}
 	const missing = "the file's trigger_after_pipeline names no pipeline of this workspace (use the file name of pipelines/<name>.yaml without .yaml)"
-	if uuid.Validate(ref) == nil {
-		p, err := m.Pipelines.GetPipeline(ctx, PipelineID(ref))
-		if err == nil && p.CustomerSlug == customerSlug {
-			return triggerPipeline{p.ID, p.Name}, "", nil
-		}
-		if err != nil && !errors.Is(err, ErrPipelineNotFound) {
-			return triggerPipeline{}, "", fmt.Errorf("get trigger pipeline: %w", err)
-		}
-		// Not an id here: a pipeline may still be named like one.
-	}
 	if !ValidPipelineName(ref) {
 		return triggerPipeline{}, missing, nil
 	}
@@ -276,6 +254,31 @@ func (m *TransformationMirror) importableTrigger(ctx context.Context, ref, custo
 		return triggerPipeline{}, "", fmt.Errorf("get trigger pipeline: %w", err)
 	}
 	return triggerPipeline{p.ID, p.Name}, "", nil
+}
+
+// refuseImport is reportImportSkip for a file its schema refuses, which also
+// raises a notification (see PipelineMirror.importFile).
+func (m *TransformationMirror) refuseImport(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {
+	if !m.importSkips.firstReport(filePath, blobSHA) {
+		return
+	}
+	recordGitRefusal(ctx, client, customerSlug, gitImportRefused, transformationsRepo, filePath, "", blobSHA, "invalid_argument")
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "transformation file not imported", "path", filePath, "reason", reason)
+	}
+	if m.Notifications == nil {
+		return
+	}
+	n := Notification{
+		CustomerSlug: customerSlug,
+		Type:         "info",
+		Title:        "Transformation file could not be added",
+		Body:         fmt.Sprintf("%s in your workspace repo was not added to the Console: %s. Fix the file and commit it again.", filePath, reason),
+		Link:         "/transformations",
+	}
+	if err := m.Notifications.Notify(ctx, n); err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "notify refused import", "path", filePath, "err", err)
+	}
 }
 
 func (m *TransformationMirror) reportImportSkip(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {

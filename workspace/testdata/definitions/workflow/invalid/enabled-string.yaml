@@ -1,0 +1,3 @@
+enabled: 'no'
+steps:
+  - pipeline: orders

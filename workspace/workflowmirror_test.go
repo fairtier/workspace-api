@@ -258,7 +258,7 @@ func TestWorkflowMirror_RoundTrip(t *testing.T) {
 		t.Fatalf("no %s; files: %v", nightlyPath, workflowFiles(fx.repo))
 	}
 	// Release B: no id:, the display name as display_name:, steps by name.
-	want := renderedHeader + `display_name: Nightly
+	want := renderedHeader + "# yaml-language-server: $schema=../.fairtier/schemas/workflow.schema.json\n" + `display_name: Nightly
 schedule: 0 2 * * *
 enabled: true
 steps:
@@ -303,7 +303,7 @@ func TestWorkflowMirror_AdoptsHandEdit(t *testing.T) {
 
 	// What a person (or an agent) writes: no header, no id, reordered steps,
 	// one added, a new schedule, disabled.
-	fx.repo.tamper(nightlyPath, `name: Nightly
+	fx.repo.tamper(nightlyPath, `display_name: Nightly
 description: orders first, then the marts
 schedule: 30 3 * * 1-5
 enabled: false
@@ -349,15 +349,17 @@ func TestWorkflowMirror_RefusesInvalidEdits(t *testing.T) {
 	cases := []struct {
 		name, content, reason string
 	}{
-		{"unresolvable pipeline", "name: Nightly\nsteps:\n  - pipeline: no-such-thing\n", `pipeline "no-such-thing", which does not exist`},
-		{"another tenant's pipeline by id", "name: Nightly\nsteps:\n  - pipeline: " + pipeEvil + "\n", "which does not exist"},
-		{"misspelt key", "name: Nightly\nsteps:\n  - pipline: orders\n", "field pipline not found"},
-		{"duplicate target", "name: Nightly\nsteps:\n  - pipeline: orders\n  - pipeline: orders\n", "step 2: this pipeline is already step 1"},
-		{"cron macro", "name: Nightly\nschedule: '@daily'\nsteps:\n  - pipeline: orders\n", `use "0 0 * * *" instead`},
-		{"no steps", "name: Nightly\nsteps: []\n", "at least one step"},
-		{"both kinds in a step", "name: Nightly\nsteps:\n  - pipeline: orders\n    transformation: nightly-marts\n", "names both"},
-		{"not yaml", ": [", "not a valid workflow definition"},
-		{"too many steps", "name: Nightly\nsteps:\n" + strings.Repeat("  - pipeline: orders\n", 21), "at most 20 steps"},
+		{"unresolvable pipeline", "display_name: Nightly\nsteps:\n  - pipeline: no-such-thing\n", `pipeline "no-such-thing", which does not exist`},
+		{"another tenant's pipeline by id", "display_name: Nightly\nsteps:\n  - pipeline: " + pipeEvil + "\n", "which does not exist"},
+		{"misspelt key", "display_name: Nightly\nsteps:\n  - pipline: orders\n", "field pipline not found"},
+		{"duplicate target", "display_name: Nightly\nsteps:\n  - pipeline: orders\n  - pipeline: orders\n", "step 2: this pipeline is already step 1"},
+		{"cron macro", "display_name: Nightly\nschedule: '@daily'\nsteps:\n  - pipeline: orders\n", `use "0 0 * * *" instead`},
+		{"no steps", "display_name: Nightly\nsteps: []\n", "at least one step"},
+		{"both kinds in a step", "display_name: Nightly\nsteps:\n  - pipeline: orders\n    transformation: nightly-marts\n", "names both"},
+		{"not yaml", ": [", "not valid YAML"},
+		{"an id: line (step 8)", "id: " + missing + "\ndisplay_name: Nightly\nsteps:\n  - pipeline: orders\n", "has an id: line"},
+		{"a name: line (step 8)", "name: Nightly\nsteps:\n  - pipeline: orders\n", "rename it to display_name:"},
+		{"too many steps", "display_name: Nightly\nsteps:\n" + strings.Repeat("  - pipeline: orders\n", 21), "at most 20 steps"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -386,23 +388,11 @@ func TestWorkflowMirror_RefusesInvalidEdits(t *testing.T) {
 	}
 }
 
-// Release B: the path names the workflow, so an id: line an older file
-// carries, even another workflow's, is read and ignored.
-func TestWorkflowMirror_EditIgnoresIDLine(t *testing.T) {
-	fx := newWorkflowMirrorFixture(t)
-	w := fx.create(t, "Nightly", "0 2 * * *", pipeStep(pipeAcme))
-	fx.repo.tamper(nightlyPath, "id: "+missing+"\nname: Nightly\nschedule: 0 4 * * *\nsteps:\n  - pipeline: orders\n")
-	fx.adopt(t)
-	if got := fx.stored(t); got.ID != w.ID || got.Schedule != "0 4 * * *" {
-		t.Errorf("edit not adopted onto the workflow its path names: %+v", got)
-	}
-}
-
 func TestWorkflowMirror_RefusesNameTakenByAnother(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 	fx.create(t, "Hourly", "", pipeStep(pipe2))
-	fx.repo.tamper(nightlyPath, "name: Hourly\nsteps:\n  - pipeline: orders\n")
+	fx.repo.tamper(nightlyPath, "display_name: Hourly\nsteps:\n  - pipeline: orders\n")
 	fx.adopt(t)
 	if len(fx.notes.notes) != 1 || !strings.Contains(fx.notes.notes[0].Body, "another workflow already uses that display name") {
 		t.Errorf("notifications = %+v", fx.notes.notes)
@@ -412,7 +402,7 @@ func TestWorkflowMirror_RefusesNameTakenByAnother(t *testing.T) {
 func TestWorkflowMirror_AddedFileIsImported(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	const path = "workflows/morning.yaml"
-	fx.repo.files[path] = "name: Morning\nschedule: 0 6 * * *\nsteps:\n  - pipeline: orders\n  - transformation: nightly-marts\n"
+	fx.repo.files[path] = "display_name: Morning\nschedule: 0 6 * * *\nsteps:\n  - pipeline: orders\n  - transformation: nightly-marts\n"
 	fx.repo.shas[path] = "agent1"
 
 	fx.adopt(t)
@@ -444,7 +434,7 @@ func TestWorkflowMirror_AddedFileIsImported(t *testing.T) {
 func TestWorkflowMirror_RefusedNewFileIsReportedOnceAndKept(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	const path = "workflows/broken.yaml"
-	fx.repo.files[path] = "name: Broken\nsteps:\n  - transformation: nope\n"
+	fx.repo.files[path] = "display_name: Broken\nsteps:\n  - transformation: nope\n"
 	fx.repo.shas[path] = "agent1"
 
 	fx.adopt(t)
@@ -466,7 +456,7 @@ func TestWorkflowMirror_RefusedNewFileIsReportedOnceAndKept(t *testing.T) {
 func TestWorkflowMirror_NewFilesNeedTheImporter(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	fx.mirror.Importer = nil
-	fx.repo.files["workflows/morning.yaml"] = "name: Morning\nsteps:\n  - pipeline: orders\n"
+	fx.repo.files["workflows/morning.yaml"] = "display_name: Morning\nsteps:\n  - pipeline: orders\n"
 	fx.repo.shas["workflows/morning.yaml"] = "agent1"
 	fx.adopt(t)
 	if len(fx.store.workflows) != 0 || len(fx.notes.notes) != 0 {
@@ -514,7 +504,7 @@ func TestWorkflowMirror_Deletion(t *testing.T) {
 	t.Run("Console delete removes the file, hand-written or not", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		const path = "workflows/morning.yaml"
-		fx.repo.files[path] = "name: Morning\nsteps:\n  - pipeline: orders\n"
+		fx.repo.files[path] = "display_name: Morning\nsteps:\n  - pipeline: orders\n"
 		fx.repo.shas[path] = "agent1"
 		fx.adopt(t) // imported, file still has no header or id
 		w := fx.stored(t)
@@ -859,24 +849,23 @@ func TestWorkflowMirror_Rename(t *testing.T) {
 		}
 	})
 
-	t.Run("a release A file moved with its id is a new workflow", func(t *testing.T) {
+	t.Run("a release A file moved with its id is refused", func(t *testing.T) {
 		fx := newWorkflowMirrorFixture(t)
 		w := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 		fx.removeFile(nightlyPath)
 		const moved = "workflows/night.yaml"
-		fx.repo.files[moved] = "id: " + string(w.ID) + "\nname: Nightly\nsteps:\n  - pipeline: orders\n"
+		fx.repo.files[moved] = "id: " + string(w.ID) + "\ndisplay_name: Nightly\nsteps:\n  - pipeline: orders\n"
 		fx.repo.shas[moved] = "moved1"
+		fx.notes.notes = nil
 
 		fx.adopt(t)
-		got := fx.stored(t)
-		if got.ID == w.ID || got.Name != "night" {
-			t.Fatalf("want a new workflow with a fresh id: %+v", got)
+		for _, x := range fx.store.workflows {
+			if x.Name == "night" {
+				t.Fatalf("a file with an id: line must not be imported: %+v", x)
+			}
 		}
-		// The id: line the file still carries does not block its edits.
-		fx.repo.tamper(moved, "id: "+string(w.ID)+"\nname: Nightly\nschedule: 0 4 * * *\nsteps:\n  - pipeline: orders\n")
-		fx.adopt(t)
-		if got := fx.stored(t); got.Schedule != "0 4 * * *" {
-			t.Errorf("edit not adopted: %+v", got)
+		if countNotes(fx.notes.notes, "has an id: line") != 1 {
+			t.Errorf("notifications = %v", fx.notes.notes)
 		}
 	})
 
@@ -1030,7 +1019,7 @@ func TestWorkflowMirror_TargetChangesRerenderWorkflowFiles(t *testing.T) {
 func TestWorkflowMirror_SaveOverwritesDrift(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	w := fx.create(t, "Nightly", "", pipeStep(pipeAcme))
-	fx.repo.tamper(nightlyPath, "name: Nightly\nsteps:\n  - pipeline: customers\n")
+	fx.repo.tamper(nightlyPath, "display_name: Nightly\nsteps:\n  - pipeline: customers\n")
 	// A Console save before the adopt pass ran: the save wins, and says so.
 	w.Schedule = "0 1 * * *"
 	if _, err := fx.svc.UpdateWorkflow(context.Background(), "user-acme", w); err != nil {
@@ -1110,7 +1099,7 @@ func TestWorkflowService_GitPrimary(t *testing.T) {
 func TestWorkflowMirror_ImportedFileIsNamedByItsPath(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	const path = "workflows/draft-by-agent.yaml"
-	fx.repo.files[path] = "name: Morning\nsteps:\n  - pipeline: orders\n"
+	fx.repo.files[path] = "display_name: Morning\nsteps:\n  - pipeline: orders\n"
 	fx.repo.shas[path] = "agent1"
 	fx.adopt(t)
 	if w := fx.stored(t); w.Name != "draft-by-agent" || w.DisplayName != "Morning" {

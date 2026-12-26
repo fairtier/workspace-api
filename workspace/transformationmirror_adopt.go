@@ -9,7 +9,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"gopkg.in/yaml.v3"
 )
 
 // Adopt-on-drift for transformations (control-plane/workspace-split Phase
@@ -273,14 +272,12 @@ func (m *TransformationMirror) adoptableRepoAndTrigger(ctx context.Context, f tr
 // user-facing reason the edit cannot be adopted. A trigger pipeline lookup
 // failure other than not-found is a real error and aborts the pass.
 func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context, content string, current *Transformation) (*Transformation, string, error) {
-	var f transformationFile
-	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
-		return nil, "the file is not valid YAML", nil
+	// The path names the transformation: a file copied over another one is
+	// an edit of the transformation its path names.
+	f, reason, err := parseTransformationFile(content)
+	if err != nil || reason != "" {
+		return nil, reason, err
 	}
-	// The path names the transformation. An id: line, which files before
-	// release B of workspace as code carry, is read and ignored: a file
-	// copied over another one is an edit of the transformation its path
-	// names.
 	trigger, reason, err := m.adoptableRepoAndTrigger(ctx, f, current)
 	if err != nil || reason != "" {
 		return nil, reason, err

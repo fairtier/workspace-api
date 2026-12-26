@@ -1,0 +1,21 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: posts-and-users
+dlt_name: posts-and-users
+source_type: rest_api
+source_config:
+    client:
+        base_url: https://api.example.com
+        paginator:
+            type: single_page
+    resources:
+        - endpoint:
+            path: posts
+          name: posts
+          primary_key: id
+        - endpoint:
+            path: users
+          name: users
+          primary_key: id
+dataset_name: example_api
+write_disposition: append
+enabled: true

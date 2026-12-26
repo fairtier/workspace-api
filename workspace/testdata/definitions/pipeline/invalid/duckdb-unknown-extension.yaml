@@ -1,0 +1,5 @@
+source_type: duckdb
+source_config:
+    extension: not_an_extension
+dataset_name: raw
+enabled: true

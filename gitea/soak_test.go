@@ -534,6 +534,37 @@ func TestGiteaSoak_GitPrimary(t *testing.T) {
 		}
 	})
 
+	// The pipeline schema is in the repo, where the file's modeline points,
+	// and a converge that changes nothing commits nothing: Gitea's tree names
+	// the blob by the id the mirror computes.
+	t.Run("the schema file is written once", func(t *testing.T) {
+		const schemaPath = ".fairtier/schemas/pipeline.schema.json"
+		want, err := workspace.DefinitionSchemaJSON(workspace.DefinitionPipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := repoFile(t, schemaPath); got != string(want) {
+			t.Fatalf("%s is not the published schema", schemaPath)
+		}
+		if content, _ := repoFile(t, yamlPath); !strings.Contains(content, "# yaml-language-server: $schema=../"+schemaPath+"\n") {
+			t.Fatalf("rendered file names no schema:\n%s", content)
+		}
+		before, err := raw.ListCommits(ctx, "pipelines", "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mirror.SyncCustomer(ctx, "acme", nil); err != nil {
+			t.Fatal(err)
+		}
+		after, err := raw.ListCommits(ctx, "pipelines", "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after) != len(before) {
+			t.Errorf("a converge with nothing to change made %d commits", len(after)-len(before))
+		}
+	})
+
 	t.Run("gitea-down save hard-fails and compensates the row", func(t *testing.T) {
 		doomed := &workspace.Pipeline{
 			Name: "doomed", DisplayName: "Doomed",

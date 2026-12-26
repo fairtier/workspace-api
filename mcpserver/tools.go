@@ -58,6 +58,7 @@ func toolset() []tool {
 		readTool("read_repo_file", "Read a repository file", readRepoFileDesc, readRepoFile),
 		writeTool("write_repo_file", "Write a repository file", writeRepoFileDesc, effects{destructive: true, idempotent: true}, writeRepoFile),
 		readTool("get_repo_file_status", "Check whether Rill loaded a file", getRepoFileStatusDesc, getRepoFileStatus),
+		readTool("get_file_schema", "Get a definition file's JSON Schema", getFileSchemaDesc, getFileSchema),
 		// Status.
 		readTool("list_notifications", "List notifications", listNotificationsDesc, listNotifications),
 		readTool("list_changes", "Who changed what", listChangesDesc, listChanges),

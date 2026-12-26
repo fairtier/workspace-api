@@ -1,0 +1,9 @@
+source_type: filesystem
+source_config:
+    bucket_url: https://data.example.org/nyc/
+    tables:
+        - files:
+            - a.parquet
+          name: t
+dataset_name: raw
+enabled: true

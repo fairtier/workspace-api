@@ -71,7 +71,7 @@ func (f *boxFixture) pipeline(t *testing.T, name string) *workspace.Pipeline {
 	now := time.Now()
 	p := &workspace.Pipeline{
 		CustomerSlug: f.slug, Name: name, DisplayName: name, SourceType: "sql_database",
-		SourceConfig: []byte(`{"table_names":["t"]}`), SourceCredentials: []byte(`{"connection_string":"postgres://u:p@db.example.com/app"}`),
+		SourceConfig: []byte(`{"tables":["t"]}`), SourceCredentials: []byte(`{"connection_string":"postgres://u:p@db.example.com/app"}`),
 		DatasetName: "raw_" + name, Enabled: true, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := f.r.CreatePipeline(context.Background(), p); err != nil {

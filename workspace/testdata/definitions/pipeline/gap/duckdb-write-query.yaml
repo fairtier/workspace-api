@@ -1,0 +1,8 @@
+source_type: duckdb
+source_config:
+    extension: mysql
+    tables:
+        - name: a
+          query: DROP TABLE src.a
+dataset_name: raw
+enabled: true

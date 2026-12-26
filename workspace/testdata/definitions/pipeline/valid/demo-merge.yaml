@@ -1,0 +1,17 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: merge-check-2
+dlt_name: merge-check-2
+source_type: rest_api
+source_config:
+    client:
+        base_url: https://api.example.com
+        paginator:
+            type: single_page
+    resources:
+        - endpoint:
+            path: posts
+          name: posts
+          primary_key: id
+dataset_name: merge_check
+write_disposition: merge
+enabled: true

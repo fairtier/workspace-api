@@ -1,0 +1,3 @@
+source_type: sql_database
+dataset_name: shop
+enabled: true

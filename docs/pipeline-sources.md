@@ -5,7 +5,9 @@ A pipeline's `source_config` (non-secret, stored in plain JSON and rendered into
 `pipelines/<slug>.credentials.age`) are opaque JSON on the wire. Each source
 type gives them a shape. This document owns the shape of the **`rest_api`**
 source, the one with the most to get right; the other types are validated in
-`workspace/pipeline_schema.go`.
+`workspace/pipeline_schema.go`, and their schemas, with this one inlined, are
+in the published pipeline file schema (`schemas/pipeline.schema.json`,
+README § "Definition file schemas").
 
 Three repositories read this format and must agree on it:
 

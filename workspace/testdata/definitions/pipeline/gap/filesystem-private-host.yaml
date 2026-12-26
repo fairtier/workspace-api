@@ -1,0 +1,8 @@
+source_type: filesystem
+source_config:
+    bucket_url: https://127.0.0.1/data/
+    tables:
+        - name: t
+          files: [a.csv]
+dataset_name: raw
+enabled: true

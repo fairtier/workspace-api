@@ -110,53 +110,48 @@ func TestWorkflowService_Names(t *testing.T) {
 }
 
 // A box whose database starts empty (rebuilt after an outage) is hydrated
-// from the files release A wrote: each workflow keeps its id, takes its
-// stem as its name and name: as its display name, and its steps resolve.
-// The converge then renders them in release B's shape.
-func TestWorkflowMirror_HydratesNamesFromReleaseAFiles(t *testing.T) {
-	const id = "00000000-0000-4000-8000-0000000000aa"
-	w := &workspace.Workflow{ID: id}
-	content := renderedHeader + "id: " + id + "\nname: Nightly run\nschedule: 0 2 * * *\nenabled: true\nsteps:\n    - pipeline: orders\n    - transformation: nightly-marts\n"
-
+// from its files: each workflow takes its stem as its name and
+// display_name: as its display name, and its steps resolve. A file still in
+// release A's shape (id:, name:) is refused, saying what to change; every
+// box's converge rewrote those files in release B.
+func TestWorkflowMirror_HydratesNamesFromFiles(t *testing.T) {
 	box := newWorkflowMirrorFixture(t)
-	box.repo.files["workflows/nightly-run.yaml"] = content
+	box.repo.files["workflows/nightly-run.yaml"] = renderedHeader + "display_name: Nightly run\nschedule: 0 2 * * *\nenabled: true\nsteps:\n    - pipeline: orders\n    - transformation: nightly-marts\n"
 	box.repo.shas["workflows/nightly-run.yaml"] = "rendered1"
-	// And one a person wrote with the newer keys and no id.
 	box.repo.files["workflows/hourly.yaml"] = "display_name: Hourly\nsteps:\n  - pipeline: customers\n"
 	box.repo.shas["workflows/hourly.yaml"] = "hand1"
+	box.repo.files["workflows/old.yaml"] = renderedHeader + "id: 00000000-0000-4000-8000-0000000000aa\nname: Old\nsteps:\n    - pipeline: orders\n"
+	box.repo.shas["workflows/old.yaml"] = "old1"
 	box.adopt(t)
 
-	got, ok := box.store.workflows[w.ID]
-	if !ok || got.Name != "nightly-run" || got.DisplayName != "Nightly run" || len(got.Steps) != 2 {
-		t.Fatalf("hydrated %+v (found %v)", got, ok)
-	}
-	var hourly *workspace.Workflow
+	byName := map[string]*workspace.Workflow{}
 	for _, x := range box.store.workflows {
-		if x.Name == "hourly" {
-			hourly = x
-		}
+		byName[x.Name] = x
 	}
-	if hourly == nil || hourly.DisplayName != "Hourly" || hourly.Steps[0].PipelineID != pipe2 {
-		t.Fatalf("hand-written file: %+v", hourly)
+	if got := byName["nightly-run"]; got == nil || got.DisplayName != "Nightly run" || len(got.Steps) != 2 {
+		t.Fatalf("hydrated %+v", got)
+	}
+	if got := byName["hourly"]; got == nil || got.DisplayName != "Hourly" || got.Steps[0].PipelineID != pipe2 {
+		t.Fatalf("hand-written file: %+v", got)
+	}
+	if _, ok := byName["old"]; ok || countNotes(box.notes.notes, "has an id: line") != 1 {
+		t.Fatalf("release A file: imported %v, notes %+v", ok, box.notes.notes)
 	}
 	box.notes.notes = nil
 	box.sync(t)
 	box.adopt(t)
-	if files := workflowFiles(box.repo); !slices.Equal(files, []string{"workflows/hourly.yaml", "workflows/nightly-run.yaml"}) {
-		t.Errorf("files = %v", files)
+	if len(box.store.workflows) != 2 || countNotes(box.notes.notes, "has an id: line") != 0 {
+		t.Errorf("workflows = %d, notes = %v; want 2 and no repeat", len(box.store.workflows), box.notes.notes)
 	}
-	if len(box.store.workflows) != 2 {
-		t.Errorf("workflows = %d, want 2", len(box.store.workflows))
-	}
-	if c := box.repo.files["workflows/nightly-run.yaml"]; strings.Contains(c, "id:") || !strings.Contains(c, "display_name: Nightly run\n") {
-		t.Errorf("converge must render release B's shape:\n%s", c)
+	if _, ok := box.repo.files["workflows/old.yaml"]; !ok {
+		t.Error("a refused file must be kept for its author to fix")
 	}
 }
 
 func TestWorkflowMirror_NewFileNeedsALabelPath(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	const path = "workflows/Morning_Run.yaml"
-	fx.repo.files[path] = "name: Morning\nsteps:\n  - pipeline: orders\n"
+	fx.repo.files[path] = "display_name: Morning\nsteps:\n  - pipeline: orders\n"
 	fx.repo.shas[path] = "agent1"
 	fx.adopt(t)
 	if len(fx.store.workflows) != 0 {
@@ -265,12 +260,22 @@ func TestTransformationMirror_ImportsByPath(t *testing.T) {
 			wantTrigger: acmeOrdersPipeline,
 		},
 		{
-			name:        "release A shape: id, name: as the display name, trigger by id",
-			path:        "transformations/nightly.yaml",
-			content:     "id: " + importTransformationID + "\nname: Nightly\nrepo_ref: main\ntrigger_after_pipeline: " + acmeOrdersPipeline + "\nenabled: true\n",
-			wantName:    "nightly",
-			wantDisplay: "Nightly",
-			wantTrigger: acmeOrdersPipeline,
+			name:       "release A shape: id: is refused (step 8)",
+			path:       "transformations/nightly.yaml",
+			content:    "id: " + importTransformationID + "\ndisplay_name: Nightly\nrepo_ref: main\nenabled: true\n",
+			wantReason: "remove it",
+		},
+		{
+			name:       "release A shape: name: is refused (step 8)",
+			path:       "transformations/nightly.yaml",
+			content:    "name: Nightly\nrepo_ref: main\nenabled: true\n",
+			wantReason: "rename it to display_name:",
+		},
+		{
+			name:       "release A shape: a trigger by id is refused (step 8)",
+			path:       "transformations/nightly.yaml",
+			content:    "display_name: Nightly\nrepo_ref: main\ntrigger_after_pipeline: " + string(acmeOrdersPipeline) + "\nenabled: true\n",
+			wantReason: "names no pipeline",
 		},
 		{
 			name:        "no display name: the name",
@@ -282,13 +287,13 @@ func TestTransformationMirror_ImportsByPath(t *testing.T) {
 		{
 			name:       "a path that is no name",
 			path:       "transformations/Bad_Name.yaml",
-			content:    "name: Bad\nrepo_ref: main\n",
+			content:    "display_name: Bad\nrepo_ref: main\nenabled: true\n",
 			wantReason: "not a valid transformation name",
 		},
 		{
 			name:       "a trigger no pipeline has",
 			path:       "transformations/lost.yaml",
-			content:    "name: Lost\nrepo_ref: main\ntrigger_after_pipeline: nowhere\n",
+			content:    "display_name: Lost\nrepo_ref: main\ntrigger_after_pipeline: nowhere\nenabled: true\n",
 			wantReason: "names no pipeline",
 		},
 	} {
@@ -358,7 +363,7 @@ func TestWorkflowMirror_NestedFileIsNeitherImportedNorOwned(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)
 	fx.create(t, "Nightly", "", pipeStep(pipeAcme))
 	const nested = "workflows/archive/nightly.yaml"
-	fx.repo.files[nested] = "name: Old nightly\nsteps:\n  - pipeline: customers\n"
+	fx.repo.files[nested] = "display_name: Old nightly\nsteps:\n  - pipeline: customers\n"
 	fx.repo.shas[nested] = "nested1"
 	fx.notes.notes = nil
 	fx.adopt(t)
@@ -383,7 +388,7 @@ func TestTransformationMirror_TakenNameIsRefusedUnlessItsOwnFile(t *testing.T) {
 		{
 			name:       "nested",
 			path:       "transformations/team/orders.yaml",
-			content:    "name: Orders\nrepo_ref: main\n",
+			content:    "display_name: Orders\nrepo_ref: main\nenabled: true\n",
 			wantReason: "directly in transformations/",
 		},
 		{
@@ -391,7 +396,7 @@ func TestTransformationMirror_TakenNameIsRefusedUnlessItsOwnFile(t *testing.T) {
 			// transformations/marts.yaml is not its own.
 			name:       "the name of a tracked transformation",
 			path:       "transformations/marts.yaml",
-			content:    "name: Other marts\nrepo_ref: main\n",
+			content:    "display_name: Other marts\nrepo_ref: main\nenabled: true\n",
 			wantReason: "another transformation already has the name",
 		},
 	} {
@@ -399,7 +404,7 @@ func TestTransformationMirror_TakenNameIsRefusedUnlessItsOwnFile(t *testing.T) {
 			const ownPath = "transformations/marts-5c0ffee0.yaml"
 			existing := workspace.Transformation{ID: "5c0ffee0-0000-4000-8000-0000000000c3", CustomerSlug: "acme", Name: "marts", DisplayName: "Marts", RepoRef: "main", Enabled: true}
 			repo := newFakeMirrorRepo(map[string]string{tc.path: tc.content})
-			repo.files[ownPath] = "id: " + string(existing.ID) + "\nname: Marts\nrepo_ref: main\nenabled: true\n"
+			repo.files[ownPath] = "display_name: Marts\nrepo_ref: main\nenabled: true\n"
 			repo.shas[ownPath] = "r1"
 			imp := &fakeTransformationImporter{}
 			m, renders := boxTransformationMirror(repo, []workspace.Transformation{existing}, imp)
@@ -413,5 +418,35 @@ func TestTransformationMirror_TakenNameIsRefusedUnlessItsOwnFile(t *testing.T) {
 				t.Fatalf("imported %+v, log %q, want a refusal %q", imp.imported, logged.String(), tc.wantReason)
 			}
 		})
+	}
+}
+
+// countNotes counts the notifications whose body contains sub.
+func countNotes(notes []workspace.Notification, sub string) int {
+	n := 0
+	for _, x := range notes {
+		if strings.Contains(x.Body, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// A new transformation file its schema refuses is someone's definition, so
+// the refusal is a notification, once per commit of the file.
+func TestTransformationMirror_ImportSchemaRefusalNotifies(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeMirrorRepo(map[string]string{"transformations/nightly.yaml": "display_name: Nightly\nselector: marts\nenabled: true\n"})
+	imp := &fakeTransformationImporter{}
+	m, _ := boxTransformationMirror(repo, nil, imp)
+	notes := &fakeNotifier{}
+	m.Notifications = notes
+	for range 2 {
+		if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(imp.imported) != 0 || len(notes.notes) != 1 || !strings.Contains(notes.notes[0].Body, "selector") {
+		t.Fatalf("imported %+v, notes %+v", imp.imported, notes.notes)
 	}
 }

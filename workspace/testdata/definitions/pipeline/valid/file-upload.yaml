@@ -1,0 +1,8 @@
+source_type: file_upload
+source_config:
+    files:
+        - name: orders
+          file: orders.csv
+dataset_name: raw_uploads_orders
+write_disposition: replace
+enabled: true

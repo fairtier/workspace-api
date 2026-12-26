@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gopkg.in/yaml.v3"
 )
 
 // Hydration (control-plane/workspace-split Phase 3B): a box's workspace
@@ -101,7 +100,7 @@ func (m *PipelineMirror) importFile(ctx context.Context, client RepoFileClient, 
 	}
 	p, reason := parseImportablePipeline(content, customerSlug, filePath, taken)
 	if p == nil {
-		m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
+		m.reportUnparsed(ctx, client, customerSlug, filePath, blobSHA, content, reason)
 		return false, nil
 	}
 	reason, err = m.importRefusal(ctx, customerSlug, filePath, content, st, p, taken)
@@ -225,6 +224,18 @@ func checkImportedDataset(content string, p *Pipeline) error {
 	return validateNewDatasetName(p.DatasetName, "")
 }
 
+// reportUnparsed reports a new file the import could not read. One its schema
+// refuses is a file someone wrote as a pipeline, so the user is told why:
+// the stricter reading since step 8 would otherwise drop, without a word, a
+// file that used to be taken.
+func (m *PipelineMirror) reportUnparsed(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, content, reason string) {
+	if schemaRefusal(DefinitionPipeline, content, reason) {
+		m.refuseImport(ctx, client, customerSlug, filePath, blobSHA, reason)
+		return
+	}
+	m.reportImportSkip(ctx, client, customerSlug, filePath, blobSHA, reason)
+}
+
 // refuseImport is reportImportSkip for a reason the user has to act on: it also
 // raises a notification, once per (path, blob sha) for the life of the process.
 func (m *PipelineMirror) refuseImport(ctx context.Context, client RepoFileClient, customerSlug, filePath, blobSHA, reason string) {
@@ -255,22 +266,19 @@ func (m *PipelineMirror) refuseImport(ctx context.Context, client RepoFileClient
 // with an empty reason when there is simply nothing to do (the id already has
 // a row, only without render bookkeeping).
 //
-// The path names the pipeline: pipelines/<name>.yaml, a lowercase DNS label.
-// id: is optional (a file without one gets an id minted on insert); the
-// display name is display_name:, else name:, else the name.
+// The path names the pipeline: pipelines/<name>.yaml, a lowercase DNS label;
+// the file carries no id: (a new row's is minted on insert, or kept from its
+// uploads prefix), and the display name is display_name:, else the name.
 func parseImportablePipeline(content, customerSlug, filePath string, taken importedSet[PipelineID]) (*Pipeline, string) {
-	var f pipelineFile
-	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
-		return nil, "the file is not valid YAML"
-	}
 	name := strings.TrimSuffix(path.Base(filePath), ".yaml")
-	if f.ID == "" {
-		f.ID = string(importedUploadID(f, content, taken))
-	}
-	if skip, reason := importIdentity(f, name, taken); skip {
+	if skip, reason := importIdentity(name, taken); skip {
 		return nil, reason
 	}
-	p, err := pipelineFromFile(PipelineID(f.ID), f)
+	f, reason, err := parsePipelineFile(content)
+	if err != nil || reason != "" {
+		return nil, cmpOr(reason, "its schema could not be checked")
+	}
+	p, err := pipelineFromFile(importedUploadID(f, content, taken), f)
 	if err != nil {
 		return nil, "the file's source_config cannot be read"
 	}
@@ -299,24 +307,15 @@ func parseImportablePipeline(content, customerSlug, filePath string, taken impor
 	return p, ""
 }
 
-// importIdentity checks the file's name and id against the rows there are.
-// skip says not to import it: with a reason, a refusal; without one, a file of
-// a pipeline that already has its row.
-func importIdentity(f pipelineFile, name string, taken importedSet[PipelineID]) (skip bool, reason string) {
+// importIdentity checks the file's name against the rows there are. skip
+// says not to import it: with a reason, a refusal; without one, the file of a
+// pipeline that already has its row.
+func importIdentity(name string, taken importedSet[PipelineID]) (skip bool, reason string) {
 	if !ValidPipelineName(name) {
 		return true, "the file name is not a valid pipeline name: rename it to 1 to 63 lowercase letters, digits and '-', starting and ending with a letter or digit"
 	}
-	if f.ID != "" && uuid.Validate(f.ID) != nil {
-		return true, "the file's id is not a valid id; remove the line or put back the one it had"
-	}
-	if f.ID != "" && taken.ids[PipelineID(f.ID)] {
-		return true, "" // already a row — an untracked render, not a new pipeline
-	}
 	if taken.names[name] {
-		if f.ID == "" {
-			return true, "" // that pipeline's own file, without render bookkeeping
-		}
-		return true, "another pipeline already has that name"
+		return true, "" // that pipeline's own file, without render bookkeeping
 	}
 	return false, ""
 }

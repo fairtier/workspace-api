@@ -1,0 +1,11 @@
+source_type: duckdb
+source_config:
+    extensions:
+        - gdrive
+        - pdf
+    tables:
+        - name: inv
+          query: SELECT * FROM read_pdf('gdrive://x')
+connection: me-example-com
+dataset_name: raw
+enabled: true

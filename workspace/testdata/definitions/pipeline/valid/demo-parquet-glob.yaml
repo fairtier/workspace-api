@@ -1,0 +1,14 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: NYC Taxi Trips
+dlt_name: NYC Taxi Trips
+source_type: filesystem
+source_config:
+    bucket_url: s3://example-datasets/nyc-taxi/
+    file_glob: ""
+    tables:
+        - file_glob: yellow_tripdata_202[45]-*.parquet
+          name: yellow_trips
+dataset_name: nyc_taxi
+schedule: 0 0 1 * *
+write_disposition: replace
+enabled: true

@@ -1,0 +1,9 @@
+source_type: duckdb
+source_config:
+    extension: mysql
+    extensions: []
+    attach: host={host}
+    tables:
+        - name: a
+dataset_name: raw
+enabled: true

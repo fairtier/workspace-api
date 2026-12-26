@@ -1,0 +1,2 @@
+repo_url: git@github.com:example/dbt.git
+enabled: true

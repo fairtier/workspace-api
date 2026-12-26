@@ -1,0 +1,58 @@
+{
+  "type": "object",
+  "properties": {
+    "display_name": {
+      "type": "string",
+      "description": "What the Console shows; the one name a rename changes."
+    },
+    "repo_url": {
+      "type": "string",
+      "description": "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
+      "pattern": "^$|^[Hh][Tt][Tt][Pp][Ss]://([^/?#@]*@)?[^/?#@]+([/?#]|$)"
+    },
+    "repo_ref": {
+      "type": "string",
+      "description": "The branch, tag or commit to run; main when empty."
+    },
+    "schedule": {
+      "type": "string",
+      "description": "A cron expression the worker runs the transformation on; absent: on its trigger or manually."
+    },
+    "trigger_after_pipeline": {
+      "type": "string",
+      "description": "The name of the pipeline whose successful run starts this transformation.",
+      "pattern": "^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "dbt_selector": {
+      "type": "string",
+      "description": "dbt's --select; every model when absent."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether the schedule and the trigger run."
+    },
+    "schemas": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "description": "A schema name: letters, digits and underscores, not starting with a digit, at most 63 characters, and not main (DuckDB's default schema)",
+        "pattern": "^\\s*[A-Za-z_][A-Za-z0-9_]{0,62}\\s*$",
+        "not": {
+          "pattern": "^\\s*[Mm][Aa][Ii][Nn]\\s*$"
+        }
+      },
+      "description": "The catalog namespaces the models are written to, which no pipeline may write to.",
+      "maxItems": 50
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FairTier transformation definition",
+  "description": "A FairTier workspace's transformations/\u003cname\u003e.yaml file. The file's path is its name (lower-case letters, digits and -), and the workspace refuses a file this schema accepts only for what a schema cannot check: names of things the workspace must have, reserved names, and the checks listed in the workspace-api README.",
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

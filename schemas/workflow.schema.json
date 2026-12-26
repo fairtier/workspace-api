@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "properties": {
+    "display_name": {
+      "type": "string",
+      "description": "What the Console shows; the one name a rename changes."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "schedule": {
+      "type": "string",
+      "description": "A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: manual only.",
+      "pattern": "^[ \\t]*$|^[ \\t]*(\\*|(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59))(-(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59)))?)(/\\+?0*[1-9][0-9]*)?(,(\\*|(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59))(-(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59)))?)(/\\+?0*[1-9][0-9]*)?)*[ \\t]+(\\*|(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23))(-(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23)))?)(/\\+?0*[1-9][0-9]*)?(,(\\*|(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23))(-(\\+?0*(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23)))?)(/\\+?0*[1-9][0-9]*)?)*[ \\t]+(\\*|(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31))(-(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)))?)(/\\+?0*[1-9][0-9]*)?(,(\\*|(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31))(-(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)))?)(/\\+?0*[1-9][0-9]*)?)*[ \\t]+(\\*|(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12)|[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc])(-(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12)|[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc]))?)(/\\+?0*[1-9][0-9]*)?(,(\\*|(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12)|[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc])(-(\\+?0*(1|2|3|4|5|6|7|8|9|10|11|12)|[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc]))?)(/\\+?0*[1-9][0-9]*)?)*[ \\t]+(\\*|(\\+?0*(0|1|2|3|4|5|6|7)|[Ss][Uu][Nn]|[Mm][Oo][Nn]|[Tt][Uu][Ee]|[Ww][Ee][Dd]|[Tt][Hh][Uu]|[Ff][Rr][Ii]|[Ss][Aa][Tt])(-(\\+?0*(0|1|2|3|4|5|6|7)|[Ss][Uu][Nn]|[Mm][Oo][Nn]|[Tt][Uu][Ee]|[Ww][Ee][Dd]|[Tt][Hh][Uu]|[Ff][Rr][Ii]|[Ss][Aa][Tt]))?)(/\\+?0*[1-9][0-9]*)?(,(\\*|(\\+?0*(0|1|2|3|4|5|6|7)|[Ss][Uu][Nn]|[Mm][Oo][Nn]|[Tt][Uu][Ee]|[Ww][Ee][Dd]|[Tt][Hh][Uu]|[Ff][Rr][Ii]|[Ss][Aa][Tt])(-(\\+?0*(0|1|2|3|4|5|6|7)|[Ss][Uu][Nn]|[Mm][Oo][Nn]|[Tt][Uu][Ee]|[Ww][Ee][Dd]|[Tt][Hh][Uu]|[Ff][Rr][Ii]|[Ss][Aa][Tt]))?)(/\\+?0*[1-9][0-9]*)?)*[ \\t]*$"
+    },
+    "enabled": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Whether the schedule runs; true when absent."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "pipeline": {
+            "type": "string",
+            "description": "The pipeline's name (the file name of pipelines/\u003cname\u003e.yaml, without .yaml).",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "transformation": {
+            "type": "string",
+            "description": "The transformation's name (the file name of transformations/\u003cname\u003e.yaml, without .yaml).",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "pipeline"
+            ]
+          },
+          {
+            "required": [
+              "transformation"
+            ]
+          }
+        ]
+      },
+      "description": "The steps, in order; each runs one pipeline or one transformation, at most once.",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FairTier workflow definition",
+  "description": "A FairTier workspace's workflows/\u003cname\u003e.yaml file. The file's path is its name (lower-case letters, digits and -), and the workspace refuses a file this schema accepts only for what a schema cannot check: names of things the workspace must have, reserved names, and the checks listed in the workspace-api README.",
+  "required": [
+    "steps"
+  ],
+  "additionalProperties": false
+}

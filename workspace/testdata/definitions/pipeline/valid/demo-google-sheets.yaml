@@ -1,0 +1,12 @@
+# Rendered by the FairTier Console — a Console save overwrites this file.
+display_name: google-sheet-test
+dlt_name: google-sheet-test
+connection: me-example-com
+source_type: google_sheets
+source_config:
+    range_names:
+        - Sheet1!A1:D
+    spreadsheet_url_or_id: https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms
+dataset_name: gsheet
+write_disposition: replace
+enabled: true

@@ -112,6 +112,7 @@ it does not. Keep anything else out of that folder; dbt does not need it.
 
 ```yaml
 # Rendered by the FairTier Console — a Console save overwrites this file.
+# yaml-language-server: $schema=../.fairtier/schemas/workflow.schema.json
 display_name: Nightly
 description: Load orders and customers, then rebuild the marts.
 schedule: 0 2 * * *
@@ -125,8 +126,8 @@ steps:
 | Key | Meaning |
 | --- | --- |
 | *(the path)* | `workflows/<name>.yaml`: the workflow's name, 1 to 63 of `a-z 0-9 -`, a letter or digit at both ends. A new file at a path that is no such name, or in a folder below `workflows/`, is refused (and never deleted). |
-| `id` | Not written since release B of workspace as code (0.60.0); the path is the identity. Still read until strict schemas: an edit ignores it, and a new file keeps it as the workflow's id only when no workflow has it (else one is assigned). It must be a UUID. **Leave it out.** |
-| `display_name`, `name` | The display name, unique in the workspace: `display_name:` when present, else `name:` (what the mirror wrote before release B). Neither: the name. |
+| `id`, `name` | Refused since 0.65.0 (step 8 of workspace as code): release B (0.60.0) stopped writing them, and the path is the identity. A file that carries one is refused with a notification saying to remove `id:` or rename `name:` to `display_name:`. |
+| `display_name` | The display name, unique in the workspace. Absent: the name. |
 | `description`, `schedule` | As in the API; `schedule` is a five-field UTC cron expression or absent (manual only). |
 | `enabled` | Defaults to `true` when absent, as `CreateWorkflow` does. |
 | `steps` | 1–20 entries in run order, each **exactly one** of `pipeline: <key>` or `transformation: <key>`. |
@@ -135,8 +136,10 @@ A step names its target by the target's **file slug**: the file name of
 `pipelines/<slug>.yaml` or `transformations/<slug>.yaml` without `.yaml`
 — the target's name, which never changes, so a step never goes stale. That is
 the key a person can read off the repositories; ids stay in the API and the
-database. A target's id is still accepted (until strict schemas), but the
-mirror writes names only: each step's `ref_slug`.
+database. An id is refused (since 0.65.0); the mirror writes names only:
+each step's `ref_slug`. The file's JSON Schema is
+`schemas/workflow.schema.json` (README § "Definition file schemas"), and a
+rendered file names it in its second line.
 
 **What the adopt sweep does** (every `PIPELINE_ADOPT_SWEEP_INTERVAL`, after
 the pipeline and transformation passes so a step resolves against what they
@@ -156,7 +159,8 @@ just imported):
 - **A moved or copied file** is a new file, since release B of workspace as
   code (0.60.0): the path is the identity, so a move creates a workflow under
   the new name and deletes the old one with its run history, and a copy
-  creates a second one. An `id:` line the file still carries is not followed.
+  creates a second one. A file that still carries an `id:` line is refused
+  until the line goes (since 0.65.0).
   The import runs before the deletion, so while the old workflow still holds
   the file's display name the new one shows its name; the same sweep gives
   it the display name once the old one is deleted. The wait is kept on the

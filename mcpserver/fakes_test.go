@@ -332,6 +332,9 @@ func (f *fakeWorkspace) UpdateWorkflow(ctx context.Context, req *connect.Request
 	if err := f.record(ctx, "UpdateWorkflow"); err != nil {
 		return nil, err
 	}
+	if req.Msg.ExpectedVersion == "" { // as the API (server.requiredVersion)
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expected_version is required"))
+	}
 	w := &workflowv1.Workflow{Id: req.Msg.Id, Name: req.Msg.Name, Description: req.Msg.Description, Schedule: req.Msg.Schedule, Enabled: req.Msg.Enabled, Steps: req.Msg.Steps, Version: "8"}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -346,6 +349,9 @@ func (f *fakeWorkspace) UpdateWorkflow(ctx context.Context, req *connect.Request
 func (f *fakeWorkspace) SetWorkflowEnabled(ctx context.Context, req *connect.Request[workflowv1.SetWorkflowEnabledRequest]) (*connect.Response[workflowv1.SetWorkflowEnabledResponse], error) {
 	if err := f.record(ctx, "SetWorkflowEnabled"); err != nil {
 		return nil, err
+	}
+	if req.Msg.ExpectedVersion == "" { // as the API (server.requiredVersion)
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expected_version is required"))
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

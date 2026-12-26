@@ -522,7 +522,7 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 		return nil, fmt.Errorf("get %s at %s: %w", filePath, sha, err)
 	}
 
-	var f pipelineFile
+	var f historicalPipelineFile
 	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
 		return nil, fmt.Errorf("parse version %s: %w", sha, err)
 	}
@@ -533,12 +533,15 @@ func (m *PipelineMirror) VersionAt(ctx context.Context, customerSlug string, id 
 	if !versionOf(f, current) {
 		return nil, ErrPipelineVersionMismatch
 	}
-	return pipelineFromFile(id, f)
+	if f.DisplayName == "" {
+		f.DisplayName = f.Name
+	}
+	return pipelineFromFile(id, f.pipelineFile)
 }
 
 // versionOf reports whether a historical file is p's: by the id it carries,
 // else by its dlt_name.
-func versionOf(f pipelineFile, p *Pipeline) bool {
+func versionOf(f historicalPipelineFile, p *Pipeline) bool {
 	if f.ID != "" {
 		return f.ID == string(p.ID)
 	}
@@ -551,7 +554,7 @@ func versionOf(f pipelineFile, p *Pipeline) bool {
 func pipelineFromFile(id PipelineID, f pipelineFile) (*Pipeline, error) {
 	p := &Pipeline{
 		ID:               id,
-		DisplayName:      fileDisplayName(f),
+		DisplayName:      f.DisplayName,
 		DltName:          f.DltName,
 		SourceType:       f.SourceType,
 		DatasetName:      f.DatasetName,
@@ -687,6 +690,9 @@ func (m *PipelineMirror) converge(ctx context.Context, client RepoFileClient, cu
 		return fmt.Errorf("list %s tree: %w", pipelinesRepo, err)
 	}
 	existing, existingAge := partitionPipelineTree(tree)
+	if err := convergeDefinitionSchema(ctx, client, pipelinesRepo, tree, DefinitionPipeline); err != nil {
+		return err
+	}
 
 	// Box-managed credential files move first: once a definition is at its
 	// new path its render row says so, and a later pass would no longer know
@@ -1119,18 +1125,12 @@ func (m *PipelineMirror) notifyDefinitionDrift(ctx context.Context, customerSlug
 // pipelineFile is the rendered YAML shape of one pipeline definition. The id
 // is the stable key (file names follow the display name and can move on
 // rename); credentials are deliberately absent.
-// The file names its pipeline by its path (pipelines/<name>.yaml). Until
-// release B of workspace as code it still carries id: and, as name:, the
-// display name; readers also take a file without id: and with display_name:
-// (fileDisplayName).
-//
-// Release B of workspace as code writes no id: and no name: (the path is the
-// name; display_name: is the label), and the connection by name. Both are
-// still read, until strict schemas: id: as a guard that a file is this
-// pipeline's, name: as the display name of a file written before.
+// The file names its pipeline by its path (pipelines/<name>.yaml), carries
+// its display name as display_name: and its connection by name, and no id:
+// (release B of workspace as code). Its schema is the published one
+// (definition_schema.go), checked before a file is read (parsePipelineFile);
+// a file still carrying id: or name: is refused, saying what to do.
 type pipelineFile struct {
-	ID          string `yaml:"id,omitempty"`
-	Name        string `yaml:"name,omitempty"`
 	DisplayName string `yaml:"display_name,omitempty"`
 	DltName     string `yaml:"dlt_name,omitempty"`
 	// Connection names the workspace connection the credentials use
@@ -1145,13 +1145,22 @@ type pipelineFile struct {
 	Enabled          bool           `yaml:"enabled"`
 }
 
-// fileDisplayName is the display name a file carries: display_name:, or
-// name: as files written before names were the identity have it.
-func fileDisplayName(f pipelineFile) string {
-	if f.DisplayName != "" {
-		return f.DisplayName
-	}
-	return f.Name
+// parsePipelineFile checks a pipeline file against its schema and decodes
+// it, or says why it is refused.
+func parsePipelineFile(content string) (pipelineFile, string, error) {
+	var f pipelineFile
+	reason, err := parseDefinitionFile(DefinitionPipeline, content, &f)
+	return f, reason, err
+}
+
+// historicalPipelineFile is a pipeline file as an older commit may have it,
+// for the version history alone: before release B a file carried id: and,
+// as name:, its display name. History is never rewritten, so it is the one
+// reader of those keys left.
+type historicalPipelineFile struct {
+	pipelineFile `yaml:",inline"`
+	ID           string `yaml:"id,omitempty"`
+	Name         string `yaml:"name,omitempty"`
 }
 
 // pipelineFileSlugs assigns each pipeline its file slug, shared by the
@@ -1213,7 +1222,7 @@ func renderPipelineFile(p *Pipeline, connection string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
-	return pipelineFileHeader + string(out), nil
+	return definitionFileHeader(DefinitionPipeline) + string(out), nil
 }
 
 // quoteForPyYAML marks the strings yaml.v3 would write in a form the

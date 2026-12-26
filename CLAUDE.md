@@ -104,7 +104,11 @@ single spaces (`core.splitScope`: Casdoor's consent reads it that way, so a
 looser parser would find scopes nobody consented to), and confirms each with Casdoor
 (`core.ResourceTokenAuth` + `casdoor.Introspector`). The MCP toolset has
 deliberately **no delete tools**; an MCP backend interface lists exactly the
-RPCs a tool may reach, so keep `Delete*` out of them. MCP's SQL tools use
+RPCs a tool may reach, so keep `Delete*` out of them. The `pipelines` repo
+is open to the repo tools only through `BoxRepoService.PipelineFiles`
+(`workspace/boxrepo_pipelines.go`): reads skip its `*.age` credential files,
+and a write is a definition file checked by the adopt pass's own checks
+before it is committed — never open it to credential files or deletes. MCP's SQL tools use
 their own `server.QueryServer` with `ReadOnly` set (DuckFlight read-only
 sessions, verified by `GetSqlInfo` because an older DuckFlight silently
 ignores the read-only header); the Console's `QueryServer` stays read-write

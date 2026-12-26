@@ -54,6 +54,57 @@ func TestClient_ListTree(t *testing.T) {
 	}
 }
 
+// A recursive tree comes in pages: every page is read, the later ones from
+// the tree the first named, so nested paths past the first page are listed.
+func TestClient_ListTreePages(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+"?page="+r.URL.Query().Get("page"))
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_, _ = w.Write([]byte(`{"sha":"t0","truncated":true,"tree":[
+				{"path":"models","type":"tree","sha":"d"},
+				{"path":"models/a.sql","type":"blob","sha":"a"}]}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"sha":"t0","truncated":true,"tree":[{"path":"models/marts/b.sql","type":"blob","sha":"b"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"sha":"t0","truncated":false,"tree":[{"path":"models/marts/deep/c.sql","type":"blob","sha":"c"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	entries, err := testClient(srv).ListTree(context.Background(), "transformations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, e := range entries {
+		paths = append(paths, e.Path)
+	}
+	if want := "models/a.sql models/marts/b.sql models/marts/deep/c.sql"; strings.Join(paths, " ") != want {
+		t.Errorf("paths = %v, want %s", paths, want)
+	}
+	wantReqs := []string{
+		"/api/v1/repos/fairtier-admin/transformations/git/trees/HEAD?page=1",
+		"/api/v1/repos/fairtier-admin/transformations/git/trees/t0?page=2",
+		"/api/v1/repos/fairtier-admin/transformations/git/trees/t0?page=3",
+	}
+	if strings.Join(got, " ") != strings.Join(wantReqs, " ") {
+		t.Errorf("requests = %v, want %v", got, wantReqs)
+	}
+}
+
+// A truncated page that names no tree is an error, never a partial list.
+func TestClient_ListTreeTruncatedWithoutSHA(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"truncated":true,"tree":[{"path":"a.sql","type":"blob","sha":"a"}]}`))
+	}))
+	defer srv.Close()
+	if _, err := testClient(srv).ListTree(context.Background(), "transformations"); err == nil {
+		t.Fatal("want an error for a truncated tree without a sha")
+	}
+}
+
 func TestClient_GetContents(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/repos/fairtier-admin/rill/contents/models/orders.sql" {

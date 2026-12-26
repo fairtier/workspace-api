@@ -311,7 +311,11 @@ func run() error {
 		NewMirrorClient: gitea.NewMirrorClient,
 		Mirrors:         repo,
 		Fingerprints:    readFingerprints,
-		Logger:          logger,
+		// The pipelines repo opens to the file methods (MCP's repo tools):
+		// definition files only, each one checked and taken in as the adopt
+		// pass takes a git push.
+		PipelineFiles: pipelineMirror,
+		Logger:        logger,
 	}
 
 	demoServer := &server.DemoServer{Service: &workspace.DemoService{

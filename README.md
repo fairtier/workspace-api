@@ -1063,6 +1063,23 @@ rolling back after step 2 leaves *all* of them unreadable. Nothing is lost
 either way — the key still opens them — but the old binary cannot parse the
 envelope.
 
+### Changing the box's age key or storage keys
+
+The `.credentials.age` files are encrypted to `BOX_AGE_PUBLIC_KEY`, and a
+file-upload pipeline's carries the workspace's storage keys. Both reach the
+service as its environment, so a change of either is a restart, and the
+restart renders every credential file again: the startup converge
+(`AdoptSweeper.ConvergeOnStart`) compares each file's render fingerprint,
+which covers the recipient and the plaintext, and encrypts every file whose
+key or content changed to the new key. A converge that cannot run at the first
+sweep (Gitea not up yet) runs at a later one, so nothing waits for a save. Two
+kinds of file are not rewritten: one committed by hand (its credentials are
+box-managed, see § "Stored credentials and where a source points"; save the
+pipeline's credentials in the Console to take it back), and a pipeline whose
+credentials are entered in the Console carrying storage keys of its own,
+which only a person can change. Old versions stay in git history.
+`postgres/credential_rerender_db_test.go` holds this to real rows.
+
 ### Rolling back across a migration
 
 Startup migrates the database up, and a binary refuses to start on a

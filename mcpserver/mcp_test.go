@@ -833,3 +833,49 @@ func TestMCP_GetFileSchema(t *testing.T) {
 		t.Errorf("unknown kind: %s", text(res))
 	}
 }
+
+// The pipelines repo: a definition file is read with its pipeline's version
+// and written against it, the result says the workspace took it in, and the
+// audit event records both versions; a credential file never reaches the
+// backend.
+func TestMCP_PipelinesRepo(t *testing.T) {
+	env := newTestEnv(t)
+	writePAT, _ := env.mintPAT(t, workspace.ScopeWorkspaceWrite)
+	s := env.connect(t, writePAT)
+
+	read := text(call(t, s, "read_repo_file", map[string]any{"repo": "pipelines", "path": "pipelines/orders.yaml"}))
+	if !strings.Contains(read, `"version":"7"`) || !strings.Contains(read, `"pipeline_id":"p1"`) {
+		t.Errorf("read_repo_file = %s", read)
+	}
+	res := call(t, s, "write_repo_file", map[string]any{
+		"repo": "pipelines", "path": "pipelines/orders.yaml", "content": "source_type: rest_api\n",
+		"message": "daily", "sha": "a1", "expected_version": "7",
+	})
+	if res.IsError {
+		t.Fatalf("write_repo_file: %s", text(res))
+	}
+	if got := env.fake.puts[len(env.fake.puts)-1]; got.ExpectedVersion != "7" || got.Repo != "pipelines" {
+		t.Errorf("PutFile got %+v", got)
+	}
+	out := text(res)
+	if !strings.Contains(out, `"adopted":true`) || !strings.Contains(out, `"version":"8"`) || strings.Contains(out, `"next"`) {
+		t.Errorf("write_repo_file = %s", out)
+	}
+	ev := env.fake.scopes[len(env.fake.scopes)-1]
+	if ev == nil || ev.ResourceKind != "pipeline" || ev.ResourceName != "orders" || ev.VersionBefore != "7" {
+		t.Errorf("write ran under event %+v", ev)
+	}
+
+	puts := len(env.fake.puts)
+	for _, p := range []string{"pipelines/orders.credentials.age", ".fairtier/schemas/pipeline.schema.json"} {
+		if res := call(t, s, "read_repo_file", map[string]any{"repo": "pipelines", "path": p}); !res.IsError {
+			t.Errorf("read_repo_file %s succeeded", p)
+		}
+		if res := call(t, s, "write_repo_file", map[string]any{"repo": "pipelines", "path": p, "content": "x", "message": "m"}); !res.IsError {
+			t.Errorf("write_repo_file %s succeeded", p)
+		}
+	}
+	if len(env.fake.puts) != puts {
+		t.Error("a credential path reached the repository backend")
+	}
+}

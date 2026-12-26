@@ -211,6 +211,7 @@ func checkResponseStatus(resp *http.Response, method, path string) error {
 }
 
 type treeResponse struct {
+	SHA  string `json:"sha"`
 	Tree []struct {
 		Path string `json:"path"`
 		Type string `json:"type"`
@@ -219,21 +220,49 @@ type treeResponse struct {
 	Truncated bool `json:"truncated"`
 }
 
-// ListTree returns all blobs in the repo's default branch (HEAD).
+// maxTreePages bounds ListTree's paging: Gitea serves a recursive tree 1000
+// entries a page by default (API.DEFAULT_GIT_TREES_PER_PAGE), so this is a
+// repository of some hundred thousand files, far past what a box holds.
+const maxTreePages = 200
+
+// ListTree returns all blobs in the repo's default branch (HEAD), nested
+// paths included. Gitea pages a recursive tree and marks a page that is not
+// the last one truncated; every page is read, from the tree HEAD named on
+// the first, so a commit landing in between cannot mix two trees. A partial
+// listing is never returned: the adopt pass reads a file missing from it as
+// a file deleted in git.
 func (c *Client) ListTree(ctx context.Context, repo string) ([]workspace.RepoFileEntry, error) {
-	var tr treeResponse
-	path := fmt.Sprintf("/api/v1/repos/%s/%s/git/trees/HEAD?recursive=true", Owner, url.PathEscape(repo))
-	if err := c.do(ctx, http.MethodGet, path, nil, &tr); err != nil {
-		return nil, err
-	}
-	entries := make([]workspace.RepoFileEntry, 0, len(tr.Tree))
-	for _, e := range tr.Tree {
-		if e.Type != "blob" {
-			continue
+	var entries []workspace.RepoFileEntry
+	ref := "HEAD"
+	for page := 1; ; page++ {
+		var tr treeResponse
+		path := fmt.Sprintf("/api/v1/repos/%s/%s/git/trees/%s?recursive=true&page=%d", Owner, url.PathEscape(repo), url.PathEscape(ref), page)
+		if err := c.do(ctx, http.MethodGet, path, nil, &tr); err != nil {
+			return nil, err
 		}
-		entries = append(entries, workspace.RepoFileEntry{Path: e.Path, SHA: e.SHA})
+		entries = tr.appendBlobs(entries)
+		if !tr.Truncated || len(tr.Tree) == 0 {
+			return entries, nil
+		}
+		switch {
+		case page >= maxTreePages:
+			return nil, fmt.Errorf("list %s tree: more than %d pages", repo, maxTreePages)
+		case page == 1 && tr.SHA == "":
+			return nil, fmt.Errorf("list %s tree: the listing is truncated and names no tree to read the rest of", repo)
+		case page == 1:
+			ref = tr.SHA
+		}
 	}
-	return entries, nil
+}
+
+// appendBlobs appends the page's files (not its directories) to entries.
+func (tr *treeResponse) appendBlobs(entries []workspace.RepoFileEntry) []workspace.RepoFileEntry {
+	for _, e := range tr.Tree {
+		if e.Type == "blob" {
+			entries = append(entries, workspace.RepoFileEntry{Path: e.Path, SHA: e.SHA})
+		}
+	}
+	return entries
 }
 
 type contentsResponse struct {

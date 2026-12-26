@@ -556,9 +556,9 @@ func (p *pinnedBoxTrust) keyfuncFor(_ context.Context, _, _ string) (keyfunc.Key
 //     against that box's JWKS via a boxTrust anchor (nil disables the path):
 //     *BoxIssuerTrust centrally, *pinnedBoxTrust on the box itself. Here the
 //     tenant binding is the issuer host. The app name binds nothing by itself,
-//     because the customer controls their box's Casdoor; a server that serves
-//     only the worker's application chains RequireInternalApp after this
-//     interceptor (both the box and the control plane do).
+//     because the customer controls their box's Casdoor; so a server chains
+//     RequireInternalApp or RequireInternalApps after this interceptor (the
+//     control plane the first, the box the second).
 func NewInternalAuthInterceptor(jwks keyfunc.Keyfunc, box boxTrust, logger *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {

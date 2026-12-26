@@ -29,6 +29,8 @@ import (
 // procedure, the maintenance job its run report only, any other application
 // of the box's Casdoor nothing.
 func TestInternalAPIAppsByProcedure(t *testing.T) {
+	t.Setenv("INTERNAL_WORKER_APP", "")
+	t.Setenv("INTERNAL_MAINTENANCE_APP", "")
 	const iss = "https://auth.customer-acme.example.com"
 	jwks, sign := internalTestJWKS(t)
 	opts, err := buildInternalOpts(context.Background(), slog.New(slog.DiscardHandler),

@@ -495,7 +495,8 @@ func run() error {
 	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
-	// Internal mux (:8081): the local dlt-worker's poll + run reporting.
+	// Internal mux (:8081): the local dlt-worker's poll + run reporting, and
+	// the maintenance job's run report.
 	// The worker authenticates with a token from the box's own Casdoor;
 	// BoxIssuerTrust binds the tenant from the issuer host exactly as
 	// central does, with the static checker pinning the one known slug.
@@ -1000,7 +1001,7 @@ func internalApps(getenv func(string) string) (string, map[string][]string, erro
 	worker := internalWorkerApp(getenv)
 	maintenance := cmp.Or(strings.TrimSpace(getenv("INTERNAL_MAINTENANCE_APP")), defaultInternalMaintenanceApp)
 	if maintenance == worker {
-		return "", nil, fmt.Errorf("INTERNAL_MAINTENANCE_APP %q is the worker's application: the maintenance job needs a client of its own", maintenance)
+		return "", nil, fmt.Errorf("INTERNAL_MAINTENANCE_APP %q is also INTERNAL_WORKER_APP: the maintenance job needs a client of its own", maintenance)
 	}
 	return worker, map[string][]string{
 		maintenance: {machinev1connect.MaintenanceReportServiceReportMaintenanceRunProcedure},

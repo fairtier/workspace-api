@@ -134,8 +134,11 @@ type AuditSecret struct {
 
 // AuditFile is a repository file an event wrote, deleted or adopted.
 type AuditFile struct {
-	Repo       string `json:"repo"`
-	Path       string `json:"path"`
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	// Branch is the branch the commit is on when it is not the default one
+	// (a proposal's, proposal.go).
+	Branch     string `json:"branch,omitempty"`
 	BlobBefore string `json:"blob_before,omitempty"`
 	BlobAfter  string `json:"blob_after,omitempty"`
 	Commit     string `json:"commit,omitempty"`
@@ -741,6 +744,7 @@ func sanitizeAuditDetail(d *AuditDetail) {
 		f := &d.Files[i]
 		f.Repo = sanitizeAuditText(f.Repo, 100)
 		f.Path = sanitizeAuditText(f.Path, 400)
+		f.Branch = sanitizeAuditText(f.Branch, 100)
 		f.BlobBefore = sanitizeAuditText(f.BlobBefore, 100)
 		f.BlobAfter = sanitizeAuditText(f.BlobAfter, 100)
 		f.Commit = sanitizeAuditText(f.Commit, 100)

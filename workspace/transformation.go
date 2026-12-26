@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -434,10 +435,9 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 	now := time.Now()
 	t.CreatedAt = now
 	t.UpdatedAt = now
-	if t.RepoRef == "" {
-		t.RepoRef = "main"
+	if err := newTransformationDefaults(ctx, t); err != nil {
+		return nil, err
 	}
-	t.Enabled = true
 
 	// Check and write under one lock with pipeline saves, so that a dataset
 	// and a schema of the same name can't both pass, and the trigger
@@ -567,8 +567,9 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 
 	t.CustomerSlug = ws.Slug
 	t.UpdatedAt = time.Now()
-	if t.RepoRef == "" {
-		t.RepoRef = "main"
+	t.RepoRef = cmp.Or(t.RepoRef, "main")
+	if err := agentMayChangeTransformation(ctx, existing, t); err != nil {
+		return nil, err
 	}
 
 	if err := s.validateRepoAndTrigger(ctx, ws.Slug, t); err != nil {
@@ -596,6 +597,31 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
 	return t, nil
+}
+
+// newTransformationDefaults sets a new transformation's ref (main) and
+// enabled: a person's starts enabled, an agent's disabled, and an agent's
+// runs the box repo's main (agentcall.go). No MCP tool creates one; the
+// rule holds anyway.
+func newTransformationDefaults(ctx context.Context, t *Transformation) error {
+	t.RepoRef = cmp.Or(t.RepoRef, "main")
+	t.Enabled = !IsAgentCall(ctx)
+	if IsAgentCall(ctx) && (t.RepoURL != "" || t.RepoRef != "main") {
+		return &ErrAgentMayNotStart{Msg: msgAgentChangesTransformationCode}
+	}
+	return nil
+}
+
+// agentMayChangeTransformation refuses an agent's update that enables a
+// disabled transformation or points it at other code (agentcall.go).
+func agentMayChangeTransformation(ctx context.Context, existing, t *Transformation) error {
+	if err := agentMayNotEnable(ctx, existing.Enabled, t.Enabled, msgAgentEnablesTransformation); err != nil {
+		return err
+	}
+	if IsAgentCall(ctx) && (t.RepoURL != existing.RepoURL || t.RepoRef != cmp.Or(existing.RepoRef, "main")) {
+		return &ErrAgentMayNotStart{Msg: msgAgentChangesTransformationCode}
+	}
+	return nil
 }
 
 // DeleteTransformation deletes a transformation, verifying ownership. One a

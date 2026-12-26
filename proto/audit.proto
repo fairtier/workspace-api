@@ -180,6 +180,9 @@ message FileChange {
   string blob_after = 4;
   string commit = 5;
   bool deleted = 6;
+  // The branch the commit is on, when it is not the default branch (a
+  // proposal's).
+  string branch = 7;
 }
 
 message SqlStatement {

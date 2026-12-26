@@ -1163,6 +1163,15 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
 
+	if IsAgentCall(ctx) {
+		// An agent's run needs an enabled pipeline: read it and queue the
+		// run under the saves hold, which every change of enabled takes
+		// too (the API's saves, the adopt passes), so a disable made
+		// meanwhile is seen.
+		var unlock func()
+		ctx, unlock = s.Schemas.HoldSaves(ctx)
+		defer unlock()
+	}
 	// A delete racing this read is settled by CreatePipelineRun, which
 	// queues a pending run for a live pipeline only.
 	existing, err := s.Pipelines.GetPipeline(ctx, id)

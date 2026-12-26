@@ -39,20 +39,20 @@ A workspace, as the tools describe it to the agent:
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause. |
 | `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced). |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
-| `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`), `rill` or `pipelines` (the definition files `pipelines/<name>.yaml`; never a credential file), nested paths included. |
-| `read_repo_file` | read | One file's content and blob sha (files up to 256 KB); for a pipeline's definition file also its pipeline's id and version. Credential files (`*.age`) are refused. |
-| `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + the sha `write_repo_file` returned), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
+| `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`), `rill` or `pipelines` (the definition files `pipelines/<name>.yaml`; never a credential file), nested paths included; with `proposal`, the files on that proposal's branch. |
+| `read_repo_file` | read | One file's content and blob sha (files up to 256 KB); for a pipeline's definition file also its pipeline's id and version; with `proposal`, as on that proposal's branch. Credential files (`*.age`) are refused. |
+| `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + its blob sha; for a proposal's file, once a person merged it), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
 | `trigger_pipeline` | write | Queue a run of an **enabled** pipeline now (a run already queued or running is returned instead); a disabled one is refused ([no new data flow](#no-new-data-flow-from-an-agent)). |
 | `create_pipeline` | write | Create a pipeline, **disabled**, through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
 | `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy, or disable it; omitted fields are kept, and so are the stored credentials. It cannot enable a disabled pipeline. |
-| `trigger_transformation` | write | Queue a transformation run now. |
+| `trigger_transformation` | write | Queue a run of an **enabled** transformation now; a disabled one is refused. |
 | `trigger_workflow` | write | Queue a run of an **enabled** workflow now (an already-pending run is returned instead); a disabled one is refused. |
 | `create_workflow` | write | Create a workflow, **disabled**, from steps that reference existing pipeline/transformation ids. |
 | `update_workflow` | write | Change name, description, schedule, the whole step list, or disable it; omitted fields are kept. It cannot enable a disabled workflow. |
-| `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. In `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
+| `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). The dbt project and every `rill` file are written as a **proposal** (`proposal: <name>`): a commit to `proposal/<name>` and a pull request a person merges ([code is a proposal](#code-an-agent-writes-is-a-proposal)). `transformations/*.yaml`, `workflows/*.yaml` and `pipelines/*.yaml` go to the default branch under the [no new data flow](#no-new-data-flow-from-an-agent) rule; in `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
 
 The get and list tools show each pipeline's, transformation's and workflow's
 `version`. `update_pipeline` and `update_workflow` take an optional
@@ -81,25 +81,95 @@ every route an agent has the services hold it to one rule:
 
 - what it creates starts **disabled**: `create_pipeline` and `create_workflow`
   create disabled, and an explicit `enabled: true` is refused;
-  `write_repo_file` refuses a new `pipelines/<name>.yaml` or
-  `workflows/<name>.yaml` that does not say `enabled: false` (a workflow file
-  without the key is enabled);
-- it may not **enable** a disabled pipeline or workflow: `update_pipeline`,
-  `update_workflow` and an edit of either's file that turns it on are refused;
+  `write_repo_file` refuses a new `pipelines/<name>.yaml`,
+  `workflows/<name>.yaml` or `transformations/<name>.yaml` that does not say
+  `enabled: false` (a workflow file without the key is enabled; the rule asks
+  for the line in all three);
+- it may not **enable** a disabled pipeline, workflow or transformation:
+  `update_pipeline`, `update_workflow` and an edit of a definition file that
+  turns one on are refused;
 - it may not **run** a disabled one: `trigger_pipeline` and `trigger_workflow`
-  refuse it ("enable it in the Console first"). A person's "Run now" still
-  runs a disabled pipeline or workflow once.
+  refuse it ("enable it in the Console first"), and `trigger_transformation`
+  refuses a disabled transformation for everyone (the worker never runs one).
+  A person's "Run now" still runs a disabled pipeline or workflow once;
+- it may not change **which code** a transformation runs: a
+  `transformations/<name>.yaml` it writes keeps the transformation's
+  `repo_url` and `repo_ref` (none and `main` for a new one);
+- its change to **code an engine runs** is a proposal: every file of the dbt
+  project in `transformations` (all but `transformations/*.yaml` and
+  `workflows/*.yaml`) and every file in `rill` is written with a `proposal`
+  name, goes to the branch `proposal/<name>` and a pull request in the
+  workspace's own Gitea, and runs only once a person merges it
+  ([code is a proposal](#code-an-agent-writes-is-a-proposal)). A write of
+  those files without a proposal is refused.
 
-Refusals are `permission_denied` (for a file, `invalid_argument` on
-`enabled` in the pipelines repository, `permission_denied` for a workflow
-file), and nothing is written. Open to the agent: disabling, editing and
-running what a person has enabled (an edit of an enabled pipeline, its source
-or schedule included, is not held back: the person enabled that pipeline). A workflow step never runs a disabled pipeline either (the
+Refusals are `permission_denied` (for a pipeline file, `invalid_argument` on
+`enabled` in the pipelines repository; an `enabled` that is no boolean, such
+as YAML 1.1's `off`, is `invalid_argument` on `enabled` in every file), and
+nothing is written. Open to the agent: disabling, editing and running what a
+person has enabled (an edit of an enabled pipeline or transformation, its
+source or schedule included, is not held back: the person enabled it). A
+workflow step never runs a disabled pipeline or transformation either (the
 worker fails the step), so an enabled workflow cannot reach one.
 
-*What it does not cover.* Transformations (`trigger_transformation`, a
-`transformations/<name>.yaml` file) and Rill sources in the `rill`
-repository are outside the rule, and a Rill source can read external data.
+*Two states, one answer.* A definition file the agent writes to the default
+branch is taken in by the adopt sweep minutes later, so for that long the row
+and the file can disagree: a person's push that disables a workflow (or
+deletes its file) is in git but not yet in the row. The guards count a
+resource as enabled only when both its row and the file the write replaces
+say so, so the agent's write cannot undo the push unseen; a write whose `sha`
+is not that file's is refused (`aborted`) before anything is judged. An
+existing resource is found by its name (the file's path), so one the
+workspace has not rendered yet is an edit, not a new file. The checks and the
+commit run under the saves hold the API's saves and the adopt passes take,
+and so do an agent's `trigger_pipeline` and `trigger_workflow`: a disable a
+person is saving at that moment is seen, never run past.
+
+#### Code an agent writes is a proposal
+
+A pipeline or workflow has an off switch, `enabled`, and the rule above holds
+an agent to it. Code an engine runs has none: the dbt project runs on every
+scheduled run of every enabled transformation, and both Rill instances
+reload the `rill` repository within seconds of a commit. And that code
+reaches outside the workspace: dbt runs DuckDB with `httpfs` loaded and an
+HTTPS egress (a model, a macro or a `dbt deps` package can
+`read_csv('https://…')` or send rows out in the URL), and Rill reads its
+sources and models from any URL its connectors know, and a metrics view's
+measure is SQL too. No check of a file's content can tell a read of the
+lakehouse from a read of the internet. So an agent's change to it does not
+reach the branch the engines run:
+
+- `write_repo_file` with `proposal: <name>` (a lowercase DNS label) commits
+  to `proposal/<name>`, created from the default branch on its first write,
+  and opens one pull request from it into the default branch; later writes
+  with the same name add commits to it. The result names the `branch` and the
+  `pull_request` (number and URL).
+- `read_repo_file` and `list_repo_files` take the same `proposal` to read the
+  branch; its sha is the one to pass next. A proposal's first write of a file
+  that exists takes the default branch's sha.
+- Nothing reads a proposal's branch: the worker runs a transformation's
+  `repo_ref` (`main`), both Rill instances fast-forward the default branch,
+  and the adopt sweep reads the default branch only. A proposal may therefore
+  carry definition files too; they are taken in once merged, like any push.
+- A person reviews the diff and merges in the workspace's git server (Gitea,
+  `git.<workspace domain>`, signed in with the workspace's own accounts). The
+  merge is their push: it reaches the engines and the adopt sweep as any push
+  does.
+- A merged or closed proposal takes no more writes (`failed_precondition`):
+  name a new one. A pull request that could not be opened after the commit is
+  opened by the proposal's next write.
+- Proposals are made in `transformations` and `rill` only; a pipeline file is
+  checked and taken in when it is written. Each commit carries the call's
+  audit event (`FairTier-Event`), and the event records the branch with the
+  file.
+
+The cost is that an agent no longer sees Rill's verdict on a dashboard as it
+writes it: Rill loads the change after the merge, and `get_repo_file_status`
+answers for the merged file (its blob sha is the one the proposal's write
+returned). Running a proposal before the merge (a dbt run of the branch)
+would be a data flow an agent starts; it is not offered. What would make it
+safe is the engines reading only the lakehouse (an egress proxy with a host
+list for dbt, Rill's DuckDB restricted to the warehouse), not built.
 
 *Why.* An agent acts on what it reads, and what it reads (table contents,
 files, run errors, notifications) can carry instructions written by somebody

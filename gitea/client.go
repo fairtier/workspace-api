@@ -200,7 +200,7 @@ func checkResponseStatus(resp *http.Response, method, path string) error {
 		return workspace.ErrRepoFileChanged
 	}
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	err := fmt.Errorf("gitea %s %s: status %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(snippet))
+	err := &statusError{code: resp.StatusCode, msg: fmt.Sprintf("gitea %s %s: status %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(snippet))}
 	// Reading a missing file is the caller's mistake, not a server fault.
 	// Only the contents read is mapped: a 404 elsewhere (a missing repo, a
 	// write) stays an opaque error.
@@ -208,6 +208,20 @@ func checkResponseStatus(resp *http.Response, method, path string) error {
 		return fmt.Errorf("%w: %w", workspace.ErrRepoFileNotFound, err)
 	}
 	return err
+}
+
+// statusError is a non-2xx answer the caller may tell apart by its code.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+// isNotFound is a 404 answer.
+func isNotFound(err error) bool {
+	se, ok := errors.AsType[*statusError](err)
+	return ok && se.code == http.StatusNotFound
 }
 
 type treeResponse struct {
@@ -232,8 +246,25 @@ const maxTreePages = 200
 // listing is never returned: the adopt pass reads a file missing from it as
 // a file deleted in git.
 func (c *Client) ListTree(ctx context.Context, repo string) ([]workspace.RepoFileEntry, error) {
+	return c.listTree(ctx, repo, "HEAD")
+}
+
+// ListTreeAt is ListTree on a branch (workspace.RepoBranchClient), read
+// from the branch's commit.
+func (c *Client) ListTreeAt(ctx context.Context, repo, branch string) ([]workspace.RepoFileEntry, error) {
+	sha, found, err := c.branchCommit(ctx, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("%w: branch %s", workspace.ErrRepoFileNotFound, branch)
+	}
+	return c.listTree(ctx, repo, sha)
+}
+
+// listTree reads every page of the tree of ref.
+func (c *Client) listTree(ctx context.Context, repo, ref string) ([]workspace.RepoFileEntry, error) {
 	var entries []workspace.RepoFileEntry
-	ref := "HEAD"
 	for page := 1; ; page++ {
 		var tr treeResponse
 		path := fmt.Sprintf("/api/v1/repos/%s/%s/git/trees/%s?recursive=true&page=%d", Owner, url.PathEscape(repo), url.PathEscape(ref), page)
@@ -317,9 +348,13 @@ func toCommitIdentity(a *workspace.CommitAuthor) (author, committer *commitIdent
 }
 
 type putContentsRequest struct {
-	Content   string          `json:"content"`
-	Message   string          `json:"message"`
-	SHA       string          `json:"sha,omitempty"`
+	Content string `json:"content"`
+	Message string `json:"message"`
+	SHA     string `json:"sha,omitempty"`
+	// Branch is the branch to commit to (the default one when empty);
+	// NewBranch, the branch to create from Branch and commit to instead.
+	Branch    string          `json:"branch,omitempty"`
+	NewBranch string          `json:"new_branch,omitempty"`
 	Author    *commitIdentity `json:"author,omitempty"`
 	Committer *commitIdentity `json:"committer,omitempty"`
 }
@@ -344,14 +379,29 @@ func (c *Client) PutContents(ctx context.Context, repo, filePath, content, sha, 
 // PutContentsCommit is PutContents that also reports the commit it made
 // (workspace.RepoFileCommitter).
 func (c *Client) PutContentsCommit(ctx context.Context, repo, filePath, content, sha, message string, author *workspace.CommitAuthor) (workspace.RepoPutResult, error) {
+	return c.putContents(ctx, repo, filePath, content, sha, message, author, "", "")
+}
+
+// PutContentsOnBranch commits to branch, creating it from the default
+// branch first when newBranch (workspace.RepoBranchClient).
+func (c *Client) PutContentsOnBranch(ctx context.Context, repo, filePath, content, sha, message string, author *workspace.CommitAuthor, branch string, newBranch bool) (workspace.RepoPutResult, error) {
+	if newBranch {
+		return c.putContents(ctx, repo, filePath, content, sha, message, author, "", branch)
+	}
+	return c.putContents(ctx, repo, filePath, content, sha, message, author, branch, "")
+}
+
+func (c *Client) putContents(ctx context.Context, repo, filePath, content, sha, message string, author *workspace.CommitAuthor, branch, newBranch string) (workspace.RepoPutResult, error) {
 	method := http.MethodPost // create
 	if sha != "" {
 		method = http.MethodPut // update, guarded by the blob sha
 	}
 	body := putContentsRequest{
-		Content: base64.StdEncoding.EncodeToString([]byte(content)),
-		Message: message,
-		SHA:     sha,
+		Content:   base64.StdEncoding.EncodeToString([]byte(content)),
+		Message:   message,
+		SHA:       sha,
+		Branch:    branch,
+		NewBranch: newBranch,
 	}
 	body.Author, body.Committer = toCommitIdentity(author)
 	var pr putContentsResponse
@@ -524,4 +574,119 @@ func escapePath(p string) string {
 		segs[i] = url.PathEscape(seg)
 	}
 	return strings.Join(segs, "/")
+}
+
+// escapeBranch escapes a branch name for a path, segment by segment: Gitea
+// routes a branch with slashes (proposal/x) as the rest of the path.
+func escapeBranch(branch string) string { return escapePath(branch) }
+
+// BranchExists reports whether branch is in repo (workspace.RepoBranchClient).
+func (c *Client) BranchExists(ctx context.Context, repo, branch string) (bool, error) {
+	_, found, err := c.branchCommit(ctx, repo, branch)
+	return found, err
+}
+
+// branchCommit is the commit branch points at, if the branch exists.
+func (c *Client) branchCommit(ctx context.Context, repo, branch string) (string, bool, error) {
+	var b struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	path := fmt.Sprintf("/api/v1/repos/%s/%s/branches/%s", Owner, url.PathEscape(repo), escapeBranch(branch))
+	err := c.do(ctx, http.MethodGet, path, nil, &b)
+	switch {
+	case isNotFound(err):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	case b.Commit.ID == "":
+		return "", false, fmt.Errorf("gitea: branch %s names no commit", branch)
+	}
+	return b.Commit.ID, true, nil
+}
+
+type pullRequestResponse struct {
+	Number  int64  `json:"number"`
+	HTMLURL string `json:"html_url"`
+	State   string `json:"state"`
+	Head    struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+}
+
+func (p pullRequestResponse) pullRequest() *workspace.PullRequest {
+	return &workspace.PullRequest{Number: p.Number, URL: p.HTMLURL, Open: p.State == "open"}
+}
+
+// pullRequestPages bounds PullRequestFor's scan: 50 a page, so a repository
+// with some thousand pull requests; a proposal's is among the newest.
+const pullRequestPages = 40
+
+// PullRequestFor is the newest pull request from branch, in any state, or
+// nil (workspace.RepoBranchClient). An open one wins: Gitea keeps one open
+// pull request per head and base.
+func (c *Client) PullRequestFor(ctx context.Context, repo, branch string) (*workspace.PullRequest, error) {
+	var newest *pullRequestResponse
+	for page := 1; page <= pullRequestPages; page++ {
+		var prs []pullRequestResponse
+		path := fmt.Sprintf("/api/v1/repos/%s/%s/pulls?state=all&limit=50&page=%d", Owner, url.PathEscape(repo), page)
+		if err := c.do(ctx, http.MethodGet, path, nil, &prs); err != nil {
+			return nil, err
+		}
+		if open := newestOf(prs, branch, &newest); open != nil {
+			return open.pullRequest(), nil
+		}
+		if len(prs) < 50 {
+			break
+		}
+	}
+	if newest == nil {
+		return nil, nil
+	}
+	return newest.pullRequest(), nil
+}
+
+// newestOf scans one page for branch's pull requests: the open one if there
+// is one, else it keeps the newest in *newest.
+func newestOf(prs []pullRequestResponse, branch string, newest **pullRequestResponse) *pullRequestResponse {
+	for i := range prs {
+		p := &prs[i]
+		switch {
+		case p.Head.Ref != branch:
+		case p.State == "open":
+			return p
+		case *newest == nil || p.Number > (*newest).Number:
+			*newest = p
+		}
+	}
+	return nil
+}
+
+type createPullRequest struct {
+	Base  string `json:"base"`
+	Head  string `json:"head"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// OpenPullRequest opens a pull request from branch into the repository's
+// default branch (workspace.RepoBranchClient). Gitea answers one that
+// exists already with 409, workspace.ErrRepoFileChanged here.
+func (c *Client) OpenPullRequest(ctx context.Context, repo, branch, title, body string) (*workspace.PullRequest, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/repos/%s/%s", Owner, url.PathEscape(repo)), nil, &r); err != nil {
+		return nil, err
+	}
+	if r.DefaultBranch == "" {
+		return nil, fmt.Errorf("gitea: repository %s names no default branch", repo)
+	}
+	var pr pullRequestResponse
+	path := fmt.Sprintf("/api/v1/repos/%s/%s/pulls", Owner, url.PathEscape(repo))
+	if err := c.do(ctx, http.MethodPost, path, createPullRequest{Base: r.DefaultBranch, Head: branch, Title: title, Body: body}, &pr); err != nil {
+		return nil, err
+	}
+	return pr.pullRequest(), nil
 }

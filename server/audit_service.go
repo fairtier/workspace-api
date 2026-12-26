@@ -266,7 +266,7 @@ func AuditEventToPB(ev *workspace.AuditEvent) *auditv1.AuditEvent {
 	}
 	for _, f := range d.Files {
 		pd.Files = append(pd.Files, &auditv1.FileChange{
-			Repo: f.Repo, Path: f.Path, BlobBefore: f.BlobBefore, BlobAfter: f.BlobAfter, Commit: f.Commit, Deleted: f.Deleted,
+			Repo: f.Repo, Path: f.Path, Branch: f.Branch, BlobBefore: f.BlobBefore, BlobAfter: f.BlobAfter, Commit: f.Commit, Deleted: f.Deleted,
 		})
 	}
 	if d.SQL != nil {

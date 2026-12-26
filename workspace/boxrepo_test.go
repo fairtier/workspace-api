@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/fairtier/workspace-api/core"
@@ -446,36 +447,63 @@ func TestBoxRepoService_History(t *testing.T) {
 
 type recordingWorkflowGuard struct{ calls int }
 
-func (g *recordingWorkflowGuard) GuardAgentWorkflowWrite(ctx context.Context, _, _, _ string, commit func(context.Context) (workspace.RepoPutResult, error)) (workspace.RepoPutResult, error) {
+func (g *recordingWorkflowGuard) GuardAgentWorkflowWrite(ctx context.Context, _ string, w workspace.AgentFileWrite) (workspace.RepoPutResult, error) {
 	g.calls++
-	return commit(ctx)
+	return w.Commit(ctx)
 }
 
-// Only an agent's write of a workflow file goes through WorkflowFiles; a
-// person's (the Console's editor) and an agent's other files do not, and
-// without a guard an agent's workflow write is refused.
-func TestBoxRepoService_AgentWorkflowWriteIsGuarded(t *testing.T) {
+type recordingTransformationGuard struct{ calls int }
+
+func (g *recordingTransformationGuard) GuardAgentTransformationWrite(ctx context.Context, _ string, w workspace.AgentFileWrite) (workspace.RepoPutResult, error) {
+	g.calls++
+	return w.Commit(ctx)
+}
+
+// Only an agent's write of a workflow or transformation file goes through
+// its guard; a person's (the Console's editor) does not, without a guard an
+// agent's write there is refused, and an agent's write of the dbt or Rill
+// project's code is refused as a proposal's to make.
+func TestBoxRepoService_AgentDefinitionWriteIsGuarded(t *testing.T) {
 	store := &fakeCredStore{cred: &workspace.BoxGitCredential{Username: "fairtier-admin", Token: "tok"}}
 	svc := boxRepoService(boxCustomer(), store, &fakeRepoClient{})
 	agent := workspace.ContextWithAgentCall(context.Background())
-	if _, err := svc.PutFile(agent, "u1", "transformations", "workflows/w.yaml", "x", "", ""); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
-		t.Errorf("no guard: err = %v", err)
+	for _, p := range []string{"workflows/w.yaml", "transformations/t.yaml"} {
+		if _, err := svc.PutFile(agent, "u1", "transformations", p, "x", "", ""); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
+			t.Errorf("%s, no guard: err = %v", p, err)
+		}
 	}
-	g := &recordingWorkflowGuard{}
-	svc.WorkflowFiles = g
+	wg, tg := &recordingWorkflowGuard{}, &recordingTransformationGuard{}
+	svc.WorkflowFiles, svc.TransformationFiles = wg, tg
 	for _, tc := range []struct {
-		ctx  context.Context
-		path string
+		ctx        context.Context
+		repo, path string
 	}{
-		{agent, "workflows/w.yaml"},
-		{context.Background(), "workflows/w.yaml"},
-		{agent, "models/m.sql"},
+		{agent, "transformations", "workflows/w.yaml"},
+		{agent, "transformations", "transformations/t.yaml"},
+		{context.Background(), "transformations", "workflows/w.yaml"},
+		{context.Background(), "transformations", "transformations/t.yaml"},
+		{context.Background(), "transformations", "models/m.sql"},
+		{context.Background(), "rill", "dashboards/d.yaml"},
 	} {
-		if _, err := svc.PutFile(tc.ctx, "u1", "transformations", tc.path, "x", "", ""); err != nil {
+		if _, err := svc.PutFile(tc.ctx, "u1", tc.repo, tc.path, "x", "", ""); err != nil {
 			t.Fatalf("%s: %v", tc.path, err)
 		}
 	}
-	if g.calls != 1 {
-		t.Errorf("guard calls = %d, want 1 (the agent's workflow file only)", g.calls)
+	if wg.calls != 1 || tg.calls != 1 {
+		t.Errorf("guard calls = %d, %d, want 1, 1 (the agent's definition files only)", wg.calls, tg.calls)
+	}
+	for _, tc := range []struct{ repo, path string }{
+		{"transformations", "models/m.sql"},
+		{"transformations", "dbt_project.yml"},
+		{"transformations", "packages.yml"},
+		{"transformations", "transformations/t.yml"},
+		{"transformations", "workflows/nested/w.sql"},
+		{"rill", "dashboards/d.yaml"},
+		{"rill", "models/m.sql"},
+	} {
+		var refused *workspace.ErrAgentMayNotStart
+		if _, err := svc.PutFile(agent, "u1", tc.repo, tc.path, "x", "", ""); !errors.As(err, &refused) || !strings.Contains(refused.Msg, "proposal") {
+			t.Errorf("agent write of %s/%s: err = %v, want a refusal naming a proposal", tc.repo, tc.path, err)
+		}
 	}
 }

@@ -1129,7 +1129,13 @@ func TestWorkflowMirror_GuardAgentWorkflowWrite(t *testing.T) {
 		return workspace.RepoPutResult{SHA: "x"}, nil
 	}
 	guard := func(path, content string) error {
-		_, err := fx.mirror.GuardAgentWorkflowWrite(ctx, "acme", path, content, commit)
+		_, err := fx.mirror.GuardAgentWorkflowWrite(ctx, "acme", workspace.AgentFileWrite{
+			Path: path, Content: content, Commit: commit,
+			Current: func(context.Context) (string, bool, error) {
+				cur, ok := fx.repo.files[path]
+				return cur, ok, nil
+			},
+		})
 		return err
 	}
 	step := "steps:\n  - pipeline: orders\n"

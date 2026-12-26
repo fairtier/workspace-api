@@ -21,7 +21,7 @@ func TestRefuseEnabling(t *testing.T) {
 		{"edit disables", "enabled: false\n", on, false},
 		{"edit keeps enabled", "enabled: true\n", on, false},
 	} {
-		if err := refuseEnabling(tc.content, tc.owner); (err != nil) != tc.refused {
+		if err := refuseEnabling(tc.content, tc.owner, tc.owner != nil && tc.owner.Enabled); (err != nil) != tc.refused {
 			t.Errorf("%s: err = %v, refused want %v", tc.name, err, tc.refused)
 		}
 	}

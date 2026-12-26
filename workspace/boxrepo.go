@@ -263,13 +263,20 @@ type BoxRepoService struct {
 	// that an agent starts no data flow (agentcall.go). Nil refuses an
 	// agent's write there.
 	WorkflowFiles WorkflowFileGuard
-	Logger        *slog.Logger
+	// TransformationFiles does the same for a transformation file
+	// (agent_definition_write.go). Nil refuses an agent's write there.
+	TransformationFiles TransformationFileGuard
+	Logger              *slog.Logger
 
 	// mirrorWrites serializes SetPushMirror and DeletePushMirror: the record
 	// and Gitea share no transaction, so two of them interleaving could
 	// leave Gitea with one's remote and the record with the other's (one
 	// process serves a workspace).
 	mirrorWrites sync.Mutex
+	// proposalWrites serializes ProposeFile (proposal.go): two first writes
+	// of one proposal would both create its branch and open its pull
+	// request.
+	proposalWrites sync.Mutex
 }
 
 // ListFiles returns the customer-authored file tree of repo, hiding dotfiles

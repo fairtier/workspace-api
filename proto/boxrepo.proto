@@ -11,6 +11,9 @@ option go_package = "github.com/fairtier/workspace-api/proto/boxrepo/v1;boxrepov
 //
 // Saves are plain commits on the default branch; the Rill project's snapshot
 // sidecar fast-forward-pulls them into the running app, which reloads them.
+// A save with a proposal (PutFileRequest.proposal) is a commit to the branch
+// proposal/<name> instead, with a pull request a person merges; nothing runs
+// a proposal before that.
 // Whether Rill accepted a saved file is a separate question:
 // dashboard.v1.DashboardService.GetChangeStatus. Concurrent edits surface as
 // ABORTED (stale sha) — refresh and retry.
@@ -34,7 +37,8 @@ service BoxRepoService {
   // optimistic-concurrency token for PutFile).
   rpc GetFile(GetFileRequest) returns (GetFileResponse) {}
 
-  // PutFile creates or updates one file as a commit on the default branch.
+  // PutFile creates or updates one file as a commit on the default branch,
+  // or on a proposal's branch (PutFileRequest.proposal).
   // sha must be the blob sha from GetFile when updating (empty = create);
   // a mismatch returns ABORTED ("changed outside the Console").
   rpc PutFile(PutFileRequest) returns (PutFileResponse) {}
@@ -71,6 +75,9 @@ service BoxRepoService {
 // not arbitrary Gitea repos.
 message ListFilesRequest {
   string repo = 1;
+  // Optional: list the files of this proposal's branch (proposal/<name>)
+  // instead of the default branch. See PutFileRequest.proposal.
+  string proposal = 2;
 }
 
 message FileEntry {
@@ -87,6 +94,10 @@ message ListFilesResponse {
 message GetFileRequest {
   string repo = 1;
   string path = 2;
+  // Optional: read the file as it is on this proposal's branch
+  // (proposal/<name>) instead of the default branch. See
+  // PutFileRequest.proposal.
+  string proposal = 3;
 }
 
 message GetFileResponse {
@@ -112,6 +123,18 @@ message PutFileRequest {
   // with a pipeline.v1.VersionConflict detail and nothing is committed.
   // Optional; empty for a new file and for every other repo.
   string expected_version = 6;
+  // Optional: commit to the branch proposal/<proposal> instead of the
+  // default branch, and open a pull request from it into the default branch
+  // (once per proposal). Nothing runs a proposal's branch: the worker and
+  // Rill run the default branch, so the change takes effect only when a
+  // person merges the pull request. A lowercase DNS label; the same name
+  // adds to the same proposal while its pull request is open, and a merged
+  // or closed proposal is refused (FAILED_PRECONDITION: name a new one).
+  // Repos "rill" and "transformations" only. A write made through the MCP
+  // endpoint (an agent's) to the dbt project or the Rill project must name
+  // one (PERMISSION_DENIED otherwise): code an engine runs can reach outside
+  // the workspace, so a person reviews it before it runs.
+  string proposal = 7;
 }
 
 message PutFileResponse {
@@ -127,6 +150,12 @@ message PutFileResponse {
   bool adopted = 3;
   string pipeline_id = 4;
   string version = 5;
+  // For a write with a proposal: the branch it was committed to, and the
+  // pull request a person merges (number 0 and url empty while it could not
+  // be opened; the next write to the proposal opens it).
+  string branch = 6;
+  int64 pull_request_number = 7;
+  string pull_request_url = 8;
 }
 
 message ListFileHistoryRequest {

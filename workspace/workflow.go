@@ -616,6 +616,14 @@ func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.User
 // pipeline rule). An agent runs only an enabled workflow (agentcall.go). A
 // run already pending satisfies the trigger.
 func (s *WorkflowService) TriggerWorkflow(ctx context.Context, callerID core.UserID, id WorkflowID) (*WorkflowRun, error) {
+	if IsAgentCall(ctx) {
+		// Read and queue under the saves hold, which SetWorkflowEnabled,
+		// UpdateWorkflow and the adopt pass take too: a disable made
+		// meanwhile is seen (TriggerPipeline).
+		var unlock func()
+		ctx, unlock = s.Schemas.HoldSaves(ctx)
+		defer unlock()
+	}
 	_, w, err := s.ownedWorkflow(ctx, callerID, id)
 	if err != nil {
 		return nil, err

@@ -24,8 +24,11 @@ const (
 // Repo names are an allowlist — "rill", "transformations" or "pipelines" —
 // not arbitrary Gitea repos.
 type ListFilesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Optional: list the files of this proposal's branch (proposal/<name>)
+	// instead of the default branch. See PutFileRequest.proposal.
+	Proposal      string `protobuf:"bytes,2,opt,name=proposal,proto3" json:"proposal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -63,6 +66,13 @@ func (*ListFilesRequest) Descriptor() ([]byte, []int) {
 func (x *ListFilesRequest) GetRepo() string {
 	if x != nil {
 		return x.Repo
+	}
+	return ""
+}
+
+func (x *ListFilesRequest) GetProposal() string {
+	if x != nil {
+		return x.Proposal
 	}
 	return ""
 }
@@ -166,9 +176,13 @@ func (x *ListFilesResponse) GetFiles() []*FileEntry {
 }
 
 type GetFileRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Optional: read the file as it is on this proposal's branch
+	// (proposal/<name>) instead of the default branch. See
+	// PutFileRequest.proposal.
+	Proposal      string `protobuf:"bytes,3,opt,name=proposal,proto3" json:"proposal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -213,6 +227,13 @@ func (x *GetFileRequest) GetRepo() string {
 func (x *GetFileRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *GetFileRequest) GetProposal() string {
+	if x != nil {
+		return x.Proposal
 	}
 	return ""
 }
@@ -302,8 +323,20 @@ type PutFileRequest struct {
 	// with a pipeline.v1.VersionConflict detail and nothing is committed.
 	// Optional; empty for a new file and for every other repo.
 	ExpectedVersion string `protobuf:"bytes,6,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Optional: commit to the branch proposal/<proposal> instead of the
+	// default branch, and open a pull request from it into the default branch
+	// (once per proposal). Nothing runs a proposal's branch: the worker and
+	// Rill run the default branch, so the change takes effect only when a
+	// person merges the pull request. A lowercase DNS label; the same name
+	// adds to the same proposal while its pull request is open, and a merged
+	// or closed proposal is refused (FAILED_PRECONDITION: name a new one).
+	// Repos "rill" and "transformations" only. A write made through the MCP
+	// endpoint (an agent's) to the dbt project or the Rill project must name
+	// one (PERMISSION_DENIED otherwise): code an engine runs can reach outside
+	// the workspace, so a person reviews it before it runs.
+	Proposal      string `protobuf:"bytes,7,opt,name=proposal,proto3" json:"proposal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PutFileRequest) Reset() {
@@ -378,6 +411,13 @@ func (x *PutFileRequest) GetExpectedVersion() string {
 	return ""
 }
 
+func (x *PutFileRequest) GetProposal() string {
+	if x != nil {
+		return x.Proposal
+	}
+	return ""
+}
+
 type PutFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New blob sha after the commit.
@@ -389,11 +429,17 @@ type PutFileResponse struct {
 	// in, and then the pipeline it is and that pipeline's version. When false
 	// the commit is in the repo and the workspace's next sweep takes it in.
 	// sha is then the file's blob sha after the workspace took it in.
-	Adopted       bool   `protobuf:"varint,3,opt,name=adopted,proto3" json:"adopted,omitempty"`
-	PipelineId    string `protobuf:"bytes,4,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
-	Version       string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Adopted    bool   `protobuf:"varint,3,opt,name=adopted,proto3" json:"adopted,omitempty"`
+	PipelineId string `protobuf:"bytes,4,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	Version    string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	// For a write with a proposal: the branch it was committed to, and the
+	// pull request a person merges (number 0 and url empty while it could not
+	// be opened; the next write to the proposal opens it).
+	Branch            string `protobuf:"bytes,6,opt,name=branch,proto3" json:"branch,omitempty"`
+	PullRequestNumber int64  `protobuf:"varint,7,opt,name=pull_request_number,json=pullRequestNumber,proto3" json:"pull_request_number,omitempty"`
+	PullRequestUrl    string `protobuf:"bytes,8,opt,name=pull_request_url,json=pullRequestUrl,proto3" json:"pull_request_url,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PutFileResponse) Reset() {
@@ -457,6 +503,27 @@ func (x *PutFileResponse) GetPipelineId() string {
 func (x *PutFileResponse) GetVersion() string {
 	if x != nil {
 		return x.Version
+	}
+	return ""
+}
+
+func (x *PutFileResponse) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *PutFileResponse) GetPullRequestNumber() int64 {
+	if x != nil {
+		return x.PullRequestNumber
+	}
+	return 0
+}
+
+func (x *PutFileResponse) GetPullRequestUrl() string {
+	if x != nil {
+		return x.PullRequestUrl
 	}
 	return ""
 }
@@ -1205,30 +1272,33 @@ var File_boxrepo_proto protoreflect.FileDescriptor
 const file_boxrepo_proto_rawDesc = "" +
 	"\n" +
 	"\rboxrepo.proto\x12\n" +
-	"boxrepo.v1\"&\n" +
+	"boxrepo.v1\"B\n" +
 	"\x10ListFilesRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\"1\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x1a\n" +
+	"\bproposal\x18\x02 \x01(\tR\bproposal\"1\n" +
 	"\tFileEntry\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x10\n" +
 	"\x03sha\x18\x02 \x01(\tR\x03sha\"@\n" +
 	"\x11ListFilesResponse\x12+\n" +
-	"\x05files\x18\x01 \x03(\v2\x15.boxrepo.v1.FileEntryR\x05files\"8\n" +
+	"\x05files\x18\x01 \x03(\v2\x15.boxrepo.v1.FileEntryR\x05files\"T\n" +
 	"\x0eGetFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"x\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
+	"\bproposal\x18\x03 \x01(\tR\bproposal\"x\n" +
 	"\x0fGetFileResponse\x12\x18\n" +
 	"\acontent\x18\x01 \x01(\tR\acontent\x12\x10\n" +
 	"\x03sha\x18\x02 \x01(\tR\x03sha\x12\x1f\n" +
 	"\vpipeline_id\x18\x03 \x01(\tR\n" +
 	"pipelineId\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\tR\aversion\"\xa9\x01\n" +
+	"\aversion\x18\x04 \x01(\tR\aversion\"\xc5\x01\n" +
 	"\x0ePutFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\tR\acontent\x12\x10\n" +
 	"\x03sha\x18\x04 \x01(\tR\x03sha\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessage\x12)\n" +
-	"\x10expected_version\x18\x06 \x01(\tR\x0fexpectedVersion\"\x97\x01\n" +
+	"\x10expected_version\x18\x06 \x01(\tR\x0fexpectedVersion\x12\x1a\n" +
+	"\bproposal\x18\a \x01(\tR\bproposal\"\x89\x02\n" +
 	"\x0fPutFileResponse\x12\x10\n" +
 	"\x03sha\x18\x01 \x01(\tR\x03sha\x12\x1d\n" +
 	"\n" +
@@ -1236,7 +1306,10 @@ const file_boxrepo_proto_rawDesc = "" +
 	"\aadopted\x18\x03 \x01(\bR\aadopted\x12\x1f\n" +
 	"\vpipeline_id\x18\x04 \x01(\tR\n" +
 	"pipelineId\x12\x18\n" +
-	"\aversion\x18\x05 \x01(\tR\aversion\"@\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x12\x16\n" +
+	"\x06branch\x18\x06 \x01(\tR\x06branch\x12.\n" +
+	"\x13pull_request_number\x18\a \x01(\x03R\x11pullRequestNumber\x12(\n" +
+	"\x10pull_request_url\x18\b \x01(\tR\x0epullRequestUrl\"@\n" +
 	"\x16ListFileHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x90\x01\n" +

@@ -24,7 +24,7 @@ const writeStatusWait = 20
 // maxProblems caps the problems and affected resources a status lists.
 const maxProblems = 20
 
-const getRepoFileStatusDesc = `Check whether the workspace's dashboard engine (Rill) loaded a file of the "rill" repository, and if not, why. Pass the path and the sha write_repo_file returned. ` +
+const getRepoFileStatusDesc = `Check whether the workspace's dashboard engine (Rill) loaded a file of the "rill" repository, and if not, why. Pass the path and the file's blob sha: for a file an agent proposed, once a person has merged the proposal, the sha write_repo_file returned (an agent's rill write is a proposal, which Rill does not load before the merge). ` +
 	`States: loaded (Rill accepted it and everything depending on it); rejected (Rill's own error messages are in problems, with the line where Rill gives one; the file is committed anyway — fix it and write again); ` +
 	`a problem marked pre_existing was already there before the save and is not this file's fault; reconciling or pending_sync (still loading: a model refresh can take minutes; check again); blocked (Rill's own copy of the project holds edits made in Rill's editor that are not committed yet, so it takes no new saves; a person has to save or discard them in Rill); ` +
 	`superseded (the file changed again since; check the newer sha); not_loaded (Rill has the file but loads nothing from it); unavailable (Rill could not be asked). ` +

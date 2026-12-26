@@ -33,7 +33,7 @@ func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string
 		if held[f.id] {
 			continue
 		}
-		if err := m.adoptDeletion(ctx, customerSlug, PipelineID(f.id), f.path, st.renders[PipelineID(f.id)]); err != nil {
+		if err := m.adoptDeletion(ctx, st.client, customerSlug, PipelineID(f.id), f.path, st.renders[PipelineID(f.id)]); err != nil {
 			return err
 		}
 	}
@@ -153,7 +153,7 @@ func (m *PipelineMirror) reportHeld(ctx context.Context, customerSlug string, he
 
 // adoptDeletion archives one pipeline whose file was removed, or records why
 // it can't be: something still uses it.
-func (m *PipelineMirror) adoptDeletion(ctx context.Context, customerSlug string, id PipelineID, filePath string, row PipelineDefinitionRender) error {
+func (m *PipelineMirror) adoptDeletion(ctx context.Context, client RepoFileClient, customerSlug string, id PipelineID, filePath string, row PipelineDefinitionRender) error {
 	p, err := m.Pipelines.GetPipeline(ctx, id)
 	if errors.Is(err, ErrPipelineNotFound) {
 		return nil
@@ -167,7 +167,7 @@ func (m *PipelineMirror) adoptDeletion(ctx context.Context, customerSlug string,
 		m.refuseDeletion(ctx, p, filePath, row, &ErrInUse{Dependants: deps})
 		return nil
 	}
-	ev, err := beginGitChange(ctx, nil, customerSlug, gitDelete, pipelinesRepo, filePath, string(id), "")
+	ev, err := beginGitChange(ctx, client, customerSlug, gitDelete, pipelinesRepo, filePath, string(id), "")
 	if err != nil {
 		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}

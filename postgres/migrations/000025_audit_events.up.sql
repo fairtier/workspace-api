@@ -80,6 +80,9 @@ BEGIN
     IF OLD.outcome <> 'pending' THEN
         RAISE EXCEPTION 'audit_events is append-only: event % is already complete', OLD.id;
     END IF;
+    IF NEW.outcome = 'pending' THEN
+        RAISE EXCEPTION 'audit_events is append-only: a completion must end event %', OLD.id;
+    END IF;
     IF (to_jsonb(NEW) - ARRAY['outcome', 'finished_at', 'error_code', 'version_before', 'version_after',
                               'commits', 'detail', 'resource_uid', 'resource_name'])
        IS DISTINCT FROM
@@ -94,3 +97,15 @@ $$;
 DROP TRIGGER IF EXISTS audit_events_append_only ON audit_events;
 CREATE TRIGGER audit_events_append_only BEFORE UPDATE OR DELETE ON audit_events
     FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
+
+-- TRUNCATE skips row triggers: refused outright.
+CREATE OR REPLACE FUNCTION audit_events_no_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_events is append-only: TRUNCATE is refused';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS audit_events_no_truncate ON audit_events;
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_events_no_truncate();

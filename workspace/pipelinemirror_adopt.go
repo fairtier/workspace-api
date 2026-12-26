@@ -102,13 +102,15 @@ func (m *PipelineMirror) adoptChanges(ctx context.Context, customerSlug string) 
 	if err := m.attachPendingConnections(ctx, st); err != nil {
 		return st.reRender, err
 	}
-	m.flagForeignCredentialFiles(ctx, customerSlug, st.pipelines, st.ageTree)
+	m.flagForeignCredentialFiles(ctx, client, customerSlug, st.pipelines, st.ageTree)
 	return st.reRender, nil
 }
 
 // pipelineAdoptState is the snapshot one adopt pass works from: the two
 // managed file sets in the repo tree, and the rows they map onto.
 type pipelineAdoptState struct {
+	// client is the repo the pass reads, for the audit trail's commit list.
+	client    RepoFileClient
 	pipelines []Pipeline
 	renders   map[PipelineID]PipelineDefinitionRender
 	yamlTree  map[string]string
@@ -147,7 +149,7 @@ func (m *PipelineMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", pipelinesRepo, err)
 	}
-	st := &pipelineAdoptState{repoEmpty: len(tree) == 0}
+	st := &pipelineAdoptState{client: client, repoEmpty: len(tree) == 0}
 	st.saved, _ = savedOf(ctx, planePipelines)
 	st.yamlTree, st.ageTree = partitionPipelineTree(tree)
 
@@ -449,7 +451,7 @@ func (m *PipelineMirror) notifyReservedDataset(ctx context.Context, p *Pipeline)
 // without any repo write), and records each new commit to a file already
 // box-managed. Requires the ownership store; telling a foreign commit from
 // the mirror's own also needs the credential render bookkeeping.
-func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, customerSlug string, pipelines []Pipeline, ageTree map[string]string) {
+func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, client RepoFileClient, customerSlug string, pipelines []Pipeline, ageTree map[string]string) {
 	if m.Ownership == nil {
 		return
 	}
@@ -468,7 +470,7 @@ func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, custome
 		filePath := "pipelines/" + slugs[p.ID] + ".credentials.age"
 		treeSHA, inTree := ageTree[filePath]
 		if p.CredentialsExternal {
-			m.trackExternalCredentials(ctx, p, treeSHA)
+			m.trackExternalCredentials(ctx, client, p, filePath, treeSHA)
 			continue
 		}
 		row, ok := renders[p.ID]
@@ -478,18 +480,24 @@ func (m *PipelineMirror) flagForeignCredentialFiles(ctx context.Context, custome
 		if !inTree || treeSHA == row.BlobSHA {
 			continue
 		}
-		m.markCredentialsExternal(ctx, filePath, p.ID, treeSHA)
+		m.markCredentialsExternal(ctx, client, filePath, p.ID, treeSHA)
 	}
 }
 
 // trackExternalCredentials records a new commit to (or the removal of) a
 // box-managed .credentials.age file: the credentials live only there, so
 // its blob SHA is what moves the pipeline's version when they change.
-func (m *PipelineMirror) trackExternalCredentials(ctx context.Context, p Pipeline, treeSHA string) {
+func (m *PipelineMirror) trackExternalCredentials(ctx context.Context, client RepoFileClient, p Pipeline, filePath, treeSHA string) {
 	if treeSHA == p.CredentialsExternalSHA {
 		return
 	}
-	if err := m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, true, treeSHA); err != nil && m.Logger != nil {
+	ev, err := beginGitChange(ctx, client, p.CustomerSlug, gitCredentials, pipelinesRepo, filePath, string(p.ID), treeSHA)
+	if err != nil {
+		return // not recorded, not written: the next pass sees the commit again
+	}
+	err = m.Ownership.SetPipelineCredentialsExternal(ctx, p.ID, true, treeSHA)
+	finishGitChange(ctx, ev, "", err)
+	if err != nil && m.Logger != nil {
 		m.Logger.WarnContext(ctx, "record external credentials commit", "pipeline", p.ID, "err", err)
 	}
 }

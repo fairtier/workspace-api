@@ -145,6 +145,19 @@ func TestAudit_AppendOnly(t *testing.T) {
 			t.Errorf("%s: err = %v, want the trigger's refusal", q, err)
 		}
 	}
+	// A completion must end the event, and TRUNCATE skips row triggers.
+	for _, q := range []string{
+		`UPDATE audit_events SET finished_at = now() WHERE id = $1`,
+		`TRUNCATE audit_events`,
+	} {
+		args := []any{pending.ID}
+		if !strings.Contains(q, "$1") {
+			args = nil
+		}
+		if _, err := f.db.ExecContext(ctx, q, args...); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Errorf("%s: err = %v, want the trigger's refusal", q, err)
+		}
+	}
 	// A completion is allowed once.
 	if err := f.r.CompleteAuditEvent(ctx, workspace.AuditCompletion{ID: pending.ID, Outcome: workspace.AuditOK, FinishedAt: time.Now()}); err != nil {
 		t.Fatal(err)

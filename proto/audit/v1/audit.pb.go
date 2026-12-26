@@ -206,7 +206,8 @@ func (x *ListAuditEventsResponse) GetNextPageToken() string {
 type GetAuditEventRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Optional: the commit whose trailer named this event.
+	// Optional: the commit whose trailer named this event, in full (40 or 64
+	// hex digits; an abbreviation never matches).
 	CommitSha     string `protobuf:"bytes,2,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

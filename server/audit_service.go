@@ -212,15 +212,15 @@ func (s *AuditServer) GetAuditEvent(ctx context.Context, req *connect.Request[au
 	return connect.NewResponse(&auditv1.GetAuditEventResponse{Event: AuditEventToPB(ev)}), nil
 }
 
-// madeCommit reports whether the event lists the commit: its full sha, or an
-// abbreviation of at least 7 characters.
+// madeCommit reports whether the event lists the commit, by its full sha
+// only: an abbreviation can be matched by a commit ground to share it.
 func madeCommit(ev *workspace.AuditEvent, sha string) bool {
 	sha = strings.ToLower(sha)
-	if len(sha) < 7 {
+	if len(sha) != 40 && len(sha) != 64 {
 		return false
 	}
 	for _, c := range ev.Commits {
-		if strings.HasPrefix(strings.ToLower(c), sha) {
+		if strings.ToLower(c) == sha {
 			return true
 		}
 	}

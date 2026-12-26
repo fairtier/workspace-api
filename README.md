@@ -571,7 +571,8 @@ What is covered, and how:
   RPCs, drafts). A test walks every route of the public mux and fails on one
   nobody classified, and an RPC missing from the table is recorded as an
   `unclassified` change rather than not at all. `ExecuteQuery` is recorded
-  when the statement is not read-only, as its first keyword and size.
+  when the statement is not read-only, as its kind (`insert`, `create`, …
+  from a fixed list, else `other`) and size.
 - **The plain-HTTP changes**, in their handlers: a file-drop upload and the
   Google sign-in callback that stores a grant.
 - **Every commit.** The workspace writes git through one wrapper, which
@@ -580,14 +581,18 @@ What is covered, and how:
   FairTier-Event: <event id>
   FairTier-Via: <client>, <credential>
   ```
-  and lists the commit on that event. A commit to another file than the
+  and lists the commit on that event. A create's commit of the file it
+  saves is its own, and the event learns the derived name from it. A commit to another file than the
   request's own resource (a converge re-rendering a workflow after a
   pipeline's save, the demo project's files) is a `system` child event with
   the request's event as `parent_id`. A sweep's or the startup converge's
-  commits are `system` events of their own. Anyone with push access can
+  commits, and the hourly transformation-schemas pass's
+  (`converge.schemas`, `transformation.import_schemas`), are `system` events
+  of their own. A message line that looks like a trailer, or starts with
+  `---`, is indented so it can't pass for one. Anyone with push access can
   write a trailer into a commit of their own, so a trailer is verified, not
-  trusted: `GetAuditEvent` with `commit_sha` is `NOT_FOUND` unless that event
-  made or adopted the commit.
+  trusted: `GetAuditEvent` with `commit_sha` (the full sha; an abbreviation
+  never matches) is `NOT_FOUND` unless that event made or adopted the commit.
 - **Git edits the workspace takes in** (an edited, added, moved, restored or
   removed definition file): a `system` event by `git` (`git.adopt`,
   `git.import`, `git.restore`, `git.move`, `git.delete`,

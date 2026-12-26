@@ -444,6 +444,9 @@ type AuditScope struct {
 	finished bool
 	commits  []string
 	files    []AuditFile
+	// claimedName and claimedUID: the resource a create's event learned
+	// from the save it runs (its slug is derived, not sent).
+	claimedName, claimedUID string
 }
 
 type auditScopeKey struct{}
@@ -497,18 +500,45 @@ func (s *AuditScope) SetChildAction(action string) {
 
 // owns reports whether a commit of repo/path belongs to the scope's own
 // event: the file of its own resource, while it is still open.
-func (s *AuditScope) owns(repo, path string) bool {
+func (s *AuditScope) owns(ctx context.Context, repo, path string) bool {
 	if s.event == nil || s.virtual {
 		return false
 	}
 	s.mu.Lock()
-	finished := s.finished
-	s.mu.Unlock()
-	if finished || s.event.ResourceKind == "" {
+	defer s.mu.Unlock()
+	if s.finished || s.event.ResourceKind == "" {
 		return false
 	}
 	kind, name := AuditResourceForPath(repo, path)
-	return kind == s.event.ResourceKind && name == s.event.ResourceName
+	if kind != s.event.ResourceKind {
+		return false
+	}
+	switch {
+	case s.event.ResourceName != "":
+		return name == s.event.ResourceName
+	case s.claimedName != "":
+		return name == s.claimedName
+	}
+	// A create names no slug; the save it runs says which file is its own.
+	saved, ok := savedOf(ctx, planeOfKind(kind))
+	if !ok || saved.name != name {
+		return false
+	}
+	s.claimedName, s.claimedUID = saved.name, saved.id
+	return true
+}
+
+// planeOfKind is the mirror plane of a resource kind's definition files.
+func planeOfKind(kind string) string {
+	switch kind {
+	case "pipeline":
+		return planePipelines
+	case "transformation":
+		return planeTransformations
+	case "workflow":
+		return planeWorkflows
+	}
+	return ""
 }
 
 // addCommit attributes one commit to the scope's own event.
@@ -561,6 +591,7 @@ func (s *AuditScope) Finish(ctx context.Context, outcome AuditOutcome, code stri
 	s.finished = true
 	commits := append([]string(nil), s.commits...)
 	files := append([]AuditFile(nil), s.files...)
+	claimedName, claimedUID := s.claimedName, s.claimedUID
 	s.mu.Unlock()
 
 	ev := s.event
@@ -572,6 +603,12 @@ func (s *AuditScope) Finish(ctx context.Context, outcome AuditOutcome, code stri
 		Detail:  ev.Detail,
 	}
 	c.Detail.Files = append(append([]AuditFile(nil), ev.Detail.Files...), files...)
+	if c.ResourceName == "" {
+		c.ResourceName = claimedName
+	}
+	if c.ResourceUID == "" {
+		c.ResourceUID = claimedUID
+	}
 	if fill != nil {
 		fill(&c)
 	}

@@ -113,6 +113,8 @@ func (m *TransformationMirror) adoptAll(ctx context.Context, client RepoFileClie
 // transformationAdoptState is the snapshot one adopt pass works from: the
 // managed transformations/*.yaml files, and the rows they map onto.
 type transformationAdoptState struct {
+	// client is the repo the pass reads, for the audit trail's commit list.
+	client          RepoFileClient
 	transformations []Transformation
 	renders         map[TransformationID]TransformationDefinitionRender
 	yamlTree        map[string]string
@@ -139,6 +141,7 @@ func (m *TransformationMirror) loadAdoptState(ctx context.Context, client RepoFi
 		return nil, fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
 	st := &transformationAdoptState{
+		client:       client,
 		yamlTree:     transformationTreeYAML(tree),
 		workflowTree: workflowTreeYAML(tree),
 		repoEmpty:    len(tree) == 0,

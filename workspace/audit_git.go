@@ -62,7 +62,7 @@ func trailerValue(s string) string {
 // message comes first, whatever it holds: git reads trailers from the last
 // paragraph only, so nothing in it can add a line after ours.
 func WithAuditTrailer(message, eventID, via string) string {
-	msg := strings.TrimRight(strings.ReplaceAll(message, "\x00", ""), " \t\r\n")
+	msg := strings.TrimRight(defuseTrailers(strings.ReplaceAll(message, "\x00", "")), " \t\r\n")
 	var b strings.Builder
 	b.WriteString(msg)
 	b.WriteString("\n\n")
@@ -71,6 +71,21 @@ func WithAuditTrailer(message, eventID, via string) string {
 	}
 	b.WriteString(AuditTrailerVia + ": " + trailerValue(via) + "\n")
 	return b.String()
+}
+
+// defuseTrailers keeps a message from passing for a trailer: a line of its
+// own that says FairTier-Event or FairTier-Via is indented, and so is a line
+// starting "---", which git's trailer parser takes for the start of a patch
+// (it would read the trailers before it instead of ours).
+func defuseTrailers(message string) string {
+	lines := strings.Split(message, "\n")
+	for i, l := range lines {
+		t := strings.TrimLeft(l, " \t")
+		if strings.HasPrefix(l, "---") || strings.HasPrefix(t, AuditTrailerEvent+":") || strings.HasPrefix(t, AuditTrailerVia+":") {
+			lines[i] = "  " + t
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ParseAuditTrailer reads the trailer of a commit message: the last
@@ -153,7 +168,7 @@ func (c *auditedRepoClient) target(ctx context.Context, repo, path string) (comm
 		}
 		return commitTarget{}, nil
 	}
-	if s.owns(repo, path) {
+	if s.owns(ctx, repo, path) {
 		return commitTarget{owner: s}, nil
 	}
 	child, err := s.child(ctx, repo, path)

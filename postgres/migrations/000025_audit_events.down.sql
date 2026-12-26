@@ -4,5 +4,5 @@
 -- idempotent) and keeps every row. Every later migration of audit_events is
 -- forward-only the same way (see the up migration's header). To really drop
 -- the trail, do it by hand: DROP TABLE audit_events; DROP FUNCTION
--- audit_events_guard();
+-- audit_events_guard(); DROP FUNCTION audit_events_no_truncate();
 SELECT 1;

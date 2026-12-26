@@ -60,7 +60,8 @@ message ListAuditEventsResponse {
 
 message GetAuditEventRequest {
   string id = 1;
-  // Optional: the commit whose trailer named this event.
+  // Optional: the commit whose trailer named this event, in full (40 or 64
+  // hex digits; an abbreviation never matches).
   string commit_sha = 2;
 }
 

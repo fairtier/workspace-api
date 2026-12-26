@@ -346,7 +346,7 @@ func (r *Repository) pruneToCap(ctx context.Context, which string, maxRows int64
 		if over <= 0 {
 			return total, true, nil
 		}
-		n, err := r.pruneBatch(ctx, `SELECT id FROM audit_events WHERE `+which+` ORDER BY occurred_at LIMIT $1`, min(over, auditPruneBatch))
+		n, err := r.pruneBatch(ctx, `SELECT id FROM audit_events WHERE `+which+` AND outcome <> 'pending' ORDER BY occurred_at LIMIT $1`, min(over, auditPruneBatch))
 		total += n
 		if err != nil || n == 0 {
 			return total, false, err

@@ -871,7 +871,7 @@ func (m *PipelineMirror) upsertCredentialFile(ctx context.Context, client RepoFi
 	}
 	fp := m.Fingerprint.Fingerprint([]byte(credentialFingerprintContext), []byte(recipient), cf.plaintext)
 	treeSHA, inTree := existing[filePath]
-	if inTree && m.skipTrackedCredentialFile(ctx, filePath, cf, fp, treeSHA, renders) {
+	if inTree && m.skipTrackedCredentialFile(ctx, client, filePath, cf, fp, treeSHA, renders) {
 		return nil
 	}
 
@@ -904,7 +904,7 @@ func (m *PipelineMirror) upsertCredentialFile(ctx context.Context, client RepoFi
 // write: either it is current (fingerprint + blob sha match), or it carries
 // a foreign commit — which, with an ownership store wired, flips the
 // pipeline to box-managed credentials instead of being clobbered (Phase 2B).
-func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath string, cf credentialFile, fp, treeSHA string, renders map[PipelineID]PipelineCredentialRender) bool {
+func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, client RepoFileClient, filePath string, cf credentialFile, fp, treeSHA string, renders map[PipelineID]PipelineCredentialRender) bool {
 	row, ok := renders[cf.pipelineID]
 	if !ok {
 		return false
@@ -916,7 +916,7 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 		// A commit the mirror did not make, on a file only the box can
 		// decrypt: hand ownership to the box. A Console credential edit
 		// reclaims it.
-		m.markCredentialsExternal(ctx, filePath, cf.pipelineID, treeSHA)
+		m.markCredentialsExternal(ctx, client, filePath, cf.pipelineID, treeSHA)
 		return true
 	}
 	return false
@@ -925,10 +925,10 @@ func (m *PipelineMirror) skipTrackedCredentialFile(ctx context.Context, filePath
 // markCredentialsExternal flips a pipeline to box-managed credentials after
 // a foreign .age commit and tells the user. Best-effort: on a failed flag
 // write the converge simply re-detects the foreign sha next time.
-func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, filePath string, id PipelineID, blobSHA string) {
+func (m *PipelineMirror) markCredentialsExternal(ctx context.Context, client RepoFileClient, filePath string, id PipelineID, blobSHA string) {
 	// Not written when it cannot be recorded: the next pass detects the
 	// foreign commit again.
-	ev, err := beginGitChange(ctx, nil, "", gitCredentials, pipelinesRepo, filePath, string(id), blobSHA)
+	ev, err := beginGitChange(ctx, client, "", gitCredentials, pipelinesRepo, filePath, string(id), blobSHA)
 	if err != nil {
 		return
 	}

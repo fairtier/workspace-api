@@ -158,8 +158,12 @@ func toolOutcome(err error) (workspace.AuditOutcome, string) {
 	if err == nil {
 		return workspace.AuditOK, ""
 	}
+	if errors.Is(err, errWriteScope) {
+		return workspace.AuditDenied, connect.CodePermissionDenied.String()
+	}
 	var cerr *connect.Error
 	if !errors.As(err, &cerr) {
+		// A tool's own errors (not a backend's) are argument checks.
 		return workspace.AuditInvalid, ""
 	}
 	code := cerr.Code()

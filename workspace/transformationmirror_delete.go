@@ -174,7 +174,7 @@ func (m *TransformationMirror) deleteMissing(ctx context.Context, st *transforma
 		if held[f.id] {
 			continue
 		}
-		ok, err := m.adoptDeletion(ctx, TransformationID(f.id), f.path, st.renders[TransformationID(f.id)])
+		ok, err := m.adoptDeletion(ctx, st.client, TransformationID(f.id), f.path, st.renders[TransformationID(f.id)])
 		if err != nil {
 			return deleted, err
 		}
@@ -291,7 +291,7 @@ func (m *TransformationMirror) reportHeld(ctx context.Context, customerSlug stri
 // adoptDeletion deletes one transformation whose file was removed, or
 // records why it can't be: a workflow step runs it. It reports whether it
 // deleted.
-func (m *TransformationMirror) adoptDeletion(ctx context.Context, id TransformationID, filePath string, row TransformationDefinitionRender) (bool, error) {
+func (m *TransformationMirror) adoptDeletion(ctx context.Context, client RepoFileClient, id TransformationID, filePath string, row TransformationDefinitionRender) (bool, error) {
 	t, err := m.Transformations.GetTransformation(ctx, id)
 	if errors.Is(err, ErrTransformationNotFound) {
 		return false, nil
@@ -305,7 +305,7 @@ func (m *TransformationMirror) adoptDeletion(ctx context.Context, id Transformat
 		m.refuseDeletion(ctx, t, filePath, row, &ErrInUse{Dependants: deps})
 		return false, nil
 	}
-	ev, err := beginGitChange(ctx, nil, t.CustomerSlug, gitDelete, transformationsRepo, filePath, string(id), "")
+	ev, err := beginGitChange(ctx, client, t.CustomerSlug, gitDelete, transformationsRepo, filePath, string(id), "")
 	if err != nil {
 		return false, fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}

@@ -750,7 +750,13 @@ func (s *TransformationSchemas) addImported(ctx context.Context, slug string, ad
 		}
 		t.Schemas = append(t.Schemas, addedSchemas(names, t.Schemas)...)
 		t.UpdatedAt = time.Now()
-		if err := s.Transformations.UpdateTransformation(ctx, t); err != nil {
+		ev, err := beginSystemChange(ctx, slug, "transformation.import_schemas", "transformation", t.Name, string(id))
+		if err != nil {
+			return fmt.Errorf("update transformation %s: %w", id, err)
+		}
+		err = s.Transformations.UpdateTransformation(ctx, t)
+		finishGitChange(ctx, ev, "", err)
+		if err != nil {
 			return fmt.Errorf("update transformation %s: %w", id, err)
 		}
 	}

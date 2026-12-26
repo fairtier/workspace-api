@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,10 +109,11 @@ func TestAuditServer_GetByCommit(t *testing.T) {
 		_, err := srv.GetAuditEvent(ctx, connect.NewRequest(&auditv1.GetAuditEventRequest{Id: id, CommitSha: sha}))
 		return err
 	}
-	if err := get(ids["pipeline.update"], "aaaaaaaaaaaa"); err != nil {
+	if err := get(ids["pipeline.update"], strings.Repeat("A", 40)); err != nil {
 		t.Errorf("the event's own commit: %v", err)
 	}
-	for _, sha := range []string{"bbbbbbbbbbbb", "aaa"} {
+	// An abbreviation never matches: a forger can grind a commit to share one.
+	for _, sha := range []string{"aaaaaaaaaaaa", strings.Repeat("b", 40), "aaa", strings.Repeat("a", 41)} {
 		if err := get(ids["pipeline.update"], sha); connect.CodeOf(err) != connect.CodeNotFound {
 			t.Errorf("commit %s: %v, want NOT_FOUND", sha, err)
 		}

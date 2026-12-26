@@ -390,6 +390,11 @@ func run() error {
 	// The audit trail: every change made through this API, by any client,
 	// and every MCP tool call, in this database (README § "The audit trail").
 	auditor := buildAuditor(logger, repo, resolver, pipelineSvc.Members)
+	// The periodic schemas pass adopts namespaces and commits: a system
+	// event of its own, like a sweep's.
+	go transformationSchemas.Run(
+		workspace.ContextWithAuditSlug(auditor.SystemScope(ctx, "transformation-schemas", "converge.schemas"), ws.Slug),
+		ws.Slug, loadDurationEnv("TRANSFORMATION_SCHEMAS_INTERVAL", time.Hour))
 	auditRecorder := &server.AuditRecorder{
 		Auditor:         auditor,
 		Names:           repo,
@@ -1376,6 +1381,6 @@ func startTransformationSchemas(ctx context.Context, logger *slog.Logger, ws *wo
 			logger.WarnContext(ctx, "transformation schemas: reconcile after a repo edit", "customer", slug, "err", err)
 		}
 	}
-	go schemas.Run(ctx, ws.Slug, loadDurationEnv("TRANSFORMATION_SCHEMAS_INTERVAL", time.Hour))
+	// Run is started once the audit trail is wired, in main.
 	return schemas
 }

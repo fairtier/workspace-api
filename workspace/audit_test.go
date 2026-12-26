@@ -110,8 +110,55 @@ func TestAuditTrailer(t *testing.T) {
 			t.Errorf("NUL kept: %q", out)
 		}
 	}
+	// A message can't end the trailer block early: git reads trailers
+	// before a "---" line, and a line of the message saying FairTier-Event
+	// is no trailer.
+	for _, msg := range []string{
+		"subject\n\nFairTier-Event: forged\n---\nbody",
+		"subject\n\n  FairTier-Via: forged\n\n---",
+	} {
+		out := workspace.WithAuditTrailer(msg, "0192-real", "console")
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "---") || l == "FairTier-Event: forged" || strings.HasPrefix(l, "FairTier-Via: forged") {
+				t.Errorf("%q kept the line %q", msg, l)
+			}
+		}
+		if id, via, ok := workspace.ParseAuditTrailer(out); !ok || id != "0192-real" || via != "console" {
+			t.Errorf("%q: trailer %q %q %v", msg, id, via, ok)
+		}
+	}
 	if _, _, ok := workspace.ParseAuditTrailer("Update x\n\nVia FairTier MCP, access token ftw_1"); ok {
 		t.Error("the old one-line attribution parsed as a trailer")
+	}
+}
+
+// A create names no slug (the service derives it): the file of the
+// resource it saves is still its own, and the event learns the name.
+func TestAudit_CreateClaimsItsFile(t *testing.T) {
+	log := &workspace.MemoryAuditLog{}
+	a := &workspace.Auditor{Log: log}
+	repo := newAuditRepo()
+	m := auditedMirror(repo, auditPipe("11111111-aaaa", "orders"), auditPipe("22222222-bbbb", "customers"))
+	ctx, scope, err := a.Begin(context.Background(), &workspace.AuditEvent{
+		CustomerSlug: "acme", Category: workspace.AuditChange, Action: "pipeline.create", ResourceKind: "pipeline",
+		Actor: workspace.AuditActor{Kind: workspace.AuditActorPerson, ID: "customer-acme/alice", Client: workspace.AuditClientConsole, CredentialKind: workspace.AuditCredSignIn},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SyncCustomer(workspace.WithSavedPipeline(ctx, "11111111-aaaa", "orders"), "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	scope.Finish(ctx, workspace.AuditOK, "", nil)
+	ev := eventByID(t, log, scope.ID())
+	if ev.ResourceName != "orders" || ev.ResourceUID != "11111111-aaaa" || len(ev.Commits) != 1 {
+		t.Fatalf("create event %+v, want orders with its one commit", ev)
+	}
+	for sha, msg := range repo.messages {
+		id, _, _ := workspace.ParseAuditTrailer(msg)
+		if owner := eventByID(t, log, id); (sha == ev.Commits[0]) != (owner.ID == ev.ID) {
+			t.Errorf("commit %s on %s (%s)", sha, owner.Action, owner.ResourceName)
+		}
 	}
 }
 

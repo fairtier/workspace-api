@@ -230,6 +230,8 @@ func (m *WorkflowMirror) deleteMissing(ctx context.Context, st *workflowAdoptSta
 
 // workflowAdoptState is the snapshot one adopt pass works from.
 type workflowAdoptState struct {
+	// client is the repo the pass reads, for the audit trail's commit list.
+	client    RepoFileClient
 	workflows []Workflow
 	byID      map[WorkflowID]*Workflow
 	renders   map[WorkflowID]WorkflowDefinitionRender
@@ -261,7 +263,7 @@ func (m *WorkflowMirror) loadAdoptState(ctx context.Context, client RepoFileClie
 	if err != nil {
 		return nil, fmt.Errorf("list %s tree: %w", transformationsRepo, err)
 	}
-	st := &workflowAdoptState{yamlTree: workflowTreeYAML(tree), transformationTree: transformationTreeYAML(tree), repoEmpty: len(tree) == 0}
+	st := &workflowAdoptState{client: client, yamlTree: workflowTreeYAML(tree), transformationTree: transformationTreeYAML(tree), repoEmpty: len(tree) == 0}
 	st.saved, _ = savedOf(ctx, planeWorkflows)
 	if st.keys, err = m.loadTargetKeys(ctx, customerSlug); err != nil {
 		return nil, err
@@ -347,7 +349,7 @@ func (m *WorkflowMirror) importFile(ctx context.Context, customerSlug, filePath,
 	wanted := st.takeDisplayName(w, name)
 	w.CreatedAt = time.Now()
 	w.UpdatedAt = w.CreatedAt
-	ev, err := beginGitChange(ctx, nil, customerSlug, gitImport, transformationsRepo, filePath, string(id), blobSHA)
+	ev, err := beginGitChange(ctx, st.client, customerSlug, gitImport, transformationsRepo, filePath, string(id), blobSHA)
 	if err != nil {
 		return fmt.Errorf("import %s: %w", filePath, err)
 	}
@@ -655,7 +657,7 @@ func (m *WorkflowMirror) adoptDeletion(ctx context.Context, w *Workflow, filePat
 	if m.Importer == nil || st.repoEmpty || st.held[w.ID] {
 		return nil
 	}
-	ev, err := beginGitChange(ctx, nil, w.CustomerSlug, gitDelete, transformationsRepo, filePath, string(w.ID), "")
+	ev, err := beginGitChange(ctx, st.client, w.CustomerSlug, gitDelete, transformationsRepo, filePath, string(w.ID), "")
 	if err != nil {
 		return fmt.Errorf("adopt deletion of %s: %w", filePath, err)
 	}

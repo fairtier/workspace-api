@@ -259,6 +259,10 @@ type BoxRepoService struct {
 	// file written there as the adopt pass takes a git push. Nil keeps the
 	// repo closed to them (it can still be push-mirrored).
 	PipelineFiles PipelineDefinitionWriter
+	// WorkflowFiles holds an agent's write of a workflow file to the rule
+	// that an agent starts no data flow (agentcall.go). Nil refuses an
+	// agent's write there.
+	WorkflowFiles WorkflowFileGuard
 	Logger        *slog.Logger
 
 	// mirrorWrites serializes SetPushMirror and DeletePushMirror: the record

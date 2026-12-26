@@ -315,6 +315,8 @@ func run() error {
 		// definition files only, each one checked and taken in as the adopt
 		// pass takes a git push.
 		PipelineFiles: pipelineMirror,
+		// An agent's write of a workflow file starts no data flow.
+		WorkflowFiles: workflowMirror,
 		Logger:        logger,
 	}
 

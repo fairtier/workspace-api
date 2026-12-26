@@ -93,8 +93,12 @@ func validationDomainError(err error) (error, bool) {
 	var inUse *workspace.ErrInUse
 	var invalidName *workspace.ErrInvalidName
 	var conflict *workspace.ErrVersionConflict
+	var agentStart *workspace.ErrAgentMayNotStart
 
 	switch {
+	case errors.As(err, &agentStart):
+		// The caller's kind may not do this (workspace/agentcall.go).
+		return connect.NewError(connect.CodePermissionDenied, err), true
 	case errors.As(err, &conflict):
 		return versionConflictError(err, conflict), true
 	case errors.As(err, &inUse):

@@ -163,7 +163,7 @@ func TestMCP_CreatePipelineWithoutCredentials(t *testing.T) {
 		t.Fatalf("create_pipeline: %s", text(res))
 	}
 	out := structured[pipelineSaveOut](t, res)
-	if out.Pipeline.ID == "" || out.Pipeline.Name != "posts" || !out.Pipeline.Enabled || out.Pipeline.HasCredentials {
+	if out.Pipeline.ID == "" || out.Pipeline.Name != "posts" || out.Pipeline.Enabled || out.Pipeline.HasCredentials {
 		t.Errorf("pipeline = %+v", out.Pipeline)
 	}
 	if len(out.Credentials.Missing) != 0 || len(out.Credentials.SecretNames) != 0 {
@@ -471,5 +471,59 @@ func TestPipelineToolSchemas(t *testing.T) {
 				t.Errorf("%s takes %s", tool.Name, p)
 			}
 		}
+	}
+}
+
+func (m *memPipelines) GetActiveRun(context.Context, workspace.PipelineID) (*workspace.PipelineRun, error) {
+	return nil, nil
+}
+
+func (m *memPipelines) CreatePipelineRun(_ context.Context, run *workspace.PipelineRun) error {
+	run.ID = "run-1"
+	return nil
+}
+
+// An agent starts no data flow (workspace/agentcall.go): what it creates is
+// disabled, it cannot enable a disabled pipeline or run one, and disabling
+// and running an enabled pipeline stay open. Through the real service, so
+// the mark the MCP server puts on every call is what holds it.
+func TestMCP_AgentStartsNoDataFlow(t *testing.T) {
+	s, repo := pipelineEnv(t)
+	args := map[string]any{
+		"name": "posts", "source_type": "rest_api", "dataset_name": "blog",
+		"source_config": publicConfig("https://api.example.com"), "enabled": true,
+	}
+	if msg := toolErr(t, s, "create_pipeline", args); !strings.Contains(msg, "starts disabled") {
+		t.Errorf("create enabled: %s", msg)
+	}
+	if repo.count() != 0 {
+		t.Fatal("a refused create was stored")
+	}
+	delete(args, "enabled")
+	created := structured[pipelineSaveOut](t, call(t, s, "create_pipeline", args)).Pipeline
+	if created.Enabled || repo.row(t, created.ID).Enabled {
+		t.Fatalf("an agent's pipeline was created enabled: %+v", created)
+	}
+
+	if msg := toolErr(t, s, "update_pipeline", map[string]any{"id": created.ID, "enabled": true}); !strings.Contains(msg, "may not enable") {
+		t.Errorf("enable: %s", msg)
+	}
+	if msg := toolErr(t, s, "trigger_pipeline", map[string]any{"id": created.ID}); !strings.Contains(msg, "enable it in the Console first") {
+		t.Errorf("trigger disabled: %s", msg)
+	}
+	if repo.row(t, created.ID).Enabled {
+		t.Fatal("refused calls changed the pipeline")
+	}
+
+	// A pipeline a person enabled: the agent may run it, edit it and stop it.
+	on := seedRestAPI(repo)
+	if res := call(t, s, "trigger_pipeline", map[string]any{"id": on}); res.IsError {
+		t.Errorf("trigger enabled: %s", text(res))
+	}
+	if res := call(t, s, "update_pipeline", map[string]any{"id": on, "schedule": "0 3 * * *"}); res.IsError {
+		t.Errorf("edit enabled: %s", text(res))
+	}
+	if res := call(t, s, "update_pipeline", map[string]any{"id": on, "enabled": false}); res.IsError || repo.row(t, on).Enabled {
+		t.Errorf("disable: %s", text(res))
 	}
 }

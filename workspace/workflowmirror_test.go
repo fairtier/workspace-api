@@ -1115,3 +1115,48 @@ func TestWorkflowMirror_ImportedFileIsNamedByItsPath(t *testing.T) {
 		t.Errorf("workflows %d, notes %v", len(fx.store.workflows), titles(fx.notes.notes))
 	}
 }
+
+// An agent's workflow file is held to the rule that an agent starts no data
+// flow: a file not on record says enabled: false (a missing enabled is
+// enabled), and an edit does not turn a disabled workflow on.
+func TestWorkflowMirror_GuardAgentWorkflowWrite(t *testing.T) {
+	fx := newWorkflowMirrorFixture(t)
+	ctx := context.Background()
+	w := fx.create(t, "nightly", "0 2 * * *", pipeStep(pipeAcme))
+	commits := 0
+	commit := func(context.Context) (workspace.RepoPutResult, error) {
+		commits++
+		return workspace.RepoPutResult{SHA: "x"}, nil
+	}
+	guard := func(path, content string) error {
+		_, err := fx.mirror.GuardAgentWorkflowWrite(ctx, "acme", path, content, commit)
+		return err
+	}
+	step := "steps:\n  - pipeline: orders\n"
+	var refused *workspace.ErrAgentMayNotStart
+
+	for _, content := range []string{step, "enabled: true\n" + step} {
+		if err := guard("workflows/new.yaml", content); !errors.As(err, &refused) {
+			t.Errorf("new file %q: err = %v", content, err)
+		}
+	}
+	if err := guard("workflows/new.yaml", "enabled: false\n"+step); err != nil {
+		t.Errorf("new disabled file: %v", err)
+	}
+	// Enabled: edits, disabling included, are the agent's.
+	if err := guard(nightlyPath, step); err != nil {
+		t.Errorf("edit of an enabled workflow: %v", err)
+	}
+	if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false, workspace.Precondition{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard(nightlyPath, step); !errors.As(err, &refused) {
+		t.Errorf("edit enabling a disabled workflow: err = %v", err)
+	}
+	if err := guard(nightlyPath, "enabled: false\nschedule: \"0 3 * * *\"\n"+step); err != nil {
+		t.Errorf("edit keeping it disabled: %v", err)
+	}
+	if commits != 3 {
+		t.Errorf("commits = %d, want 3 (refusals commit nothing)", commits)
+	}
+}

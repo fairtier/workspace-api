@@ -443,3 +443,39 @@ func TestBoxRepoService_History(t *testing.T) {
 		}
 	})
 }
+
+type recordingWorkflowGuard struct{ calls int }
+
+func (g *recordingWorkflowGuard) GuardAgentWorkflowWrite(ctx context.Context, _, _, _ string, commit func(context.Context) (workspace.RepoPutResult, error)) (workspace.RepoPutResult, error) {
+	g.calls++
+	return commit(ctx)
+}
+
+// Only an agent's write of a workflow file goes through WorkflowFiles; a
+// person's (the Console's editor) and an agent's other files do not, and
+// without a guard an agent's workflow write is refused.
+func TestBoxRepoService_AgentWorkflowWriteIsGuarded(t *testing.T) {
+	store := &fakeCredStore{cred: &workspace.BoxGitCredential{Username: "fairtier-admin", Token: "tok"}}
+	svc := boxRepoService(boxCustomer(), store, &fakeRepoClient{})
+	agent := workspace.ContextWithAgentCall(context.Background())
+	if _, err := svc.PutFile(agent, "u1", "transformations", "workflows/w.yaml", "x", "", ""); !errors.Is(err, workspace.ErrBoxRepoUnavailable) {
+		t.Errorf("no guard: err = %v", err)
+	}
+	g := &recordingWorkflowGuard{}
+	svc.WorkflowFiles = g
+	for _, tc := range []struct {
+		ctx  context.Context
+		path string
+	}{
+		{agent, "workflows/w.yaml"},
+		{context.Background(), "workflows/w.yaml"},
+		{agent, "models/m.sql"},
+	} {
+		if _, err := svc.PutFile(tc.ctx, "u1", "transformations", tc.path, "x", "", ""); err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+	}
+	if g.calls != 1 {
+		t.Errorf("guard calls = %d, want 1 (the agent's workflow file only)", g.calls)
+	}
+}

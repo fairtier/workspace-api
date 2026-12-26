@@ -1027,3 +1027,51 @@ func TestWorkflow_StepsByRefSlug(t *testing.T) {
 		}
 	}
 }
+
+// An agent's workflow calls (workspace/agentcall.go): created disabled or
+// refused, never enabled by it, never run while disabled. A person's calls
+// are unchanged.
+func TestWorkflowService_AgentStartsNoDataFlow(t *testing.T) {
+	fx := newWorkflowFixture()
+	agent := workspace.ContextWithAgentCall(context.Background())
+	var refused *workspace.ErrAgentMayNotStart
+
+	_, err := fx.svc.CreateWorkflow(agent, "user-acme", &workspace.Workflow{DisplayName: "on", Enabled: true, Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}})
+	if !errors.As(err, &refused) {
+		t.Fatalf("agent creates enabled: err = %v", err)
+	}
+	w, err := fx.svc.CreateWorkflow(agent, "user-acme", &workspace.Workflow{DisplayName: "off", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}})
+	if err != nil || w.Enabled {
+		t.Fatalf("agent creates disabled: %+v, %v", w, err)
+	}
+	if _, err := fx.svc.SetWorkflowEnabled(agent, "user-acme", w.ID, true, workspace.Precondition{}); !errors.As(err, &refused) {
+		t.Errorf("agent enables: err = %v", err)
+	}
+	upd := *w
+	upd.Enabled = true
+	upd.Schedule = "0 2 * * *"
+	if _, err := fx.svc.UpdateWorkflow(agent, "user-acme", &upd); !errors.As(err, &refused) {
+		t.Errorf("agent enables by update: err = %v", err)
+	}
+	if _, err := fx.svc.TriggerWorkflow(agent, "user-acme", w.ID); !errors.As(err, &refused) {
+		t.Errorf("agent runs disabled: err = %v", err)
+	}
+	if got, _ := fx.store.GetWorkflow(context.Background(), w.ID); got.Enabled {
+		t.Fatal("refused calls enabled the workflow")
+	}
+
+	// A person enables it; the agent may then run it and stop it.
+	if _, err := fx.svc.SetWorkflowEnabled(context.Background(), "user-acme", w.ID, true, workspace.Precondition{}); err != nil {
+		t.Fatalf("person enables: %v", err)
+	}
+	if _, err := fx.svc.TriggerWorkflow(agent, "user-acme", w.ID); err != nil {
+		t.Errorf("agent runs enabled: %v", err)
+	}
+	if _, err := fx.svc.SetWorkflowEnabled(agent, "user-acme", w.ID, false, workspace.Precondition{}); err != nil {
+		t.Errorf("agent disables: %v", err)
+	}
+	// A person may still run a disabled workflow once.
+	if _, err := fx.svc.TriggerWorkflow(context.Background(), "user-acme", w.ID); err != nil {
+		t.Errorf("person runs disabled: %v", err)
+	}
+}

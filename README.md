@@ -1091,6 +1091,13 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.69.0 (an agent starts no data flow: through `/mcp`, pipelines and
+workflows are created disabled, and an agent may not enable or run a
+disabled one) adds no migration: rolling back to 0.68.1 or 0.67.x is the
+older binary alone, and gives agents those routes back. Pipelines and
+workflows an agent created on 0.69.0 stay disabled until a person enables
+them. 0.68.1 was not deployed anywhere before 0.69.0 either.
+
 0.68.1 and 0.68.0 add no migration: rolling back to 0.67.x is the older
 binary alone (the MCP repo tools lose the `pipelines` repo again; files
 written through them stay ordinary definition files). 0.68.0 was never

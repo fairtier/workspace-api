@@ -48,7 +48,7 @@ const createPipelineDesc = `Create a pipeline: a dlt ingestion job that loads on
 
 ` + pipelineCredentialsNote + `
 
-The pipeline is created enabled. schedule is a cron expression; with one it runs on its own. Omit it to create a manual-only pipeline, run it once with trigger_pipeline and check the result with get_pipeline before giving it a schedule with update_pipeline. Returns the saved pipeline as get_pipeline shows it (secrets redacted).`
+The pipeline is created disabled: an agent starts no data flow (an explicit enabled: true is refused with permission_denied). A person enables it in the Console, and only then does a schedule run it or trigger_pipeline start a run; tell the person what you created and that it waits for them. schedule is a cron expression; it runs once a person has enabled the pipeline. Returns the saved pipeline as get_pipeline shows it (secrets redacted).`
 
 const updatePipelineDesc = `Change one pipeline. Only the fields you pass change; the rest are kept. source_config, when passed, replaces the whole configuration (one exception: a sql_database config without backend keeps the stored backend): start from get_pipeline's, but values get_pipeline shows as "[redacted]" are hidden, not real — a config containing "[redacted]" is refused, so leave such a value as a {"$secret"} reference or omit source_config to keep the stored one. The source type cannot change; create a new pipeline instead. Pass expected_version (the version you read) to have the change refused if someone else changed the pipeline since; a refusal means: read it again, then redo the change.
 
@@ -58,7 +58,7 @@ The stored credentials are kept as they are: this tool cannot set, change or cle
 
 ` + pipelineCredentialsNote + `
 
-Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. There is deliberately no delete tool — a person deletes pipelines in the Console.`
+Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Turning a disabled pipeline on is refused (permission_denied): a person enables it in the Console. There is deliberately no delete tool — a person deletes pipelines in the Console.`
 
 // jsonObject is a JSON object argument passed through byte for byte: decoding
 // it into map[string]any would round every number through float64 and change
@@ -92,6 +92,7 @@ type createPipelineIn struct {
 	Schedule         string     `json:"schedule,omitempty" jsonschema:"cron expression (e.g. 0 2 * * *); omit for manual runs only"`
 	WriteDisposition string     `json:"write_disposition,omitempty" jsonschema:"append (the default), replace (each run replaces the tables' contents) or merge (needs a primary key)"`
 	MergeStrategy    string     `json:"merge_strategy,omitempty" jsonschema:"with merge only: upsert or insert-only; omit for the default"`
+	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"omit, or false: a pipeline an agent creates starts disabled, and true is refused"`
 }
 
 type updatePipelineIn struct {
@@ -102,7 +103,7 @@ type updatePipelineIn struct {
 	Schedule         *string    `json:"schedule,omitempty" jsonschema:"new cron expression; \"\" for manual runs only; omit to keep"`
 	WriteDisposition *string    `json:"write_disposition,omitempty" jsonschema:"append, replace or merge; omit to keep"`
 	MergeStrategy    *string    `json:"merge_strategy,omitempty" jsonschema:"upsert, insert-only or \"\" for the default; omit to keep"`
-	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; omit to keep"`
+	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true is refused on a disabled pipeline (a person enables it); omit to keep"`
 	ExpectedVersion  *string    `json:"expected_version,omitempty" jsonschema:"the version get_pipeline or list_pipelines returned; the change is refused if the pipeline changed since. Omit to change whatever is there now"`
 }
 
@@ -127,6 +128,9 @@ type pipelineSaveOut struct {
 }
 
 func createPipeline(ctx context.Context, b Backends, in createPipelineIn) (pipelineSaveOut, error) {
+	if in.Enabled != nil && *in.Enabled {
+		return pipelineSaveOut{}, connect.NewError(connect.CodePermissionDenied, &workspace.ErrAgentMayNotStart{Msg: workspace.AgentCreatesDisabledMsg})
+	}
 	cfg, err := agentSourceConfig(in.SourceConfig)
 	if err != nil {
 		return pipelineSaveOut{}, err

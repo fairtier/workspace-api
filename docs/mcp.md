@@ -45,13 +45,13 @@ A workspace, as the tools describe it to the agent:
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
-| `trigger_pipeline` | write | Queue a pipeline run now (a run already queued or running is returned instead). |
-| `create_pipeline` | write | Create a pipeline through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
-| `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy or enabled flag; omitted fields are kept, and so are the stored credentials. |
+| `trigger_pipeline` | write | Queue a run of an **enabled** pipeline now (a run already queued or running is returned instead); a disabled one is refused ([no new data flow](#no-new-data-flow-from-an-agent)). |
+| `create_pipeline` | write | Create a pipeline, **disabled**, through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
+| `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy, or disable it; omitted fields are kept, and so are the stored credentials. It cannot enable a disabled pipeline. |
 | `trigger_transformation` | write | Queue a transformation run now. |
-| `trigger_workflow` | write | Queue a workflow run now (an already-pending run is returned instead). |
-| `create_workflow` | write | Create a workflow from steps that reference existing pipeline/transformation ids. |
-| `update_workflow` | write | Change name, description, schedule, enabled flag or the whole step list; omitted fields are kept. |
+| `trigger_workflow` | write | Queue a run of an **enabled** workflow now (an already-pending run is returned instead); a disabled one is refused. |
+| `create_workflow` | write | Create a workflow, **disabled**, from steps that reference existing pipeline/transformation ids. |
+| `update_workflow` | write | Change name, description, schedule, the whole step list, or disable it; omitted fields are kept. It cannot enable a disabled workflow. |
 | `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). A `rill` write then waits up to 20 s for Rill's verdict and returns it as `rill`; a file Rill rejects is still committed and the call still succeeds, with Rill's messages and what to do next. In `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
 
 The get and list tools show each pipeline's, transformation's and workflow's
@@ -73,6 +73,46 @@ There is deliberately **no delete tool** — not for workflows, pipelines or
 transformations. An agent can disable a workflow or a pipeline
 (`update_workflow` / `update_pipeline` with `enabled: false`); deleting it,
 and its run history, stays a person's act in the Console.
+
+### No new data flow from an agent
+
+An agent starts no data flow. Every call through `/mcp` is an agent's, and on
+every route an agent has the services hold it to one rule:
+
+- what it creates starts **disabled**: `create_pipeline` and `create_workflow`
+  create disabled, and an explicit `enabled: true` is refused;
+  `write_repo_file` refuses a new `pipelines/<name>.yaml` or
+  `workflows/<name>.yaml` that does not say `enabled: false` (a workflow file
+  without the key is enabled);
+- it may not **enable** a disabled pipeline or workflow: `update_pipeline`,
+  `update_workflow` and an edit of either's file that turns it on are refused;
+- it may not **run** a disabled one: `trigger_pipeline` and `trigger_workflow`
+  refuse it ("enable it in the Console first"). A person's "Run now" still
+  runs a disabled pipeline or workflow once.
+
+Refusals are `permission_denied` (for a file, `invalid_argument` on
+`enabled` in the pipelines repository, `permission_denied` for a workflow
+file), and nothing is written. Open to the agent: disabling, editing and
+running what a person has enabled, and a source's connection test, which
+loads nothing. A workflow step never runs a disabled pipeline either (the
+worker fails the step), so an enabled workflow cannot reach one.
+
+*Why.* An agent acts on what it reads, and what it reads (table contents,
+files, run errors, notifications) can carry instructions written by somebody
+else ([threat model](#threat-model)). Text like that must not be enough to
+start loading data from a new source, or on a schedule nobody chose. A person
+looks at what the agent drafted and enables it in the Console.
+
+*The boundary is the endpoint.* `/mcp` accepts a `workspace:read` or
+`workspace:write` access token, or an OAuth token issued for the MCP
+resource; the ConnectRPC API accepts neither (only a Console sign-in or a
+`workspace:manage` token, see [tokens for the API](#tokens-for-the-api-workspacemanage)).
+So the MCP server marks every call it makes as an agent's
+(`workspace.ContextWithAgentCall`, a context value no client can set), and
+the pipeline, workflow and repository services check that mark. A Console
+session and a `workspace:manage` script are unchanged: they create enabled
+pipelines, enable and run as before. The pipelines repository's file rule
+below is the one exception, held for every caller of the repo service.
 
 A delete an agent meets is therefore one made elsewhere: a definition file
 removed in git while something still names the resource is kept, and the
@@ -135,9 +175,9 @@ definition passed, and that a person enters them in the Console (and that the
 agent must not ask for them in the chat). Nothing is stored.
 
 *Why not save it disabled, pending credentials?* Because "disabled" does not
-keep the worker away: `trigger_pipeline` (and the Console's "Run now") runs a
-disabled pipeline once, so a half-configured pipeline would be one click from
-a run without its secret. A pending-credentials state that every run path
+keep the worker away: the Console's "Run now" runs a disabled pipeline once,
+so a half-configured pipeline would be one click from a run without its
+secret. A pending-credentials state that every run path
 refuses, with the Console showing what to enter, would be the way to let an
 agent create such a pipeline (see the follow-ups); until then the agent hands
 the person its draft and the secret names, and the person creates it.
@@ -200,27 +240,18 @@ and the pipelines' encrypted credentials:
   A file that passes is committed and the adopt pass runs at once, so the
   pipeline is updated, or created for a new `pipelines/<name>.yaml`, before
   the call returns with `adopted: true` and the pipeline's new `version`.
-- **No new data flow:** one rule is stricter than a push. A file that is no
+- **No new data flow** ([the rule](#no-new-data-flow-from-an-agent)): one rule is stricter than a push. A file that is no
   pipeline's yet (it creates one, or brings an archived one back) must say
   `enabled: false`, and an edit may not turn a disabled pipeline on; either is
   refused with `invalid_argument` on `enabled` ("a pipeline an agent creates
   starts disabled; a person enables it"). Disabling, and editing a pipeline
   that is already enabled, are edits like any other. Enabling is left to the
-  Console or to `update_pipeline`, which holds it to its own checks (no
-  credential missing). The reason is prompt injection: an agent that reads
+  Console. The reason is prompt injection: an agent that reads
   table contents, files and error messages can be talked into writing a
   file, and a file alone must not start loading data from somewhere new, or
   on a schedule nobody chose. Every definition file's keys must be plain
   strings (a `!!binary` key is refused, pushed or written): one would read as
   another key to the worker's YAML parser than to this service's.
-
-  **This rule covers the file route only.** The same `workspace:write` scope
-  has `update_pipeline` (which can set `enabled: true` when no credential is
-  missing), `create_pipeline` (whose pipelines start enabled) and
-  `trigger_pipeline` (which runs a disabled pipeline once, by design). An
-  agent holding a write token can therefore still start a data flow through
-  those tools; the token is the person, within its scopes
-  ([threat model](#threat-model)).
 - **Versions:** the blob sha guards the file as in any repository; pass the
   `version` read with it as `expected_version` and the write is also refused
   (`aborted`, with the current version) if the pipeline changed since in a way
@@ -232,8 +263,8 @@ Otherwise the file route holds to git's rules, which are looser than
 `update_pipeline`'s: a file may reference a `$secret` nobody has entered yet
 (git can not ask for it either), and the pipeline's runs are then refused by
 the worker until a person enters it; it may also name an existing connection.
-A pipeline created that way is disabled, so its schedule runs nothing until
-it is enabled (a `trigger_pipeline` still runs it once). Prefer `create_pipeline` / `update_pipeline`
+A pipeline created that way is disabled, so nothing runs it until a person
+enables it. Prefer `create_pipeline` / `update_pipeline`
 for a pipeline that needs credentials; the file is the right path when the
 change should read as a commit or edits what the tools have no field for. The
 commit carries the call's audit event in its trailer, and the adoption is
@@ -256,8 +287,10 @@ Agents should still use
   has to go and read (`list_notifications`);
 - until that sweep runs, any Console save re-renders the file and overwrites
   the agent's edit (with a notification);
-- `create_workflow` can create the workflow disabled, so nothing runs before a
-  person has looked; a file without `enabled: false` is enabled.
+- both create the workflow disabled, so nothing runs before a person has
+  looked: `create_workflow` by itself, and a new file only if it says
+  `enabled: false` (`write_repo_file` refuses one that does not, since a file
+  without the key is enabled).
 
 The file path is the right one when the change should be reviewed as a git
 commit, or made from outside the workspace (a clone, a push mirror). There is
@@ -828,7 +861,10 @@ instructions it finds there. The server tells the agent to treat tool output as
 data, but that is a request, not a control. The real mitigations are on the
 client side: keep write tools behind confirmation (most MCP clients ask before
 calling a tool, and the write tools are annotated as destructive),
-and use a read-only token for exploratory work.
+and use a read-only token for exploratory work. On the server side, one
+control holds whatever the agent is talked into: it
+[starts no data flow](#no-new-data-flow-from-an-agent), so a pipeline or
+workflow it creates or changes runs only once a person has enabled it.
 
 **Read-only SQL: two layers.** <a id="read-only-sql"></a><a id="the-sql-guard"></a>
 `run_query`, `list_tables` and `describe_table` reach the query engine

@@ -205,5 +205,9 @@ func callContext(ctx context.Context, req *mcp.CallToolRequest, write bool) (con
 	}
 	ctx = core.ContextWithUserID(ctx, caller.UserID)
 	ctx = core.ContextWithTokenProfile(ctx, caller.Profile)
+	// Every call made here is an agent's, whichever credential it carries:
+	// the services hold it to the rule that an agent starts no data flow
+	// (workspace/agentcall.go).
+	ctx = workspace.ContextWithAgentCall(ctx)
 	return context.WithValue(ctx, callerCtxKey{}, caller), nil
 }

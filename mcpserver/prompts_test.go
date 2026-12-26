@@ -87,7 +87,7 @@ func TestMCP_PromptsGet(t *testing.T) {
 
 	t.Run("build_workflow carries the goal and the safe order", func(t *testing.T) {
 		txt := get(t, write, "build_workflow", map[string]string{"goal": "refresh sales marts at 6"})
-		for _, want := range []string{"refresh sales marts at 6", "list_pipelines", "double run", "enabled: false", "Do neither without a yes"} {
+		for _, want := range []string{"refresh sales marts at 6", "list_pipelines", "double run", "enabled: false", "they enable it in the Console", "only on a yes"} {
 			if !strings.Contains(txt, want) {
 				t.Errorf("missing %q", want)
 			}

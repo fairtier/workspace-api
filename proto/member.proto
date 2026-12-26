@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package member.v1;
+
+option go_package = "github.com/fairtier/workspace-api/proto/member/v1;memberv1";
+
+// MemberService says who the signed-in person is in the workspace.
+//
+// A workspace has no members table of its own: its people are the users of
+// its organization in its own identity provider (Casdoor), and the only
+// administrative role it defines is that provider's organization-administrator
+// flag (isAdmin). WhoAmI reads both from the provider on every call (cached
+// briefly), the same lookup every administrator-only RPC makes before it acts
+// (PurgePipeline, the workspace-wide access token RPCs), so a client that
+// offers an action only when WhoAmI says ROLE_ADMIN offers it exactly to the
+// people the server lets do it.
+//
+// Served on every workspace, whether or not it serves an MCP endpoint.
+// Requires a person's sign-in; a workspace access token is refused with
+// PERMISSION_DENIED (no administrator-only RPC accepts one, so its holder has
+// no role to ask about).
+service MemberService {
+  // WhoAmI returns the caller's identity and role. A directory that cannot
+  // be asked is not an error of the call: it answers ROLE_UNKNOWN with an
+  // unknown_reason.
+  rpc WhoAmI(WhoAmIRequest) returns (WhoAmIResponse) {}
+}
+
+message WhoAmIRequest {}
+
+message WhoAmIResponse {
+  // The caller's subject, as the workspace's other RPCs record it.
+  string subject = 1;
+  // How the person is shown: their display name, else their email, else
+  // their user name. Read from the directory, or from the sign-in's own
+  // claims when the directory did not answer (role ROLE_UNKNOWN) or does not
+  // list them (ROLE_NONE).
+  string display_name = 2;
+  // Their email, from the same source as display_name. May be empty.
+  string email = 3;
+  Role role = 4;
+  // Set only with ROLE_UNKNOWN: "not configured" (this deployment has no
+  // member directory) or "unavailable" (the directory did not answer; asking
+  // again later may). Administrator-only RPCs are refused with UNAVAILABLE
+  // while this is so.
+  string unknown_reason = 5;
+}
+
+// Role is what the workspace's member directory says the caller is.
+enum Role {
+  // Not reported: a server that does not know this enum's values.
+  ROLE_UNSPECIFIED = 0;
+  // An active member whom the directory marks as an administrator: every
+  // administrator-only RPC accepts them.
+  ROLE_ADMIN = 1;
+  // An active member who is not an administrator: every administrator-only
+  // RPC refuses them with PERMISSION_DENIED.
+  ROLE_MEMBER = 2;
+  // The directory does not list the caller as an active member (removed,
+  // disabled or deleted since signing in). Refused like ROLE_MEMBER.
+  ROLE_NONE = 3;
+  // The directory could not be asked (see unknown_reason): the caller may be
+  // either. A client should keep an administrator action on offer rather
+  // than lock an administrator out; the server still decides on each call.
+  ROLE_UNKNOWN = 4;
+}

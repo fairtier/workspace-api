@@ -485,6 +485,9 @@ func run() error {
 		Dashboards:   dashboardServer,
 		Audit:        auditServer,
 		Machine:      machineServer,
+		// The same directory PurgePipeline asks, so the Console offers an
+		// administrator action exactly to the people allowed it.
+		Members: &server.MemberServer{Service: &workspace.MemberService{Workspaces: resolver, Members: pipelineSvc.Members, Logger: logger}},
 	}, authOpts)
 	mountMCP(mux)
 	// With googleOAuth nil the OAuth pair below answers 501 before touching

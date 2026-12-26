@@ -1078,25 +1078,9 @@ func (s *PipelineService) purgeArchived(ctx context.Context, slug string, id Pip
 
 // requireAdmin refuses a caller the workspace's directory does not mark as an
 // administrator. No directory, or one that cannot be asked, refuses as
-// unavailable.
+// unavailable. It is LookupRole, the answer MemberService.WhoAmI gives too.
 func (s *PipelineService) requireAdmin(ctx context.Context, callerID core.UserID) error {
-	if s.Members == nil {
-		return fmt.Errorf("%w: no member directory is configured", ErrMembersUnavailable)
-	}
-	m, err := s.Members.GetMember(ctx, callerID)
-	if errors.Is(err, ErrNotMember) {
-		return ErrPurgeNotAdmin
-	}
-	if err != nil {
-		if s.Logger != nil {
-			s.Logger.ErrorContext(ctx, "ask the workspace's member list", "err", err)
-		}
-		return ErrMembersUnavailable
-	}
-	if !m.Admin {
-		return ErrPurgeNotAdmin
-	}
-	return nil
+	return requireAdminRole(ctx, s.Members, s.Logger, callerID, ErrPurgeNotAdmin)
 }
 
 // ListPipelineVersions returns the newest-first history of a pipeline's

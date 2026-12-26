@@ -309,14 +309,8 @@ func (s *AccessTokenService) IsWorkspaceAdmin(ctx context.Context, callerID core
 	if _, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID); err != nil {
 		return false, err
 	}
-	m, err := s.member(ctx, callerID)
-	if errors.Is(err, ErrNotMember) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return m.Admin, nil
+	role, _, err := LookupRole(ctx, s.Members, s.Logger, callerID)
+	return role == RoleAdmin, err
 }
 
 // WorkspaceAccessToken is a token as an administrator sees it: with the person
@@ -408,15 +402,8 @@ func (s *AccessTokenService) requireAdmin(ctx context.Context, callerID core.Use
 	if err != nil {
 		return nil, err
 	}
-	m, err := s.member(ctx, callerID)
-	if errors.Is(err, ErrNotMember) {
-		return nil, ErrNotWorkspaceAdmin
-	}
-	if err != nil {
+	if err := requireAdminRole(ctx, s.Members, s.Logger, callerID, ErrNotWorkspaceAdmin); err != nil {
 		return nil, err
-	}
-	if !m.Admin {
-		return nil, ErrNotWorkspaceAdmin
 	}
 	return ws, nil
 }

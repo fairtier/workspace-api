@@ -583,6 +583,37 @@ a late report by `dlt_name` then reaches.
   edited; an edited one may point at the user's own source by now, and is
   archived like any other.
 
+### Workspace administrators: who sees an administrator action
+
+A workspace defines one administrative role, its Casdoor's
+organization-administrator flag (docs/mcp.md § "Administering access tokens"
+says who has it). Every administrator-only RPC (`PurgePipeline`, the
+workspace-wide access-token RPCs) asks the workspace's Casdoor through one
+lookup, `workspace.LookupRole`, before it acts, and `member.v1.MemberService/WhoAmI`
+returns that same lookup's answer, so a client that offers an action only to
+`ROLE_ADMIN` offers it exactly to the people the server lets do it:
+
+| `role` | Directory says | Administrator-only RPCs |
+|---|---|---|
+| `ROLE_ADMIN` | an active member, marked administrator | allowed |
+| `ROLE_MEMBER` | an active member, not marked | `PERMISSION_DENIED` |
+| `ROLE_NONE` | not an active member (removed, disabled, deleted since signing in) | `PERMISSION_DENIED` |
+| `ROLE_UNKNOWN` | could not be asked: `unknown_reason` is `unavailable` (Casdoor did not answer) or `not configured` | `UNAVAILABLE` |
+
+`ROLE_UNKNOWN` is an answer, not an error of the call: a client should keep
+an administrator action on offer then rather than lock an administrator out,
+since the server decides again on each call. The answer also carries the
+caller's subject, display name and email, from Casdoor, or from the
+sign-in's own claims when Casdoor does not list them or did not answer.
+
+`MemberService` is served on every workspace, with or without `MCP_ENABLED`
+(`ListAccessTokens.can_administer`, the older signal, exists only with it,
+and answers `false` during an outage). It takes a person's sign-in only: a
+workspace access token is refused (`PERMISSION_DENIED`), because no
+administrator-only RPC accepts one, so a token has no role to ask about. No
+MCP tool calls it, for the same reason: an agent cannot take an administrator
+action.
+
 ### Resource versions: stale updates and deletes are refused
 
 Pipelines, transformations, workflows, connections and warehouses carry a
@@ -1103,6 +1134,11 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.74.0 (`member.v1.MemberService/WhoAmI`: the signed-in person's identity
+and role, served whether or not MCP is) adds no migration: rolling back to
+0.73.0 is the older binary alone. A Console that asks an older binary gets
+`unimplemented` and falls back to `ListAccessTokens.can_administer`.
 
 0.73.0 (the internal port admits the maintenance job's own Casdoor
 application to its run report alone) adds no migration: rolling back to

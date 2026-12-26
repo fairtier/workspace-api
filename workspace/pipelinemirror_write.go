@@ -138,7 +138,7 @@ func (m *PipelineMirror) checkDefinitionWrite(ctx context.Context, customerSlug 
 // Messages of refuseEnabling.
 const (
 	msgNewFileEnabled = "a pipeline an agent creates starts disabled; a person enables it: write enabled: false in the file"
-	msgEditEnables    = "this edit enables a disabled pipeline; enabling stays a person's act: keep enabled: false in the file, and enable the pipeline in the Console or with update_pipeline"
+	msgEditEnables    = "this edit enables a disabled pipeline; enabling stays a person's act: keep enabled: false in the file; a person enables the pipeline in the Console"
 )
 
 // refuseEnabling holds the one rule this write path adds to a push's: it

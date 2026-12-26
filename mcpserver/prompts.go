@@ -151,7 +151,7 @@ A workflow is a named, linear list of 1-20 steps, each an existing pipeline or t
 3. Check each step target's own schedule and, for transformations, its trigger_after_pipeline_id. A target that still has its own schedule or chain runs BOTH on its own and in the workflow — a double run. Point every such target out and recommend clearing its own schedule (keep it enabled: a disabled target fails its step). Do not change those targets yourself.
 4. Show the proposal and wait for the person's go-ahead.
 5. Create it with create_workflow and enabled: false, so nothing runs before the person has looked. Prefer create_workflow over writing a workflows/*.yaml file: it validates immediately and reports the offending field.
-6. Report what was created (get_workflow), then ask whether to enable it (update_workflow with enabled: true) and whether to start a first run now (trigger_workflow). Do neither without a yes.` + writeNote(write, "creating, enabling or running the workflow") + `
+6. Report what was created (get_workflow) and tell the person it waits for them: an agent cannot enable a workflow or run a disabled one, so they enable it in the Console. Once they have, offer a first run (trigger_workflow) and start it only on a yes.` + writeNote(write, "creating or running the workflow") + `
 
 ` + promptLimits
 }

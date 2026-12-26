@@ -25,15 +25,15 @@ const listWorkflowRunsDesc = `Page through one workflow's run history, newest fi
 
 const triggerWorkflowDesc = workflowModel + `
 
-Queues a run of one workflow now, outside its schedule (also when the workflow is disabled). Runs asynchronously: this returns the queued run immediately — poll get_workflow to follow it. If a run is already waiting to start, that run is returned instead of queueing a second one. Each step runs its pipeline (fetching from the source, writing tables) or transformation (rebuilding models).`
+Queues a run of one workflow now, outside its schedule. A disabled workflow is refused (permission_denied): an agent starts no data flow, so a person enables it in the Console first. Runs asynchronously: this returns the queued run immediately — poll get_workflow to follow it. If a run is already waiting to start, that run is returned instead of queueing a second one. Each step runs its pipeline (fetching from the source, writing tables) or transformation (rebuilding models).`
 
 const createWorkflowDesc = workflowModel + `
 
-Creates a workflow, enabled unless enabled is false. Steps are given in run order (1 to 20, no pipeline or transformation twice). schedule is a five-field cron expression in UTC such as "0 2 * * *" (@daily-style shortcuts are refused); omit it for manual runs only.`
+Creates a workflow, disabled: an agent starts no data flow, so a person enables it in the Console (an explicit enabled: true is refused with permission_denied). Steps are given in run order (1 to 20, no pipeline or transformation twice). schedule is a five-field cron expression in UTC such as "0 2 * * *" (@daily-style shortcuts are refused); omit it for manual runs only.`
 
 const updateWorkflowDesc = workflowModel + `
 
-Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Pass expected_version (the version you read) to have the change refused if someone else changed the workflow since; a refusal means: read it again, then redo the change. There is deliberately no delete tool — a person deletes workflows in the Console.`
+Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Turning a disabled workflow on is refused (permission_denied): a person enables it in the Console. Pass expected_version (the version you read) to have the change refused if someone else changed the workflow since; a refusal means: read it again, then redo the change. There is deliberately no delete tool — a person deletes workflows in the Console.`
 
 type workflowStepIn struct {
 	Kind  string `json:"kind" jsonschema:"pipeline or transformation"`
@@ -123,7 +123,7 @@ type createWorkflowIn struct {
 	Description string           `json:"description,omitempty" jsonschema:"what the workflow is for"`
 	Schedule    string           `json:"schedule,omitempty" jsonschema:"five-field cron expression in UTC (e.g. 0 2 * * *); omit for manual runs only"`
 	Steps       []workflowStepIn `json:"steps" jsonschema:"the steps in run order"`
-	Enabled     *bool            `json:"enabled,omitempty" jsonschema:"false creates it paused (no scheduled runs); default true"`
+	Enabled     *bool            `json:"enabled,omitempty" jsonschema:"omit, or false: a workflow an agent creates starts disabled, and true is refused"`
 }
 
 type updateWorkflowIn struct {
@@ -131,7 +131,7 @@ type updateWorkflowIn struct {
 	Name            *string           `json:"name,omitempty" jsonschema:"new name; omit to keep"`
 	Description     *string           `json:"description,omitempty" jsonschema:"new description; omit to keep"`
 	Schedule        *string           `json:"schedule,omitempty" jsonschema:"new five-field cron expression (UTC); \"\" for manual runs only; omit to keep"`
-	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; omit to keep"`
+	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true is refused on a disabled workflow (a person enables it); omit to keep"`
 	Steps           *[]workflowStepIn `json:"steps,omitempty" jsonschema:"the complete new step list in run order; omit to keep"`
 	ExpectedVersion *string           `json:"expected_version,omitempty" jsonschema:"the version get_workflow or list_workflows returned; the change is refused if the workflow changed since. Omit to change whatever is there now"`
 }
@@ -229,6 +229,11 @@ func triggerWorkflow(ctx context.Context, b Backends, in idIn) (workflowRunOut, 
 }
 
 func createWorkflow(ctx context.Context, b Backends, in createWorkflowIn) (workflowOut, error) {
+	// Disabled unless asked otherwise, which the service refuses
+	// (workspace/agentcall.go). The API's own default is enabled.
+	if in.Enabled == nil {
+		in.Enabled = new(false)
+	}
 	resp, err := b.Workflows.CreateWorkflow(ctx, connect.NewRequest(&workflowv1.CreateWorkflowRequest{
 		Name: in.Name, Description: in.Description, Schedule: in.Schedule, Steps: stepsToPB(in.Steps), Enabled: in.Enabled,
 	}))

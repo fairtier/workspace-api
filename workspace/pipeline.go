@@ -375,7 +375,8 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	if p.WriteDisposition == "" {
 		p.WriteDisposition = "append"
 	}
-	p.Enabled = true
+	// An agent's pipeline starts disabled (agentcall.go).
+	p.Enabled = !IsAgentCall(ctx)
 
 	// Check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.
@@ -724,9 +725,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	if err != nil {
 		return nil, err
 	}
-	// Refused before anything is checked or written; the store's write
-	// checks again, against writers outside the saves hold.
-	if err := p.IfVersion.Check("pipeline", existing.Version); err != nil {
+	if err := checkUpdateAllowed(ctx, p, existing); err != nil {
 		return nil, err
 	}
 	p.CustomerSlug = ws.Slug
@@ -745,6 +744,17 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 		return nil, fmt.Errorf("update pipeline: %w", err)
 	}
 	return s.finishUpdate(ctx, callerID, ws.Slug, p, existing, credsProvided || opt.clearCredentials)
+}
+
+// checkUpdateAllowed refuses an update before anything is checked or
+// written: against a version the pipeline is not at (the store's write
+// checks again, against writers outside the saves hold), or one an agent may
+// not make (agentcall.go).
+func checkUpdateAllowed(ctx context.Context, p, existing *Pipeline) error {
+	if err := p.IfVersion.Check("pipeline", existing.Version); err != nil {
+		return err
+	}
+	return agentMayNotEnable(ctx, existing.Enabled, p.Enabled, msgAgentEnables)
 }
 
 // attachAndValidateUpdate attaches a connection named by slug, then checks
@@ -1145,7 +1155,8 @@ func (s *PipelineService) RestorePipelineVersion(ctx context.Context, callerID c
 // after (the worker reads triggers once per tick, so a run queued while one
 // is executing fires on the next tick as a second full load). Works on paused
 // (disabled) pipelines too — GetEnabledPipelines surfaces a pending run so the
-// worker executes it once.
+// worker executes it once — except for an agent, which runs only an enabled
+// pipeline (agentcall.go).
 func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.UserID, id PipelineID) (*PipelineRun, error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
 	if err != nil {
@@ -1160,6 +1171,9 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 	}
 	if existing.CustomerSlug != ws.Slug {
 		return nil, ErrPipelineNotFound
+	}
+	if IsAgentCall(ctx) && !existing.Enabled {
+		return nil, &ErrAgentMayNotStart{Msg: msgAgentRunsDisabled}
 	}
 
 	// Idempotency: a run already queued or executing satisfies the trigger.

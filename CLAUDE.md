@@ -108,7 +108,13 @@ RPCs a tool may reach, so keep `Delete*` out of them. The `pipelines` repo
 is open to the repo tools only through `BoxRepoService.PipelineFiles`
 (`workspace/boxrepo_pipelines.go`): reads skip its `*.age` credential files,
 and a write is a definition file checked by the adopt pass's own checks
-before it is committed — never open it to credential files or deletes. MCP's SQL tools use
+before it is committed — never open it to credential files or deletes.
+Every MCP call carries `workspace.ContextWithAgentCall` (set in
+`mcpserver.callContext`), and the pipeline, workflow and repo services hold
+it to "an agent starts no data flow" (`workspace/agentcall.go`): created
+disabled, never enabled or run while disabled by an agent. A new route that
+can create, enable or run a pipeline or workflow must check `IsAgentCall`
+too. MCP's SQL tools use
 their own `server.QueryServer` with `ReadOnly` set (DuckFlight read-only
 sessions, verified by `GetSqlInfo` because an older DuckFlight silently
 ignores the read-only header); the Console's `QueryServer` stays read-write

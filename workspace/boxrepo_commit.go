@@ -72,7 +72,7 @@ func (s *BoxRepoService) PutFileChecked(ctx context.Context, callerID core.UserI
 		if pre.Set() {
 			return RepoWriteResult{}, &ErrInvalidSourceConfig{Field: "expected_version", Msg: "expected_version applies to pipeline definition files (pipelines/<name>.yaml) only; a file's own version is its sha"}
 		}
-		res, err := commit(ctx)
+		res, err := s.putOtherFile(ctx, slug, repo, filePath, content, commit)
 		return RepoWriteResult{RepoPutResult: res}, err
 	}
 	if err := validatePipelinesWrite(filePath); err != nil {
@@ -85,6 +85,18 @@ func (s *BoxRepoService) PutFileChecked(ctx context.Context, callerID core.UserI
 		return RepoWriteResult{}, err
 	}
 	return RepoWriteResult{RepoPutResult: pw.RepoPutResult, Pipeline: &pw}, nil
+}
+
+// putOtherFile commits a file outside the pipelines repo; an agent's
+// workflow file goes through WorkflowFiles first (agentcall.go).
+func (s *BoxRepoService) putOtherFile(ctx context.Context, slug, repo, filePath, content string, commit func(context.Context) (RepoPutResult, error)) (RepoPutResult, error) {
+	if !IsAgentCall(ctx) || !isWorkflowFilePath(repo, filePath) {
+		return commit(ctx)
+	}
+	if s.WorkflowFiles == nil {
+		return RepoPutResult{}, ErrBoxRepoUnavailable
+	}
+	return s.WorkflowFiles.GuardAgentWorkflowWrite(ctx, slug, filePath, content, commit)
 }
 
 // commitFile makes one file write's commit, telling the WriteObserver.

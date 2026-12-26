@@ -1522,3 +1522,40 @@ func TestPipelineUpdateCompensatesOverItsOwnVersion(t *testing.T) {
 		t.Fatalf("preconditions = %+v, want the compensation made over version 8", pres)
 	}
 }
+
+// A person's pipeline is created enabled, an agent's disabled
+// (agentcall.go); the agent may not enable or run a disabled one.
+func TestPipelineService_AgentStartsNoDataFlow(t *testing.T) {
+	disabled := &workspace.Pipeline{
+		ID: "pipe-1", CustomerSlug: "acme", SourceType: "rest_api", DatasetName: "d",
+		SourceConfig: json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":["posts"]}`),
+	}
+	svc := &workspace.PipelineService{
+		Workspaces: &mockCustomerReader{getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+			return &workspace.Workspace{Slug: "acme"}, nil
+		}},
+		Pipelines: &mockPipelineRepo{
+			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+				c := *disabled
+				return &c, nil
+			},
+			createPipelineRunFn: func(context.Context, *workspace.PipelineRun) error { return nil },
+			updatePipelineFn:    func(context.Context, *workspace.Pipeline) error { return nil },
+		},
+		Logger: slog.Default(),
+	}
+	agent := workspace.ContextWithAgentCall(context.Background())
+	var refused *workspace.ErrAgentMayNotStart
+
+	if _, err := svc.TriggerPipeline(agent, "user-1", "pipe-1"); !errors.As(err, &refused) {
+		t.Errorf("agent runs disabled: err = %v", err)
+	}
+	if _, err := svc.TriggerPipeline(context.Background(), "user-1", "pipe-1"); err != nil {
+		t.Errorf("person runs disabled: %v", err)
+	}
+	on := *disabled
+	on.Enabled = true
+	if _, err := svc.UpdatePipeline(agent, "user-1", &on); !errors.As(err, &refused) {
+		t.Errorf("agent enables: err = %v", err)
+	}
+}

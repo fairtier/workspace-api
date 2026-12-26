@@ -358,6 +358,9 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 	if err != nil {
 		return nil, fmt.Errorf("get customer: %w", err)
 	}
+	if IsAgentCall(ctx) && w.Enabled {
+		return nil, &ErrAgentMayNotStart{Msg: msgAgentCreatesDisabledWorkflow}
+	}
 	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
 		return nil, err
 	}
@@ -518,6 +521,9 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := w.IfVersion.Check("workflow", existing.Version); err != nil {
 		return nil, err
 	}
+	if err := agentMayNotEnable(ctx, existing.Enabled, w.Enabled, msgAgentEnablesWorkflow); err != nil {
+		return nil, err
+	}
 	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
 		return nil, err
 	}
@@ -555,6 +561,9 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 		return nil, err
 	}
 	if err := pre.Check("workflow", w.Version); err != nil {
+		return nil, err
+	}
+	if err := agentMayNotEnable(ctx, w.Enabled, enabled, msgAgentEnablesWorkflow); err != nil {
 		return nil, err
 	}
 	version, err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now(), pre)
@@ -604,11 +613,15 @@ func (s *WorkflowService) DeleteWorkflow(ctx context.Context, callerID core.User
 // TriggerWorkflow queues a "pending" manual run, verifying ownership. The
 // worker picks it up on its next poll — even when the workflow is disabled:
 // disabling stops the schedule, not a run a person just asked for (the
-// pipeline rule). A run already pending satisfies the trigger.
+// pipeline rule). An agent runs only an enabled workflow (agentcall.go). A
+// run already pending satisfies the trigger.
 func (s *WorkflowService) TriggerWorkflow(ctx context.Context, callerID core.UserID, id WorkflowID) (*WorkflowRun, error) {
 	_, w, err := s.ownedWorkflow(ctx, callerID, id)
 	if err != nil {
 		return nil, err
+	}
+	if IsAgentCall(ctx) && !w.Enabled {
+		return nil, &ErrAgentMayNotStart{Msg: msgAgentRunsDisabledWorkflow}
 	}
 	// A workflow whose every step was deleted with its target is never
 	// served to the worker, so a run queued for it would wait forever.

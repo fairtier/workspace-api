@@ -34,6 +34,13 @@ not regenerate them:
    install the plugins at the versions pinned in `go.mod`).
 3. Commit the generated files together with the `.proto` change.
 
+`buf breaking` (the `Proto breaking` workflow) compares the PR merged into
+`master` with the `master` commit it merges into, and a push to `master` with the commit before it.
+A wire break fails it. If the break is deliberate, say in the PR who it breaks
+and how they move, and add the `proto-break-accepted` label: the check re-runs,
+still lists every break, and passes with a warning. A break also needs a new
+release before downstream clients can pick it up.
+
 Comments in `.proto` files are copied verbatim into generated client stubs,
 so keep them accurate and publishable.
 

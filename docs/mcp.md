@@ -149,12 +149,24 @@ disabled: its file on the default branch says enabled: false, a change not
 taken in yet; …"), and a failure to read the file refuses the run too. The
 checks and the commit, and the triggers, run under the saves hold the API's
 saves and the adopt passes take: a disable a person is saving at that moment
-is seen, never run past. A person's "Run now" reads the row only. What
-remains: the update tools (`update_pipeline`, `update_workflow`) judge an
-enable by the row alone, so an update that keeps a row's `enabled: true`
-over a disable pushed a minute ago re-renders the file and undoes it; and a workflow an agent may run (row and file enabled) runs its steps
-as the worker finds them, and the worker reads the rows, so a step whose
-pipeline a person disabled in git a minute ago still runs until the sweep.
+is seen, never run past. A person's "Run now" reads the row only.
+
+An agent's `trigger_workflow` also checks every step's target the same way:
+a step whose pipeline or transformation is disabled in its row, or whose
+file counts as a disable, refuses the run before it starts, naming the step
+("step 1 runs pipeline orders, which counts as disabled: its file on the
+default branch says enabled: false, …"). The worker still reads the rows
+alone, so a person's run of the workflow runs that step until the sweep.
+
+An agent's save is held to the same rule, since a save that leaves a
+resource enabled re-renders its file with `enabled: true` and would undo a
+pushed disable. `update_pipeline`, `update_workflow` (and
+`SetWorkflowEnabled`, and an update of a transformation, which no tool
+makes) that leave `enabled` on are refused when the row is enabled but the
+file counts as a disable ("…; an agent's save may not leave it enabled: save
+it with enabled false"); the same save with `enabled: false` goes through. A
+person's save reads the row only: an explicit save in the Console is newer
+intent, as before.
 
 #### Code an agent writes is a proposal
 

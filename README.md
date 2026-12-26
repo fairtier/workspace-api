@@ -1091,6 +1091,11 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.70.2 (an agent's updates that leave a pipeline, workflow or
+transformation enabled read its file on the default branch too, and an
+agent's workflow run checks every step's target, row and file) adds no
+migration: rolling back to 0.70.1 is the older binary alone.
+
 0.70.1 (an agent's triggers read the resource's file on the default branch
 too, so a disable a person pushed is not run past before the sweep; refusals
 say why a current file counts as disabled; a proposal's pull request is

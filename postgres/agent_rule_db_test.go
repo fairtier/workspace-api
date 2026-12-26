@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -436,6 +437,190 @@ func TestAgentTriggerSeesAPendingDisable(t *testing.T) {
 			t.Errorf("after the sweep: err = %v", err)
 		}
 	})
+}
+
+// An agent's save that leaves a resource enabled re-renders its file with
+// enabled: true, so it is held to the file as well: a disable a person
+// pushed and the sweep has not taken in holds against update_pipeline,
+// update_workflow and SetWorkflowEnabled, and a save that keeps it disabled
+// goes through. A person's save reads the row only, as before.
+func TestAgentSavesSeeAPendingDisable(t *testing.T) {
+	ctx := context.Background()
+	agent := workspace.ContextWithAgentCall(ctx)
+	f := newBoxFixture(t, "agentsaves")
+	p := f.pipeline(t, "orders")
+	w := f.workflow(t, "nightly", workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID})
+	tr := f.transformation(t, "marts", p.ID)
+	f.render(t)
+	pipes := f.pipelineService()
+	pipes.FileStates = f.pipes
+	flows := &workspace.WorkflowService{
+		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
+		Mirror: f.flows, Schemas: f.schemas, FileStates: f.flows,
+	}
+	trans := &workspace.TransformationService{
+		Workspaces: f.pipes.Workspaces, Transformations: f.r, Pipelines: f.r,
+		Mirror: f.trans, Schemas: f.schemas, FileStates: f.trans,
+	}
+	var refused *workspace.ErrAgentMayNotStart
+	wantRefused := func(t *testing.T, what string, err error, kind string) {
+		t.Helper()
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "this "+kind+" counts as disabled: its file on the default branch says enabled: false") || !strings.Contains(err.Error(), "save it with enabled false") {
+			t.Errorf("%s: err = %v", what, err)
+		}
+	}
+	updatePipeline := func(ctx context.Context, enabled bool) error {
+		cur, err := f.r.GetPipeline(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.SourceCredentials, cur.Enabled = nil, enabled
+		cur.IfVersion = workspace.IfVersion(cur.Version)
+		cur.DisplayName = "Orders " + strconv.FormatBool(enabled)
+		_, err = pipes.UpdatePipeline(ctx, repoCaller, cur)
+		return err
+	}
+	updateWorkflow := func(ctx context.Context, enabled bool) error {
+		cur, err := f.r.GetWorkflow(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.Enabled = enabled
+		cur.IfVersion = workspace.IfVersion(cur.Version)
+		cur.DisplayName = "Nightly " + strconv.FormatBool(enabled)
+		_, err = flows.UpdateWorkflow(ctx, repoCaller, cur)
+		return err
+	}
+	updateTransformation := func(ctx context.Context, enabled bool) error {
+		cur, err := f.r.GetTransformation(ctx, tr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.Enabled = enabled
+		cur.IfVersion = workspace.IfVersion(cur.Version)
+		cur.DisplayName = "Marts " + strconv.FormatBool(enabled)
+		_, err = trans.UpdateTransformation(ctx, repoCaller, cur)
+		return err
+	}
+
+	t.Run("row and file enabled: an agent's edit goes through", func(t *testing.T) {
+		if err := updatePipeline(agent, true); err != nil {
+			t.Errorf("pipeline: %v", err)
+		}
+		if err := updateWorkflow(agent, true); err != nil {
+			t.Errorf("workflow: %v", err)
+		}
+		if err := updateTransformation(agent, true); err != nil {
+			t.Errorf("transformation: %v", err)
+		}
+	})
+
+	f.edit(t, "pipelines", "pipelines/orders.yaml", "enabled: true", "enabled: false")
+	f.edit(t, "transformations", "workflows/nightly.yaml", "enabled: true", "enabled: false")
+	f.edit(t, "transformations", "transformations/marts.yaml", "enabled: true", "enabled: false")
+
+	t.Run("a pushed disable holds against an agent's save that keeps enabled", func(t *testing.T) {
+		wantRefused(t, "update_pipeline", updatePipeline(agent, true), "pipeline")
+		wantRefused(t, "update_workflow", updateWorkflow(agent, true), "workflow")
+		_, err := flows.SetWorkflowEnabled(agent, repoCaller, w.ID, true, workspace.Precondition{})
+		wantRefused(t, "SetWorkflowEnabled", err, "workflow")
+		wantRefused(t, "update transformation", updateTransformation(agent, true), "transformation")
+		for repo, path := range map[string]string{"pipelines": "pipelines/orders.yaml", "transformations": "workflows/nightly.yaml"} {
+			if got := f.git.repo(repo)[path]; !strings.Contains(got, "enabled: false") {
+				t.Errorf("a refused save re-rendered %s:\n%s", path, got)
+			}
+		}
+		if got := f.git.repo("transformations")["transformations/marts.yaml"]; !strings.Contains(got, "enabled: false") {
+			t.Errorf("a refused save re-rendered marts:\n%s", got)
+		}
+	})
+
+	t.Run("a save that keeps it disabled goes through", func(t *testing.T) {
+		if err := updateWorkflow(agent, false); err != nil {
+			t.Errorf("update_workflow enabled false: %v", err)
+		}
+		if _, err := flows.SetWorkflowEnabled(agent, repoCaller, w.ID, false, workspace.Precondition{}); err != nil {
+			t.Errorf("SetWorkflowEnabled false: %v", err)
+		}
+		if err := updatePipeline(agent, false); err != nil {
+			t.Errorf("update_pipeline enabled false: %v", err)
+		}
+		if got, _ := f.r.GetPipeline(ctx, p.ID); got.Enabled {
+			t.Error("pipeline still enabled")
+		}
+	})
+
+	t.Run("a person's save reads the row", func(t *testing.T) {
+		// The transformation row is still enabled; its file says not.
+		if err := updateTransformation(ctx, true); err != nil {
+			t.Errorf("a person's save: %v", err)
+		}
+	})
+}
+
+// An agent's run of a workflow is refused when a step's target counts as
+// disabled, by its row or by a file a person pushed and the sweep has not
+// taken in; the refusal names the step. A person's run is not.
+func TestAgentWorkflowTriggerChecksItsSteps(t *testing.T) {
+	ctx := context.Background()
+	agent := workspace.ContextWithAgentCall(ctx)
+	f := newBoxFixture(t, "agentsteps")
+	p := f.pipeline(t, "orders")
+	tr := f.transformation(t, "marts", p.ID)
+	w := f.workflow(t, "chain",
+		workspace.WorkflowStep{Kind: workspace.StepKindPipeline, PipelineID: p.ID},
+		workspace.WorkflowStep{Kind: workspace.StepKindTransformation, TransformationID: tr.ID})
+	f.render(t)
+	flows := &workspace.WorkflowService{
+		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
+		Schemas: f.schemas, FileStates: f.flows,
+		PipelineFileStates: f.pipes, TransformationFileStates: f.trans,
+	}
+	run := func(ctx context.Context) error {
+		_, err := flows.TriggerWorkflow(ctx, repoCaller, w.ID)
+		return err
+	}
+	refusedWith := func(t *testing.T, want string) {
+		t.Helper()
+		err := run(agent)
+		var refused *workspace.ErrAgentMayNotStart
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), want) {
+			t.Errorf("agent's run: err = %v, want %q", err, want)
+		}
+		if err := run(ctx); err != nil {
+			t.Errorf("a person's run: %v", err)
+		}
+	}
+	if err := run(agent); err != nil {
+		t.Fatalf("every step enabled: %v", err)
+	}
+
+	const pipeFile, transFile = "pipelines/orders.yaml", "transformations/marts.yaml"
+	pipeRendered, transRendered := f.git.repo("pipelines")[pipeFile], f.git.repo("transformations")[transFile]
+
+	f.edit(t, "pipelines", pipeFile, "enabled: true", "enabled: false")
+	refusedWith(t, "step 1 runs pipeline orders, which counts as disabled: its file on the default branch says enabled: false")
+	f.git.repo("pipelines")[pipeFile] = pipeRendered
+
+	f.edit(t, "transformations", transFile, "enabled: true", "enabled: off")
+	refusedWith(t, "step 2 runs transformation marts, which counts as disabled: its current file on the default branch is unreadable")
+	f.git.repo("transformations")[transFile] = transRendered
+
+	f.remove(t, "transformations", transFile)
+	refusedWith(t, "step 2 runs transformation marts, which counts as disabled: its file was deleted from the default branch")
+	f.git.repo("transformations")[transFile] = transRendered
+
+	// A step whose row is disabled: the worker would fail it; an agent's
+	// run is refused before it starts.
+	cur, err := f.r.GetPipeline(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.Enabled = false
+	if err := f.r.UpdatePipeline(ctx, cur); err != nil {
+		t.Fatal(err)
+	}
+	refusedWith(t, "step 1 runs pipeline orders, which is disabled")
 }
 
 // Code an engine runs reaches the default branch only through a person: an

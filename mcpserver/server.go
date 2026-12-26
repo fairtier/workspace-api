@@ -29,6 +29,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
+	machinev1 "github.com/fairtier/workspace-api/proto/machine/v1"
 	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
@@ -99,8 +100,16 @@ type NotificationBackend interface {
 	ListNotifications(context.Context, *connect.Request[notificationv1.ListNotificationsRequest]) (*connect.Response[notificationv1.ListNotificationsResponse], error)
 }
 
+// MachineBackend reads the machine's status (server.MachineServer). Read
+// only: no RPC that runs a backup or maintenance, restarts, reads logs or
+// executes anything on the machine exists, and none may be added here
+// (docs/mcp.md § Machine status).
+type MachineBackend interface {
+	GetMachineStatus(context.Context, *connect.Request[machinev1.GetMachineStatusRequest]) (*connect.Response[machinev1.GetMachineStatusResponse], error)
+}
+
 // Backends are the services the tools call. All are required except
-// Dashboards and SQLSafety.
+// Dashboards, SQLSafety, Audit, Changes and Machine.
 type Backends struct {
 	Query           QueryBackend
 	Pipelines       PipelineBackend
@@ -120,6 +129,10 @@ type Backends struct {
 	// Changes reads the trail for list_changes. Optional: nil hides the
 	// tool's data (it answers that the trail is not available).
 	Changes ChangeBackend
+	// Machine, optional, serves machine_status and the machine's lines in
+	// workspace_status' attention. Nil: machine_status answers that the
+	// status is not available, and workspace_status leaves them out.
+	Machine MachineBackend
 }
 
 // SQLSafety is what keeps agent SQL read-only right now.

@@ -1,0 +1,150 @@
+syntax = "proto3";
+
+package machine.v1;
+
+option go_package = "github.com/fairtier/workspace-api/proto/machine/v1;machinev1";
+
+// MachineService reports the state of the machine a workspace runs on: its
+// backups, its nightly jobs, what its GitOps controller (Argo CD) has applied,
+// and how much memory and disk it has left. Read only: nothing here starts,
+// stops or changes anything on the machine.
+//
+// Every part is read on its own and may be unknown on its own: a machine
+// whose workspace API is not allowed to read its cluster, an older chart
+// without the read grants, or a deployment outside Kubernetes reports that
+// part with an unknown_reason ("not permitted", "not found", "not on
+// Kubernetes", "unavailable") instead of failing the call.
+//
+// Requires a person's sign-in or a workspace:manage access token (public
+// port only).
+service MachineService {
+  // GetMachineStatus reads every part now. It takes up to a few seconds
+  // (one bucket listing and a few calls to the cluster's API), each part
+  // bounded on its own.
+  rpc GetMachineStatus(GetMachineStatusRequest) returns (GetMachineStatusResponse) {}
+}
+
+message GetMachineStatusRequest {}
+
+message GetMachineStatusResponse {
+  // When the status was read, RFC 3339 in UTC.
+  string now = 1;
+  // One line for each thing that most likely needs a look: the newest
+  // backup is older than 36 hours (or there is none), the last backup or
+  // maintenance run failed, an application is not Synced and Healthy, less
+  // than 10% of memory is available, or the disk is more than 90% full. A
+  // part that is unknown adds no line.
+  repeated string attention = 2;
+  BackupStatus backups = 3;
+  // The machine's nightly jobs: box-backup and iceberg-maintenance.
+  repeated JobStatus jobs = 4;
+  ApplicationsStatus applications = 5;
+  PressureStatus pressure = 6;
+}
+
+// BackupStatus describes the backups in the workspace's bucket: the files
+// the nightly backup writes under backups/ (Postgres dumps and Gitea
+// archives), recognised by their exact names, so that a dataset whose tables
+// happen to live under backups/ is not counted. The backups of an earlier
+// machine of the workspace, which the backup keeps for a while, count too.
+message BackupStatus {
+  // Empty when the bucket was read; otherwise why it was not.
+  string unknown_reason = 1;
+  // How many backups there are: distinct backup times among the files.
+  int32 count = 2;
+  // When the newest backup was taken (the time in its file names), RFC 3339
+  // in UTC. Empty when there is none.
+  string newest_at = 3;
+  // Total size of the newest backup's files, in bytes.
+  int64 newest_size_bytes = 4;
+  // How many files the newest backup has.
+  int32 newest_file_count = 5;
+  // The listing stopped at its limit; count may be low.
+  bool truncated = 6;
+}
+
+// JobStatus is one of the machine's scheduled jobs (a Kubernetes CronJob).
+message JobStatus {
+  string name = 1;
+  // Empty when the job was read; otherwise why it was not.
+  string unknown_reason = 2;
+  // The cron schedule.
+  string schedule = 3;
+  bool suspended = 4;
+  // When a run was last started, RFC 3339 in UTC; empty if never.
+  string last_schedule_time = 5;
+  // When a run last succeeded, RFC 3339 in UTC; empty if never.
+  string last_successful_time = 6;
+  // Runs going on now.
+  int32 active_runs = 7;
+  // The last run started after the last success and none is running: it
+  // failed (or was stopped).
+  bool last_run_failed = 8;
+}
+
+// ApplicationsStatus is what the machine's Argo CD reports for each of its
+// applications.
+message ApplicationsStatus {
+  // Empty when Argo CD's applications were read; otherwise why they were not.
+  string unknown_reason = 1;
+  // The workspace-gitops revision the machine is pinned to: the root
+  // application's target revision.
+  string root_target_revision = 2;
+  repeated Application applications = 3;
+}
+
+message Application {
+  string name = 1;
+  // Argo CD's sync status: Synced, OutOfSync or Unknown.
+  string sync_status = 2;
+  // Argo CD's health status: Healthy, Progressing, Degraded, Suspended,
+  // Missing or Unknown.
+  string health_status = 3;
+  // The revision last synced.
+  string revision = 4;
+  // The application's conditions (errors and warnings), shortened, with any
+  // credentials in URLs removed. Empty when it has none.
+  string condition_message = 5;
+}
+
+// PressureStatus is the machine's memory, memory and I/O pressure and root
+// disk, as the host sees them.
+message PressureStatus {
+  MemoryStatus memory = 1;
+  // Linux pressure stall information for memory and I/O.
+  StallStatus memory_stall = 2;
+  StallStatus io_stall = 3;
+  DiskStatus disk = 4;
+}
+
+message MemoryStatus {
+  // Empty when it was read; otherwise why it was not.
+  string unknown_reason = 1;
+  int64 total_bytes = 2;
+  int64 available_bytes = 3;
+  // available_bytes as a percentage of total_bytes.
+  double available_percent = 4;
+}
+
+// StallStatus is the share of time some (or all) tasks were stalled waiting
+// for a resource, averaged over 10, 60 and 300 seconds, in percent.
+message StallStatus {
+  // Empty when it was read; otherwise why it was not.
+  string unknown_reason = 1;
+  double some_avg10 = 2;
+  double some_avg60 = 3;
+  double some_avg300 = 4;
+  double full_avg10 = 5;
+  double full_avg60 = 6;
+  double full_avg300 = 7;
+}
+
+message DiskStatus {
+  // Empty when it was read; otherwise why it was not.
+  string unknown_reason = 1;
+  int64 total_bytes = 2;
+  // Bytes free for ordinary use.
+  int64 available_bytes = 3;
+  // Used space as a percentage of what can be used, as df reports it.
+  double used_percent = 4;
+}

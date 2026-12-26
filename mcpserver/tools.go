@@ -62,6 +62,7 @@ func toolset() []tool {
 		// Status.
 		readTool("list_notifications", "List notifications", listNotificationsDesc, listNotifications),
 		readTool("list_changes", "Who changed what", listChangesDesc, listChanges),
+		readTool("machine_status", "The machine's backups, jobs, deploys and headroom", machineStatusDesc, machineStatus),
 	}
 }
 

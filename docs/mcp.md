@@ -28,7 +28,7 @@ A workspace, as the tools describe it to the agent:
 
 | Tool | Scope | What it does |
 | --- | --- | --- |
-| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)). |
+| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), plus an `attention` list (failed last runs; enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)). |
 | `list_tables` | read | Every table, as namespace + name. |
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
@@ -45,6 +45,7 @@ A workspace, as the tools describe it to the agent:
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
 | `list_notifications` | read | Recent notifications and the unread count. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
+| `machine_status` | read | The machine the workspace runs on: its backups in the bucket (count, newest time and size), its nightly `box-backup` and `iceberg-maintenance` jobs (last start, last success, whether the last run failed), each Argo CD application's sync and health status, synced revision and conditions (≤ 300 chars, redacted), the revision the machine is pinned to, and memory, memory/I-O pressure and disk. A part it may not read says so (`unknown: "not permitted"`). See [machine status](#machine-status-read-never-act). |
 | `trigger_pipeline` | write | Queue a run of an **enabled** pipeline now (a run already queued or running is returned instead); a disabled one is refused ([no new data flow](#no-new-data-flow-from-an-agent)). |
 | `create_pipeline` | write | Create a pipeline, **disabled**, through the Console's own checks. Takes no credentials: a source that needs any is refused with what a person must enter in the Console. See [authoring a pipeline](#authoring-a-pipeline-credentials-stay-a-persons). |
 | `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy, or disable it; omitted fields are kept, and so are the stored credentials. It cannot enable a disabled pipeline. |
@@ -446,9 +447,60 @@ on the box) stays a person's act in git, and a file overwritten with something
 invalid is refused, not applied.
 
 `workspace_status` is built from the list handlers plus one get per item whose
-last run failed (at most 50 per call), so it adds no queries of its own. It does
-not evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
+last run failed (at most 50 per call), so it adds no queries of its own, plus
+one `machine_status` read for the machine's attention lines. It does not
+evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 `now`.
+
+### Machine status: read, never act
+
+`machine_status` (and `machine.v1.MachineService/GetMachineStatus`, which the
+Console and a `workspace:manage` token call too) answers the questions an
+operator used to answer over SSH: did last night's backup run, did
+maintenance, is everything Argo CD manages synced and healthy, which
+workspace-gitops revision is the machine pinned to, is it short of memory or
+disk. Each part is read on its own, bounded to a few seconds, and reported
+with an `unknown` reason instead of failing the call:
+
+| Part | Read from | With |
+| --- | --- | --- |
+| Backups | The workspace's bucket: the backup's own files under `backups/` (`postgres/<db>/postgres_<db>_<time>.sql.gz`, `gitea/gitea_{data,config}_<time>.tar.gz`) | The bucket key the API already holds (`WORKSPACE_S3_*`) |
+| Jobs | The `box-backup` and `iceberg-maintenance` CronJobs' `lastScheduleTime`, `lastSuccessfulTime` and active runs | The pod's service account: `get` on those two names |
+| Applications | Every Argo CD `Application`'s sync and health status, synced revision and conditions; `box-root`'s `targetRevision` | The pod's service account: `get`, `list` on `applications` in `argocd` |
+| Pressure | `/proc/meminfo`, `/proc/pressure/{memory,io}`, `statfs("/")` (a pod sees the host's) | Nothing |
+
+The backups are recognised by their full names, as the backup's own clean-up
+recognises them: a dataset called `backups` keeps its tables under `backups/`
+too, and its files are never counted. A backup is the set of files sharing
+one time; `newest_at` is the time in its names. An earlier machine's backups,
+which the backup keeps for a while on the same bucket, count too. A
+multi-source application's `revision` is its sources' revisions, joined by
+commas.
+
+One read answers every caller for 30 seconds, and concurrent callers wait for
+that one read, so `workspace_status` (which asks on every call) and a polling
+Console cost one bucket listing and a few cluster reads per half minute. A job's last run counts as
+failed when it started after the last success and nothing is running.
+
+The cluster grants come from the workspace-gitops chart
+(`charts/workspace-api/templates/rbac.yaml`, its own `workspace-api` service
+account). A machine on an older chart, a pod without a mounted token, or a
+deployment outside Kubernetes gets `unknown: "not permitted"` (or `"not on
+Kubernetes"`) for those parts, and no attention line from them.
+
+**There are no actions, and there will be none on this path**: no tool or RPC
+runs a backup or maintenance, restarts a component, reads logs or executes
+anything on the machine. Read is safe to give the API because Kubernetes can
+scope it to names: `get` on two CronJobs, `get`/`list` on Applications. The
+actions cannot be scoped like that. Running a CronJob by hand is `create` on
+`jobs`, and RBAC cannot restrict `create` by name, so the grant would let the
+API start any Job, with any image and any mounted Secret, in its namespace.
+A restart is `delete` on `pods` (whose names are generated) or `patch` on
+deployments; logs are `get` on `pods/log` and exec is `create` on
+`pods/exec`, again for every pod of the namespace, Postgres and the worker
+with its source credentials among them. Any of these would turn a talked-into
+agent, or a flaw anywhere in this API, into control of the whole machine.
+Those stay with the person who operates the machine.
 
 ## Enabling it
 

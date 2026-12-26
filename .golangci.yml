@@ -59,6 +59,10 @@ linters:
               desc: infra adapter — consume via a workspace port
             - pkg: github.com/fairtier/workspace-api/rillruntime
               desc: infra adapter — consume via a workspace port
+            - pkg: github.com/fairtier/workspace-api/kube
+              desc: infra adapter — consume via a workspace port
+            - pkg: github.com/fairtier/workspace-api/hoststat
+              desc: infra adapter — consume via a workspace port
         # core is the shared kernel: plain types plus the auth primitives both
         # planes authenticate with, and it imports no plane.
         shared-core:

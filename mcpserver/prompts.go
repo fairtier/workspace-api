@@ -127,7 +127,7 @@ func diagnoseFailuresPrompt(_ map[string]string, write bool) string {
 	}
 	return `Diagnose what is failing or stale in this FairTier workspace.
 
-1. Call workspace_status. Its "attention" list names the failed last runs and the enabled schedules that never ran; note the server's "now" to judge staleness from last_run_at and schedule.
+1. Call workspace_status. Its "attention" list names the failed last runs, the enabled schedules that never ran and the machine's own trouble (backups, nightly jobs, deploys, memory, disk: details in machine_status); note the server's "now" to judge staleness from last_run_at and schedule.
 2. For each item on that list, fetch it: get_pipeline, get_transformation or get_workflow (for a workflow, the failed step names the pipeline or transformation to look at next). Read the full error of the most recent failed run, and compare it with earlier runs: did it ever succeed, and what changed?
 3. Inspect what the error points at:
    - a pipeline: its source_config (secrets are redacted — never ask for them), and the tables it writes (list_tables, describe_table on its dataset namespace);

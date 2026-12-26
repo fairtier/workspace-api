@@ -148,6 +148,8 @@ var auditRPCs = map[string]auditSpec{
 	"/lakekeeper_user.v1.LakekeeperUserService/UpdateUser": credential("lakekeeper_user.update", "lakekeeper_user").uid("user_id"),
 	"/lakekeeper_user.v1.LakekeeperUserService/ListUsers":  none,
 	"/lakekeeper_user.v1.LakekeeperUserService/GetUser":    none,
+	// The machine's status: read only.
+	"/machine.v1.MachineService/GetMachineStatus": none,
 	// A person's own read marks.
 	"/notification.v1.NotificationService/GetUnreadCount":      none,
 	"/notification.v1.NotificationService/ListNotifications":   none,

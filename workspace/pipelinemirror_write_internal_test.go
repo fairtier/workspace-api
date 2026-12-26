@@ -1,0 +1,28 @@
+package workspace
+
+import "testing"
+
+// The write path starts no data flow: a file not on record (an import or a
+// restore) says enabled: false, and an edit does not enable a disabled
+// pipeline. Disabling, and keeping an enabled one enabled, are edits.
+func TestRefuseEnabling(t *testing.T) {
+	on, off := &Pipeline{Enabled: true}, &Pipeline{Enabled: false}
+	for _, tc := range []struct {
+		name    string
+		content string
+		owner   *Pipeline
+		refused bool
+	}{
+		{"new, disabled", "enabled: false\n", nil, false},
+		{"new, enabled", "enabled: true\n", nil, true},
+		{"new, no enabled line", "dataset_name: raw\n", nil, true},
+		{"edit enables", "enabled: true\n", off, true},
+		{"edit keeps disabled", "enabled: false\n", off, false},
+		{"edit disables", "enabled: false\n", on, false},
+		{"edit keeps enabled", "enabled: true\n", on, false},
+	} {
+		if err := refuseEnabling(tc.content, tc.owner); (err != nil) != tc.refused {
+			t.Errorf("%s: err = %v, refused want %v", tc.name, err, tc.refused)
+		}
+	}
+}

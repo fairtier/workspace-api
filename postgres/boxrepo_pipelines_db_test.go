@@ -247,6 +247,42 @@ func TestPipelineDefinitionWrite(t *testing.T) {
 		assertRepoUnchanged(t, f, before)
 	})
 
+	t.Run("a written file starts no data flow", func(t *testing.T) {
+		before := maps.Clone(f.git.repo("pipelines"))
+		agentFile := strings.Replace(writtenRestAPI, "display_name: Users", "display_name: Agent", 1)
+		for name, tc := range map[string]struct{ content, want string }{
+			"enabled: true": {strings.Replace(agentFile, "enabled: false", "enabled: true", 1), "starts disabled"},
+			// The schema requires the key, so its absence is refused there.
+			"enabled missing": {strings.Replace(agentFile, "enabled: false\n", "", 1), "enabled is required"},
+		} {
+			_, err := svc.PutFileChecked(ctx, repoCaller, "pipelines", "pipelines/agent-new.yaml", tc.content, "", "m", workspace.Precondition{})
+			var invalid *workspace.ErrInvalidSourceConfig
+			if !errors.As(err, &invalid) || !strings.Contains(invalid.Msg, tc.want) {
+				t.Errorf("new file with %s: err = %v", name, err)
+			}
+		}
+		assertRepoUnchanged(t, f, before)
+
+		// Disabling is an edit like any other; enabling it again is not.
+		cur := read(t)
+		off := strings.Replace(cur.Content, "enabled: true", "enabled: false", 1)
+		if _, err := svc.PutFileChecked(ctx, repoCaller, "pipelines", path, off, cur.SHA, "pause", workspace.IfVersion(cur.Version)); err != nil {
+			t.Fatalf("disable: %v", err)
+		}
+		if got, _ := f.r.GetPipeline(ctx, p.ID); got.Enabled {
+			t.Fatal("the disabling edit was not taken in")
+		}
+		cur = read(t)
+		before = maps.Clone(f.git.repo("pipelines"))
+		on := strings.Replace(cur.Content, "enabled: false", "enabled: true", 1)
+		_, err := svc.PutFileChecked(ctx, repoCaller, "pipelines", path, on, cur.SHA, "resume", workspace.IfVersion(cur.Version))
+		var invalid *workspace.ErrInvalidSourceConfig
+		if !errors.As(err, &invalid) || !strings.Contains(invalid.Msg, "enabling stays a person's act") {
+			t.Errorf("enabling edit: err = %v", err)
+		}
+		assertRepoUnchanged(t, f, before)
+	})
+
 	t.Run("the other repos take no version", func(t *testing.T) {
 		if _, err := svc.PutFileChecked(ctx, repoCaller, "transformations", "models/a.sql", "select 1", "", "m", workspace.IfVersion(1)); err == nil {
 			t.Error("a transformations write took an expected_version")

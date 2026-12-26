@@ -8,7 +8,7 @@
     "repo_url": {
       "type": "string",
       "description": "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
-      "pattern": "^$|^[Hh][Tt][Tt][Pp][Ss]://([^/?#@]*@)?[^/?#@]+"
+      "pattern": "^$|^[Hh][Tt][Tt][Pp][Ss]://([^/?#@]*@)?[^/?#@]+([/?#]|$)"
     },
     "repo_ref": {
       "type": "string",
@@ -32,7 +32,10 @@
       "description": "Whether the schedule and the trigger run."
     },
     "schemas": {
-      "type": "array",
+      "type": [
+        "array",
+        "null"
+      ],
       "items": {
         "type": "string",
         "description": "A schema name: letters, digits and underscores, not starting with a digit, at most 63 characters, and not main (DuckDB's default schema)",

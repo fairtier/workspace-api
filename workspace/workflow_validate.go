@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 )
@@ -31,7 +32,10 @@ func (s *WorkflowService) validateWorkflow(ctx context.Context, customerSlug str
 // from the repo — so a definition one accepts the other accepts too.
 func ValidateWorkflowDefinition(ctx context.Context, pipelines PipelineReader, transformations TransformationReader, customerSlug string, w *Workflow) error {
 	w.DisplayName = strings.TrimSpace(w.DisplayName)
-	w.Schedule = strings.TrimSpace(w.Schedule)
+	// Spaces and tabs only, also around the expression (ValidateCronSchedule
+	// refuses any other): the published schema's pattern means the same in
+	// every regex engine that way.
+	w.Schedule = strings.Trim(w.Schedule, " \t")
 	if w.Name != "" && !ValidResourceName(w.Name) {
 		return &ErrInvalidWorkflow{Field: "slug", Msg: invalidNameMsg("workflow", w.Name)}
 	}
@@ -286,6 +290,9 @@ func ValidateCronSchedule(schedule string) error {
 		}
 		return fmt.Errorf("%s shortcuts are not supported; use a five-field cron expression", schedule)
 	}
+	if strings.ContainsFunc(schedule, isOddCronSpace) {
+		return errors.New("schedule may hold only plain spaces and tabs between its fields")
+	}
 	parts := strings.Fields(schedule)
 	if len(parts) != len(cronFields) {
 		return fmt.Errorf("schedule must be a five-field cron expression, got %d fields", len(parts))
@@ -298,6 +305,12 @@ func ValidateCronSchedule(schedule string) error {
 		}
 	}
 	return nil
+}
+
+// isOddCronSpace is whitespace a schedule may not hold: anything but a space
+// or a tab (a no-break space pasted from a web page, a line break).
+func isOddCronSpace(r rune) bool {
+	return unicode.IsSpace(r) && r != ' ' && r != '\t'
 }
 
 // validateItem checks one list item: base ("*", "n", "a-b") with an optional

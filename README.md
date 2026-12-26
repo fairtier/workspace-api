@@ -211,13 +211,18 @@ render. What the schema says:
   `extensions`, `attach` and `tables`; `file_upload` `files`.
 - `source_type`, `dataset_name` and `enabled` are required in a pipeline
   file, `enabled` in a transformation file, `steps` in a workflow file.
+- **Types are the JSON types the fields hold**: a string field takes a
+  string, so `repo_ref: 1.0`, `dataset_name: 2024` or `enabled: yes` (which
+  YAML reads as a number or a boolean of another kind) are refused; quote
+  them (`repo_ref: "1.0"`). `null` is the same as leaving out an optional
+  list, map or object. A schedule holds plain spaces and tabs only.
 - Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
   step name the resource by its name (a lowercase DNS label), never an id or
   a display name. `id:` and `name:` are gone (release B stopped writing them,
   0.59.0 and 0.60.0).
 
 What a file can pass and still be refused, because a schema cannot check it,
-is listed in `definitionSchemaGaps` (`workspace/definition_schema_corpus_test.go`)
+is listed, as far as it is known, in `definitionSchemaGaps` (`workspace/definition_schema_corpus_test.go`)
 and tested on a corpus that holds a file for each: names of things the
 workspace must have (a step's target, a trigger, a connection), a dataset
 name whose folder the workspace keeps, a `duckdb` query that is not a single

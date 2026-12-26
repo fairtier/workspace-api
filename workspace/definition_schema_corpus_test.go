@@ -14,7 +14,9 @@ import (
 // the workspace refuses: the rules a JSON Schema cannot state, or can state
 // only by giving up the messages the validator gives. Each one names why. A
 // file in a gap/ directory must be listed here, and every entry must have its
-// file, so the list is the whole of what an editor's check does not catch.
+// file. It lists every kind of gap known, each with a file; within a kind
+// there are corner cases without one (a cron step past int range, a range
+// of Unicode-only whitespace).
 var definitionSchemaGaps = map[string]string{
 	// References: what the file names must exist in the workspace.
 	"workflow/gap/unknown-pipeline.yaml":    "a step names a pipeline or transformation the workspace has (connection: likewise names a connection)",

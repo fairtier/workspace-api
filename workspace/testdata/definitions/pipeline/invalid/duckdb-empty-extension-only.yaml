@@ -1,0 +1,8 @@
+source_type: duckdb
+source_config:
+    extension: ""
+    tables:
+        - name: a
+          query: SELECT 1
+dataset_name: raw
+enabled: true

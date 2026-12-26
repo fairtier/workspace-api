@@ -1,0 +1,10 @@
+source_type: duckdb
+source_config:
+    extension: ""
+    extensions: [gdrive, pdf]
+    tables:
+        - name: a
+          query: SELECT 1
+connection: me-example-com
+dataset_name: raw
+enabled: true

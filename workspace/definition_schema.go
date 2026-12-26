@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -163,7 +164,7 @@ func typeSchema(t reflect.Type, tag string) *jsonschema.Schema {
 	}
 	switch t.Kind() {
 	case reflect.Pointer:
-		return typeSchema(t.Elem(), tag)
+		return nullable(typeSchema(t.Elem(), tag))
 	case reflect.String:
 		return &jsonschema.Schema{Type: "string"}
 	case reflect.Bool:
@@ -173,13 +174,23 @@ func typeSchema(t reflect.Type, tag string) *jsonschema.Schema {
 	case reflect.Float64:
 		return &jsonschema.Schema{Type: "number"}
 	case reflect.Slice:
-		return &jsonschema.Schema{Type: "array", Items: typeSchema(t.Elem(), tag)}
+		return nullable(&jsonschema.Schema{Type: "array", Items: typeSchema(t.Elem(), tag)})
 	case reflect.Map:
-		return &jsonschema.Schema{Type: "object"}
+		return nullable(&jsonschema.Schema{Type: "object"})
 	case reflect.Struct:
 		return objectSchema(t, tag)
 	}
 	return &jsonschema.Schema{}
+}
+
+// nullable lets s be null too: a pointer, a slice or a map decodes null as
+// absent, in Go and in the worker alike. A rule set on top that must not
+// take null (a required list) sets Type back.
+func nullable(s *jsonschema.Schema) *jsonschema.Schema {
+	if s.Type != "" && s.Type != "null" {
+		s.Types, s.Type = []string{s.Type, "null"}, ""
+	}
+	return s
 }
 
 func falseSchema() *jsonschema.Schema { return &jsonschema.Schema{Not: &jsonschema.Schema{}} }
@@ -188,7 +199,7 @@ func falseSchema() *jsonschema.Schema { return &jsonschema.Schema{Not: &jsonsche
 // ("tables.file_glob" is a property of tables' items).
 func prop(s *jsonschema.Schema, path string) *jsonschema.Schema {
 	for name := range strings.SplitSeq(path, ".") {
-		if s.Type == "array" {
+		if s.Items != nil {
 			s = s.Items
 		}
 		next, ok := s.Properties[name]
@@ -287,7 +298,9 @@ func cronPattern() string {
 		item := `(\*|` + value + `(-` + value + `)?)(/\+?0*[1-9][0-9]*)?`
 		fields[i] = item + `(,` + item + `)*`
 	}
-	return `^\s*$|^\s*` + strings.Join(fields, `\s+`) + `\s*$`
+	// [ \t], not \s: RE2's \s is ASCII and ECMA's is Unicode, and the
+	// validator takes spaces and tabs only (isOddCronSpace).
+	return `^[ \t]*$|^[ \t]*` + strings.Join(fields, `[ \t]+`) + `[ \t]*$`
 }
 
 func cronSchema(d string) *jsonschema.Schema {
@@ -496,13 +509,18 @@ func duckdbConfigSchema() *jsonschema.Schema {
 	s := objectSchema(reflect.TypeFor[duckdbConfig](), "json")
 	s.Description = "A source DuckDB reads through one of its extensions: a MySQL or SQL Server database, PDFs, web pages, Google Drive."
 	s.Required = []string{"tables"}
-	ext := &jsonschema.Schema{Type: "string", Enum: sortedEnum(duckdbExtensionAllowlist)}
-	s.Properties["extension"] = describe(ext, "The extension to load.")
+	names := sortedEnum(duckdbExtensionAllowlist)
+	// Empty or null is unset, as loadList reads it; exactly one of the two
+	// is set.
+	s.Properties["extension"] = describe(&jsonschema.Schema{Enum: append(slices.Clone(names), "", nil)}, "The extension to load.")
 	s.Properties["extensions"] = &jsonschema.Schema{
-		Type: "array", Items: &jsonschema.Schema{Type: "string", Enum: ext.Enum}, MinItems: ptr(1),
+		Types: []string{"array", "null"}, Items: &jsonschema.Schema{Type: "string", Enum: names},
 		Description: "The extensions to load, in order, when one reads another's filesystem (a PDF in Drive: [gdrive, pdf]). Not with extension.",
 	}
-	s.OneOf = []*jsonschema.Schema{{Required: []string{"extension"}}, {Required: []string{"extensions"}}}
+	s.OneOf = []*jsonschema.Schema{
+		{Required: []string{"extension"}, Properties: map[string]*jsonschema.Schema{"extension": {Type: "string", MinLength: ptr(1)}}},
+		{Required: []string{"extensions"}, Properties: map[string]*jsonschema.Schema{"extensions": {Type: "array", MinItems: ptr(1)}}},
+	}
 	describe(prop(s, "attach"), "An ATTACH template; its {placeholders} are filled from the credentials' attach_params.")
 	s.Properties["tables"].MinItems = ptr(1)
 	t := prop(s, "tables").Items
@@ -523,7 +541,7 @@ func transformationFileSchema() *jsonschema.Schema {
 	s.Required = []string{"enabled"}
 	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
 	s.Properties["repo_url"] = &jsonschema.Schema{
-		Type: "string", Pattern: `^$|^` + caseless("https") + `://([^/?#@]*@)?[^/?#@]+`,
+		Type: "string", Pattern: `^$|^` + caseless("https") + `://([^/?#@]*@)?[^/?#@]+([/?#]|$)`,
 		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
 	}
 	describe(prop(s, "repo_ref"), "The branch, tag or commit to run; main when empty.")
@@ -559,6 +577,7 @@ func workflowFileSchema() *jsonschema.Schema {
 	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: manual only.")
 	describe(prop(s, "enabled"), "Whether the schedule runs; true when absent.")
 	steps := describe(prop(s, "steps"), "The steps, in order; each runs one pipeline or one transformation, at most once.")
+	steps.Types, steps.Type = nil, "array" // required: null is no steps
 	steps.MinItems, steps.MaxItems, steps.UniqueItems = ptr(1), ptr(MaxWorkflowSteps), true
 	step := steps.Items
 	step.Properties["pipeline"] = labelSchema("The pipeline's name (the file name of pipelines/<name>.yaml, without .yaml).")

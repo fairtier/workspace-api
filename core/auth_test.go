@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -958,5 +959,67 @@ func TestRequireInternalApp(t *testing.T) {
 	// Without an authenticated caller in the context the gate denies too.
 	if _, err := gate(next)(context.Background(), connect.NewRequest(&emptypb.Empty{})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Errorf("no caller: err = %v, want PermissionDenied", err)
+	}
+}
+
+// TestRequireInternalApps: the worker reaches every procedure, another listed
+// application only its own, an unlisted one none. The procedure is the one
+// the handler serves, not anything the caller says.
+func TestRequireInternalApps(t *testing.T) {
+	boxJWKS, signBox := testJWKS(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	const iss = "https://auth.customer-acme.example.com"
+	auth := NewInternalAuthInterceptor(boxJWKS, NewPinnedBoxTrust(iss, "acme", boxJWKS), slog.Default())
+	gate := RequireInternalApps("dlt-worker", map[string][]string{"iceberg-maintenance": {"/t.v1.S/Report"}})
+
+	ok := func(context.Context, *connect.Request[emptypb.Empty]) (*connect.Response[emptypb.Empty], error) {
+		return connect.NewResponse(&emptypb.Empty{}), nil
+	}
+	mux := http.NewServeMux()
+	for _, p := range []string{"/t.v1.S/Report", "/t.v1.S/Configs"} {
+		mux.Handle(p, connect.NewUnaryHandler(p, ok, connect.WithInterceptors(auth, gate)))
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	call := func(procedure, sub string) error {
+		req := connect.NewRequest(&emptypb.Empty{})
+		req.Header().Set("Authorization", "Bearer "+signBox(jwt.MapClaims{"sub": sub, "iss": iss, "exp": exp}))
+		_, err := connect.NewClient[emptypb.Empty, emptypb.Empty](srv.Client(), srv.URL+procedure).CallUnary(context.Background(), req)
+		return err
+	}
+	for _, tc := range []struct {
+		procedure, sub string
+		ok             bool
+	}{
+		{"/t.v1.S/Report", "admin/dlt-worker", true},
+		{"/t.v1.S/Configs", "admin/dlt-worker", true},
+		{"/t.v1.S/Report", "admin/iceberg-maintenance", true},
+		{"/t.v1.S/Configs", "admin/iceberg-maintenance", false},
+		{"/t.v1.S/Report", "admin/rill-iceberg", false},
+		{"/t.v1.S/Configs", "admin/lk-acme-jane", false},
+	} {
+		err := call(tc.procedure, tc.sub)
+		if tc.ok && err != nil {
+			t.Errorf("%s on %s: %v, want admitted", tc.sub, tc.procedure, err)
+		}
+		if !tc.ok && connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("%s on %s: err = %v, want PermissionDenied", tc.sub, tc.procedure, err)
+		}
+	}
+
+	for name, others := range map[string]map[string][]string{
+		"the worker listed":   {"dlt-worker": {"/t.v1.S/Report"}},
+		"an empty name":       {"": {"/t.v1.S/Report"}},
+		"no procedure listed": {"iceberg-maintenance": nil},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			RequireInternalApps("dlt-worker", others)
+		}()
 	}
 }

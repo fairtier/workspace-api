@@ -8,8 +8,8 @@ on:
   # is down creates no run at all — nothing queues, so there is nothing to retry
   # once it recovers, and unlike a tag a branch commit cannot be re-pushed to
   # mint a fresh event. Run it from the branch (`gh workflow run CI --ref
-  # master`); a dispatched run covers exactly what a master push covers, since
-  # `buf breaking` is skipped on any non-pull-request event either way.
+  # master`); a dispatched run covers what a master push covers, except
+  # `buf breaking`, which is proto-breaking.yml and runs on push alone.
   #
   # It only works for commits after this line, because the dispatch is checked
   # against the trigger present *on the requested ref*. An earlier commit stays
@@ -113,8 +113,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -127,9 +125,9 @@ jobs:
       - name: buf lint
         run: buf lint
 
-      - name: buf breaking
-        if: github.event_name == 'pull_request'
-        run: buf breaking --against ".git#branch=origin/${{ github.base_ref }}"
+      # `buf breaking` is not here: it lives in proto-breaking.yml, because a
+      # PR label (`proto-break-accepted`) is part of its input and has to
+      # re-run it. See scripts/proto-breaking.sh.
 
       # The committed stubs must match the .proto sources: regenerate with the
       # plugin versions pinned by go.mod and fail on any diff.

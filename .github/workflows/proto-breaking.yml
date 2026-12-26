@@ -1,0 +1,51 @@
+# The wire-compatibility gate: `buf breaking` against the PR's merge base on
+# master (pull_request) or the previous master commit (push). The logic, and
+# how a deliberate break is accepted with the `proto-break-accepted` label, is
+# in scripts/proto-breaking.sh.
+#
+# WHY NOT A STEP IN ci.yml. The label is part of the input, so adding or
+# removing it has to re-run the check, and `labeled`/`unlabeled` on ci.yml
+# would re-run every job for every label. Its own workflow re-runs only this.
+#
+# NO `paths:` FILTER, ON PURPOSE. For a pull_request GitHub matches paths
+# against the first 300 changed files only, so a large PR would skip the gate
+# without a trace. The job is cheap; it runs `buf breaking` even when no proto
+# changed.
+name: Proto breaking
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [master]
+
+concurrency:
+  group: proto-breaking-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # push: read the merged PR's labels (scripts/proto-breaking.sh).
+  pull-requests: read
+
+jobs:
+  breaking:
+    name: buf breaking
+    runs-on: ubuntu-latest
+    steps:
+      # The base commit has to be in the clone; buf reads it from .git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
+        with:
+          setup_only: true
+
+      - name: buf breaking
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/proto-breaking.sh

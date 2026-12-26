@@ -145,10 +145,10 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT p.id, p.customer_slug, p.name, p.display_name, p.dlt_name, p.source_type, p.source_config, p.dataset_name,
 		        p.schedule, p.write_disposition, p.merge_strategy, p.enabled, p.credentials_external, p.credentials_external_sha, p.unresolved_connection, COALESCE(p.connection_id, ''), COALESCE((SELECT c.name FROM connections c WHERE c.id = p.connection_id), ''), p.created_at, p.updated_at, p.version,
-		        p.archived_at, lr.last_run_time, lr.last_run_status
+		        p.archived_at, lr.last_run_time, lr.last_run_status, lr.id, lr.warnings
 		 FROM pipelines p
 		 LEFT JOIN LATERAL (
-		     SELECT COALESCE(started_at, created_at) AS last_run_time, status AS last_run_status
+		     SELECT COALESCE(started_at, created_at) AS last_run_time, status AS last_run_status, id::text AS id, warnings
 		     FROM pipeline_runs
 		     WHERE pipeline_id = p.id
 		     ORDER BY created_at DESC
@@ -166,15 +166,19 @@ func (r *Repository) listPipelines(ctx context.Context, filter, customerSlug str
 	for rows.Next() {
 		var p workspace.Pipeline
 		var archivedAt, lastRunTime sql.NullTime
-		var lastRunStatus sql.NullString
+		var lastRunStatus, lastRunID sql.NullString
+		var lastRunWarnings []byte
 		if err := rows.Scan(&p.ID, &p.CustomerSlug, &p.Name, &p.DisplayName, &p.DltName, &p.SourceType, &p.SourceConfig,
 			&p.DatasetName, &p.Schedule, &p.WriteDisposition, &p.MergeStrategy, &p.Enabled, &p.CredentialsExternal, &p.CredentialsExternalSHA, &p.UnresolvedConnection, &p.ConnectionID, &p.ConnectionName, &p.CreatedAt, &p.UpdatedAt, &p.Version,
-			&archivedAt, &lastRunTime, &lastRunStatus); err != nil {
+			&archivedAt, &lastRunTime, &lastRunStatus, &lastRunID, &lastRunWarnings); err != nil {
 			return nil, fmt.Errorf("postgres: scan pipeline: %w", err)
 		}
 		p.ArchivedAt = timePtr(archivedAt)
 		p.LastRunTime = timePtr(lastRunTime)
 		p.LastRunStatus = lastRunStatus.String
+		if lastRunID.Valid {
+			p.LastRunWarnings = parseRunWarnings(lastRunID.String, lastRunWarnings)
+		}
 		pipelines = append(pipelines, p)
 	}
 	return pipelines, rows.Err()

@@ -152,6 +152,7 @@ func (s *PipelineServer) GetPipeline(ctx context.Context, req *connect.Request[p
 	if len(runs) > 0 {
 		latest := runs[0]
 		pipeline.LastRunStatus = latest.Status
+		pipeline.LastRunWarnings = latest.Warnings
 		if latest.StartedAt != nil {
 			pipeline.LastRunTime = latest.StartedAt
 		} else {
@@ -653,6 +654,7 @@ func pipelineToPB(p *workspace.Pipeline) *pipelinev1.Pipeline {
 		CreatedAt:            p.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:            p.UpdatedAt.UTC().Format(time.RFC3339),
 		LastRunStatus:        p.LastRunStatus,
+		LastRunWarnings:      runWarningsToPB(p.LastRunWarnings),
 		RefusedBlobSha:       p.RepoFile.RefusedBlobSHA,
 		DeletionPending:      p.RepoFile.DeletionPending,
 		DeletionRefused:      p.RepoFile.DeletionRefused,
@@ -696,10 +698,17 @@ func pipelineRunToPB(r *workspace.PipelineRun) *pipelinev1.PipelineRun {
 	if r.CompletedAt != nil {
 		pb.CompletedAt = r.CompletedAt.UTC().Format(time.RFC3339)
 	}
-	for _, w := range r.Warnings {
-		pb.Warnings = append(pb.Warnings, &pipelinev1.RunWarning{Code: w.Code, Message: w.Message, Params: w.Params})
-	}
+	pb.Warnings = runWarningsToPB(r.Warnings)
 	return pb
+}
+
+// runWarningsToPB is the wire form of a run's warnings: nil for none.
+func runWarningsToPB(in []workspace.RunWarning) []*pipelinev1.RunWarning {
+	var out []*pipelinev1.RunWarning
+	for _, w := range in {
+		out = append(out, &pipelinev1.RunWarning{Code: w.Code, Message: w.Message, Params: w.Params})
+	}
+	return out
 }
 
 func runWarningsFromPB(in []*pipelinev1.RunWarning) []workspace.RunWarning {

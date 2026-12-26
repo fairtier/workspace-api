@@ -9,9 +9,9 @@ import (
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
 )
 
-const listPipelinesDesc = `List the workspace's pipelines: declarative dlt ingestion jobs that load a source (REST API, SQL database, files, Google Sheets, ...) into Iceberg tables in the namespace named by dataset_name. Shows each pipeline's schedule (cron, empty = manual only), whether it is enabled, and its last run's status.`
+const listPipelinesDesc = `List the workspace's pipelines: declarative dlt ingestion jobs that load a source (REST API, SQL database, files, Google Sheets, ...) into Iceberg tables in the namespace named by dataset_name. Shows each pipeline's schedule (cron, empty = manual only), whether it is enabled, its last run's status, and that run's warnings (last_run_warnings: a run that succeeded with a warning may have loaded less than the source holds, so its tables may be incomplete).`
 
-const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned. connection_id is the workspace connection its Google credentials use; unresolved_connection, when set, is the connection its file names that the workspace does not have ("needs connection": it runs from its credentials file until a person connects one of that name, which is then used without a change to the file). ` + usedByNote
+const getPipelineDesc = `Get one pipeline by id: its full definition (source type, source configuration with secrets redacted, dataset, schedule, write disposition), its last run's warnings (last_run_warnings: set means the latest load may be incomplete) and its most recent runs with status, rows loaded, error messages and warnings (a run that succeeded with a warning may have loaded less than the source holds; "paginator_fallback" means a resource loaded a single page only). Use this to diagnose a failing pipeline. Credentials are never returned. connection_id is the workspace connection its Google credentials use; unresolved_connection, when set, is the connection its file names that the workspace does not have ("needs connection": it runs from its credentials file until a person connects one of that name, which is then used without a change to the file). ` + usedByNote
 
 const triggerPipelineDesc = `Queue a run of one pipeline now, outside its schedule. The run is picked up by the workspace's worker within seconds and executes asynchronously: this returns the queued run immediately; poll get_pipeline to follow it. If a run is already queued or running, that run is returned instead of a new one. A disabled pipeline is refused (permission_denied): an agent starts no data flow, so a person enables it in the Console first. A run fetches from the pipeline's source and writes to its tables (with write_disposition "replace", replacing their contents).`
 
@@ -56,6 +56,9 @@ type pipelineSummary struct {
 	Enabled       bool   `json:"enabled"`
 	LastRunStatus string `json:"last_run_status,omitempty"`
 	LastRunAt     string `json:"last_run_at,omitempty"`
+	// LastRunWarnings are the last run's warnings: set, its tables may hold
+	// less than the source does.
+	LastRunWarnings []runWarning `json:"last_run_warnings,omitempty"`
 	// Version changes on every change to the resource, through any client
 	// (resource_version.go); update tools send it back as expected_version.
 	Version string `json:"version,omitempty"`
@@ -105,7 +108,7 @@ func pipelineSummaryOf(p *pipelinev1.Pipeline) pipelineSummary {
 	return pipelineSummary{
 		ID: p.Id, Name: p.Name, SourceType: p.SourceType, DatasetName: p.DatasetName,
 		Schedule: p.Schedule, Enabled: p.Enabled, LastRunStatus: p.LastRunStatus, LastRunAt: p.LastRunAt,
-		Version: p.Version,
+		LastRunWarnings: runWarningsOf(p.LastRunWarnings), Version: p.Version,
 	}
 }
 

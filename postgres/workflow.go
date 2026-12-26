@@ -505,12 +505,15 @@ func (r *Repository) attachStepRuns(ctx context.Context, runs []workspace.Workfl
 		index[run.ID] = i
 	}
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT workflow_run_id, position, kind, ref_id, name, status,
-		        COALESCE(pipeline_run_id::text, ''), COALESCE(transformation_run_id::text, ''),
-		        started_at, completed_at, error_message
-		 FROM workflow_step_runs
-		 WHERE workflow_run_id = ANY($1::uuid[])
-		 ORDER BY workflow_run_id, position`,
+		`SELECT sr.workflow_run_id, sr.position, sr.kind, sr.ref_id, sr.name, sr.status,
+		        COALESCE(sr.pipeline_run_id::text, ''), COALESCE(sr.transformation_run_id::text, ''),
+		        sr.started_at, sr.completed_at, sr.error_message, pr.warnings
+		 FROM workflow_step_runs sr
+		 -- The warnings are the pipeline run's own (pipeline_run_id is no
+		 -- foreign key: a pruned run reads as none).
+		 LEFT JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id
+		 WHERE sr.workflow_run_id = ANY($1::uuid[])
+		 ORDER BY sr.workflow_run_id, sr.position`,
 		ids,
 	)
 	if err != nil {
@@ -522,9 +525,13 @@ func (r *Repository) attachStepRuns(ctx context.Context, runs []workspace.Workfl
 		var runID, kind string
 		var sr workspace.WorkflowStepRun
 		var startedAt, completedAt sql.NullTime
+		var warnings []byte
 		if err := rows.Scan(&runID, &sr.Position, &kind, &sr.RefID, &sr.Name, &sr.Status,
-			&sr.PipelineRunID, &sr.TransformationRunID, &startedAt, &completedAt, &sr.ErrorMessage); err != nil {
+			&sr.PipelineRunID, &sr.TransformationRunID, &startedAt, &completedAt, &sr.ErrorMessage, &warnings); err != nil {
 			return fmt.Errorf("postgres: scan workflow step run: %w", err)
+		}
+		if warnings != nil {
+			sr.Warnings = parseRunWarnings(sr.PipelineRunID, warnings)
 		}
 		sr.Kind = workspace.WorkflowStepKind(kind)
 		sr.StartedAt = timePtr(startedAt)

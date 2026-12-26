@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -13,7 +14,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, and — when that run failed — its error message (shortened). attention lists what most likely needs a look: failed last runs, enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
+const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
 
 // statusErrorLen caps each error message in workspace_status: enough to
 // recognise the failure, short enough that a workspace with many failing
@@ -33,6 +34,9 @@ type statusItem struct {
 	LastRunStatus string `json:"last_run_status,omitempty"`
 	LastRunAt     string `json:"last_run_at,omitempty"`
 	LastError     string `json:"last_error,omitempty"`
+	// LastRunWarnings are a pipeline's last run's warnings (redacted, each
+	// text shortened like LastError).
+	LastRunWarnings []runWarning `json:"last_run_warnings,omitempty"`
 }
 
 type workspaceStatusOut struct {
@@ -95,6 +99,9 @@ func (st *statusBuilder) add(items []statusItem, kind string, it statusItem, las
 	switch {
 	case it.LastRunStatus == runFailed:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run failed", kind, it.Name, it.ID))
+	case len(it.LastRunWarnings) > 0:
+		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run had warnings (%s); its tables may be incomplete",
+			kind, it.Name, it.ID, warningCodes(it.LastRunWarnings)))
 	case it.Enabled && it.Schedule != "" && it.LastRunAt == "":
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): scheduled %q but has never run", kind, it.Name, it.ID, it.Schedule))
 	}
@@ -108,7 +115,10 @@ func (st *statusBuilder) pipelines(ctx context.Context, b PipelineBackend) ([]st
 	}
 	items := make([]statusItem, 0, len(resp.Msg.Pipelines))
 	for _, p := range resp.Msg.Pipelines {
-		it := statusItem{ID: p.Id, Name: p.Name, Enabled: p.Enabled, Schedule: p.Schedule, LastRunStatus: p.LastRunStatus, LastRunAt: p.LastRunAt}
+		it := statusItem{
+			ID: p.Id, Name: p.Name, Enabled: p.Enabled, Schedule: p.Schedule, LastRunStatus: p.LastRunStatus, LastRunAt: p.LastRunAt,
+			LastRunWarnings: statusWarnings(p.LastRunWarnings),
+		}
 		items = st.add(items, "pipeline", it, func() string {
 			r, err := b.GetPipeline(ctx, connect.NewRequest(&pipelinev1.GetPipelineRequest{Id: p.Id}))
 			if err != nil || len(r.Msg.RecentRuns) == 0 {
@@ -162,6 +172,44 @@ func (st *statusBuilder) workflows(ctx context.Context, b WorkflowBackend) ([]st
 }
 
 const runFailed = "failed"
+
+// statusWarnings is runWarningsOf (redacted) with each text cut to
+// statusErrorLen, the length of an error message here.
+func statusWarnings(in []*pipelinev1.RunWarning) []runWarning {
+	out := runWarningsOf(in)
+	for i := range out {
+		out[i].Message = truncate(out[i].Message, statusErrorLen)
+		for k, v := range out[i].Params {
+			out[i].Params[k] = truncate(v, statusErrorLen)
+		}
+	}
+	return out
+}
+
+// warningCodes names the warnings' distinct codes in their order, with the
+// resource of each that names one: "paginator_fallback: orders, users".
+func warningCodes(ws []runWarning) string {
+	var codes []string
+	resources := map[string][]string{}
+	for _, w := range ws {
+		if _, seen := resources[w.Code]; !seen {
+			codes = append(codes, w.Code)
+			resources[w.Code] = nil
+		}
+		if r := w.Params["resource"]; r != "" {
+			resources[w.Code] = append(resources[w.Code], r)
+		}
+	}
+	parts := make([]string, 0, len(codes))
+	for _, c := range codes {
+		if rs := resources[c]; len(rs) > 0 {
+			parts = append(parts, c+": "+strings.Join(rs, ", "))
+		} else {
+			parts = append(parts, c)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
 
 // workflowRunError names the failed step, which says more than the run's own
 // message alone. The step's message is summarised (redacted first) before

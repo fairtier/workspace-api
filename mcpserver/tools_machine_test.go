@@ -149,7 +149,7 @@ func TestMCP_MachineStatus(t *testing.T) {
 	// workspace_status carries the same lines after its own.
 	st := structured[workspaceStatusOut](t, call(t, s, "workspace_status", map[string]any{}))
 	st.Attention = slices.DeleteFunc(st.Attention, func(l string) bool { return strings.HasPrefix(l, "disk:") })
-	if len(st.Attention) != 3+len(wantAttention) || !strings.HasPrefix(st.Attention[3], "backups:") {
+	if len(st.Attention) != 4+len(wantAttention) || !strings.HasPrefix(st.Attention[4], "backups:") {
 		t.Errorf("workspace_status attention = %q", st.Attention)
 	}
 	if len(writes) != 0 {
@@ -186,7 +186,7 @@ func TestMCP_MachineStatusAbsent(t *testing.T) {
 	if res := call(t, s, "machine_status", map[string]any{}); !res.IsError || !strings.Contains(text(res), "does not report") {
 		t.Errorf("machine_status without a backend: %s", text(res))
 	}
-	if st := structured[workspaceStatusOut](t, call(t, s, "workspace_status", map[string]any{})); len(st.Attention) != 3 {
+	if st := structured[workspaceStatusOut](t, call(t, s, "workspace_status", map[string]any{})); len(st.Attention) != 4 {
 		t.Errorf("attention = %q", st.Attention)
 	}
 }

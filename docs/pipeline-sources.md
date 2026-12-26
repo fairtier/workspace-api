@@ -330,7 +330,21 @@ A run can succeed and still have loaded less than the source holds. The
 worker says so in `ReportPipelineRunRequest.warnings`, and every
 `PipelineRun` (`GetPipeline`'s recent runs, `TriggerPipeline`'s run, the MCP
 `get_pipeline` tool's `recent_runs`) carries them back as `warnings`, a list
-of `RunWarning`:
+of `RunWarning`. They are repeated wherever a run is summarised, read from
+that one run rather than stored again:
+
+- `Pipeline.last_run_warnings`: the most recent run's (the run
+  `last_run_status` describes), in `ListPipelines` as in `GetPipeline`, so a
+  list can mark a pipeline whose last load may be incomplete without a call
+  per row;
+- `WorkflowStepRun.warnings`: those of the pipeline run a step produced
+  (`pipeline_run_id`), empty for a transformation step;
+- the MCP tools: `last_run_warnings` on every pipeline in `list_pipelines`,
+  `get_pipeline` and `workspace_status`, whose `attention` names a pipeline
+  whose last run had warnings ("its tables may be incomplete"), and
+  `warnings` on `get_workflow`'s and `list_workflow_runs`' step runs.
+
+The fields:
 
 | Field | Meaning |
 |---|---|

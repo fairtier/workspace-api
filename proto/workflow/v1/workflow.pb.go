@@ -7,6 +7,7 @@
 package workflowv1
 
 import (
+	v1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -360,9 +361,15 @@ type WorkflowStepRun struct {
 	// empty if none.
 	TransformationRunId string `protobuf:"bytes,7,opt,name=transformation_run_id,json=transformationRunId,proto3" json:"transformation_run_id,omitempty"`
 	// RFC 3339 timestamps.
-	StartedAt     string `protobuf:"bytes,8,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	CompletedAt   string `protobuf:"bytes,9,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	ErrorMessage  string `protobuf:"bytes,10,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	StartedAt    string `protobuf:"bytes,8,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	CompletedAt  string `protobuf:"bytes,9,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	ErrorMessage string `protobuf:"bytes,10,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// Warnings of the pipeline run this step produced (kind "pipeline"; see
+	// pipeline.v1.PipelineRun.warnings): a step can succeed and still have
+	// loaded less than the source holds. Read from that pipeline run, so empty
+	// for a transformation step, a step that has not produced a run yet, and
+	// a run that reported none.
+	Warnings      []*v1.RunWarning `protobuf:"bytes,11,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -465,6 +472,13 @@ func (x *WorkflowStepRun) GetErrorMessage() string {
 		return x.ErrorMessage
 	}
 	return ""
+}
+
+func (x *WorkflowStepRun) GetWarnings() []*v1.RunWarning {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 // WorkflowRun records one execution of a workflow.
@@ -2079,7 +2093,7 @@ var File_workflow_proto protoreflect.FileDescriptor
 
 const file_workflow_proto_rawDesc = "" +
 	"\n" +
-	"\x0eworkflow.proto\x12\vworkflow.v1\"\x84\x01\n" +
+	"\x0eworkflow.proto\x12\vworkflow.v1\x1a\x0epipeline.proto\"\x84\x01\n" +
 	"\fWorkflowStep\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x15\n" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
@@ -2109,7 +2123,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x10refused_blob_sha\x18\x11 \x01(\tR\x0erefusedBlobSha\x12)\n" +
 	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPending\x12\x18\n" +
 	"\aversion\x18\x13 \x01(\tR\aversionB\x1c\n" +
-	"\x1a_last_failed_step_position\"\xc7\x02\n" +
+	"\x1a_last_failed_step_position\"\xfc\x02\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2122,7 +2136,8 @@ const file_workflow_proto_rawDesc = "" +
 	"started_at\x18\b \x01(\tR\tstartedAt\x12!\n" +
 	"\fcompleted_at\x18\t \x01(\tR\vcompletedAt\x12#\n" +
 	"\rerror_message\x18\n" +
-	" \x01(\tR\ferrorMessage\"\xb1\x02\n" +
+	" \x01(\tR\ferrorMessage\x123\n" +
+	"\bwarnings\x18\v \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\"\xb1\x02\n" +
 	"\vWorkflowRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
@@ -2296,48 +2311,50 @@ var file_workflow_proto_goTypes = []any{
 	(*WorkflowStepRunReport)(nil),      // 24: workflow.v1.WorkflowStepRunReport
 	(*ReportWorkflowRunRequest)(nil),   // 25: workflow.v1.ReportWorkflowRunRequest
 	(*ReportWorkflowRunResponse)(nil),  // 26: workflow.v1.ReportWorkflowRunResponse
+	(*v1.RunWarning)(nil),              // 27: pipeline.v1.RunWarning
 }
 var file_workflow_proto_depIdxs = []int32{
 	0,  // 0: workflow.v1.Workflow.steps:type_name -> workflow.v1.WorkflowStep
-	2,  // 1: workflow.v1.WorkflowRun.step_runs:type_name -> workflow.v1.WorkflowStepRun
-	0,  // 2: workflow.v1.CreateWorkflowRequest.steps:type_name -> workflow.v1.WorkflowStep
-	1,  // 3: workflow.v1.CreateWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
-	1,  // 4: workflow.v1.ListWorkflowsResponse.workflows:type_name -> workflow.v1.Workflow
-	1,  // 5: workflow.v1.GetWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
-	3,  // 6: workflow.v1.GetWorkflowResponse.recent_runs:type_name -> workflow.v1.WorkflowRun
-	0,  // 7: workflow.v1.UpdateWorkflowRequest.steps:type_name -> workflow.v1.WorkflowStep
-	1,  // 8: workflow.v1.UpdateWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
-	1,  // 9: workflow.v1.SetWorkflowEnabledResponse.workflow:type_name -> workflow.v1.Workflow
-	3,  // 10: workflow.v1.TriggerWorkflowResponse.run:type_name -> workflow.v1.WorkflowRun
-	3,  // 11: workflow.v1.ListWorkflowRunsResponse.runs:type_name -> workflow.v1.WorkflowRun
-	23, // 12: workflow.v1.GetWorkflowConfigsResponse.workflows:type_name -> workflow.v1.WorkflowConfigItem
-	22, // 13: workflow.v1.WorkflowConfigItem.steps:type_name -> workflow.v1.WorkflowConfigStep
-	24, // 14: workflow.v1.ReportWorkflowRunRequest.step_runs:type_name -> workflow.v1.WorkflowStepRunReport
-	4,  // 15: workflow.v1.WorkflowService.CreateWorkflow:input_type -> workflow.v1.CreateWorkflowRequest
-	6,  // 16: workflow.v1.WorkflowService.ListWorkflows:input_type -> workflow.v1.ListWorkflowsRequest
-	8,  // 17: workflow.v1.WorkflowService.GetWorkflow:input_type -> workflow.v1.GetWorkflowRequest
-	10, // 18: workflow.v1.WorkflowService.UpdateWorkflow:input_type -> workflow.v1.UpdateWorkflowRequest
-	12, // 19: workflow.v1.WorkflowService.SetWorkflowEnabled:input_type -> workflow.v1.SetWorkflowEnabledRequest
-	14, // 20: workflow.v1.WorkflowService.DeleteWorkflow:input_type -> workflow.v1.DeleteWorkflowRequest
-	16, // 21: workflow.v1.WorkflowService.TriggerWorkflow:input_type -> workflow.v1.TriggerWorkflowRequest
-	18, // 22: workflow.v1.WorkflowService.ListWorkflowRuns:input_type -> workflow.v1.ListWorkflowRunsRequest
-	20, // 23: workflow.v1.WorkflowService.GetWorkflowConfigs:input_type -> workflow.v1.GetWorkflowConfigsRequest
-	25, // 24: workflow.v1.WorkflowService.ReportWorkflowRun:input_type -> workflow.v1.ReportWorkflowRunRequest
-	5,  // 25: workflow.v1.WorkflowService.CreateWorkflow:output_type -> workflow.v1.CreateWorkflowResponse
-	7,  // 26: workflow.v1.WorkflowService.ListWorkflows:output_type -> workflow.v1.ListWorkflowsResponse
-	9,  // 27: workflow.v1.WorkflowService.GetWorkflow:output_type -> workflow.v1.GetWorkflowResponse
-	11, // 28: workflow.v1.WorkflowService.UpdateWorkflow:output_type -> workflow.v1.UpdateWorkflowResponse
-	13, // 29: workflow.v1.WorkflowService.SetWorkflowEnabled:output_type -> workflow.v1.SetWorkflowEnabledResponse
-	15, // 30: workflow.v1.WorkflowService.DeleteWorkflow:output_type -> workflow.v1.DeleteWorkflowResponse
-	17, // 31: workflow.v1.WorkflowService.TriggerWorkflow:output_type -> workflow.v1.TriggerWorkflowResponse
-	19, // 32: workflow.v1.WorkflowService.ListWorkflowRuns:output_type -> workflow.v1.ListWorkflowRunsResponse
-	21, // 33: workflow.v1.WorkflowService.GetWorkflowConfigs:output_type -> workflow.v1.GetWorkflowConfigsResponse
-	26, // 34: workflow.v1.WorkflowService.ReportWorkflowRun:output_type -> workflow.v1.ReportWorkflowRunResponse
-	25, // [25:35] is the sub-list for method output_type
-	15, // [15:25] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	27, // 1: workflow.v1.WorkflowStepRun.warnings:type_name -> pipeline.v1.RunWarning
+	2,  // 2: workflow.v1.WorkflowRun.step_runs:type_name -> workflow.v1.WorkflowStepRun
+	0,  // 3: workflow.v1.CreateWorkflowRequest.steps:type_name -> workflow.v1.WorkflowStep
+	1,  // 4: workflow.v1.CreateWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
+	1,  // 5: workflow.v1.ListWorkflowsResponse.workflows:type_name -> workflow.v1.Workflow
+	1,  // 6: workflow.v1.GetWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
+	3,  // 7: workflow.v1.GetWorkflowResponse.recent_runs:type_name -> workflow.v1.WorkflowRun
+	0,  // 8: workflow.v1.UpdateWorkflowRequest.steps:type_name -> workflow.v1.WorkflowStep
+	1,  // 9: workflow.v1.UpdateWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
+	1,  // 10: workflow.v1.SetWorkflowEnabledResponse.workflow:type_name -> workflow.v1.Workflow
+	3,  // 11: workflow.v1.TriggerWorkflowResponse.run:type_name -> workflow.v1.WorkflowRun
+	3,  // 12: workflow.v1.ListWorkflowRunsResponse.runs:type_name -> workflow.v1.WorkflowRun
+	23, // 13: workflow.v1.GetWorkflowConfigsResponse.workflows:type_name -> workflow.v1.WorkflowConfigItem
+	22, // 14: workflow.v1.WorkflowConfigItem.steps:type_name -> workflow.v1.WorkflowConfigStep
+	24, // 15: workflow.v1.ReportWorkflowRunRequest.step_runs:type_name -> workflow.v1.WorkflowStepRunReport
+	4,  // 16: workflow.v1.WorkflowService.CreateWorkflow:input_type -> workflow.v1.CreateWorkflowRequest
+	6,  // 17: workflow.v1.WorkflowService.ListWorkflows:input_type -> workflow.v1.ListWorkflowsRequest
+	8,  // 18: workflow.v1.WorkflowService.GetWorkflow:input_type -> workflow.v1.GetWorkflowRequest
+	10, // 19: workflow.v1.WorkflowService.UpdateWorkflow:input_type -> workflow.v1.UpdateWorkflowRequest
+	12, // 20: workflow.v1.WorkflowService.SetWorkflowEnabled:input_type -> workflow.v1.SetWorkflowEnabledRequest
+	14, // 21: workflow.v1.WorkflowService.DeleteWorkflow:input_type -> workflow.v1.DeleteWorkflowRequest
+	16, // 22: workflow.v1.WorkflowService.TriggerWorkflow:input_type -> workflow.v1.TriggerWorkflowRequest
+	18, // 23: workflow.v1.WorkflowService.ListWorkflowRuns:input_type -> workflow.v1.ListWorkflowRunsRequest
+	20, // 24: workflow.v1.WorkflowService.GetWorkflowConfigs:input_type -> workflow.v1.GetWorkflowConfigsRequest
+	25, // 25: workflow.v1.WorkflowService.ReportWorkflowRun:input_type -> workflow.v1.ReportWorkflowRunRequest
+	5,  // 26: workflow.v1.WorkflowService.CreateWorkflow:output_type -> workflow.v1.CreateWorkflowResponse
+	7,  // 27: workflow.v1.WorkflowService.ListWorkflows:output_type -> workflow.v1.ListWorkflowsResponse
+	9,  // 28: workflow.v1.WorkflowService.GetWorkflow:output_type -> workflow.v1.GetWorkflowResponse
+	11, // 29: workflow.v1.WorkflowService.UpdateWorkflow:output_type -> workflow.v1.UpdateWorkflowResponse
+	13, // 30: workflow.v1.WorkflowService.SetWorkflowEnabled:output_type -> workflow.v1.SetWorkflowEnabledResponse
+	15, // 31: workflow.v1.WorkflowService.DeleteWorkflow:output_type -> workflow.v1.DeleteWorkflowResponse
+	17, // 32: workflow.v1.WorkflowService.TriggerWorkflow:output_type -> workflow.v1.TriggerWorkflowResponse
+	19, // 33: workflow.v1.WorkflowService.ListWorkflowRuns:output_type -> workflow.v1.ListWorkflowRunsResponse
+	21, // 34: workflow.v1.WorkflowService.GetWorkflowConfigs:output_type -> workflow.v1.GetWorkflowConfigsResponse
+	26, // 35: workflow.v1.WorkflowService.ReportWorkflowRun:output_type -> workflow.v1.ReportWorkflowRunResponse
+	26, // [26:36] is the sub-list for method output_type
+	16, // [16:26] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_workflow_proto_init() }

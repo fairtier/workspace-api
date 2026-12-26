@@ -418,6 +418,7 @@ func workflowRunToPB(r *workspace.WorkflowRun) *workflowv1.WorkflowRun {
 			StartedAt:           formatTime(sr.StartedAt),
 			CompletedAt:         formatTime(sr.CompletedAt),
 			ErrorMessage:        sr.ErrorMessage,
+			Warnings:            runWarningsToPB(sr.Warnings),
 		})
 	}
 	return &workflowv1.WorkflowRun{

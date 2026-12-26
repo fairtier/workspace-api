@@ -132,44 +132,45 @@ func (m *PipelineMirror) checkDefinitionWrite(ctx context.Context, customerSlug 
 	if err := refuseDefinitionWrite(w, owner, reason); err != nil {
 		return err
 	}
-	enabled := false
+	var view agentView
 	if owner != nil {
-		if enabled, err = m.enabledInRepo(ctx, st, w.Path, row, owner); err != nil {
+		if view, err = m.agentViewInRepo(ctx, st, w.Path, row, owner); err != nil {
 			return err
 		}
 	}
-	return refuseEnabling(w.Content, owner, enabled)
+	return refuseEnabling(w.Content, owner, view)
 }
 
-// enabledInRepo is whether owner, the pipeline whose file filePath is,
-// counts as enabled for the write: its row says so, and so does the file as
-// it is now in the repo. A push not taken in yet that disables it (or
-// deletes the file) holds until the next sweep, and a write made meanwhile
-// must not undo it unseen. The file is read only when it is not the one the
-// workspace last rendered or took in.
-func (m *PipelineMirror) enabledInRepo(ctx context.Context, st *pipelineAdoptState, filePath string, row PipelineDefinitionRender, owner *Pipeline) (bool, error) {
+// agentViewInRepo is owner, the pipeline whose file filePath is, as the
+// rule sees it for the write: it counts as enabled when its row says so and
+// so does the file as it is now in the repo. A push not taken in yet that
+// disables it (or deletes the file) holds until the next sweep, and a write
+// made meanwhile must not undo it unseen. The file is read only when it is
+// not the one the workspace last rendered or took in.
+func (m *PipelineMirror) agentViewInRepo(ctx context.Context, st *pipelineAdoptState, filePath string, row PipelineDefinitionRender, owner *Pipeline) (agentView, error) {
 	if !owner.Enabled {
-		return false, nil
+		return agentView{}, nil
 	}
 	sha, inTree := st.yamlTree[filePath]
 	switch {
 	case !inTree:
-		return false, nil
+		return agentView{rowEnabled: true, file: FileDeleted}, nil
 	case sha == row.BlobSHA:
-		return true, nil
+		return agentView{rowEnabled: true}, nil
 	}
 	content, _, err := st.client.GetContents(ctx, pipelinesRepo, filePath)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", filePath, err)
+		return agentView{}, fmt.Errorf("read %s: %w", filePath, err)
 	}
 	// The worker reads a missing enabled as false (pipelineFile.Enabled).
-	return currentFileEnabled(content, true, true, false), nil
+	return agentView{rowEnabled: true, file: currentFileState(content, true, true, false)}, nil
 }
 
 // Messages of refuseEnabling.
 const (
 	msgNewFileEnabled = "a pipeline an agent creates starts disabled; a person enables it: write enabled: false in the file"
 	msgEditEnables    = "this edit enables a disabled pipeline; enabling stays a person's act: keep enabled: false in the file; a person enables the pipeline in the Console"
+	msgPersonEnables  = "; a person enables the pipeline in the Console"
 )
 
 // refuseEnabling holds the one rule this write path adds to a push's: it
@@ -179,9 +180,8 @@ const (
 // existing connection named, stays as git allows it. Why: an agent acting on
 // data that carries instructions must not set a new load running on its own
 // (docs/mcp.md § "A pipeline as a file"). Runs on a file the checks passed,
-// so it parses. ownerEnabled is whether owner counts as enabled
-// (enabledInRepo).
-func refuseEnabling(content string, owner *Pipeline, ownerEnabled bool) error {
+// so it parses. view is owner as the rule sees it (agentViewInRepo).
+func refuseEnabling(content string, owner *Pipeline, view agentView) error {
 	doc, reason := decodeDefinition(content)
 	if reason != "" {
 		return &ErrInvalidSourceConfig{Field: "content", Msg: reason}
@@ -190,7 +190,12 @@ func refuseEnabling(content string, owner *Pipeline, ownerEnabled bool) error {
 	switch {
 	case owner == nil && (!set || enabled != false):
 		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgNewFileEnabled}
-	case owner != nil && !ownerEnabled && set && enabled == true:
+	case owner != nil && !view.enabled() && set && enabled == true:
+		if view.rowEnabled {
+			// The row is on, the current file is not: say why it counts as
+			// off.
+			return &ErrInvalidSourceConfig{Field: "enabled", Msg: view.enableRefusal("pipeline", "") + msgPersonEnables}
+		}
 		return &ErrInvalidSourceConfig{Field: "enabled", Msg: msgEditEnables}
 	}
 	return nil

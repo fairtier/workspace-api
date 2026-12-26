@@ -1091,6 +1091,13 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.70.1 (an agent's triggers read the resource's file on the default branch
+too, so a disable a person pushed is not run past before the sweep; refusals
+say why a current file counts as disabled; a proposal's pull request is
+found on any page Gitea serves and only into the default branch) adds no
+migration: rolling back to 0.70.0 is the older binary alone, and reopens
+that window (an agent's trigger runs once more on the row alone).
+
 0.70.0 (the agent rule closes its gaps: an agent's change to the dbt or
 Rill project is a proposal on a `proposal/<name>` branch with a Gitea pull
 request; transformation files are held to the rule like workflow files; the

@@ -95,42 +95,124 @@ func fileEnabled(doc map[string]any, dflt bool) (enabled, explicit bool, err err
 
 var errEnabledNotBool = errors.New(msgEnabledNotBool)
 
-// currentFileEnabled is whether the file the write replaces leaves its
-// resource enabled. A file the workspace never rendered (rendered false: no
-// render row at its path) is one the adopt pass does not read either, so
-// the row decides: true. Of a rendered file: false when it is gone (deleted
-// in git, not taken in yet) or says enabled: false, and false too when it
-// does not decode or its enabled is no boolean, since another reader (the
-// worker's PyYAML reads off as false) may take it as a disable.
-func currentFileEnabled(content string, found, rendered, dflt bool) bool {
+// DefinitionFileState is what a resource's definition file on the default
+// branch says of whether it runs. The adopt sweep takes a push in minutes
+// later, so until then the file can disable what the row still says is
+// enabled; the agent rule counts a resource as enabled only when both do.
+type DefinitionFileState int
+
+const (
+	// FileLeavesEnabled: the file says enabled, or the workspace never
+	// rendered a file for the resource (the adopt pass does not read one it
+	// did not render either), so the row decides.
+	FileLeavesEnabled DefinitionFileState = iota
+	// FileSaysDisabled: the file says enabled: false.
+	FileSaysDisabled
+	// FileDeleted: the rendered file is gone from the default branch.
+	FileDeleted
+	// FileUnreadable: the file is no YAML mapping, or its enabled is no
+	// boolean. Another reader may take it as a disable (the worker's YAML
+	// 1.1 reader takes off as false), so it counts as one.
+	FileUnreadable
+	// FileWithoutEnabled: the file has no enabled value, which a pipeline
+	// and a transformation read as false.
+	FileWithoutEnabled
+)
+
+// Disables is whether the file makes its resource count as disabled.
+func (st DefinitionFileState) Disables() bool { return st != FileLeavesEnabled }
+
+// clause says why a file that Disables does, for a refusal.
+func (st DefinitionFileState) clause(kind string) string {
+	switch st {
+	case FileSaysDisabled:
+		return "its file on the default branch says enabled: false, a change not taken in yet"
+	case FileDeleted:
+		return "its file was deleted from the default branch, a change not taken in yet"
+	case FileUnreadable:
+		return "its current file on the default branch is unreadable (not a YAML mapping, or enabled is not true or false)"
+	case FileWithoutEnabled:
+		return "its current file on the default branch has no enabled value, which a " + kind + " reads as false"
+	}
+	return ""
+}
+
+// agentView is a tracked resource as the agent rule sees it: its row's
+// enabled and its file's state.
+type agentView struct {
+	rowEnabled bool
+	file       DefinitionFileState
+}
+
+func (v agentView) enabled() bool { return v.rowEnabled && !v.file.Disables() }
+
+// enableRefusal is the message refusing an agent's edit that turns on a
+// resource of kind that counts as disabled: msgEnable when its row is off,
+// else why its file makes it count as off.
+func (v agentView) enableRefusal(kind, msgEnable string) string {
+	if !v.rowEnabled {
+		return msgEnable + msgKeepDisabled
+	}
+	return "this " + kind + " counts as disabled: " + v.file.clause(kind) + "; an agent may not enable it" + msgKeepDisabled
+}
+
+// agentRunVerdict refuses an agent's run of a resource of kind whose row is
+// enabled, given its file's state st as read with err: a failed read
+// refuses too.
+func agentRunVerdict(kind string, st DefinitionFileState, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("read the %s's file: %w", kind, err)
+	case st.Disables():
+		return &ErrAgentMayNotStart{Msg: "this " + kind + " counts as disabled: " + st.clause(kind) + "; an agent runs only what its row and its file both enable, and a person runs it in the Console"}
+	}
+	return nil
+}
+
+// currentFileState is what the file the write (or run) faces says. A file
+// the workspace never rendered (rendered false: no render row at its path)
+// is one the adopt pass does not read either: FileLeavesEnabled, the row
+// decides. dflt is the kind's reading of a missing enabled (a workflow's
+// true, a pipeline's and a transformation's false).
+func currentFileState(content string, found, rendered, dflt bool) DefinitionFileState {
 	if !rendered {
-		return true
+		return FileLeavesEnabled
 	}
 	if !found {
-		return false
+		return FileDeleted
 	}
 	doc, reason := decodeDefinition(content)
 	if reason != "" {
-		return false
+		return FileUnreadable
 	}
-	enabled, _, err := fileEnabled(doc.(map[string]any), dflt)
-	return err == nil && enabled
+	m := doc.(map[string]any)
+	enabled, _, err := fileEnabled(m, dflt)
+	switch {
+	case err != nil:
+		return FileUnreadable
+	case enabled:
+		return FileLeavesEnabled
+	case m["enabled"] == nil:
+		// Missing, or enabled: with no value: the kind's default, false.
+		return FileWithoutEnabled
+	}
+	return FileSaysDisabled
 }
 
 // agentEnablingRefusal is the rule's verdict on an agent's definition file:
-// tracked says a resource of that name exists, wasEnabled whether it is on
-// (row and current file). msgs are the kind's create and enable refusals.
-// An enabled that is no boolean is errEnabledNotBool.
-func agentEnablingRefusal(doc map[string]any, dflt, tracked, wasEnabled bool, msgCreate, msgEnable string) error {
+// view is nil when no resource of that name exists, else the resource as it
+// is now (row and current file). msgs are the kind's create and enable
+// refusals. An enabled that is no boolean is errEnabledNotBool.
+func agentEnablingRefusal(doc map[string]any, dflt bool, view *agentView, kind, msgCreate, msgEnable string) error {
 	enabled, explicit, err := fileEnabled(doc, dflt)
 	if err != nil {
 		return err
 	}
 	switch {
-	case !tracked && (!explicit || enabled):
+	case view == nil && (!explicit || enabled):
 		return &ErrAgentMayNotStart{Msg: msgCreate + msgWriteDisabled}
-	case tracked && !wasEnabled && enabled:
-		return &ErrAgentMayNotStart{Msg: msgEnable + msgKeepDisabled}
+	case view != nil && !view.enabled() && enabled:
+		return &ErrAgentMayNotStart{Msg: view.enableRefusal(kind, msgEnable)}
 	}
 	return nil
 }
@@ -164,11 +246,11 @@ func (m *WorkflowMirror) GuardAgentWorkflowWrite(ctx context.Context, customerSl
 	if err != nil {
 		return RepoPutResult{}, err
 	}
-	was, err := m.enabledNow(ctx, customerSlug, wf, current, found)
+	view, err := m.agentView(ctx, customerSlug, wf, current, found)
 	if err != nil {
 		return RepoPutResult{}, err
 	}
-	err = agentEnablingRefusal(doc, true, wf != nil, was, msgAgentCreatesDisabledWorkflow, msgAgentEnablesWorkflow)
+	err = agentEnablingRefusal(doc, true, view, "workflow", msgAgentCreatesDisabledWorkflow, msgAgentEnablesWorkflow)
 	if errors.Is(err, errEnabledNotBool) {
 		return RepoPutResult{}, &ErrInvalidWorkflow{Field: "enabled", Msg: msgEnabledNotBool}
 	}
@@ -178,18 +260,22 @@ func (m *WorkflowMirror) GuardAgentWorkflowWrite(ctx context.Context, customerSl
 	return w.Commit(ctx)
 }
 
-// enabledNow is whether wf counts as enabled: its row and the file the
-// write replaces both say so. False for no workflow.
-func (m *WorkflowMirror) enabledNow(ctx context.Context, customerSlug string, wf *Workflow, current string, found bool) (bool, error) {
-	if wf == nil || !wf.Enabled {
-		return false, nil
+// agentView is wf as the rule sees it: its row, and the file the write
+// replaces (read only when the row is enabled: a disabled row decides
+// alone). Nil for no workflow.
+func (m *WorkflowMirror) agentView(ctx context.Context, customerSlug string, wf *Workflow, current string, found bool) (*agentView, error) {
+	if wf == nil {
+		return nil, nil
+	}
+	if !wf.Enabled {
+		return &agentView{}, nil
 	}
 	rows, err := m.definitionRenderRows(ctx, customerSlug)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	_, rendered := rows[wf.ID]
-	return currentFileEnabled(current, found, rendered, true), nil
+	return &agentView{rowEnabled: true, file: currentFileState(current, found, rendered, true)}, nil
 }
 
 // workflowAt is the workflow whose file is filePath, by the name its path
@@ -227,11 +313,11 @@ func (m *TransformationMirror) GuardAgentTransformationWrite(ctx context.Context
 	if err != nil {
 		return RepoPutResult{}, err
 	}
-	was, err := m.enabledNow(ctx, customerSlug, t, current, found)
+	view, err := m.agentView(ctx, customerSlug, t, current, found)
 	if err != nil {
 		return RepoPutResult{}, err
 	}
-	err = agentEnablingRefusal(doc, false, t != nil, was, msgAgentCreatesDisabledTransformation, msgAgentEnablesTransformation)
+	err = agentEnablingRefusal(doc, false, view, "transformation", msgAgentCreatesDisabledTransformation, msgAgentEnablesTransformation)
 	if errors.Is(err, errEnabledNotBool) {
 		return RepoPutResult{}, &ErrInvalidTransformation{Field: "enabled", Msg: msgEnabledNotBool}
 	}
@@ -244,20 +330,23 @@ func (m *TransformationMirror) GuardAgentTransformationWrite(ctx context.Context
 	return w.Commit(ctx)
 }
 
-// enabledNow is WorkflowMirror.enabledNow for a transformation.
-func (m *TransformationMirror) enabledNow(ctx context.Context, customerSlug string, t *Transformation, current string, found bool) (bool, error) {
-	if t == nil || !t.Enabled {
-		return false, nil
+// agentView is WorkflowMirror.agentView for a transformation.
+func (m *TransformationMirror) agentView(ctx context.Context, customerSlug string, t *Transformation, current string, found bool) (*agentView, error) {
+	if t == nil {
+		return nil, nil
+	}
+	if !t.Enabled {
+		return &agentView{}, nil
 	}
 	rendered := false
 	if m.DefinitionRenders != nil {
 		rows, err := m.DefinitionRenders.GetTransformationDefinitionRenders(ctx, customerSlug)
 		if err != nil {
-			return false, fmt.Errorf("get definition renders: %w", err)
+			return nil, fmt.Errorf("get definition renders: %w", err)
 		}
 		_, rendered = rows[t.ID]
 	}
-	return currentFileEnabled(current, found, rendered, false), nil
+	return &agentView{rowEnabled: true, file: currentFileState(current, found, rendered, false)}, nil
 }
 
 // sameTransformationCode refuses a file that points the transformation at

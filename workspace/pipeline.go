@@ -316,6 +316,10 @@ type PipelineService struct {
 	// Schemas refuses a dataset made for transformations and is told about
 	// saves (transformation_schemas.go). Nil: neither.
 	Schemas *TransformationSchemas
+	// FileStates reads a pipeline's file on the default branch for an
+	// agent's trigger (agent_run_files.go). Nil: the row decides alone (no
+	// box repo).
+	FileStates PipelineFileStates
 	// Members says who administers the workspace: only an administrator may
 	// purge an archived pipeline. Nil refuses every purge as unavailable.
 	Members MemberDirectory
@@ -1181,8 +1185,8 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 	if existing.CustomerSlug != ws.Slug {
 		return nil, ErrPipelineNotFound
 	}
-	if IsAgentCall(ctx) && !existing.Enabled {
-		return nil, &ErrAgentMayNotStart{Msg: msgAgentRunsDisabled}
+	if err := s.refuseAgentRun(ctx, ws.Slug, existing); err != nil {
+		return nil, err
 	}
 
 	// Idempotency: a run already queued or executing satisfies the trigger.
@@ -1207,6 +1211,21 @@ func (s *PipelineService) TriggerPipeline(ctx context.Context, callerID core.Use
 	}
 
 	return run, nil
+}
+
+// refuseAgentRun refuses an agent's run of p when its row is disabled, or
+// its file on the default branch disables it (agent_run_files.go).
+func (s *PipelineService) refuseAgentRun(ctx context.Context, customerSlug string, p *Pipeline) error {
+	switch {
+	case !IsAgentCall(ctx):
+		return nil
+	case !p.Enabled:
+		return &ErrAgentMayNotStart{Msg: msgAgentRunsDisabled}
+	case s.FileStates == nil:
+		return nil
+	}
+	st, err := s.FileStates.PipelineFileState(ctx, customerSlug, p)
+	return agentRunVerdict("pipeline", st, err)
 }
 
 // GetEnabledPipelines returns all enabled pipelines for a customer (worker-facing).

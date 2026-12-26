@@ -1,6 +1,9 @@
 package workspace
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The write path starts no data flow: a file not on record (an import or a
 // restore) says enabled: false, and an edit does not enable a disabled
@@ -21,9 +24,22 @@ func TestRefuseEnabling(t *testing.T) {
 		{"edit disables", "enabled: false\n", on, false},
 		{"edit keeps enabled", "enabled: true\n", on, false},
 	} {
-		if err := refuseEnabling(tc.content, tc.owner, tc.owner != nil && tc.owner.Enabled); (err != nil) != tc.refused {
+		if err := refuseEnabling(tc.content, tc.owner, agentView{rowEnabled: tc.owner != nil && tc.owner.Enabled}); (err != nil) != tc.refused {
 			t.Errorf("%s: err = %v, refused want %v", tc.name, err, tc.refused)
 		}
+	}
+}
+
+// An enabled pipeline whose current file counts as disabled is refused with
+// why, not as a disabled pipeline.
+func TestRefuseEnablingSaysWhyTheFileDisables(t *testing.T) {
+	on := &Pipeline{Enabled: true}
+	err := refuseEnabling("enabled: true\n", on, agentView{rowEnabled: true, file: FileUnreadable})
+	if err == nil || !strings.Contains(err.Error(), "counts as disabled: its current file on the default branch is unreadable") || strings.Contains(err.Error(), "a disabled pipeline") {
+		t.Errorf("err = %v", err)
+	}
+	if err := refuseEnabling("enabled: true\n", on, agentView{rowEnabled: false, file: FileUnreadable}); err == nil || !strings.Contains(err.Error(), "enables a disabled pipeline") {
+		t.Errorf("row off: err = %v", err)
 	}
 }
 

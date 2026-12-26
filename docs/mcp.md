@@ -91,7 +91,9 @@ every route an agent has the services hold it to one rule:
 - it may not **run** a disabled one: `trigger_pipeline` and `trigger_workflow`
   refuse it ("enable it in the Console first"), and `trigger_transformation`
   refuses a disabled transformation for everyone (the worker never runs one).
-  A person's "Run now" still runs a disabled pipeline or workflow once;
+  For an agent, one whose file on the default branch disables it counts as
+  disabled too ([two states, one answer](#two-states-one-answer)). A person's
+  "Run now" still runs a disabled pipeline or workflow once;
 - it may not change **which code** a transformation runs: a
   `transformations/<name>.yaml` it writes keeps the transformation's
   `repo_url` and `repo_ref` (none and `main` for a new one);
@@ -113,23 +115,44 @@ source or schedule included, is not held back: the person enabled it). A
 workflow step never runs a disabled pipeline or transformation either (the
 worker fails the step), so an enabled workflow cannot reach one.
 
-*Two states, one answer.* A definition file the agent writes to the default
+#### Two states, one answer
+
+A definition file the agent writes to the default
 branch is taken in by the adopt sweep minutes later, so for that long the row
 and the file can disagree: a person's push that disables a workflow (or
 deletes its file) is in git but not yet in the row. The guards count a
-resource as enabled only when both its row and the file the write replaces
-say so (a current file that does not decode, or whose `enabled` is no
-boolean, counts as a disable: the worker's YAML 1.1 reader takes `off` as
-false), so the agent's write cannot undo the push unseen; a file the
+resource as enabled only when both its row and its file on the default
+branch say so, so the agent's write cannot undo the push unseen and its
+trigger cannot run past it. The file counts as a disable when it:
+
+- says `enabled: false`;
+- is gone (deleted in git, not taken in yet);
+- is unreadable: it does not decode as a YAML mapping, or its `enabled` is
+  no boolean (the worker's YAML 1.1 reader takes `off` as false);
+- has no `enabled` value, in a pipeline or transformation file (both read a
+  missing `enabled` as false; a workflow file without it is enabled).
+
+A refusal with the row enabled says which: "this transformation counts as
+disabled: its current file on the default branch is unreadable (…)", not
+"may not enable a disabled transformation". A file the
 workspace never rendered, which the adopt sweep does not read either, leaves
 the row to decide; a write whose `sha`
 is not that file's is refused (`aborted`) before anything is judged. An
 existing resource is found by its name (the file's path), so one the
-workspace has not rendered yet is an edit, not a new file. The checks and the
-commit run under the saves hold the API's saves and the adopt passes take,
-and so do an agent's `trigger_pipeline`, `trigger_workflow` and
-`trigger_transformation`: a disable a person is saving at that moment is
-seen, never run past.
+workspace has not rendered yet is an edit, not a new file.
+
+An agent's `trigger_pipeline`, `trigger_workflow` and
+`trigger_transformation` read the same file the same way (one read of the
+default branch, `workspace/agent_run_files.go`): an enabled row whose file
+disables it is refused (`permission_denied`, "this workflow counts as
+disabled: its file on the default branch says enabled: false, a change not
+taken in yet; …"), and a failure to read the file refuses the run too. The
+checks and the commit, and the triggers, run under the saves hold the API's
+saves and the adopt passes take: a disable a person is saving at that moment
+is seen, never run past. A person's "Run now" reads the row only. What
+remains: a workflow an agent may run (row and file enabled) runs its steps
+as the worker finds them, and the worker reads the rows, so a step whose
+pipeline a person disabled in git a minute ago still runs until the sweep.
 
 #### Code an agent writes is a proposal
 
@@ -169,6 +192,18 @@ reach the branch the engines run:
   checked and taken in when it is written. Each commit carries the call's
   audit event (`FairTier-Event`), and the event records the branch with the
   file.
+- A repository's push mirror (`SetPushMirror`) pushes `proposal/*` branches
+  too. Gitea's push mirror is a `git push --mirror` with no branch filter, so
+  every branch reaches the remote, a proposal's before anyone merged it and
+  after it was closed. That is accepted: the remote is the workspace's own
+  copy at the customer's own git host, the proposal is the customer's own
+  agent's draft, and a person of the workspace pushing a branch to Gitea
+  reaches the remote the same way. Mirroring only the default branch would
+  mean replacing Gitea's mirror with a pusher of our own, and it would
+  break the remote as a full copy of the workspace (the exit story). What
+  to know: a CI on the remote that runs on every branch push would run a
+  proposal before a person merged it; scope such a CI to the default
+  branch.
 
 The cost is that an agent no longer sees Rill's verdict on a dashboard as it
 writes it: Rill loads the change after the merge, and `get_repo_file_status`

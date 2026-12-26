@@ -302,8 +302,11 @@ func run() error {
 		Users:           commitUsers,
 		Schemas:         transformationSchemas,
 		FileStates:      workflowMirror,
-		RepoFiles:       repo,
-		Logger:          logger,
+		// A step's target's file, for an agent's trigger.
+		PipelineFileStates:       pipelineMirror,
+		TransformationFileStates: transformationMirror,
+		RepoFiles:                repo,
+		Logger:                   logger,
 	}
 
 	boxRepoSvc := &workspace.BoxRepoService{

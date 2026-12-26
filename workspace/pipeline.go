@@ -729,7 +729,7 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 	if err != nil {
 		return nil, err
 	}
-	if err := checkUpdateAllowed(ctx, p, existing); err != nil {
+	if err := s.checkUpdateAllowed(ctx, ws.Slug, p, existing); err != nil {
 		return nil, err
 	}
 	p.CustomerSlug = ws.Slug
@@ -753,12 +753,12 @@ func (s *PipelineService) UpdatePipeline(ctx context.Context, callerID core.User
 // checkUpdateAllowed refuses an update before anything is checked or
 // written: against a version the pipeline is not at (the store's write
 // checks again, against writers outside the saves hold), or one an agent may
-// not make (agentcall.go).
-func checkUpdateAllowed(ctx context.Context, p, existing *Pipeline) error {
+// not make (refuseAgentEnable).
+func (s *PipelineService) checkUpdateAllowed(ctx context.Context, customerSlug string, p, existing *Pipeline) error {
 	if err := p.IfVersion.Check("pipeline", existing.Version); err != nil {
 		return err
 	}
-	return agentMayNotEnable(ctx, existing.Enabled, p.Enabled, msgAgentEnables)
+	return s.refuseAgentEnable(ctx, customerSlug, existing, p.Enabled)
 }
 
 // attachAndValidateUpdate attaches a connection named by slug, then checks

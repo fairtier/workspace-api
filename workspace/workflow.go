@@ -279,8 +279,14 @@ type WorkflowService struct {
 	// and transformation saves (HoldSaves). Nil: no lock.
 	Schemas *TransformationSchemas
 	// FileStates reads a workflow's file on the default branch for an
-	// agent's trigger (agent_run_files.go). Nil: the row decides alone.
+	// agent's trigger and save (agent_run_files.go). Nil: the row decides
+	// alone.
 	FileStates WorkflowFileStates
+	// PipelineFileStates and TransformationFileStates read a step's
+	// target's file for an agent's trigger (refuseAgentRunSteps). Nil: its
+	// row decides alone.
+	PipelineFileStates       PipelineFileStates
+	TransformationFileStates TransformationFileStates
 	// RepoFiles fills the read surfaces' RepoFile from the render
 	// bookkeeping. Nil leaves it empty.
 	RepoFiles WorkflowDefinitionRenderReader
@@ -524,7 +530,7 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := w.IfVersion.Check("workflow", existing.Version); err != nil {
 		return nil, err
 	}
-	if err := agentMayNotEnable(ctx, existing.Enabled, w.Enabled, msgAgentEnablesWorkflow); err != nil {
+	if err := s.refuseAgentEnable(ctx, ws.Slug, existing, w.Enabled); err != nil {
 		return nil, err
 	}
 	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
@@ -566,7 +572,7 @@ func (s *WorkflowService) SetWorkflowEnabled(ctx context.Context, callerID core.
 	if err := pre.Check("workflow", w.Version); err != nil {
 		return nil, err
 	}
-	if err := agentMayNotEnable(ctx, w.Enabled, enabled, msgAgentEnablesWorkflow); err != nil {
+	if err := s.refuseAgentEnable(ctx, ws.Slug, w, enabled); err != nil {
 		return nil, err
 	}
 	version, err := s.Workflows.SetWorkflowEnabled(ctx, id, enabled, time.Now(), pre)
@@ -632,6 +638,9 @@ func (s *WorkflowService) TriggerWorkflow(ctx context.Context, callerID core.Use
 		return nil, err
 	}
 	if err := s.refuseAgentRun(ctx, ws.Slug, w); err != nil {
+		return nil, err
+	}
+	if err := s.refuseAgentRunSteps(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
 	// A workflow whose every step was deleted with its target is never

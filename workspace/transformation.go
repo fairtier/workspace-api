@@ -571,7 +571,7 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 	t.CustomerSlug = ws.Slug
 	t.UpdatedAt = time.Now()
 	t.RepoRef = cmp.Or(t.RepoRef, "main")
-	if err := agentMayChangeTransformation(ctx, existing, t); err != nil {
+	if err := s.agentMayChangeTransformation(ctx, ws.Slug, existing, t); err != nil {
 		return nil, err
 	}
 
@@ -616,9 +616,10 @@ func newTransformationDefaults(ctx context.Context, t *Transformation) error {
 }
 
 // agentMayChangeTransformation refuses an agent's update that enables a
-// disabled transformation or points it at other code (agentcall.go).
-func agentMayChangeTransformation(ctx context.Context, existing, t *Transformation) error {
-	if err := agentMayNotEnable(ctx, existing.Enabled, t.Enabled, msgAgentEnablesTransformation); err != nil {
+// transformation counting as disabled (refuseAgentEnable) or points it at
+// other code (agentcall.go).
+func (s *TransformationService) agentMayChangeTransformation(ctx context.Context, customerSlug string, existing, t *Transformation) error {
+	if err := s.refuseAgentEnable(ctx, customerSlug, existing, t.Enabled); err != nil {
 		return err
 	}
 	if IsAgentCall(ctx) && (t.RepoURL != existing.RepoURL || t.RepoRef != cmp.Or(existing.RepoRef, "main")) {

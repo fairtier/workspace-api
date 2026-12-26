@@ -270,7 +270,8 @@ func olderThan(r workspace.WorkflowRun, c *workspace.WorkflowRunCursor) bool {
 	return r.CreatedAt.Before(c.CreatedAt)
 }
 
-// fakeRefs serves pipelines and transformations by id.
+// fakeRefs serves pipelines and transformations by id, enabled (an agent's
+// run checks every step's target).
 type fakeRefs struct {
 	pipelines       map[workspace.PipelineID]string // id → customer slug
 	transformations map[workspace.TransformationID]string
@@ -281,7 +282,7 @@ func (f *fakeRefs) GetPipeline(_ context.Context, id workspace.PipelineID) (*wor
 	if !ok {
 		return nil, workspace.ErrPipelineNotFound
 	}
-	return &workspace.Pipeline{ID: id, CustomerSlug: slug}, nil
+	return &workspace.Pipeline{ID: id, CustomerSlug: slug, Enabled: true}, nil
 }
 
 func (f *fakeRefs) GetTransformation(_ context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
@@ -289,7 +290,7 @@ func (f *fakeRefs) GetTransformation(_ context.Context, id workspace.Transformat
 	if !ok {
 		return nil, workspace.ErrTransformationNotFound
 	}
-	return &workspace.Transformation{ID: id, CustomerSlug: slug}, nil
+	return &workspace.Transformation{ID: id, CustomerSlug: slug, Enabled: true}, nil
 }
 
 type recordingNotifier struct{ notes []workspace.Notification }

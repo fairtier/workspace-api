@@ -116,7 +116,8 @@ created disabled, never enabled or run while disabled by an agent, and a
 transformation's `repo_url`/`repo_ref` never changed by one. Its definition
 file writes are judged against the row *and* the file they replace, under the
 saves hold (`workspace/agent_definition_write.go`), and so are its triggers
-(`workspace/agent_run_files.go`): enabled only when both say so.
+(`workspace/agent_run_files.go`: an agent's saves that leave one enabled
+and a workflow's steps too): enabled only when both say so.
 Code an engine runs (the dbt project, every `rill` file) reaches the default
 branch only through a person: an agent writes it as a proposal, a branch
 `proposal/<name>` and a Gitea pull request (`workspace/proposal.go`); never

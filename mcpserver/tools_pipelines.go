@@ -103,7 +103,7 @@ type updatePipelineIn struct {
 	Schedule         *string    `json:"schedule,omitempty" jsonschema:"new cron expression; \"\" for manual runs only; omit to keep"`
 	WriteDisposition *string    `json:"write_disposition,omitempty" jsonschema:"append, replace or merge; omit to keep"`
 	MergeStrategy    *string    `json:"merge_strategy,omitempty" jsonschema:"upsert, insert-only or \"\" for the default; omit to keep"`
-	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true is refused on a disabled pipeline (a person enables it); omit to keep"`
+	Enabled          *bool      `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true (or omitted, on an enabled one) is refused on a pipeline that counts as disabled: its row, or a disable pushed to its file and not yet taken in (a person enables it); omit to keep"`
 	ExpectedVersion  *string    `json:"expected_version,omitempty" jsonschema:"the version get_pipeline or list_pipelines returned; the change is refused if the pipeline changed since. Omit to change whatever is there now"`
 }
 

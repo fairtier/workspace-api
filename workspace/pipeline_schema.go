@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -99,7 +100,7 @@ func ValidateSourceCredentials(sourceType string, config, raw json.RawMessage) e
 	case "rest_api":
 		return validateRestAPICredentialsShape(raw, false)
 	case "sql_database":
-		return validateSQLDatabaseCreds(raw)
+		return validateSQLDatabaseCreds(config, raw)
 	case "filesystem":
 		return validateFilesystemCreds(config, raw)
 	case "google_sheets":
@@ -137,7 +138,33 @@ type sqlDatabaseConfig struct {
 	TablesConfig []sqlDatabaseTableCfg `json:"tables_config"`
 	Backend      json.RawMessage       `json:"backend"`
 	ChunkSize    *int64                `json:"chunk_size"`
+	sqlDatabaseConnection
 }
+
+// sqlDatabaseConnection is the connection without its password, in the
+// definition file: with host set, the worker builds the URL from these and
+// the credentials' password alone (dlt's ConnectionStringCredentials names).
+// Without it, the credentials are a whole connection_string, as before.
+type sqlDatabaseConnection struct {
+	Host     string `json:"host,omitempty"`
+	Port     *int64 `json:"port,omitempty"`
+	Database string `json:"database,omitempty"`
+	Username string `json:"username,omitempty"`
+	SSLMode  string `json:"sslmode,omitempty"`
+}
+
+// split reports whether the config names its connection (host and the rest)
+// rather than leaving all of it to a connection_string credential.
+func (c sqlDatabaseConnection) split() bool {
+	return c.Host != "" || c.Port != nil || c.Database != "" || c.Username != "" || c.SSLMode != ""
+}
+
+// sqlDatabaseConnectionKeys are the config keys of sqlDatabaseConnection
+// that need host beside them.
+var sqlDatabaseConnectionKeys = []string{"port", "database", "username", "sslmode"}
+
+// sqlDatabaseSSLModes are libpq's sslmode values.
+var sqlDatabaseSSLModes = []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
 
 // The sql_database backends the pipeline worker reads rows with (dlt-worker
 // from 0.27.0). An absent or null backend means sqlalchemy, permanently: a
@@ -249,6 +276,9 @@ func validateSQLDatabaseConfig(raw json.RawMessage) error {
 	if err := validateSQLDatabaseBackend(cfg.Backend); err != nil {
 		return err
 	}
+	if err := validateSQLDatabaseConnection(cfg.sqlDatabaseConnection); err != nil {
+		return err
+	}
 	for i, tc := range cfg.TablesConfig {
 		if tc.Name == "" {
 			return &ErrInvalidSourceConfig{Field: fmt.Sprintf("tables_config[%d].name", i), Msg: fmt.Sprintf("sql_database: tables_config[%d].name is required", i)}
@@ -260,20 +290,59 @@ func validateSQLDatabaseConfig(raw json.RawMessage) error {
 	return nil
 }
 
-type sqlDatabaseCreds struct {
-	ConnectionString string `json:"connection_string"`
+// validateSQLDatabaseConnection checks the connection fields of a
+// source_config: host is required once any other is set, the rest as the
+// schema has them (sqlDatabaseConfigSchema).
+func validateSQLDatabaseConnection(c sqlDatabaseConnection) error {
+	if c.split() && strings.TrimSpace(c.Host) == "" {
+		return &ErrInvalidSourceConfig{Field: "host", Msg: "sql_database: host is required with port, database, username or sslmode"}
+	}
+	if c.Port != nil && (*c.Port < 1 || *c.Port > 65535) {
+		return &ErrInvalidSourceConfig{Field: "port", Msg: "sql_database: port must be between 1 and 65535"}
+	}
+	if c.SSLMode != "" && !slices.Contains(sqlDatabaseSSLModes, c.SSLMode) {
+		return &ErrInvalidSourceConfig{Field: "sslmode", Msg: "sql_database: sslmode must be one of " + strings.Join(sqlDatabaseSSLModes, ", ")}
+	}
+	return nil
 }
 
-func validateSQLDatabaseCreds(raw json.RawMessage) error {
+type sqlDatabaseCreds struct {
+	ConnectionString string `json:"connection_string"`
+	Password         string `json:"password"`
+}
+
+// validateSQLDatabaseCreds checks the credentials against the config's form:
+// a config that names its host takes the password alone, one that does not
+// a whole connection_string. Never both, so what a run connects to is never
+// a guess between the two.
+func validateSQLDatabaseCreds(config, raw json.RawMessage) error {
+	var cfg sqlDatabaseConfig
+	_ = unmarshalConfig(config, &cfg) // validated before; unreadable is the legacy form
+	split := cfg.split()
 	if isEmptyJSON(raw) {
+		if split {
+			return &ErrInvalidSourceCredentials{Field: "password", Msg: "sql_database: password is required"}
+		}
 		return &ErrInvalidSourceCredentials{Field: "source_credentials", Msg: "sql_database: sourceCredentials is required"}
 	}
 	var creds sqlDatabaseCreds
 	if err := json.Unmarshal(raw, &creds); err != nil {
 		return &ErrInvalidSourceCredentials{Field: "source_credentials", Msg: fmt.Sprintf("sql_database: invalid sourceCredentials JSON: %v", err)}
 	}
+	if split {
+		if creds.ConnectionString != "" {
+			return &ErrInvalidSourceCredentials{Field: "connection_string", Msg: "sql_database: with host in source_config the credentials are the password alone; leave connection_string out (or drop host, port, database, username and sslmode from source_config to use one)"}
+		}
+		if creds.Password == "" {
+			return &ErrInvalidSourceCredentials{Field: "password", Msg: "sql_database: password is required"}
+		}
+		return nil
+	}
+	if creds.Password != "" {
+		return &ErrInvalidSourceCredentials{Field: "password", Msg: "sql_database: a password alone needs host in source_config; without it give the whole connection_string"}
+	}
 	if creds.ConnectionString == "" {
-		return &ErrInvalidSourceCredentials{Field: "connection_string", Msg: "sql_database: connection_string is required"}
+		return &ErrInvalidSourceCredentials{Field: "connection_string", Msg: "sql_database: connection_string is required (or set host in source_config and give the password alone)"}
 	}
 	return validateSQLDatabaseDialect(creds.ConnectionString)
 }

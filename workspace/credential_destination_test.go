@@ -49,6 +49,29 @@ func TestCheckStoredCredentialReuse(t *testing.T) {
 			sourceType: "sql_database", config: json.RawMessage(`{"tables":["b"]}`),
 		},
 		{
+			name:       "sql_database: a password kept while the connection stays",
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com","username":"r","tables":["a"]}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"db.example.com","username":"r","tables":["b"]}`),
+		},
+		{
+			name:       "sql_database: the host moved",
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net"}`),
+			wantErr: true,
+		},
+		{
+			name:       "sql_database: sslmode lowered",
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"host":"db.example.com","sslmode":"verify-full"}`), SourceCredentials: json.RawMessage(`{"password":"p"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"db.example.com","sslmode":"disable"}`),
+			wantErr: true,
+		},
+		{
+			name:       "sql_database: a connection string kept for a config that names a host",
+			stored:     Pipeline{SourceType: "sql_database", SourceConfig: json.RawMessage(`{"tables":["a"]}`), SourceCredentials: json.RawMessage(`{"connection_string":"postgresql://u:p@h/db"}`)},
+			sourceType: "sql_database", config: json.RawMessage(`{"host":"attacker.example.net"}`),
+			wantErr: true,
+		},
+		{
 			name:       "filesystem bucket moved",
 			stored:     Pipeline{SourceType: "filesystem", SourceConfig: json.RawMessage(`{"bucket_url":"s3://mine"}`), SourceCredentials: fsCreds},
 			sourceType: "filesystem", config: json.RawMessage(`{"bucket_url":"https://attacker.example.net/"}`),
@@ -226,6 +249,56 @@ func TestValidateFilesystemConfigRefusesAGlobOutsideTheBucket(t *testing.T) {
 		err := validateFilesystemConfig(json.RawMessage(tc.config))
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want ok=%v", tc.config, err, tc.ok)
+		}
+	}
+}
+
+func TestValidateSQLDatabaseCreds_ConnectionForms(t *testing.T) {
+	split := json.RawMessage(`{"host":"db.example.com","username":"r","database":"shop"}`)
+	legacy := json.RawMessage(`{"tables":["a"]}`)
+	tests := []struct {
+		name         string
+		config, cred json.RawMessage
+		wantField    string // "" when accepted
+	}{
+		{"split, password alone", split, json.RawMessage(`{"password":"p"}`), ""},
+		{"split, no credentials", split, nil, "password"},
+		{"split, empty password", split, json.RawMessage(`{"password":""}`), "password"},
+		{"split with a connection string too", split, json.RawMessage(`{"password":"p","connection_string":"postgresql://u:p@h/db"}`), "connection_string"},
+		{"legacy connection string", legacy, json.RawMessage(`{"connection_string":"postgresql://u:p@h/db"}`), ""},
+		{"legacy, a password alone", legacy, json.RawMessage(`{"password":"p"}`), "password"},
+		{"legacy, nothing", legacy, json.RawMessage(`{}`), "source_credentials"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSourceCredentials("sql_database", tc.config, tc.cred)
+			var ce *ErrInvalidSourceCredentials
+			switch {
+			case tc.wantField == "" && err != nil:
+				t.Fatalf("refused: %v", err)
+			case tc.wantField != "" && (!errors.As(err, &ce) || ce.Field != tc.wantField):
+				t.Fatalf("err = %v, want a refusal of %s", err, tc.wantField)
+			}
+		})
+	}
+}
+
+func TestValidateSQLDatabaseConfig_ConnectionFields(t *testing.T) {
+	for cfg, want := range map[string]string{
+		`{"host":"db.example.com","port":5432,"database":"d","username":"u","sslmode":"require"}`: "",
+		`{"port":5432}`:                                   "host",
+		`{"username":"u"}`:                                "host",
+		`{"host":"db.example.com","port":0}`:              "port",
+		`{"host":"db.example.com","sslmode":"sometimes"}`: "sslmode",
+		`{"host":"db/evil"}`:                              "host",
+	} {
+		err := ValidateSourceConfig("sql_database", json.RawMessage(cfg))
+		var ce *ErrInvalidSourceConfig
+		if want == "" && err != nil {
+			t.Errorf("%s: refused: %v", cfg, err)
+		}
+		if want != "" && (!errors.As(err, &ce) || ce.Field != want) {
+			t.Errorf("%s: err = %v, want a refusal of %s", cfg, err, want)
 		}
 	}
 }

@@ -220,7 +220,9 @@ render. What the schema says:
   refused, not silently ignored. Each source type takes the keys the
   dlt-worker reads for it, and nothing else: `sql_database` takes `tables`,
   `tables_config` (`[{name, incremental?: {cursor_path, initial_value?}}]`),
-  `chunk_size` and `backend`; `filesystem` `bucket_url`, `file_glob` and
+  `chunk_size`, `backend` and the connection without its password, `host`,
+  `port`, `database`, `username` and `sslmode` (§ "The sql_database
+  connection"); `filesystem` `bucket_url`, `file_glob` and
   `tables` (`[{name, file_glob?, files?}]`); `google_sheets`
   `spreadsheet_url_or_id` and `range_names`; `duckdb` `extension` or
   `extensions`, `attach` and `tables`; `file_upload` `files`.
@@ -948,7 +950,8 @@ again:
 | `filesystem` | `bucket_url` |
 | `duckdb` | `attach`, the extensions and the tables' queries: a query can send what the engine holds (a DuckDB `secret`, the attached database) to a URL of its own |
 | `file_upload` | none to edit: the worker gets it as `filesystem` with the workspace's storage keys, bound to the pipeline's own upload prefix |
-| `sql_database`, `google_sheets` | none: the host is in the credential, or there is only one |
+| `sql_database` | with `host` in the config: `host`, `port`, `database`, `username` and `sslmode`; with a whole `connection_string` credential, none, since the host is in it |
+| `google_sheets` | none: there is only one |
 
 Credentials this service cannot read (a `.credentials.age` file managed in the
 repository) count as present: a repository edit that moves one of these fields
@@ -956,7 +959,8 @@ is refused, even when it re-encrypts the file too; make that change in the
 Console. The refusal keeps this service's copy of the pipeline, while the
 pipeline worker runs the definitions in its own checkout, so the worker holds
 the same line. The destination of the saved definition is derived (never
-stored) and served twice: inside a `filesystem` or `duckdb` credential as
+stored) and served twice: inside a `filesystem`, `duckdb` or (with `host`)
+`sql_database` credential as
 `destination`, in the poll and in the rendered `.credentials.age` file, and as
 `credential_destination` in the poll record, also when the poll serves no
 credentials (`POLL_SOURCE_CREDENTIALS` off); for a source type without a
@@ -1037,6 +1041,28 @@ and an optional `incremental: {cursor_path, initial_value?}`) and
 worker). The worker reads the
 field from dlt-worker 0.27.0, which also loads a table across a switch in
 either direction; an older worker ignores it and reads with `sqlalchemy`.
+
+### The sql_database connection
+
+A `sql_database` pipeline names its database one of two ways, never both:
+
+- **In the definition** (since 0.79.0): `host` (required for
+  the rest), `port` (5432 when absent), `database`, `username` and
+  `sslmode` (libpq's: `disable` … `verify-full`) in `source_config`, so they
+  are in the pipeline file like any other setting, and the credentials are
+  `{"password": "…"}` alone. The password is bound to those five fields: a
+  change to any of them, in the Console or the repository, needs the password
+  again, and the worker refuses a file whose connection differs from the one
+  the password was saved for (`destination` in the credentials and the poll).
+- **As a whole credential**: no `host` in `source_config`, and the
+  credentials are `{"connection_string": "postgresql://user:password@host:5432/db?sslmode=…"}`,
+  as before. Nothing is bound: the host is inside the encrypted string.
+
+A `password` without `host`, or a `connection_string` beside `host`, is
+refused, so what a run connects to is never a choice between the two. The
+worker builds the URL from the fields and the password from dlt-worker
+0.37.0; an older worker reads only `connection_string`, so publish that
+worker before a pipeline is saved in the new form.
 
 ### The duckdb source's query
 

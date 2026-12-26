@@ -10,7 +10,7 @@ import (
 
 // The shared Go↔Python binding fixture: for each case, the pipeline file this
 // service renders and the destination it binds the credentials to. dlt-worker
-// vendors the file (scripts/vendor-binding-fixture.sh there) and checks that
+// vendors the file (scripts/vendor-workspace-api.sh there) and checks that
 // PyYAML reads the file back to the same source_config and that its
 // credential_binding.destination computes the same destination, so the two
 // sides cannot drift apart unnoticed. Regenerate with
@@ -43,6 +43,8 @@ var bindingFixtureInputs = []struct{ name, sourceType, config string }{
 	{"duckdb multi-line query starting with a line separator", "duckdb", `{"extension":"mysql","tables":[{"name":"a","query":"\u2028SELECT 1\nFROM src.a"}]}`},
 	{"rest_api: YAML 1.1 special keys", "rest_api", `{"client":{"base_url":"https://example.com","headers":{"<<":"a","=":"b","yes":"y","1:20":"t","x":{"<<":"c"}}},"resources":[{"name":"r","endpoint":{"path":"r"}}]}`},
 	{"sql_database: no binding", "sql_database", `{"tables":["orders"]}`},
+	{"sql_database: the connection in the config", "sql_database", `{"host":"db.example.com","port":6432,"database":"shop","username":"reader","sslmode":"require","tables":["orders"]}`},
+	{"sql_database: host alone", "sql_database", `{"host":"10.0.0.5"}`},
 }
 
 func buildBindingFixture(t *testing.T) []byte {

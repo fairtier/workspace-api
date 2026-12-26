@@ -1,0 +1,7 @@
+display_name: Shop
+source_type: sql_database
+source_config:
+    host: db.example.com
+    sslmode: sometimes
+dataset_name: shop
+enabled: true

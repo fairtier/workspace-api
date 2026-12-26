@@ -1,0 +1,7 @@
+display_name: Shop
+source_type: sql_database
+source_config:
+    port: 5432
+    database: shop
+dataset_name: shop
+enabled: true

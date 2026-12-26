@@ -426,7 +426,8 @@ func sourceConfigSchema(sourceType string) *jsonschema.Schema {
 
 func sqlDatabaseConfigSchema() *jsonschema.Schema {
 	s := objectSchema(reflect.TypeFor[sqlDatabaseConfig](), "json")
-	s.Description = "A PostgreSQL database (dlt's sql_database source); the connection string is a credential."
+	s.Description = "A PostgreSQL database (dlt's sql_database source). The connection is host, port, database, username and sslmode here " +
+		"with the password as the credential, or, without host, a whole connection_string credential."
 	describe(prop(s, "tables"), "The tables to load in full on every run; every table when absent. Ignored when tables_config is set.")
 	describe(prop(s, "tables_config"), "The tables to load, each optionally incremental.")
 	tc := prop(s, "tables_config").Items
@@ -443,6 +444,23 @@ func sqlDatabaseConfigSchema() *jsonschema.Schema {
 		Description: "How rows are read. Absent or null means sqlalchemy, for good; a new pipeline is created with pyarrow.",
 	}
 	describe(prop(s, "chunk_size"), "At most this many rows per chunk; dlt's default when absent.").Minimum = ptr(1.0)
+	// The connection without its password (sqlDatabaseConnection): with
+	// host, the credentials are the password alone.
+	s.Properties["host"] = &jsonschema.Schema{
+		Type: "string", Pattern: `^[^\s/@?#]+$`,
+		Description: "The database server's host name or address. Set it, and the credentials are the password alone; leave it out, and they are a whole connection_string.",
+	}
+	s.Properties["port"] = &jsonschema.Schema{Type: "integer", Minimum: ptr(1.0), Maximum: ptr(65535.0), Description: "The server's port; 5432 when absent."}
+	describe(prop(s, "database"), "The database to read; the server's default for the user when absent.")
+	describe(prop(s, "username"), "The user to sign in as.")
+	s.Properties["sslmode"] = &jsonschema.Schema{
+		Type: "string", Enum: enumOf(sqlDatabaseSSLModes...),
+		Description: "libpq's sslmode; the driver's default (prefer) when absent.",
+	}
+	s.DependentRequired = map[string][]string{}
+	for _, k := range sqlDatabaseConnectionKeys {
+		s.DependentRequired[k] = []string{"host"}
+	}
 	return s
 }
 

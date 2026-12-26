@@ -42,9 +42,9 @@ const ArgoCDNamespace = "argocd"
 // pages.
 const (
 	maxObjectBytes   = 1 << 20
-	maxPageBytes     = 8 << 20
-	applicationsPage = 10
-	maxPages         = 20
+	maxPageBytes     = 4 << 20
+	applicationsPage = 5
+	maxPages         = 40
 )
 
 // Client is the cluster reader. Build it with InCluster.
@@ -257,9 +257,9 @@ func (c *Client) token() (string, error) {
 	return t, nil
 }
 
-// decodeLimited decodes the answer as it streams, into the few fields the
-// target declares, so what is ignored (an Application's resource tree and
-// history) is never held whole. An answer longer than limit is an error.
+// decodeLimited decodes the answer into the few fields the target declares.
+// The decoder still buffers one whole answer, so the page size bounds the
+// memory a list takes; an answer longer than limit is an error.
 func decodeLimited(r io.Reader, limit int64, v any) error {
 	lr := &io.LimitedReader{R: r, N: limit + 1}
 	if err := json.NewDecoder(lr).Decode(v); err != nil {

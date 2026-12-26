@@ -227,9 +227,10 @@ type MachineStatusService struct {
 
 	// mu makes concurrent callers wait for one read instead of starting
 	// their own (bucket listings, Applications pages in a 128 MiB process).
-	mu       sync.Mutex
-	cached   *MachineStatus
-	cachedAt time.Time
+	mu         sync.Mutex
+	cached     *MachineStatus
+	cachedAt   time.Time
+	cachedSlug string
 }
 
 // machineStatusCacheFor: nothing it reports changes faster than this
@@ -250,11 +251,13 @@ func (s *MachineStatusService) GetMachineStatus(ctx context.Context, callerID co
 	if cacheFor <= 0 {
 		cacheFor = machineStatusCacheFor
 	}
-	if s.cached != nil && s.now().Sub(s.cachedAt) < cacheFor {
+	// Keyed by the workspace, so a resolver that serves several never hands
+	// one's bucket listing to another (the box serves one).
+	if s.cached != nil && s.cachedSlug == ws.Slug && s.now().Sub(s.cachedAt) < cacheFor {
 		return s.cached.clone(), nil
 	}
 	st := s.read(ctx, ws)
-	s.cached, s.cachedAt = st, s.now()
+	s.cached, s.cachedAt, s.cachedSlug = st, s.now(), ws.Slug
 	return st.clone(), nil
 }
 

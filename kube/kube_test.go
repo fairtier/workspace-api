@@ -71,18 +71,18 @@ func (f *fakeAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // listApplications pages like the API server: limit items, and a continue
 // token that is the next index.
 func (f *fakeAPIServer) listApplications(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("limit") != "10" {
+	if r.URL.Query().Get("limit") != "5" {
 		f.t.Errorf("list without the page limit: %s", r.URL.RawQuery)
 	}
 	start := 0
 	if c := r.URL.Query().Get("continue"); c != "" {
 		start = len(c) // "x", "xx": one character per page
 	}
-	start *= 10
-	end := min(start+10, len(f.apps))
+	start *= 5
+	end := min(start+5, len(f.apps))
 	meta := map[string]any{}
 	if end < len(f.apps) {
-		meta["continue"] = strings.Repeat("x", end/10)
+		meta["continue"] = strings.Repeat("x", end/5)
 	}
 	writeJSON(w, map[string]any{"metadata": meta, "items": f.apps[start:end]})
 }
@@ -190,7 +190,7 @@ func TestListApplicationsPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(apps) != 23 || len(f.requests) != 3 {
+	if len(apps) != 23 || len(f.requests) != 5 {
 		t.Fatalf("%d applications in %d requests", len(apps), len(f.requests))
 	}
 	root := apps[4]

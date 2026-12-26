@@ -74,10 +74,13 @@ type Pipeline struct {
 	// credentials use (pipelines.connection_id), "" for none: read on every
 	// read, list included, and safe to show (a reference, not credential
 	// material; an editor that cannot show which account is attached cannot
-	// offer to detach it). The store writes it from the credentials'
-	// oauth.connection_id (CredentialConnectionRef) on every write of them,
-	// keeping that copy for a rollback to a release without the column; a
-	// reference to a connection the workspace does not have stores as "".
+	// offer to detach it). The column is the source of truth: a read gives
+	// SourceCredentials the reference it names (CredentialsWithConnection),
+	// whatever the stored credentials' own copy says, and a write stores the
+	// reference SourceCredentials carry (CredentialConnectionRef) in it, a
+	// reference to a connection the workspace does not have as "". The
+	// stored credentials keep the copy for a rollback to a release that
+	// reads it there (≤ 0.65).
 	ConnectionID string
 	// ConnectionName is the name (slug) of the connection ConnectionID
 	// names, "" with it: read with it.

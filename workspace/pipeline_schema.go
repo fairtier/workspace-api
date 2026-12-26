@@ -729,12 +729,76 @@ func googleConnectionRef(sourceType string, raw json.RawMessage) (string, bool) 
 }
 
 // CredentialConnectionRef is the workspace connection a Google-backed
-// pipeline's credentials reference (oauth.connection_id), or "". The store
-// writes it into pipelines.connection_id with every write of the credentials
-// (Pipeline.ConnectionID), which is what every reader reads.
+// pipeline's credentials reference (oauth.connection_id), or "": the form a
+// connection takes in Pipeline.SourceCredentials, which is the API's input
+// shape and the one every reader of the credentials reads. The store writes
+// it into pipelines.connection_id with every write of the credentials; what
+// it reads back is the column's, never the copy the stored credentials keep
+// (CredentialsWithConnection).
 func CredentialConnectionRef(sourceType string, creds json.RawMessage) string {
 	id, _ := googleConnectionRef(sourceType, creds)
 	return id
+}
+
+// CredentialsWithConnection is a pipeline's credentials as the store reads
+// them: creds as stored, with the connection reference taken from
+// pipelines.connection_id (connectionID, "" for none), the source of truth
+// for which connection a pipeline uses. The stored credentials' own
+// oauth.connection_id is a copy kept for a rollback to a release that reads
+// it there (≤ 0.65); it is never read here, so a row whose copy is missing
+// (written by a release that stopped writing it) or stale (naming a
+// connection deleted since) reads as its column says:
+//
+//   - a connection: the oauth member is {"connection_id": connectionID},
+//     the shape a save of the reference stores (attachConnection), and the
+//     credentials are returned byte for byte when they already say so;
+//   - none: an oauth member that is a bare connection reference is dropped,
+//     siblings kept; any other oauth member (an embedded refresh token, a
+//     service-account key) is the pipeline's own credential and stays.
+//
+// Not a Google-backed source type, or credentials that are not a JSON
+// object: creds unchanged.
+func CredentialsWithConnection(sourceType string, creds json.RawMessage, connectionID string) json.RawMessage {
+	if !isGoogleOAuthSourceType(sourceType) {
+		return creds
+	}
+	current, isRef := googleConnectionRef(sourceType, creds)
+	if connectionID == "" {
+		if !isRef {
+			return creds
+		}
+		return withOAuthMember(creds, nil)
+	}
+	if isRef && current == connectionID {
+		return creds
+	}
+	ref, err := json.Marshal(&googleOAuthCredential{ConnectionID: connectionID})
+	if err != nil {
+		return creds
+	}
+	return withOAuthMember(creds, ref)
+}
+
+// withOAuthMember is creds with its oauth member replaced by member, or
+// dropped for nil, siblings kept; creds unchanged when they are not a JSON
+// object.
+func withOAuthMember(creds, member json.RawMessage) json.RawMessage {
+	env := map[string]json.RawMessage{}
+	if !isEmptyJSON(creds) {
+		if err := json.Unmarshal(creds, &env); err != nil {
+			return creds
+		}
+	}
+	if member == nil {
+		delete(env, "oauth")
+	} else {
+		env["oauth"] = member
+	}
+	out, err := json.Marshal(env)
+	if err != nil {
+		return creds
+	}
+	return out
 }
 
 // HasCredentials reports whether the pipeline has stored source credentials.

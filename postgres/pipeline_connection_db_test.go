@@ -12,9 +12,11 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-// Migration 000021: a pipeline's connection in its own column, written from
-// the credentials' oauth.connection_id on every write, filled at start for
-// rows written before it, and the guard of a connection's delete.
+// Migration 000021: a pipeline's connection in its own column, the source
+// of truth for which connection it uses: written from the reference the
+// credentials carry on every write, read back into them on every read,
+// filled at start for rows written before it, and the guard of a
+// connection's delete.
 
 func (f *mirrorFixture) connection(t *testing.T, id, name string) {
 	t.Helper()
@@ -74,9 +76,13 @@ func TestPipelineConnectionColumn_WrittenAndRead(t *testing.T) {
 	if err != nil || got.ConnectionID != "" {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
-	// The credentials keep the reference, for a release without the column.
-	if workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials) != "elsewhere" {
-		t.Errorf("credentials lost their reference: %s", got.SourceCredentials)
+	// The stored credentials keep what was written; a read takes the
+	// column's word, which is none.
+	if workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials) != "" {
+		t.Errorf("read a reference the column does not have: %s", got.SourceCredentials)
+	}
+	if c := f.storedCredentials(t, p.ID); workspace.CredentialConnectionRef(got.SourceType, json.RawMessage(c)) != "elsewhere" {
+		t.Errorf("stored credentials: %s", c)
 	}
 
 	// The render names it from the column, with no credentials reader.
@@ -213,5 +219,212 @@ func TestPipelineConnectionColumn_DeleteWaitsForAnUnarchive(t *testing.T) {
 	got, err := f.r.GetPipeline(ctx, p.ID)
 	if err != nil || got.ConnectionID != id || got.UnresolvedConnection != "" {
 		t.Fatalf("pipeline = %+v, %v; want it live on the connection", got, err)
+	}
+}
+
+// storeRawCredentials overwrites a pipeline's stored credentials, encrypted
+// as the store encrypts them, and touches nothing else: the row as another
+// release left it.
+func (f *mirrorFixture) storeRawCredentials(t *testing.T, id workspace.PipelineID, creds string) {
+	t.Helper()
+	enc, err := f.r.encryptCredentials(json.RawMessage(creds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.DB.Exec(`UPDATE pipelines SET source_credentials = $2 WHERE id = $1`, id, enc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *mirrorFixture) storedCredentials(t *testing.T, id workspace.PipelineID) string {
+	t.Helper()
+	var stored string
+	if err := f.r.DB.QueryRow(`SELECT source_credentials FROM pipelines WHERE id = $1`, id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	creds, err := f.r.decryptCredentials(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(creds)
+}
+
+func (f *mirrorFixture) columnConnection(t *testing.T, id workspace.PipelineID) string {
+	t.Helper()
+	var conn string
+	if err := f.r.DB.QueryRow(`SELECT COALESCE(connection_id, '') FROM pipelines WHERE id = $1`, id).Scan(&conn); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// The column is the source of truth: a row whose credentials lost the
+// oauth.connection_id copy (as a release that stops writing it leaves them)
+// keeps its connection on every read, the poll and the credential render
+// included, through the startup sync and through a save that keeps the
+// credentials, which writes the copy back.
+func TestPipelineConnectionColumn_TruthWithoutCopy(t *testing.T) {
+	ctx := context.Background()
+	f := newMirrorFixture(t, "pconntruth")
+	id := "c-" + f.slug
+	f.connection(t, id, "me@example.com")
+	if _, err := f.r.UpsertOAuthClient(ctx, &workspace.OAuthClient{
+		CustomerSlug: f.slug, Provider: workspace.OAuthProviderGoogle, ClientID: "cid", ClientSecret: "csecret", UpdatedAt: time.Now(),
+	}, workspace.Precondition{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.r.DB.Exec(`DELETE FROM customer_oauth_clients WHERE customer_slug = $1`, f.slug) })
+
+	sheets := f.sheetsPipeline(t, "budget", id)
+	now := time.Now()
+	drive := &workspace.Pipeline{
+		CustomerSlug: f.slug, Name: "invoices", DisplayName: "invoices", SourceType: "duckdb",
+		SourceConfig:      json.RawMessage(`{"extension":"gdrive","tables":[{"name":"invoices","query":"SELECT 1"}]}`),
+		SourceCredentials: json.RawMessage(`{"oauth":{"connection_id":"` + id + `"},"secrets":{"k":"v"}}`),
+		DatasetName:       "raw_invoices", Enabled: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := f.r.CreatePipeline(ctx, drive); err != nil {
+		t.Fatal(err)
+	}
+	if drive.ConnectionID != id {
+		t.Fatalf("duckdb create: connection %q", drive.ConnectionID)
+	}
+	f.storeRawCredentials(t, sheets.ID, `{}`)
+	f.storeRawCredentials(t, drive.ID, `{"secrets":{"k":"v"}}`)
+
+	for _, p := range []*workspace.Pipeline{sheets, drive} {
+		got, err := f.r.GetPipeline(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref := workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials); ref != id || got.ConnectionID != id {
+			t.Fatalf("%s read: ref %q, column %q, credentials %s", p.Name, ref, got.ConnectionID, got.SourceCredentials)
+		}
+	}
+	if got, _ := f.r.GetPipeline(ctx, drive.ID); !strings.Contains(string(got.SourceCredentials), `"secrets":{"k":"v"}`) {
+		t.Errorf("duckdb read lost the credentials beside the reference: %s", got.SourceCredentials)
+	}
+
+	// The render reads the same.
+	creds, err := f.r.ListPipelineCredentialsByCustomer(ctx, f.slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []*workspace.Pipeline{sheets, drive} {
+		if ref := workspace.CredentialConnectionRef(p.SourceType, creds[p.ID]); ref != id {
+			t.Errorf("render credentials of %s: %s", p.Name, creds[p.ID])
+		}
+	}
+
+	// The poll resolves the connection's token for both.
+	svc := &workspace.PipelineService{
+		Workspaces: f.pipes.Workspaces, Pipelines: f.r, Connections: f.r, OAuthClients: f.r,
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	served, err := svc.GetEnabledPipelines(ctx, f.slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(served) != 2 {
+		t.Fatalf("poll served %d pipelines", len(served))
+	}
+	for _, p := range served {
+		got := string(p.SourceCredentials)
+		want := `"refresh_token":"1//r"`
+		if p.SourceType == "duckdb" {
+			want = `"REFRESH_TOKEN":"1//r"`
+		}
+		if !strings.Contains(got, want) || !strings.Contains(strings.ToLower(got), `"client_secret":"csecret"`) {
+			t.Errorf("poll served %s without the connection's token: %s", p.Name, got)
+		}
+	}
+
+	// The startup sync leaves the column alone.
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 {
+		t.Fatalf("sync = %d, %v; want nothing changed", n, err)
+	}
+	for _, p := range []*workspace.Pipeline{sheets, drive} {
+		if c := f.columnConnection(t, p.ID); c != id {
+			t.Fatalf("sync cleared %s's connection: %q", p.Name, c)
+		}
+	}
+
+	// A save that keeps the credentials keeps the connection and writes the
+	// copy back, for a rollback to a release that reads it.
+	got, err := f.r.GetPipeline(ctx, sheets.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Schedule = "0 6 * * *"
+	got.UpdatedAt = time.Now()
+	if err := f.r.UpdatePipeline(ctx, got); err != nil || got.ConnectionID != id {
+		t.Fatalf("update: %v, connection %q", err, got.ConnectionID)
+	}
+	if c := f.storedCredentials(t, sheets.ID); workspace.CredentialConnectionRef("google_sheets", json.RawMessage(c)) != id {
+		t.Errorf("stored credentials after the save: %s, want the copy back", c)
+	}
+
+	// And the file still names it.
+	f.pipes.Connections = f.r
+	if err := f.pipes.SyncCustomer(ctx, f.slug, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"pipelines/budget.yaml", "pipelines/invoices.yaml"} {
+		if c := f.git.repo("pipelines")[path]; !strings.Contains(c, "\nconnection: me-example-com\n") {
+			t.Errorf("%s:\n%s", path, c)
+		}
+	}
+}
+
+// A copy the column does not back is not read: a row with no connection_id
+// whose credentials still name a connection (one deleted since, or written
+// past a delete) reads with no reference, and the sync fills the column
+// only from a copy naming a connection the workspace has (a row written
+// before the column), never clearing or replacing one.
+func TestPipelineConnectionColumn_CopyNotRead(t *testing.T) {
+	ctx := context.Background()
+	f := newMirrorFixture(t, "pconncopy")
+	id1, id2 := "c1-"+f.slug, "c2-"+f.slug
+	f.connection(t, id1, "me@example.com")
+	f.connection(t, id2, "team@example.com")
+	p := f.sheetsPipeline(t, "budget", id1)
+
+	// A stale copy beside a NULL column.
+	f.storeRawCredentials(t, p.ID, `{"oauth":{"connection_id":"gone-`+f.slug+`"}}`)
+	if _, err := f.r.DB.Exec(`UPDATE pipelines SET connection_id = NULL WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.r.GetPipeline(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HasCredentials() || got.ConnectionID != "" {
+		t.Fatalf("read a stale copy: credentials %s, connection %q", got.SourceCredentials, got.ConnectionID)
+	}
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 {
+		t.Fatalf("sync of a copy naming no connection = %d, %v", n, err)
+	}
+
+	// A copy naming another connection than the column: the column wins,
+	// on a read and through the sync.
+	f.storeRawCredentials(t, p.ID, `{"oauth":{"connection_id":"`+id2+`"}}`)
+	if _, err := f.r.DB.Exec(`UPDATE pipelines SET connection_id = $2 WHERE id = $1`, p.ID, id1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.r.GetPipeline(ctx, p.ID); workspace.CredentialConnectionRef(got.SourceType, got.SourceCredentials) != id1 {
+		t.Fatalf("read the copy over the column: %s", got.SourceCredentials)
+	}
+	if n, err := f.r.SyncPipelineConnections(ctx, slog.New(slog.DiscardHandler)); err != nil || n != 0 || f.columnConnection(t, p.ID) != id1 {
+		t.Fatalf("sync replaced the column: %d, %v, %q", n, err, f.columnConnection(t, p.ID))
+	}
+
+	// An embedded token is the pipeline's own credential, not a reference:
+	// a NULL column leaves it.
+	f.storeRawCredentials(t, p.ID, `{"oauth":{"refresh_token":"1//own","email":"me@example.com"}}`)
+	if _, err := f.r.DB.Exec(`UPDATE pipelines SET connection_id = NULL WHERE id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.r.GetPipeline(ctx, p.ID); !strings.Contains(string(got.SourceCredentials), `"refresh_token":"1//own"`) {
+		t.Fatalf("an embedded token was dropped: %s", got.SourceCredentials)
 	}
 }

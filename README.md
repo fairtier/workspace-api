@@ -1265,7 +1265,8 @@ What is covered, and how:
   before the first delivery to a ref, or to a ref that never gets another,
   are not seen, and a gap whose listing fails (Gitea unreachable) is logged
   and lost: the delivery is still stored. A signed delivery that arrives
-  after its push was filled in from the feed replaces the feed's rows. The pusher records are kept as long as the change events
+  after its push was filled in from the feed is preferred over the feed's
+  rows (and replaces them when they carry the same range). The pusher records are kept as long as the change events
   (`AUDIT_RETENTION_DAYS`), each ref's newest always.
 
   The event row keeps a pusher only when it is final, a signed delivery of

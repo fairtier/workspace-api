@@ -558,7 +558,8 @@ func run() error {
 		Transformations:      transformationSvc,
 		Audit:                auditor,
 	})
-	defer sweeps.Wait()
+	defer waitSweeps(logger, sweeps)
+	defer cancel() // runs first: the sweeps stop on ctx, even on an early return
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
@@ -584,9 +585,29 @@ func run() error {
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
 }
 
-// alertDrainTimeout bounds how long a shutdown waits for queued failure
-// alerts, after the servers' own 10s: together inside the 30s a pod gets.
-const alertDrainTimeout = 15 * time.Second
+// A shutdown's budget inside the 30s a pod gets: the servers' own 10s, then
+// sweepStopTimeout for the stuck-run sweeps to finish their pass, then
+// alertDrainTimeout for the queued failure alerts.
+const (
+	sweepStopTimeout  = 4 * time.Second
+	alertDrainTimeout = 15 * time.Second
+)
+
+// waitSweeps waits, at most sweepStopTimeout, for the stuck-run sweeps to
+// queue the alerts of the pass they are in; a sweep stalled on the database
+// is left behind rather than costing the drain its time.
+func waitSweeps(logger *slog.Logger, sweeps *sync.WaitGroup) {
+	stopped := make(chan struct{})
+	go func() {
+		sweeps.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(sweepStopTimeout):
+		logger.Warn("stuck-run sweeps still running at shutdown; their alerts may be lost")
+	}
+}
 
 // drainAlerts sends the failure alerts still queued when run returns: the
 // servers have stopped taking reports by then, so nothing more is queued.

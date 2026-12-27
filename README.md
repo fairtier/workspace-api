@@ -641,8 +641,9 @@ worker's run report or config poll, and a stuck-run sweep, return as soon as
 the failure is recorded, and a receiver that hangs delays only its own
 alerts. Four alerts are sent at once, each under a 30-second backstop on top
 of its sender's own bound (about 10 seconds). The queue holds 256 alerts;
-one past that is dropped and logged. On shutdown the queue is drained for up
-to 15 seconds after the servers stop.
+one past that is dropped and logged. On shutdown, after the servers stop, the
+stuck-run sweeps get up to 4 seconds to finish their pass and the queue is
+then drained for up to 15 seconds.
 
 **Once per run.** A failed run is announced (notification and alerts) once,
 on its transition into failed, by whichever path records the failure first:

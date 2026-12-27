@@ -97,29 +97,38 @@ func (m *AppManager) DeleteApp(_ context.Context, org, name string) error {
 // read-back that shows another secret is an error.
 func (m *AppManager) SetAppSecret(_ context.Context, org, name, secret string) error {
 	return m.updateColumn(org, name, "clientSecret",
-		func(a *casdoorsdk.Application) { a.ClientSecret = secret },
+		func(a *casdoorsdk.Application) any { a.ClientSecret = secret; return a },
 		func(a *casdoorsdk.Application) bool { return a.ClientSecret == secret })
 }
 
 // SetAppTokenLifetime sets how long the access tokens an application issues
-// live (Casdoor's expireInHours), keeping the rest of it (updateColumn).
-// Tokens already issued keep the lifetime they were issued with.
+// live (Casdoor's expireInHours), keeping the rest of it. Tokens already
+// issued keep the lifetime they were issued with.
+//
+// The body carries the application's key and the lifetime alone, never the
+// application as read: Casdoor 4.29 stores every non-empty field it is sent
+// besides the columns named, so a whole body would write back a client
+// secret read before a rotation that landed meanwhile, and restore the old
+// secret. With columns=expireInHours a key-only body changes that column and
+// nothing else (checked against Casdoor 4.29.0).
 func (m *AppManager) SetAppTokenLifetime(_ context.Context, org, name string, hours float64) error {
 	return m.updateColumn(org, name, "expireInHours",
-		func(a *casdoorsdk.Application) { a.ExpireInHours = hours },
+		func(a *casdoorsdk.Application) any {
+			return map[string]any{"owner": a.Owner, "name": a.Name, "organization": a.Organization, "expireInHours": hours}
+		},
 		func(a *casdoorsdk.Application) bool { return a.ExpireInHours == hours })
 }
 
-// updateColumn changes one column of an application of org. The
-// application is read and written back whole with only that column named:
-// Casdoor's update then writes the columns named and the fields that are
-// set, which are the values just read, and leaves every field this SDK does
-// not know alone (the SDK's own UpdateApplication writes all columns,
-// zeroing those). An application of another organization is
-// core.ErrUserNotFound, never written. Once Casdoor answers "Affected" the
-// change is made; a read-back that fails is not an error, one that shows
-// another value (held reports whether it shows the new one) is.
-func (m *AppManager) updateColumn(org, name, column string, set func(*casdoorsdk.Application), held func(*casdoorsdk.Application) bool) error {
+// updateColumn changes one column of an application of org: it is read,
+// body builds what is posted from it, and the update names only that
+// column. Casdoor's update then writes the column named and every other
+// field the body sets; a field the body leaves out is left alone (the SDK's
+// own UpdateApplication writes all columns, zeroing those it does not
+// know). An application of another organization is core.ErrUserNotFound,
+// never written. Once Casdoor answers "Affected" the change is made; a
+// read-back that fails is not an error, one that shows another value (held
+// reports whether it shows the new one) is.
+func (m *AppManager) updateColumn(org, name, column string, build func(*casdoorsdk.Application) any, held func(*casdoorsdk.Application) bool) error {
 	c := m.client(org)
 	app, err := c.GetApplication(name)
 	if err != nil {
@@ -128,8 +137,7 @@ func (m *AppManager) updateColumn(org, name, column string, set func(*casdoorsdk
 	if app == nil || app.Organization != org {
 		return core.ErrUserNotFound
 	}
-	set(app)
-	body, err := json.Marshal(app)
+	body, err := json.Marshal(build(app))
 	if err != nil {
 		return fmt.Errorf("encode application: %w", err)
 	}

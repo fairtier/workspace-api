@@ -46,7 +46,7 @@ func TestLakekeeperUser_WritesAreAdministratorOnly(t *testing.T) {
 			if _, err := svc.AddUser(ctx, "caller", "eve", "admin", "default"); !errors.Is(err, tc.want) {
 				t.Errorf("AddUser: err = %v, want %v", err, tc.want)
 			}
-			// Invalid input is refused as not allowed too: the role check
+			// Invalid input is refused as not allowed too: the administrator check
 			// comes first, so a member learns nothing from the answer.
 			if _, err := svc.AddUser(ctx, "caller", "Not A Label", "owner", "default"); !errors.Is(err, tc.want) {
 				t.Errorf("AddUser with bad input: err = %v, want %v", err, tc.want)
@@ -176,9 +176,15 @@ func TestConvergeTokenLifetimes_Failures(t *testing.T) {
 	if n, err := svc.ConvergeTokenLifetimes(ctx, ws); err != nil || n != 1 {
 		t.Errorf("with one gone = %d, %v; want 1", n, err)
 	}
-	m.setLifetimeFn = func(string, string, float64) error { return errors.New("casdoor down") }
-	if _, err := svc.ConvergeTokenLifetimes(ctx, ws); err == nil {
-		t.Error("a failed write was not reported")
+	// One that fails is reported, and does not keep the others back.
+	m.setLifetimeFn = func(_, name string, _ float64) error {
+		if name == "lk-acme-gone" {
+			return errors.New("casdoor refused")
+		}
+		return nil
+	}
+	if n, err := svc.ConvergeTokenLifetimes(ctx, ws); err == nil || n != 1 {
+		t.Errorf("with one failing = %d, %v; want 1 and an error", n, err)
 	}
 	// A workspace that manages no service accounts has nothing to do.
 	if _, err := svc.ConvergeTokenLifetimes(ctx, &workspace.Workspace{Slug: "acme", LakekeeperURL: "https://lk.example.com"}); !errors.Is(err, workspace.ErrLakekeeperUsersUnavailable) {

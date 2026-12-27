@@ -1103,8 +1103,9 @@ and `RotateUserSecret` are administrator-only (§ "Workspace administrators":
 the same `LookupRole` as the access-token administrator RPCs, so the Console
 offers them exactly to `ROLE_ADMIN`). A member is refused with
 `PERMISSION_DENIED` and an outage of the member directory with
-`UNAVAILABLE`, before Casdoor or Lakekeeper is touched and before the request
-is validated. Each of them hands its caller credentials or a grant: an
+`UNAVAILABLE`, before Casdoor or Lakekeeper is touched and before the service
+validates the role or name (the handler's required-field checks come
+first). Each of them hands its caller credentials or a grant: an
 `admin`-role account's secret is administration of the catalog, so a member
 who could make or rotate one could make themselves its administrator.
 `ListUsers` and `GetUser` stay open to every member and never carry a
@@ -1118,9 +1119,11 @@ that live one hour (`core.ServiceAccountTokenHours`, Casdoor's
 `expireInHours`); the client-credentials answer carries `expires_in` and no
 refresh token. Accounts made before 0.97.0 issued seven-day tokens: on start,
 workspace-api sets every `lk-<slug>-*` application whose lifetime is
-anything else to one hour, writing only that column (the same partial update
-as a rotation; the secret, client, role and version stay), and retries each
-minute until one pass succeeds. Tokens issued before keep their own expiry,
+anything else to one hour, and retries each minute until one pass succeeds.
+The update names that column and sends only the application's key and the
+lifetime: Casdoor 4.29 also stores every other field a body carries, so the
+application as read would write back a secret a concurrent rotation had just
+replaced. The secret, client, role and version stay. Tokens issued before keep their own expiry,
 so the seven-day window closes a week after the first start of 0.97.0.
 
 The holder fetches a new token when one expires. The clients that take a

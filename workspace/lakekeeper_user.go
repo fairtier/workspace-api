@@ -563,16 +563,23 @@ func (s *LakekeeperUserService) ConvergeTokenLifetimes(ctx context.Context, ws *
 		return 0, fmt.Errorf("list casdoor apps: %w", err)
 	}
 	changed := 0
+	var errs []error
 	for _, a := range apps {
 		if !isDataPlatformApp(ws.Slug, a.Name) || a.TokenLifetimeHours == core.ServiceAccountTokenHours {
 			continue
 		}
+		// Under the lock of the account writes, so no rotation of this
+		// process runs between its read and its write.
+		s.writes.Lock()
 		err := s.casdoorAppsFor(ws).SetAppTokenLifetime(ctx, ws.CasdoorOrg, a.Name, core.ServiceAccountTokenHours)
+		s.writes.Unlock()
 		switch {
 		case errors.Is(err, core.ErrUserNotFound):
 			continue // removed meanwhile
 		case err != nil:
-			return changed, fmt.Errorf("set token lifetime of %s: %w", a.Name, err)
+			// The others still converge; this one is tried again.
+			errs = append(errs, fmt.Errorf("set token lifetime of %s: %w", a.Name, err))
+			continue
 		}
 		changed++
 		if s.Logger != nil {
@@ -580,7 +587,7 @@ func (s *LakekeeperUserService) ConvergeTokenLifetimes(ctx context.Context, ws *
 				"from_hours", a.TokenLifetimeHours, "to_hours", core.ServiceAccountTokenHours)
 		}
 	}
-	return changed, nil
+	return changed, errors.Join(errs...)
 }
 
 // ConvergeTokenLifetimesOnce runs ConvergeTokenLifetimes until one pass

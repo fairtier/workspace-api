@@ -14,8 +14,9 @@ import (
 )
 
 // fakeCasdoorApps serves get-application and update-application for one
-// application, as Casdoor 4.29 does: an update writes the named columns
-// and the fields set in the body.
+// application. Casdoor 4.29 writes the named columns and every other
+// non-empty field of the body; the fake stores only the named columns, and
+// the tests check the body instead.
 type fakeCasdoorApps struct {
 	mu        sync.Mutex
 	app       map[string]any
@@ -134,8 +135,11 @@ func TestSetAppTokenLifetime_WritesOnlyThatColumn(t *testing.T) {
 	if len(f.query) != 1 || f.query[0] != "columns=expireInHours&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=expireInHours" {
 		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=expireInHours", f.query)
 	}
-	if f.body["expireInHours"] != float64(1) || f.body["clientSecret"] != "old" || f.body["clientId"] != "jane-client" {
-		t.Errorf("update body = %v", f.body)
+	// The key and the lifetime only: a secret read before a concurrent
+	// rotation must not be written back (Casdoor stores every field sent).
+	if len(f.body) != 4 || f.body["expireInHours"] != float64(1) || f.body["owner"] != "admin" ||
+		f.body["name"] != "lk-acme-jane" || f.body["organization"] != "customer-acme" {
+		t.Errorf("update body = %v, want owner, name, organization and expireInHours only", f.body)
 	}
 	if f.app["expireInHours"] != float64(1) {
 		t.Errorf("stored lifetime = %v", f.app["expireInHours"])

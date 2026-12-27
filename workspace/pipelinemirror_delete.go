@@ -49,11 +49,11 @@ func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string
 // holdRefusedMoves takes the refused moves out of missing and keeps their
 // pipelines (holdRefusedMove), and returns the files that are gone. A file
 // whose pipeline's dlt_name an untracked file carries was moved there, by a
-// move the restore pass refused. That is no missing file: it is sorted out
-// before the mass-deletion guard, which neither counts it nor holds it — a
-// hold would be written back by the next converge, beside the moved file,
-// and the refusal that keeps the old path empty would be lost. A row held
-// before (by a guard that did count it) becomes a refused move too.
+// move the restore pass refused. It is sorted out before the mass-deletion
+// guard, which counts it (st.refusedMoves) but never holds it: a hold would
+// be written back by the next converge, beside the moved file, and the
+// refusal that keeps the old path empty would be lost. A row a guard held
+// before becomes a refused move too.
 func (m *PipelineMirror) holdRefusedMoves(ctx context.Context, st *pipelineAdoptState, missing []missingFile) ([]missingFile, error) {
 	if len(missing) == 0 {
 		return nil, nil
@@ -68,6 +68,7 @@ func (m *PipelineMirror) holdRefusedMoves(ctx context.Context, st *pipelineAdopt
 		if p := st.pipeline(id); p != nil {
 			if to, ok := movedTo[p.DltName]; ok {
 				m.holdRefusedMove(ctx, p, f.path, to, st.renders[id])
+				st.refusedMoves++
 				continue
 			}
 		}
@@ -266,7 +267,7 @@ func (m *PipelineMirror) guardMassDeletion(ctx context.Context, customerSlug str
 			held[f.id] = true
 		}
 	}
-	hold := filesToHold(missing, st.savedMissing)
+	hold := filesToHold(missing, st.savedMissing+st.refusedMoves)
 	for _, f := range hold {
 		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, PipelineID(f.id), true, false); err != nil {
 			// Not persisted, not archived: the pass stops here and the next

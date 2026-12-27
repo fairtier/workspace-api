@@ -122,6 +122,11 @@ type pipelineAdoptState struct {
 	// savedMissing is 1 when the saved pipeline's own file is gone: it is
 	// not deleted, but it still counts toward the mass-deletion guard.
 	savedMissing int
+	// refusedMoves counts the files gone by a refused move
+	// (holdRefusedMoves): never deleted nor held, but they count toward the
+	// guard, as a reset that drops two files is no single removal for
+	// carrying an old copy of one of them.
+	refusedMoves int
 	// connections is the workspace's connections, listed once a file needs
 	// them (adoptConnections).
 	connections *connectionIndex

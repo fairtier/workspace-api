@@ -546,9 +546,9 @@ func TestGitDeletion_RefusedMoveKeepsThePipeline(t *testing.T) {
 	})
 }
 
-// A refused move is no missing file: the mass-deletion guard neither counts
-// nor holds it, so it stays refused, its old file is not written back, and
-// another file removed in the same commit is judged on its own.
+// A refused move counts toward the mass-deletion guard but is never held, so
+// it stays refused and its old file is not written back; another file
+// removed in the same commit is held, as two missing files are.
 func TestGitDeletion_RefusedMoveIsNotHeld(t *testing.T) {
 	refusedRow := func(t *testing.T, f *boxFixture, id workspace.PipelineID, path string) {
 		t.Helper()
@@ -578,15 +578,21 @@ func TestGitDeletion_RefusedMoveIsNotHeld(t *testing.T) {
 			t.Fatal("a move to a refused file archived the pipeline")
 		}
 		refusedRow(t, f, orders.ID, "pipelines/orders.yaml")
-		if f.live(t, beta.ID) {
-			t.Error("the one file removed beside a refused move was held, not deleted")
+		if !f.live(t, beta.ID) {
+			t.Error("a file removed beside a refused move was deleted, not held")
 		}
-		if n := f.notes.titled("Pipeline files removed: nothing deleted"); n != 0 {
-			t.Errorf("mass deletion notified %d times, want none", n)
+		if row, _ := f.pipelineRender(t, beta.ID); !row.DeletionHeld {
+			t.Errorf("beta's render row = %+v, want held", row)
+		}
+		if n := f.notes.titled("Pipeline files removed: nothing deleted"); n != 1 {
+			t.Errorf("mass deletion notified %d times, want once", n)
 		}
 		converge(t, f)
 		if _, back := repo["pipelines/orders.yaml"]; back {
 			t.Fatal("a converge wrote the moved file back to its old path")
+		}
+		if _, back := repo["pipelines/beta.yaml"]; !back {
+			t.Error("the converge did not write the held file back")
 		}
 	})
 

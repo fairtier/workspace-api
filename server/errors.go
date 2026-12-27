@@ -64,6 +64,7 @@ var domainErrorCodes = []struct {
 	{workspace.ErrSourceTestUnsupported, connect.CodeFailedPrecondition},
 	{workspace.ErrAccessTokenNotFound, connect.CodeNotFound},
 	{workspace.ErrNotWorkspaceAdmin, connect.CodePermissionDenied},
+	{workspace.ErrServiceAccountNotAdmin, connect.CodePermissionDenied},
 	{workspace.ErrNotMember, connect.CodePermissionDenied},
 	{workspace.ErrMembersUnavailable, connect.CodeUnavailable},
 }

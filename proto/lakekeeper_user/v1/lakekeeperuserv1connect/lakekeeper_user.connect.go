@@ -78,8 +78,8 @@ type LakekeeperUserServiceClient interface {
 	// the old one stops working when the new one is stored (the identity
 	// provider keeps one secret per client, so there is no overlap). The id,
 	// the client id, the role and the warehouse stay. Access tokens already
-	// issued with the old secret stay valid until they expire. Moves the
-	// account's version.
+	// issued with the old secret stay valid until they expire (at most an
+	// hour). Moves the account's version.
 	RotateUserSecret(context.Context, *connect.Request[v1.RotateUserSecretRequest]) (*connect.Response[v1.RotateUserSecretResponse], error)
 }
 
@@ -199,8 +199,8 @@ type LakekeeperUserServiceHandler interface {
 	// the old one stops working when the new one is stored (the identity
 	// provider keeps one secret per client, so there is no overlap). The id,
 	// the client id, the role and the warehouse stay. Access tokens already
-	// issued with the old secret stay valid until they expire. Moves the
-	// account's version.
+	// issued with the old secret stay valid until they expire (at most an
+	// hour). Moves the account's version.
 	RotateUserSecret(context.Context, *connect.Request[v1.RotateUserSecretRequest]) (*connect.Response[v1.RotateUserSecretResponse], error)
 }
 

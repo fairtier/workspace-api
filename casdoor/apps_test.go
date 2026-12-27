@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -13,8 +14,9 @@ import (
 )
 
 // fakeCasdoorApps serves get-application and update-application for one
-// application, as Casdoor 4.29 does: an update writes the named columns
-// and the fields set in the body.
+// application. Casdoor 4.29 writes the named columns and every other
+// non-empty field of the body; the fake stores only the named columns, and
+// the tests check the body instead.
 type fakeCasdoorApps struct {
 	mu        sync.Mutex
 	app       map[string]any
@@ -50,7 +52,9 @@ func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			answer(f.updateAns)
 			return
 		}
-		f.app["clientSecret"] = f.body["clientSecret"]
+		for _, col := range strings.Split(r.URL.Query().Get("columns"), ",") {
+			f.app[col] = f.body[col]
+		}
 		answer("Affected")
 	default:
 		http.NotFound(w, r)
@@ -118,5 +122,51 @@ func TestSetAppSecret_ReadBackMismatch(t *testing.T) {
 	f.updateAns = "Affected" // answers Affected without storing it
 	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane", "new"); err == nil {
 		t.Error("a secret Casdoor does not hold was reported stored")
+	}
+}
+
+// The lifetime is written as the secret is: the one column, the rest of the
+// application as read.
+func TestSetAppTokenLifetime_WritesOnlyThatColumn(t *testing.T) {
+	f, m := newFakeApps(t)
+	if err := m.SetAppTokenLifetime(t.Context(), "customer-acme", "lk-acme-jane", core.ServiceAccountTokenHours); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.query) != 1 || f.query[0] != "columns=expireInHours&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=expireInHours" {
+		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=expireInHours", f.query)
+	}
+	// The key and the lifetime only: a secret read before a concurrent
+	// rotation must not be written back (Casdoor stores every field sent).
+	if len(f.body) != 4 || f.body["expireInHours"] != float64(1) || f.body["owner"] != "admin" ||
+		f.body["name"] != "lk-acme-jane" || f.body["organization"] != "customer-acme" {
+		t.Errorf("update body = %v, want owner, name, organization and expireInHours only", f.body)
+	}
+	if f.app["expireInHours"] != float64(1) {
+		t.Errorf("stored lifetime = %v", f.app["expireInHours"])
+	}
+	f, m = newFakeApps(t)
+	if err := m.SetAppTokenLifetime(t.Context(), "customer-other", "lk-acme-jane", 1); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+		t.Errorf("another organization's app: err = %v, updates %v", err, f.query)
+	}
+	f, m = newFakeApps(t)
+	f.updateAns = "Affected" // without storing it
+	if err := m.SetAppTokenLifetime(t.Context(), "customer-acme", "lk-acme-jane", 1); err == nil {
+		t.Error("a lifetime Casdoor does not hold was reported stored")
+	}
+}
+
+// ListApps reports each application's token lifetime.
+func TestListApps_TokenLifetime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "data": []map[string]any{
+			{"name": "lk-acme-jane", "clientId": "j", "grantTypes": []string{"client_credentials"}, "expireInHours": 168},
+			{"name": "acme-console", "clientId": "c", "grantTypes": []string{"authorization_code"}, "expireInHours": 168},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	m := &AppManager{Endpoint: srv.URL, ClientID: "admin-id", ClientSecret: "admin-secret"}
+	apps, err := m.ListApps(t.Context(), "customer-acme")
+	if err != nil || len(apps) != 1 || apps[0].Name != "lk-acme-jane" || apps[0].TokenLifetimeHours != 168 {
+		t.Errorf("ListApps = %+v, %v", apps, err)
 	}
 }

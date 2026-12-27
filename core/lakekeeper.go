@@ -70,4 +70,14 @@ type CasdoorApp struct {
 	Name         string
 	ClientID     string
 	ClientSecret string
+	// TokenLifetimeHours is how long the access tokens it issues live
+	// (Casdoor's expireInHours).
+	TokenLifetimeHours float64
 }
+
+// ServiceAccountTokenHours is the lifetime of a service account's access
+// token. Its holder uses client credentials and asks for a new token when
+// one expires, so a short lifetime costs one token request an hour, and
+// bounds how long a token issued before a rotation keeps working:
+// Lakekeeper checks a token's signature and expiry, never Casdoor.
+const ServiceAccountTokenHours = 1

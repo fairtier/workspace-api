@@ -783,7 +783,8 @@ A workspace defines one administrative role, its Casdoor's
 organization-administrator flag (docs/mcp.md § "Administering access tokens"
 says who has it). Every administrator-only RPC (`PurgePipeline`, the
 workspace-wide access-token RPCs, the failure webhook's `SetAlertWebhook`,
-`DeleteAlertWebhook` and `TestAlertWebhook`) asks the workspace's Casdoor through one
+`DeleteAlertWebhook` and `TestAlertWebhook`, and the catalog service
+accounts' `AddUser`, `UpdateUser`, `RemoveUser` and `RotateUserSecret`) asks the workspace's Casdoor through one
 lookup, `workspace.LookupRole`, before it acts, and `member.v1.MemberService/WhoAmI`
 returns that same lookup's answer, so a client that offers an action only to
 `ROLE_ADMIN` offers it exactly to the people the server lets do it:
@@ -1052,7 +1053,7 @@ Per resource, what this adds:
   (role and warehouse in place; the client and its secret stay), the
   account's `client_id` and `version` in every read, `expected_version` on
   `RemoveUser`. A person's act only, never an access token's, like the rest
-  of the service. See § "Catalog service accounts" below for the name rule
+  of the service, and since 0.98.0 an administrator's. See § "Catalog service accounts" below for the name rule
   and `RotateUserSecret`.
 
 ### Catalog service accounts
@@ -1084,20 +1085,59 @@ untouched; the version moves.
 - **No overlap.** Casdoor keeps one secret per application, so the old one
   stops working the moment the new one is stored. Swap it in the tool that
   uses it right after the rotation.
-- **Tokens already issued stay valid until they expire** (168 hours for a
-  service account's application): Lakekeeper checks a token's signature, not
-  Casdoor. A leaked secret is closed by a rotation; a leaked *token* only by
-  removing the account (its principal and grants go with it).
+- **Tokens already issued stay valid until they expire**, at most an hour
+  (§ "Token lifetime" below): Lakekeeper checks a token's signature, not
+  Casdoor. A leaked secret is closed by a rotation; a leaked *token* stops
+  working when it expires, or at once when the account is removed (its
+  principal and grants go with it).
 - **Audit.** One `credential` event, `lakekeeper_user.rotate_secret`, with
   the account's id and the version before and after. The secret is never in
   it: the response's `client_secret` is `[debug_redact = true]` and the trail
   reads only a response's resource id and version.
 - If the call fails after Casdoor stored the new secret (the answer lost on
   the way), the account holds a secret nobody saw: rotate again.
-- **Who may.** Any member of the workspace who may manage service accounts
-  at all (as for `AddUser`, `UpdateUser` and `RemoveUser`, no role is
-  checked) may rotate any of them, an `admin`-role account's included, and
-  so learn its new secret. Never an access token.
+- **Who may.** A workspace administrator, as for every change below.
+
+**Who may change them.** Since 0.98.0 `AddUser`, `UpdateUser`, `RemoveUser`
+and `RotateUserSecret` are administrator-only (§ "Workspace administrators":
+the same `LookupRole` as the access-token administrator RPCs, so the Console
+offers them exactly to `ROLE_ADMIN`). A member is refused with
+`PERMISSION_DENIED` and an outage of the member directory with
+`UNAVAILABLE`, before Casdoor or Lakekeeper is touched and before the service
+validates the role or name (the handler's required-field checks come
+first). Each of them hands its caller credentials or a grant: an
+`admin`-role account's secret is administration of the catalog, so a member
+who could make or rotate one could make themselves its administrator.
+`ListUsers` and `GetUser` stay open to every member and never carry a
+secret. No access token reaches any of them (the service is on the refused
+side of `accessTokenRPCs` and its handlers call `refuseAccessToken`), and no
+MCP tool does, so neither a script nor an agent can mint catalog
+credentials.
+
+**Token lifetime.** A service account's application issues access tokens
+that live one hour (`core.ServiceAccountTokenHours`, Casdoor's
+`expireInHours`); the client-credentials answer carries `expires_in` and no
+refresh token. Accounts made before 0.98.0 issued seven-day tokens: on start,
+workspace-api sets every `lk-<slug>-*` application whose lifetime is
+anything else to one hour, and retries each minute until one pass succeeds.
+The update names that column and sends only the application's key and the
+lifetime: Casdoor 4.29 also stores every other field a body carries, so the
+application as read would write back a secret a concurrent rotation had just
+replaced. The secret, client, role and version stay. Tokens issued before keep their own expiry,
+so the seven-day window closes a week after the first start of 0.98.0.
+
+The holder fetches a new token when one expires. The clients that take a
+client id and secret for an Iceberg REST catalog do that themselves: the
+Iceberg Java client (Spark, Trino, Flink) refreshes before expiry; PyIceberg
+retries a call refused with 401 with a new token, and its `oauth2` auth
+manager also refreshes before expiry; DuckDB's `iceberg` extension refreshes
+before expiry and on a 401 in builds since February 2026 (duckdb-iceberg
+#723), while an older build keeps the token it fetched when the secret was
+made, so a session open longer than an hour must re-create the secret (or
+`ATTACH` again). A tool handed a bare access token instead of the client pair
+cannot refresh it: give it the pair. Nothing on the workspace itself uses
+these accounts (DuckFlight, dbt, Rill and the worker have clients of their
+own).
 - **OAuth client**: `version`, `client_secret_fingerprint`, and
   `expected_version` on Set and Delete.
 - **Push mirror**: `remote_username`, `remote_password_fingerprint`,

@@ -252,11 +252,19 @@ render. What the schema says:
   `*`, values, ranges, lists and steps, month and weekday names in any case,
   no `@daily` shortcuts and no seconds field (`ValidateCronSchedule`, the
   rule the Console's cron editor keeps). The schema carries it as a pattern;
-  a range that runs backwards (`6-2`) is refused by the validator alone. An
+  a range that runs backwards (`6-2`) is refused by the validator alone. A
+  file the pattern refuses is refused with the validator's reason (an
+  `@daily` with the five-field expression to write instead, `0 0 * * *`),
+  not the pattern's "does not have the expected form" (0.92.0). An
   API save, an adopted edit, an import and a move are held to it alike.
+  dlt-worker 0.40.0 and later hold every schedule to the same rule (the
+  published pattern), so a file refused for its schedule does not run there
+  either.
   Pipelines' and transformations' schedules were not checked before
   (workflows' always were): a row saved then with a schedule only the
-  worker's croniter reads keeps running, and its next save must fix it, a
+  worker's croniter reads kept running until dlt-worker 0.40.0, which stops
+  firing it (pipeline file, transformation or workflow alike); its next save
+  must fix it, a
   save that only disables it (the MCP `update_pipeline` with `enabled:
   false`) included. Spaces and tabs around a schedule are trimmed, and a
   blank one is none.
@@ -575,7 +583,12 @@ a late report by `dlt_name` then reaches.
   live under its old name with its history, and the user is told once (once
   per process: a restart may tell again). It
   reads `deletion_pending` and `deletion_refused`, and no converge writes the
-  old file back over the commit that moved it. Fixing the moved file
+  old file back over the commit that moved it. The mass-deletion guard (below)
+  counts a refused move as a missing file but never holds it, however many
+  files the same commit removes or moves, so it stays refused (0.92.0;
+  before, a second missing file turned it into a hold, and the next converge
+  wrote the old file back beside the moved one). dlt-worker 0.40.0
+  and later do not run the moved file under its new name meanwhile. Fixing the moved file
   completes the move; removing it as well lets the deletion through on the
   next pass. A file is taken for the move when it carries the pipeline's
   `dlt_name`, read from any plain YAML mapping, valid against the schema or
@@ -1423,6 +1436,12 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.92.0 (a schedule refused with the validator's reason; a refused move
+counted by the mass-deletion guard but never held) adds no migration:
+rolling back to 0.91.x is the older binary alone. A row a 0.92.0 guard left refused for a move stays
+refused under the older binary, which a second missing file can again turn
+into a hold.
 
 Which schema a database is at is `HealthService/Check`'s `schema_version`
 (0.91.0 and later), read from `schema_migrations`; it is absent when unknown

@@ -30,7 +30,10 @@ import (
 //   - A refused move (pipelines). An untracked file carrying the pipeline's
 //     dlt_name is its file moved, by a move the restore pass refused; the
 //     deletion is refused as a reference's is, until that file is fixed
-//     (the move completes) or removed (pipelinemirror_delete.go).
+//     (the move completes) or removed (pipelinemirror_delete.go). A refused
+//     move is sorted out before the guard, which counts it but never holds
+//     it, so it stays refused and its old file is not written back however
+//     many other files go missing.
 //   - A save of that same resource, which is newer intent (savedResource).
 //
 // A single missing file goes through at once. A tree listing cannot tell a

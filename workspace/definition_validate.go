@@ -161,11 +161,39 @@ func retiredKeyReason(kind DefinitionKind, doc any) string {
 
 // schemaReason is why doc, a file of kind, fails its schema, or "".
 func schemaReason(kind DefinitionKind, doc any) (string, error) {
-	_, msg, err := checkSchema(string(kind), doc)
+	field, msg, err := checkSchema(string(kind), doc)
 	if err != nil || msg == "" {
 		return "", err
 	}
+	if hint := scheduleProblem(field, doc); hint != "" {
+		msg = hint
+	}
 	return fmt.Sprintf("it is not a valid %s file (schema %s): %s", kind, kind.SchemaFileName(), msg), nil
+}
+
+// scheduleProblem is ValidateCronSchedule's reason for the schedule of doc
+// when the schema refused it there (field "schedule"), or "". The schema's
+// pattern was built from the validator's rule (cronPattern) but can only say
+// that the value does not have the expected form; the validator says what is
+// wrong, and for an @shortcut gives the five-field expression to write
+// instead. A schedule is no secret, so naming it is fine.
+func scheduleProblem(field string, doc any) string {
+	if field != "schedule" {
+		return ""
+	}
+	top, _ := doc.(map[string]any)
+	s, ok := top["schedule"].(string)
+	if !ok {
+		return ""
+	}
+	err := ValidateCronSchedule(trimSchedule(s))
+	if err == nil {
+		return ""
+	}
+	if msg := err.Error(); strings.HasPrefix(msg, "schedule ") {
+		return msg
+	}
+	return "schedule: " + err.Error()
 }
 
 // parseDefinitionFile checks content (checkDefinitionFile) and decodes it

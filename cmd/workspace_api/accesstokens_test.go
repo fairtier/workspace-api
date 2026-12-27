@@ -52,7 +52,7 @@ func TestLoadAccessTokensConfig(t *testing.T) {
 // manage tokens follow the token switch, with MCP off as with it on; every
 // token rule holds either way.
 func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
-	const admin, member core.UserID = "admin-1", "member-1"
+	const admin, admin2, member core.UserID = "admin-1", "admin-2", "member-1"
 	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com", CasdoorOrg: "acme"}
 	cases := []struct {
 		name   string
@@ -69,6 +69,7 @@ func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			members := &workspace.StaticMemberDirectory{Members: []workspace.Member{
 				{Subject: admin, Name: "admin", Admin: true},
+				{Subject: admin2, Name: "admin2", Admin: true},
 				{Subject: member, Name: "member"},
 			}}
 			store := &workspace.MemoryAccessTokenStore{}
@@ -97,6 +98,7 @@ func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
 			}
 			buildMCP(tc.mcp, slog.New(slog.DiscardHandler), ws, srv, core.UserAuth{}, mcpserver.Backends{}, nil)(mux)
 			web := httptest.NewServer(mux)
+			t.Cleanup(web.Close)
 			mcpCode := func() int {
 				resp, err := web.Client().Post(web.URL+"/mcp", "application/json", strings.NewReader("{}"))
 				if err != nil {
@@ -105,10 +107,9 @@ func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
 				_ = resp.Body.Close()
 				return resp.StatusCode
 			}
-			if want := map[bool]int{false: http.StatusNotFound, true: http.StatusUnauthorized}[tc.mcp.Enabled]; mcpCode() != want {
-				t.Errorf("/mcp answered %d, want %d (MCP %v)", mcpCode(), want, tc.mcp.Enabled)
+			if want, got := map[bool]int{false: http.StatusNotFound, true: http.StatusUnauthorized}[tc.mcp.Enabled], mcpCode(); got != want {
+				t.Errorf("/mcp answered %d, want %d (MCP %v)", got, want, tc.mcp.Enabled)
 			}
-			t.Cleanup(web.Close)
 			pipelines := pipelinev1connect.NewPipelineServiceClient(web.Client(), web.URL)
 			tokenAPI := accesstokenv1connect.NewAccessTokenServiceClient(web.Client(), web.URL)
 
@@ -158,22 +159,24 @@ func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
 			if _, err := tokenAPI.ListAccessTokens(ctx, req); connect.CodeOf(err) != connect.CodePermissionDenied {
 				t.Errorf("token on AccessTokenService = %v, want PermissionDenied", err)
 			}
-			// The owner must still be a member; the workspace's token has none.
+			// The owner must still be a member; the workspace's token has
+			// none, so it outlives the administrator who created it.
 			members.Remove(member)
+			members.Remove(admin)
 			if err := listPipelines(pipelines, personal); connect.CodeOf(err) != connect.CodeUnauthenticated {
 				t.Errorf("removed owner's token = %v, want Unauthenticated", err)
 			}
 			if err := listPipelines(pipelines, owned); connect.CodeOf(err) != connect.CodeUnimplemented {
-				t.Errorf("workspace token after its creator's colleague left = %v, want admitted", err)
+				t.Errorf("workspace token after its creator left = %v, want admitted", err)
 			}
-			// An administrator revokes the workspace's token.
-			list, err := srv.Service.ListWorkspaceAccessTokens(ctx, admin)
+			// Another administrator revokes the workspace's token.
+			list, err := srv.Service.ListWorkspaceAccessTokens(ctx, admin2)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, tok := range list {
 				if tok.WorkspaceOwned() {
-					if err := srv.Service.RevokeWorkspaceAccessToken(ctx, admin, tok.ID); err != nil {
+					if err := srv.Service.RevokeWorkspaceAccessToken(ctx, admin2, tok.ID); err != nil {
 						t.Fatal(err)
 					}
 				}

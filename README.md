@@ -124,7 +124,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `WORKSPACE_DUCKFLIGHT_URL`, `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` | | Flight SQL endpoint backing the query service. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | | Optional DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`. SQL written by an agent through MCP runs with it, in DuckFlight's locked-down read-only session; without it that SQL uses the token above plus the read-only request header. The Console's SQL editor never uses it. See [docs/mcp.md](./docs/mcp.md#read-only-sql). |
 | `WORKSPACE_RILL_URL`, `WORKSPACE_CUBE_URL` | | Browser-facing UI URLs of the Rill / Cube apps, published to the Console via the bootstrap document while the app is enabled. Default to `https://rill.<domain>` / `https://cube.<domain>`. |
-| `WORKSPACE_GITEA_WEBHOOK_URL` | | Address the workspace's Gitea delivers its push webhooks to: this process's `POST /webhooks/gitea/push`, as Gitea reaches it (in-cluster, e.g. `http://workspace-api:8080/webhooks/gitea/push`; Gitea's `[security] ALLOWED_HOST_LIST` must admit its host). The process makes and keeps one webhook per repository with it ([who pushed](#the-audit-trail)); unset, it makes none and git edits are recorded without who pushed them. `GIT_PUSH_WEBHOOK_ENSURE_INTERVAL` (default `10m`) sets how often a deleted or disabled hook is put back. Since 0.100.0. |
+| `WORKSPACE_GITEA_WEBHOOK_URL` | | Address the workspace's Gitea delivers its push webhooks to: this process's `POST /webhooks/gitea/push`, as Gitea reaches it (in-cluster, e.g. `http://workspace-api:8080/webhooks/gitea/push`; Gitea's `[security] ALLOWED_HOST_LIST` must admit its host). The process makes and keeps one webhook per repository with it ([who pushed](#the-audit-trail)); unset, it makes none and git edits are recorded without who pushed them. `GIT_PUSH_WEBHOOK_ENSURE_INTERVAL` (default `10m`) sets how often a deleted or disabled hook is put back. Since 0.101.0. |
 | `WORKSPACE_GITEA_WEB_URL` | | Browser-facing address of the workspace's Gitea, published in the bootstrap document as `gitea_web_url` beside `gitea_owner` (the user the repositories belong to), so the Console links a commit to `<gitea_web_url>/<gitea_owner>/<repo>/commit/<sha>`. Defaults to `https://git.<domain>`. Never dialed: the address this process dials is `WORKSPACE_GITEA_URL`, which may be in-cluster. Since 0.90.0. |
 | `WORKSPACE_RILL_RUNTIME_URL` | | Address this process dials for the editing Rill instance's runtime API, e.g. `http://rill:9009` in-cluster. Dial-only: nothing advertises it. After a save to the `rill` repo, the dashboard status check asks Rill whether it loaded the file (see [docs/dashboards.md](./docs/dashboards.md)); unset, every answer is "unavailable" and saves are unaffected. |
 | `WORKSPACE_S3_*` | | Object storage for uploads and snapshots: `ENDPOINT`, `REGION`, `BUCKET`, `KEY_PREFIX`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`. The machine status also lists the machine's backups under `backups/` in this bucket with this key. |
@@ -1658,8 +1658,8 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-0.100.0 (who pushed: the push webhooks, `pusher` in the audit detail;
-§ "The audit trail") adds `000034_git_pushes`: rolling back to 0.99.x is one
+0.101.0 (who pushed: the push webhooks, `pusher` in the audit detail;
+§ "The audit trail") adds `000034_git_pushes`: rolling back to 0.100.x is one
 down migration, then the older binary. The down drops `git_push_webhooks`
 (the hooks' ids and secrets) and keeps `git_pushes` and its rows, the trail's
 evidence, like `audit_events`; the older release never reads it. The hooks

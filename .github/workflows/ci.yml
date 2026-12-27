@@ -159,6 +159,21 @@ jobs:
           git add -N workspace/restapischema workspace/testdata/rest_api
           git diff --exit-code -- workspace/restapischema workspace/testdata/rest_api
 
+  # Every recorded transformation draft (llm/testdata/transformation_drafts),
+  # built with the worker's dbt against a local Iceberg catalog: a second run
+  # must change nothing, and after new source data the models must equal a
+  # full rebuild (docs/transformation-drafts.md).
+  draft-idempotency:
+    name: Drafts are safe to run twice
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build every draft twice
+        run: scripts/draft-idempotency/run.sh
+
   govulncheck:
     name: Vulnerability scan
     runs-on: ubuntu-latest

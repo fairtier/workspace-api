@@ -1,0 +1,25 @@
+{
+  "prompt": "Customer lifetime value: total spend and number of orders per customer, with the customer's name and country.",
+  "model_output": {
+    "status": "ok",
+    "name": "Customer lifetime value",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/staging/stg_orders.sql",
+        "content": "-- One row per order: the latest version of each order id.\nselect\n    id as order_id,\n    customer_id,\n    lower(status) as status,\n    amount,\n    created_at\nfrom {{ source('shop', 'orders') }}\nqualify row_number() over (\n    partition by id\n    order by updated_at desc, _dlt_load_id desc\n) = 1\n"
+      },
+      {
+        "path": "models/marts/customer_ltv.sql",
+        "content": "with customers as (\n    select\n        id as customer_id,\n        name as customer_name,\n        country\n    from {{ source('shop', 'customers') }}\n    qualify row_number() over (partition by id order by _dlt_load_id desc) = 1\n),\n\norder_totals as (\n    select\n        customer_id,\n        count(*) as order_count,\n        sum(amount) as total_spend,\n        min(created_at) as first_order_at,\n        max(created_at) as last_order_at\n    from {{ ref('stg_orders') }}\n    where status = 'completed'\n    group by customer_id\n)\n\nselect\n    c.customer_id,\n    c.customer_name,\n    c.country,\n    coalesce(o.order_count, 0) as order_count,\n    coalesce(o.total_spend, 0) as total_spend,\n    o.first_order_at,\n    o.last_order_at\nfrom customers c\nleft join order_totals o on o.customer_id = c.customer_id\n"
+      },
+      {
+        "path": "models/marts/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: stg_orders\n    description: Latest version of each order from shop.orders.\n    columns:\n      - name: order_id\n        data_tests:\n          - unique\n          - not_null\n  - name: customer_ltv\n    description: Lifetime spend and order count per customer, with name and country.\n    columns:\n      - name: customer_id\n        data_tests:\n          - unique\n          - not_null\n      - name: order_count\n        data_tests:\n          - not_null\n      - name: total_spend\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Table models over shop.orders and shop.customers: orders are deduplicated to their latest version, and only status 'completed' counts toward spend and order count (adjust the filter if other statuses should count). Every customer appears, with 0 for those without completed orders.",
+    "unsupported_reason": ""
+  }
+}

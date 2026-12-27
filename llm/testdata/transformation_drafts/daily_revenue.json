@@ -1,0 +1,25 @@
+{
+  "prompt": "Daily revenue from completed orders, one row per day.",
+  "model_output": {
+    "status": "ok",
+    "name": "Daily revenue",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/staging/stg_orders.sql",
+        "content": "-- One row per order: the latest version of each order id.\nselect\n    id as order_id,\n    customer_id,\n    lower(status) as status,\n    amount,\n    created_at,\n    updated_at\nfrom {{ source('shop', 'orders') }}\nqualify row_number() over (\n    partition by id\n    order by updated_at desc, _dlt_load_id desc\n) = 1\n"
+      },
+      {
+        "path": "models/marts/daily_revenue.sql",
+        "content": "select\n    cast(created_at as date) as order_date,\n    count(*) as completed_orders,\n    sum(amount) as revenue\nfrom {{ ref('stg_orders') }}\nwhere status = 'completed'\ngroup by 1\norder by 1\n"
+      },
+      {
+        "path": "models/marts/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: stg_orders\n    description: Latest version of each order from shop.orders.\n    columns:\n      - name: order_id\n        data_tests:\n          - unique\n          - not_null\n      - name: status\n        data_tests:\n          - not_null\n  - name: daily_revenue\n    description: Revenue from completed orders, one row per order date.\n    columns:\n      - name: order_date\n        data_tests:\n          - unique\n          - not_null\n      - name: revenue\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Builds from shop.orders as table models: stg_orders keeps the latest version per order id, and daily_revenue sums amount per created_at date for orders whose status is 'completed' (confirm that is the status value your source uses). Dates are taken from created_at; switch to updated_at if revenue should count on the completion day.",
+    "unsupported_reason": ""
+  }
+}

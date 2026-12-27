@@ -1,0 +1,21 @@
+# The starter project a workspace seeds (workspace-gitops charts/dlt
+# seed-job.yaml), which every drafted model is built in.
+name: 'fairtier'
+version: '1.0.0'
+profile: 'fairtier'
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+
+flags:
+  use_catalogs_v2: true
+
+models:
+  fairtier:
+    +database: lake
+    +catalog_name: lake
+    +materialized: table
+    staging:
+      +schema: staging
+    marts:
+      +schema: marts

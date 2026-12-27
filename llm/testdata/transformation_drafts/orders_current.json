@@ -1,0 +1,21 @@
+{
+  "prompt": "Keep a current-state copy of orders: orders get updated when their status changes and the pipeline appends every new version, so I want one row per order id with its latest status, and I want it updated incrementally rather than rebuilt.",
+  "model_output": {
+    "status": "ok",
+    "name": "Orders current state",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/staging/orders_current.sql",
+        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='delete+insert',\n    unique_key='order_id'\n) }}\n\nselect\n    id as order_id,\n    customer_id,\n    status,\n    amount,\n    created_at,\n    updated_at,\n    _dlt_load_id\nfrom {{ source('shop', 'orders') }}\n{% if is_incremental() %}\nwhere _dlt_load_id > coalesce((select max(_dlt_load_id) from {{ this }}), '')\n{% endif %}\nqualify row_number() over (\n    partition by id\n    order by updated_at desc, _dlt_load_id desc\n) = 1\n"
+      },
+      {
+        "path": "models/staging/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: orders_current\n    description: One row per order id holding its latest version from shop.orders.\n    columns:\n      - name: order_id\n        data_tests:\n          - unique\n          - not_null\n      - name: status\n        data_tests:\n          - not_null\n      - name: updated_at\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Incremental with delete+insert on unique_key order_id: each run reads only order versions from dlt loads newer than the newest _dlt_load_id in the table, keeps the latest version per id (by updated_at), and replaces that order's row, so a rerun with no new load changes nothing. The filter uses _dlt_load_id rather than created_at because a status change keeps the creation date.",
+    "unsupported_reason": ""
+  }
+}

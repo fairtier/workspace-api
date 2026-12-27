@@ -1,0 +1,18 @@
+# The sources a workspace user declares for the corpus's warehouse
+# (llm/testdata/transformation_drafts/warehouse.txt). check.py adds this as
+# models/sources.yml unless a draft declares its own sources.
+version: 2
+
+sources:
+  - name: shop
+    database: lake
+    schema: shop
+    tables:
+      - name: customers
+      - name: orders
+      - name: order_items
+  - name: web
+    database: lake
+    schema: web
+    tables:
+      - name: events

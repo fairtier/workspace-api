@@ -1,0 +1,12 @@
+# The worker replaces the lake entry with its own at run time.
+catalogs:
+  - name: lake
+    type: iceberg_rest
+    table_format: iceberg
+    config:
+      duckdb:
+        endpoint: http://lakekeeper:8181/catalog
+        warehouse: demo
+        secret: lakekeeper
+        authorization_type: OAUTH2
+        access_delegation_mode: VENDED_CREDENTIALS

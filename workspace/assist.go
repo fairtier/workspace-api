@@ -176,7 +176,8 @@ type AssistService struct {
 
 // DraftTransformation turns prompt into a validated TransformationDraft for
 // the caller's tenant. Drafted files are constrained to models/ with .sql/.yml
-// extensions.
+// extensions, and every drafted model must be safe to run twice
+// (CheckIdempotentModels).
 func (s *AssistService) DraftTransformation(ctx context.Context, callerID core.UserID, prompt string) (_ *TransformationDraft, err error) {
 	defer func() { recordDraft(ctx, "transformation", err) }()
 
@@ -200,6 +201,9 @@ func (s *AssistService) DraftTransformation(ctx context.Context, callerID core.U
 		return nil, &ErrInvalidSourceConfig{Field: "name", Msg: "draft is missing a name"}
 	}
 	if err := validateDraftFiles(draft.Files, []string{"models/"}, []string{".sql", ".yml"}); err != nil {
+		return nil, err
+	}
+	if err := CheckIdempotentModels(draft.Files); err != nil {
 		return nil, err
 	}
 	return draft, nil

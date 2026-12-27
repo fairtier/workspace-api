@@ -1,0 +1,5 @@
+Warehouse schema (DuckDB; reference tables as "namespace"."table"):
+- shop.customers (id BIGINT, name VARCHAR, email VARCHAR, country VARCHAR, created_at TIMESTAMP WITH TIME ZONE, _dlt_load_id VARCHAR, _dlt_id VARCHAR)
+- shop.order_items (order_id BIGINT, product_id BIGINT, quantity BIGINT, unit_price DOUBLE, _dlt_load_id VARCHAR, _dlt_id VARCHAR)
+- shop.orders (id BIGINT, customer_id BIGINT, status VARCHAR, amount DOUBLE, created_at TIMESTAMP WITH TIME ZONE, updated_at TIMESTAMP WITH TIME ZONE, _dlt_load_id VARCHAR, _dlt_id VARCHAR)
+- web.events (event_id VARCHAR, user_id BIGINT, event_type VARCHAR, page VARCHAR, occurred_at TIMESTAMP WITH TIME ZONE, _dlt_load_id VARCHAR, _dlt_id VARCHAR)

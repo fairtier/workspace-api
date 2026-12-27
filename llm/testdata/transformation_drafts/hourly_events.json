@@ -1,0 +1,21 @@
+{
+  "prompt": "Hourly count of web events by event type. The events table is huge, so make it incremental.",
+  "model_output": {
+    "status": "ok",
+    "name": "Hourly web events by type",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/marts/hourly_events.sql",
+        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='delete+insert',\n    unique_key=['event_hour', 'event_type']\n) }}\n\n{% if is_incremental() %}\n-- Hours that received events in a load newer than anything already counted.\nwith touched_hours as (\n    select distinct date_trunc('hour', occurred_at) as event_hour\n    from {{ source('web', 'events') }}\n    where _dlt_load_id > coalesce((select max(max_dlt_load_id) from {{ this }}), '')\n)\n{% endif %}\n\nselect\n    date_trunc('hour', e.occurred_at) as event_hour,\n    e.event_type,\n    count(distinct e.event_id) as event_count,\n    max(e._dlt_load_id) as max_dlt_load_id\nfrom {{ source('web', 'events') }} e\nwhere e.occurred_at is not null\n{% if is_incremental() %}\n  and date_trunc('hour', e.occurred_at) in (select event_hour from touched_hours)\n{% endif %}\ngroup by 1, 2\n"
+      },
+      {
+        "path": "models/marts/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: hourly_events\n    description: Count of web events per hour and event type, maintained incrementally.\n    columns:\n      - name: event_hour\n        data_tests:\n          - not_null\n      - name: event_type\n        data_tests:\n          - not_null\n      - name: event_count\n        data_tests:\n          - not_null\n      - name: max_dlt_load_id\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Incremental with delete+insert on unique_key ['event_hour', 'event_type'] (the grain): each run finds the hours that got events in dlt loads newer than the newest max_dlt_load_id in the table, then recomputes those hours whole from web.events and replaces them, so late-arriving events are counted and a rerun with no new load changes nothing. Counts use distinct event_id so a re-delivered event is not counted twice.",
+    "unsupported_reason": ""
+  }
+}

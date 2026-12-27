@@ -255,3 +255,86 @@ func TestMigration000032_DownAndUp(t *testing.T) {
 		t.Fatalf("max_attempts after up again = %d, %v; want 0", maxAttempts, err)
 	}
 }
+
+// The transformation branch, and the runs the sweep's cancel must not
+// touch: a finished run, and a run of another pipeline than the step's.
+func TestWorkflowStore_SweptCancelLeavesOtherRuns(t *testing.T) {
+	fx := newWorkflowDBFixture(t)
+	ctx := context.Background()
+	svc := &workspace.WorkflowService{Workflows: fx.repo}
+	started := time.Now().Add(-time.Hour)
+	sweepCancel := func(name string, steps []workspace.WorkflowStep, srs []workspace.WorkflowStepRun) workspace.WorkflowRun {
+		t.Helper()
+		w := fx.createWorkflow(t, name, steps...)
+		runID := uuid.NewString()
+		if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &started, StepRuns: srs}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, runID, started, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: 24 * time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
+			t.Fatalf("sweep = %d, %v; want 1", n, err)
+		}
+		runs, err := fx.repo.ListWorkflowRuns(ctx, w.ID, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runs[0]
+	}
+
+	tr := &workspace.TransformationRun{TransformationID: fx.tr, Status: "running", StartedAt: &started}
+	if err := fx.repo.CreateTransformationRun(ctx, tr); err != nil {
+		t.Fatal(err)
+	}
+	run := sweepCancel("trcancel", []workspace.WorkflowStep{workspace.NewWorkflowStep(workspace.StepKindTransformation, string(fx.tr))},
+		[]workspace.WorkflowStepRun{{Position: 0, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Status: workspace.RunStatusRunning, StartedAt: &started, TransformationRunID: tr.ID}})
+	if got, err := fx.repo.GetTransformationRun(ctx, tr.ID); err != nil || got.Status != workspace.RunStatusCancelled {
+		t.Fatalf("step's transformation run = %+v, %v; want cancelled", got, err)
+	}
+	if sr := run.StepRuns[0]; sr.Status != workspace.RunStatusCancelled || sr.MaxAttempts != 1 {
+		t.Fatalf("swept step = %+v, want cancelled with max_attempts 1", sr)
+	}
+
+	finished := &workspace.PipelineRun{PipelineID: fx.pipe, Status: "success", StartedAt: &started}
+	if err := fx.repo.CreatePipelineRun(ctx, finished); err != nil {
+		t.Fatal(err)
+	}
+	foreign := &workspace.PipelineRun{PipelineID: fx.pipe2, Status: "running", StartedAt: &started}
+	if err := fx.repo.CreatePipelineRun(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	run = sweepCancel("othercancel",
+		[]workspace.WorkflowStep{workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)), workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe2))},
+		[]workspace.WorkflowStepRun{
+			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Status: workspace.RunStatusRunning, StartedAt: &started, PipelineRunID: finished.ID},
+		})
+	if got, err := fx.repo.GetPipelineRun(ctx, finished.ID); err != nil || got.Status != "success" {
+		t.Fatalf("a finished step run = %+v, %v; want success kept", got, err)
+	}
+	// The step the sweep adds as skipped gets its allowance too.
+	if len(run.StepRuns) != 2 || run.StepRuns[1].Status != workspace.RunStatusSkipped || run.StepRuns[1].MaxAttempts != 1 {
+		t.Fatalf("swept steps = %+v", run.StepRuns)
+	}
+	// A run of another pipeline than the step's is never touched (the
+	// report path refuses such a link; written past it here).
+	w := fx.createWorkflow(t, "foreigncancel", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)))
+	runID := uuid.NewString()
+	if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &started, StepRuns: []workspace.WorkflowStepRun{
+		{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Status: workspace.RunStatusRunning, StartedAt: &started},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.DB.ExecContext(ctx, `UPDATE workflow_step_runs SET pipeline_run_id = $1 WHERE workflow_run_id = $2`, foreign.ID, runID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, runID, started, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: 24 * time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
+		t.Fatalf("sweep = %d, %v; want 1", n, err)
+	}
+	if got, err := fx.repo.GetPipelineRun(ctx, foreign.ID); err != nil || got.Status != "running" {
+		t.Fatalf("another pipeline's run = %+v, %v; want running", got, err)
+	}
+}

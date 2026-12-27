@@ -117,7 +117,10 @@ the step that was running ends `cancelled`, and so does that step's own
 pipeline or transformation run if it is still `running`, in the sweep's
 transaction: it is not left for its own stuck sweep to fail and announce
 hours later. A final report of that run arriving afterwards still records its
-real outcome.
+real outcome. The trade-off: a worker that predates cancel is still running
+that step when the sweep ends it, so until its report lands the pipeline
+reads as having no active run, and a Run now meanwhile queues a second run,
+which that worker runs after the first.
 
 ### Step run deep links
 

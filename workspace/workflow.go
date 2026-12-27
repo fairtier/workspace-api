@@ -1247,6 +1247,7 @@ func endStuckRun(run *WorkflowRun, w *Workflow, msg string, now time.Time) {
 			})
 		}
 	}
+	fillMaxAttempts(run, w)
 }
 
 // ReportWorkflowRun records a workflow run's progress from the dlt-worker: an

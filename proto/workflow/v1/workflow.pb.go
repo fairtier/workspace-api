@@ -467,8 +467,9 @@ type WorkflowStepRun struct {
 	Attempt int32 `protobuf:"varint,12,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// How many attempts the step was allowed in this run: its retries + 1, as
 	// they were when the run executed (a snapshot, like name), so a later edit
-	// of the step's retries does not change what an old run says. 0 for runs
-	// recorded before it was kept (workspace-api 0.94.0).
+	// of the step's retries does not change what an old run says. 0 when it is
+	// unknown: runs recorded before it was kept (workspace-api 0.94.0), or a
+	// step whose target had left the workflow before the run reported it.
 	MaxAttempts   int32 `protobuf:"varint,13,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

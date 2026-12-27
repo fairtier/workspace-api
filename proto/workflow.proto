@@ -273,8 +273,9 @@ message WorkflowStepRun {
   int32 attempt = 12;
   // How many attempts the step was allowed in this run: its retries + 1, as
   // they were when the run executed (a snapshot, like name), so a later edit
-  // of the step's retries does not change what an old run says. 0 for runs
-  // recorded before it was kept (workspace-api 0.94.0).
+  // of the step's retries does not change what an old run says. 0 when it is
+  // unknown: runs recorded before it was kept (workspace-api 0.94.0), or a
+  // step whose target had left the workflow before the run reported it.
   int32 max_attempts = 13;
 }
 

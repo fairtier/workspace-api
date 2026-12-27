@@ -1319,6 +1319,14 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.82.0 (failure alerts once per run, sent off the request path; the
+pipeline stuck-run sweep announces) adds migration 000029, which adds the
+nullable `failure_announced_at` to `pipeline_runs` and `transformation_runs`
+and marks the runs already failed as announced. Its down migration drops the
+two columns and nothing else. Rolling back is that one down migration, then
+the older binary, which announces a failure on every failed report again, as
+before.
+
 0.81.0 (the failure webhook: `AlertWebhookService`, and
 failed runs of all three kinds POSTed to it) adds migration 000028, which
 creates `alert_webhooks` and nothing else. Its down migration drops that

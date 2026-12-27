@@ -44,10 +44,10 @@ type LakekeeperUserService struct {
 	Logger         *slog.Logger
 
 	// writes serializes UpdateUser, RotateUserSecret and RemoveUser: their
-	// version is checked
-	// against a read of Casdoor and Lakekeeper, which no write here can make
-	// conditional, so two of them interleaving could leave an account with
-	// no role, or one the other removed (one process serves a workspace).
+	// version is checked against a read of Casdoor and Lakekeeper, which no
+	// write here can make conditional, so two of them interleaving could
+	// leave an account with no role, or one the other removed (one process
+	// serves a workspace).
 	writes sync.Mutex
 }
 
@@ -131,7 +131,11 @@ func validateUserName(slug, name string) error {
 		return &ErrInvalidName{Field: "name", Msg: "name must be a DNS label: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters"}
 	}
 	if n := len(appName(slug, name)); n > maxAppNameLen {
-		return &ErrInvalidName{Field: "name", Msg: fmt.Sprintf("name is too long for this workspace: at most %d characters", len(name)-(n-maxAppNameLen))}
+		msg := "name is too long for this workspace"
+		if room := len(name) - (n - maxAppNameLen); room > 0 {
+			msg += fmt.Sprintf(": at most %d characters", room)
+		}
+		return &ErrInvalidName{Field: "name", Msg: msg}
 	}
 	return nil
 }

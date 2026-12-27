@@ -904,7 +904,9 @@ The three kinds whose state is mostly elsewhere (migration `000026`):
   version is derived from its state (id, role, warehouse, client id, and
   the client secret as an HMAC keyed with the workspace's Casdoor admin
   secret, so a version cannot be used to test guesses of a secret), so it
-  moves on any change made through any client, a rotated secret included.
+  moves on any change made through any client, a rotated secret included,
+  and every account's version moves once when that admin secret is
+  rotated.
   An account changed and changed back is at its old version again, which is
   the state the caller read: accepted, since a write against it changes
   what is there now. Since 0.96.0 every account's version moved once (the
@@ -1050,8 +1052,8 @@ Per resource, what this adds:
   (role and warehouse in place; the client and its secret stay), the
   account's `client_id` and `version` in every read, `expected_version` on
   `RemoveUser`. A person's act only, never an access token's, like the rest
-  of the service § "Catalog service accounts" below has the
-  name rule and `RotateUserSecret`.
+  of the service. See § "Catalog service accounts" below for the name rule
+  and `RotateUserSecret`.
 
 ### Catalog service accounts
 
@@ -1092,6 +1094,10 @@ untouched; the version moves.
   reads only a response's resource id and version.
 - If the call fails after Casdoor stored the new secret (the answer lost on
   the way), the account holds a secret nobody saw: rotate again.
+- **Who may.** Any member of the workspace who may manage service accounts
+  at all (as for `AddUser`, `UpdateUser` and `RemoveUser`, no role is
+  checked) may rotate any of them, an `admin`-role account's included, and
+  so learn its new secret. Never an access token.
 - **OAuth client**: `version`, `client_secret_fingerprint`, and
   `expected_version` on Set and Delete.
 - **Push mirror**: `remote_username`, `remote_password_fingerprint`,

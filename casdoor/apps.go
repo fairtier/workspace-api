@@ -96,8 +96,10 @@ func (m *AppManager) DeleteApp(_ context.Context, org, name string) error {
 // clientSecret column named: Casdoor's update then writes the columns
 // named and the fields that are set, which are the values just read, and
 // leaves every field this SDK does not know alone (the SDK's own
-// UpdateApplication writes all columns, zeroing those). It is read again
-// to confirm the new secret is what Casdoor holds.
+// UpdateApplication writes all columns, zeroing those). Casdoor's
+// "Affected" is the answer: the old secret is gone then, so a read-back
+// that fails must not lose the new one; only a read-back that shows
+// another secret is an error.
 func (m *AppManager) SetAppSecret(_ context.Context, org, name, secret string) error {
 	c := m.client(org)
 	app, err := c.GetApplication(name)
@@ -122,11 +124,7 @@ func (m *AppManager) SetAppSecret(_ context.Context, org, name, secret string) e
 	if resp.Data != "Affected" {
 		return fmt.Errorf("casdoor update application %q: not updated", name)
 	}
-	got, err := c.GetApplication(name)
-	if err != nil {
-		return fmt.Errorf("casdoor get application after update: %w", err)
-	}
-	if got == nil || got.ClientSecret != secret {
+	if got, err := c.GetApplication(name); err == nil && got != nil && got.ClientSecret != secret {
 		return fmt.Errorf("casdoor application %q does not hold the new secret after update", name)
 	}
 	return nil

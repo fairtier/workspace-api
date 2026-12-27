@@ -1,0 +1,122 @@
+package casdoor
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/fairtier/workspace-api/core"
+)
+
+// fakeCasdoorApps serves get-application and update-application for one
+// application, as Casdoor 4.29 does: an update writes the named columns
+// and the fields set in the body.
+type fakeCasdoorApps struct {
+	mu        sync.Mutex
+	app       map[string]any
+	updateAns string // "Affected" by default
+	failGet   bool   // every get after the first fails
+	gets      int
+	query     []string
+	body      map[string]any
+}
+
+func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	answer := func(data any) { _ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "data": data}) }
+	switch r.URL.Path {
+	case "/api/get-application":
+		f.gets++
+		if f.failGet && f.gets > 1 {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		if r.URL.Query().Get("id") != "admin/"+f.app["name"].(string) {
+			answer(nil)
+			return
+		}
+		answer(f.app)
+	case "/api/update-application":
+		f.query = append(f.query, r.URL.RawQuery)
+		b, _ := io.ReadAll(r.Body)
+		f.body = map[string]any{}
+		_ = json.Unmarshal(b, &f.body)
+		if f.updateAns != "" {
+			answer(f.updateAns)
+			return
+		}
+		f.app["clientSecret"] = f.body["clientSecret"]
+		answer("Affected")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func newFakeApps(t *testing.T) (*fakeCasdoorApps, *AppManager) {
+	f := &fakeCasdoorApps{app: map[string]any{
+		"owner": "admin", "name": "lk-acme-jane", "organization": "customer-acme",
+		"clientId": "jane-client", "clientSecret": "old", "tags": []string{"dcr"},
+		"grantTypes": []string{"client_credentials"}, "expireInHours": 168,
+	}}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return f, &AppManager{Endpoint: srv.URL, ClientID: "admin-id", ClientSecret: "admin-secret"}
+}
+
+func TestSetAppSecret_WritesOnlyTheSecretColumn(t *testing.T) {
+	f, m := newFakeApps(t)
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.query) != 1 || f.query[0] != "columns=clientSecret&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=clientSecret" {
+		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=clientSecret", f.query)
+	}
+	// The body is the application as read, with only the secret changed.
+	if f.body["clientSecret"] != "new" || f.body["clientId"] != "jane-client" || f.body["organization"] != "customer-acme" ||
+		f.body["expireInHours"] != float64(168) {
+		t.Errorf("update body = %v", f.body)
+	}
+	if tags, _ := f.body["tags"].([]any); len(tags) != 1 || tags[0] != "dcr" {
+		t.Errorf("update body lost the dcr tag: %v", f.body["tags"])
+	}
+}
+
+func TestSetAppSecret_Refusals(t *testing.T) {
+	_, m := newFakeApps(t)
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-gone", "new"); !errors.Is(err, core.ErrUserNotFound) {
+		t.Errorf("missing app: err = %v", err)
+	}
+	f, m := newFakeApps(t)
+	if err := m.SetAppSecret(t.Context(), "customer-other", "lk-acme-jane", "new"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+		t.Errorf("another organization's app: err = %v, updates %v", err, f.query)
+	}
+	f, m = newFakeApps(t)
+	f.updateAns = "Unaffected"
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane", "new"); err == nil {
+		t.Error("an unaffected update reported success")
+	}
+}
+
+// Once Casdoor says Affected the old secret is gone: a read-back that fails
+// must not turn the rotation into an error that loses the new secret.
+func TestSetAppSecret_ReadBackFailureIsNotAnError(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.failGet = true
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane", "new"); err != nil {
+		t.Errorf("err = %v, want success after Affected", err)
+	}
+}
+
+// A read-back that shows another secret is an error.
+func TestSetAppSecret_ReadBackMismatch(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.updateAns = "Affected" // answers Affected without storing it
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane", "new"); err == nil {
+		t.Error("a secret Casdoor does not hold was reported stored")
+	}
+}

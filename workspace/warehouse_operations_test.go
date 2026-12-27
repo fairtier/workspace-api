@@ -201,7 +201,7 @@ func TestWarehouse_RotateR2WithSigner(t *testing.T) {
 	if len(lk.updatedCredentials) != 2 {
 		t.Fatalf("catalog got %d credentials, want 2", len(lk.updatedCredentials))
 	}
-	for _, got := range lk.updatedCredentials[:2] {
+	for _, got := range lk.updatedCredentials {
 		if got.STSEndpoint != signer || got.CloudflareAPIToken != "" || got.CloudflareAccountID != "" || got.AccessKeyID != "AK" {
 			t.Errorf("catalog got %+v", got)
 		}

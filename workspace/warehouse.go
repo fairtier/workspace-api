@@ -308,7 +308,7 @@ func credentialFor(st *core.WarehouseStorage, cred core.S3Config) (core.S3Config
 		return cred, nil
 	}
 	cred.CredentialDelegationMode = st.CredentialDelegationMode
-	if st.StorageProvider == "cloudflare-r2" && st.STSEndpoint != "" {
+	if st.StorageProvider == "cloudflare-r2" && st.CredentialDelegationMode == "vended" && st.STSEndpoint != "" {
 		cred.STSEndpoint = st.STSEndpoint
 		cred.CloudflareAccountID, cred.CloudflareAPIToken = "", ""
 		return cred, nil

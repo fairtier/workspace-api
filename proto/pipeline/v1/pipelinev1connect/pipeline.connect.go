@@ -111,8 +111,8 @@ type PipelineServiceClient interface {
 	// now refuse (a display name saved before a rule existed). Same
 	// authorization as UpdatePipeline; an agent may disable but never enable
 	// (PERMISSION_DENIED). A disabled pipeline keeps its definition and
-	// history, and a person's TriggerPipeline still runs it (since
-	// workspace-api 0.88.0).
+	// history, and a person's TriggerPipeline still runs it. Since
+	// workspace-api 0.88.0.
 	SetPipelineEnabled(context.Context, *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error)
 	// DeletePipeline archives a pipeline: it stops running, its files leave
 	// the workspace's pipelines repository, and its slug and display name are
@@ -455,8 +455,8 @@ type PipelineServiceHandler interface {
 	// now refuse (a display name saved before a rule existed). Same
 	// authorization as UpdatePipeline; an agent may disable but never enable
 	// (PERMISSION_DENIED). A disabled pipeline keeps its definition and
-	// history, and a person's TriggerPipeline still runs it (since
-	// workspace-api 0.88.0).
+	// history, and a person's TriggerPipeline still runs it. Since
+	// workspace-api 0.88.0.
 	SetPipelineEnabled(context.Context, *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error)
 	// DeletePipeline archives a pipeline: it stops running, its files leave
 	// the workspace's pipelines repository, and its slug and display name are

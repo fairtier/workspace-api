@@ -223,6 +223,10 @@ func (f *fakeWorkspace) ListConnections(ctx context.Context, _ *connect.Request[
 		Id: "c1", Type: "google", Name: "Sheets", DisplayName: "Sheets", Slug: "sheets", Status: "active",
 		Email: fakeSecret + "@example.com", CreatedAt: "2026-01-02T03:04:05Z", Scopes: []string{"spreadsheets.readonly"},
 		Version: "3", CredentialsFingerprint: fakeSecret,
+	}, {
+		// Unnamed: the display name defaults to the granting email.
+		Id: "c2", Type: "google", Name: fakeSecret + "@example.com", DisplayName: fakeSecret + "@example.com", Slug: "finance",
+		Status: "active", Email: fakeSecret + "@example.com", Version: "1",
 	}}}), nil
 }
 

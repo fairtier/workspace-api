@@ -956,9 +956,10 @@ otherwise:
   keeps it as stored). `SetPipelineEnabled`, `SetTransformationEnabled`
   (since 0.88.0) and `SetWorkflowEnabled` write the flag alone and are not
   held to it, so a resource with such a name can still be turned off and
-  on: the Console's list toggles and the MCP `update_pipeline` /
-  `update_workflow` with `enabled` alone use them (an agent may turn one
-  off, never on). A display name an import is waiting to give a transformation
+  on. The Console's workflow and transformation switches (the
+  transformation one from the Console release that pins 0.88.0) and the MCP
+  `update_pipeline` / `update_workflow` with `enabled` alone use them (an
+  agent may turn one off, never on). A display name an import is waiting to give a transformation
   or workflow once its holder is gone, recorded before 0.87.0 from a padded
   `display_name:`, is dropped instead of applied.
 - **`write_disposition`** empty is stored as `append` on every write path:

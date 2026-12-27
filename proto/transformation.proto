@@ -50,7 +50,7 @@ service TransformationService {
   // rule existed). Same authorization as UpdateTransformation; an agent may
   // disable but never enable (PERMISSION_DENIED). A disabled transformation
   // keeps its definition and history, and is never run, by its schedule, a
-  // pipeline or TriggerTransformation (since workspace-api 0.88.0).
+  // pipeline or TriggerTransformation. Since workspace-api 0.88.0.
   rpc SetTransformationEnabled(SetTransformationEnabledRequest) returns (SetTransformationEnabledResponse) {}
 
   // DeleteTransformation permanently removes a transformation and its run

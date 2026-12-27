@@ -85,7 +85,7 @@ type TransformationServiceClient interface {
 	// rule existed). Same authorization as UpdateTransformation; an agent may
 	// disable but never enable (PERMISSION_DENIED). A disabled transformation
 	// keeps its definition and history, and is never run, by its schedule, a
-	// pipeline or TriggerTransformation (since workspace-api 0.88.0).
+	// pipeline or TriggerTransformation. Since workspace-api 0.88.0.
 	SetTransformationEnabled(context.Context, *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
 	// history. The git repo itself is never touched. A transformation that a
@@ -274,7 +274,7 @@ type TransformationServiceHandler interface {
 	// rule existed). Same authorization as UpdateTransformation; an agent may
 	// disable but never enable (PERMISSION_DENIED). A disabled transformation
 	// keeps its definition and history, and is never run, by its schedule, a
-	// pipeline or TriggerTransformation (since workspace-api 0.88.0).
+	// pipeline or TriggerTransformation. Since workspace-api 0.88.0.
 	SetTransformationEnabled(context.Context, *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
 	// history. The git repo itself is never touched. A transformation that a

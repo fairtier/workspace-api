@@ -21,8 +21,9 @@ func TestMCP_ListConnectionsAndWarehouses(t *testing.T) {
 	}
 	conns := structured[listConnectionsOut](t, res).Connections
 	want := connectionSummary{ID: "c1", Name: "Sheets", Slug: "sheets", Type: "google", Status: "active", CreatedAt: "2026-01-02T03:04:05Z", Version: "3"}
-	if len(conns) != 1 || conns[0] != want {
-		t.Errorf("list_connections = %+v, want [%+v]", conns, want)
+	unnamed := connectionSummary{ID: "c2", Slug: "finance", Type: "google", Status: "active", Version: "1"}
+	if len(conns) != 2 || conns[0] != want || conns[1] != unnamed {
+		t.Errorf("list_connections = %+v, want [%+v %+v]", conns, want, unnamed)
 	}
 
 	res = call(t, s, "list_warehouses", nil)

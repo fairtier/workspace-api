@@ -41,8 +41,8 @@ service PipelineService {
   // now refuse (a display name saved before a rule existed). Same
   // authorization as UpdatePipeline; an agent may disable but never enable
   // (PERMISSION_DENIED). A disabled pipeline keeps its definition and
-  // history, and a person's TriggerPipeline still runs it (since
-  // workspace-api 0.88.0).
+  // history, and a person's TriggerPipeline still runs it. Since
+  // workspace-api 0.88.0.
   rpc SetPipelineEnabled(SetPipelineEnabledRequest) returns (SetPipelineEnabledResponse) {}
 
   // DeletePipeline archives a pipeline: it stops running, its files leave

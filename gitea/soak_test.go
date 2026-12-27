@@ -213,14 +213,18 @@ func (s *soakStore) UpdatePipeline(_ context.Context, p *workspace.Pipeline) err
 	return nil
 }
 
-func (s *soakStore) SetPipelineEnabled(_ context.Context, id workspace.PipelineID, enabled bool, at time.Time, _ workspace.Precondition) (int64, error) {
+func (s *soakStore) SetPipelineEnabled(_ context.Context, id workspace.PipelineID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing, ok := s.rows[id]
 	if !ok || existing.ArchivedAt != nil {
 		return 0, workspace.ErrPipelineNotFound
 	}
+	if err := pre.Check("pipeline", existing.Version); err != nil {
+		return 0, err
+	}
 	existing.Enabled, existing.UpdatedAt = enabled, at
+	existing.Version++
 	return existing.Version, nil
 }
 

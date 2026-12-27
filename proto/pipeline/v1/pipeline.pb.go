@@ -873,8 +873,13 @@ type CreatePipelineRequest struct {
 	// (INVALID_ARGUMENT); a slug the workspace has no connection of is
 	// INVALID_ARGUMENT.
 	ConnectionSlug string `protobuf:"bytes,11,opt,name=connection_slug,json=connectionSlug,proto3" json:"connection_slug,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Whether the schedule runs. Absent means true (the behaviour before this
+	// field existed); set false to create a pipeline paused, so a scheduled
+	// one never runs before a second write could disable it. A pipeline an
+	// agent creates starts disabled whatever this says.
+	Enabled       *bool `protobuf:"varint,12,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreatePipelineRequest) Reset() {
@@ -982,6 +987,13 @@ func (x *CreatePipelineRequest) GetConnectionSlug() string {
 		return x.ConnectionSlug
 	}
 	return ""
+}
+
+func (x *CreatePipelineRequest) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
 }
 
 type CreatePipelineResponse struct {
@@ -3416,7 +3428,7 @@ const file_pipeline_proto_rawDesc = "" +
 	"dependants\"N\n" +
 	"\x0fVersionConflict\x12'\n" +
 	"\x0fcurrent_version\x18\x01 \x01(\tR\x0ecurrentVersion\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\x98\x03\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xc3\x03\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vsource_type\x18\x02 \x01(\tR\n" +
@@ -3430,7 +3442,10 @@ const file_pipeline_proto_rawDesc = "" +
 	"\fdisplay_name\x18\t \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\n" +
 	" \x01(\tR\x04slug\x12'\n" +
-	"\x0fconnection_slug\x18\v \x01(\tR\x0econnectionSlug\"K\n" +
+	"\x0fconnection_slug\x18\v \x01(\tR\x0econnectionSlug\x12\x1d\n" +
+	"\aenabled\x18\f \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
+	"\n" +
+	"\b_enabled\"K\n" +
 	"\x16CreatePipelineResponse\x121\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x15.pipeline.v1.PipelineR\bpipeline\"2\n" +
 	"\x14ListPipelinesRequest\x12\x1a\n" +
@@ -3745,6 +3760,7 @@ func file_pipeline_proto_init() {
 	if File_pipeline_proto != nil {
 		return
 	}
+	file_pipeline_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

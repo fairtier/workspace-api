@@ -303,6 +303,12 @@ func TestTransformationService_AgentStartsNoDataFlow(t *testing.T) {
 	if _, err := svc.CreateTransformation(agent, "user-1", &workspace.Transformation{Name: "a"}); err != nil || saved.Enabled {
 		t.Fatalf("agent create: %v, enabled %v", err, saved != nil && saved.Enabled)
 	}
+	if _, err := svc.CreateTransformation(context.Background(), "user-1", &workspace.Transformation{Name: "p"}); err != nil || !saved.Enabled {
+		t.Fatalf("person's create: %v, enabled %v (want true)", err, saved != nil && saved.Enabled)
+	}
+	if _, err := svc.CreateTransformation(context.Background(), "user-1", &workspace.Transformation{Name: "q", CreateDisabled: true}); err != nil || saved.Enabled {
+		t.Fatalf("person's create asked disabled: %v, enabled %v (want false)", err, saved != nil && saved.Enabled)
+	}
 	for _, tr := range []workspace.Transformation{{Name: "b", RepoRef: "proposal/x"}, {Name: "c", RepoURL: "https://git.example.test/x.git"}} {
 		if _, err := svc.CreateTransformation(agent, "user-1", &tr); !errors.As(err, &refused) {
 			t.Errorf("agent create with other code %+v: err = %v", tr, err)

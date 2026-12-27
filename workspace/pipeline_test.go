@@ -237,6 +237,35 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		}
 	})
 
+	t.Run("created disabled when asked", func(t *testing.T) {
+		var created *workspace.Pipeline
+		svc := &workspace.PipelineService{
+			Workspaces: &mockCustomerReader{
+				getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+					return &workspace.Workspace{Slug: "acme"}, nil
+				},
+			},
+			Pipelines: &mockPipelineRepo{
+				createPipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					created = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		p := &workspace.Pipeline{
+			Name: "test", DisplayName: "test", SourceType: "sql_database", DatasetName: "d",
+			Schedule: "0 * * * *", CreateDisabled: true,
+			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+		}
+		if _, err := svc.CreatePipeline(context.Background(), "user-1", p); err != nil {
+			t.Fatalf("CreatePipeline() error = %v", err)
+		}
+		if created.Enabled {
+			t.Error("Enabled = true, want false: the create asked for a disabled pipeline")
+		}
+	})
+
 	t.Run("preserves explicit write_disposition", func(t *testing.T) {
 		var created *workspace.Pipeline
 

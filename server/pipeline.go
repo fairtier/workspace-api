@@ -83,6 +83,7 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 		WriteDisposition:  req.Msg.WriteDisposition,
 		MergeStrategy:     req.Msg.MergeStrategy,
 		AttachConnection:  req.Msg.ConnectionSlug,
+		CreateDisabled:    req.Msg.Enabled != nil && !req.Msg.GetEnabled(),
 	}
 
 	result, err := s.Service.CreatePipeline(ctx, callerID, p)

@@ -126,6 +126,10 @@ func (s *soakTransformationStore) ClaimTransformationRunFailure(context.Context,
 	return true, nil
 }
 
+func (s *soakTransformationStore) ClaimTransformationRunSuccess(context.Context, string) (bool, error) {
+	return true, nil
+}
+
 func (s *soakTransformationStore) FailStuckTransformationRuns(context.Context, string, time.Duration, string) ([]workspace.TransformationRun, error) {
 	return nil, nil
 }

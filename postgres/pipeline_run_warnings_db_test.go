@@ -134,7 +134,7 @@ func TestPipelineRunWarnings(t *testing.T) {
 			{Position: 1, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe2), Name: "customers", Status: "success", PipelineRunID: clean.ID},
 			{Position: 2, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Name: "marts", Status: "success", TransformationRunID: uuid.NewString()},
 		}}
-		if _, err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
+		if err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
 		runs, err := fx.repo.ListWorkflowRuns(ctx, w.ID, 10, nil)
@@ -160,7 +160,7 @@ func TestPipelineRunWarnings(t *testing.T) {
 			t.Fatal(err)
 		}
 		runID := uuid.NewString()
-		_, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
+		err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
 			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: "success", PipelineRunID: other.ID},
 		}})
 		var invalid *workspace.ErrInvalidWorkflow
@@ -175,7 +175,7 @@ func TestPipelineRunWarnings(t *testing.T) {
 		// A run not recorded yet passes: the worker reports it in no fixed
 		// order. Recorded later as another pipeline's, it still never shows.
 		late := uuid.NewString()
-		if _, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
+		if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: "success", StepRuns: []workspace.WorkflowStepRun{
 			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: "success", PipelineRunID: late},
 		}}); err != nil {
 			t.Fatalf("a run not recorded yet: %v", err)
@@ -235,7 +235,7 @@ func TestPipelineRunWarnings(t *testing.T) {
 				{Position: 1, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe2), Name: "customers", Status: "success", PipelineRunID: b.ID},
 				{Position: 2, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Name: "marts", Status: "success", TransformationRunID: uuid.NewString()},
 			}
-			if _, err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
+			if err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
 				t.Fatal(err)
 			}
 		}

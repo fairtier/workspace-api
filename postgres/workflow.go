@@ -399,12 +399,9 @@ func (r *Repository) CreateWorkflowRun(ctx context.Context, run *workspace.Workf
 	return nil
 }
 
-func (r *Repository) UpsertWorkflowRun(ctx context.Context, run *workspace.WorkflowRun) (string, error) {
-	var previous string
-	err := r.inTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		previous, err = upsertWorkflowRunRow(ctx, tx, run)
-		if err != nil {
+func (r *Repository) UpsertWorkflowRun(ctx context.Context, run *workspace.WorkflowRun) error {
+	return r.inTx(ctx, func(tx *sql.Tx) error {
+		if err := upsertWorkflowRunRow(ctx, tx, run); err != nil {
 			return err
 		}
 		for i, sr := range run.StepRuns {
@@ -417,17 +414,20 @@ func (r *Repository) UpsertWorkflowRun(ctx context.Context, run *workspace.Workf
 		}
 		return nil
 	})
-	return previous, err
 }
 
-// upsertWorkflowRunRow writes the run row and returns its previous status
-// ("" when the row is new). The CTE reads the row as it was before this
-// statement; the conflict WHERE refuses to move a run id to another workflow.
-func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun) (string, error) {
-	var previous sql.NullString
+// ClaimWorkflowRunFailure is ClaimPipelineRunFailure for workflow runs
+// (workflow_runs.failure_announced_at, migration 000030).
+func (r *Repository) ClaimWorkflowRunFailure(ctx context.Context, runID string) (bool, error) {
+	return r.claimRunOutcome(ctx, claimWorkflowFailure, runID)
+}
+
+// upsertWorkflowRunRow writes the run row. The conflict WHERE refuses to
+// move a run id to another workflow: no row comes back.
+func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun) error {
+	var id string
 	err := tx.QueryRowContext(ctx,
-		`WITH prev AS (SELECT status FROM workflow_runs WHERE id = $1)
-		 INSERT INTO workflow_runs (id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at)
+		`INSERT INTO workflow_runs (id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at)
 		 VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'schedule'), $5, $6, $7, now())
 		 ON CONFLICT (id) DO UPDATE SET
 		     status = EXCLUDED.status,
@@ -436,16 +436,16 @@ func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.Workfl
 		     completed_at = EXCLUDED.completed_at,
 		     error_message = EXCLUDED.error_message
 		 WHERE workflow_runs.workflow_id = EXCLUDED.workflow_id
-		 RETURNING (SELECT status FROM prev)`,
+		 RETURNING id`,
 		run.ID, run.WorkflowID, run.Status, run.Trigger, run.StartedAt, run.CompletedAt, run.ErrorMessage,
-	).Scan(&previous)
+	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", workspace.ErrWorkflowRunNotFound
+		return workspace.ErrWorkflowRunNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("postgres: upsert workflow run: %w", err)
+		return fmt.Errorf("postgres: upsert workflow run: %w", err)
 	}
-	return previous.String, nil
+	return nil
 }
 
 // checkStepPipelineRun refuses a pipeline step's pipeline_run_id that is a

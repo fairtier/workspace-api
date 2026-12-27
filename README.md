@@ -135,9 +135,9 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `MCP_QUERY_TIMEOUT` | `30s` | How long one agent (MCP) statement — `run_query`, `list_tables`, `describe_table` — may run, a Go duration. The deadline goes to DuckFlight with the call and cancels the query there. At most the Console's own 65 s; an invalid value is logged and the default used. Reported to the agent as `workspace_status`'s `agent_sql.statement_timeout_seconds`. See [docs/mcp.md](./docs/mcp.md#statement-time-limit). |
 | `CORS_ALLOWED_ORIGINS` | | Comma-separated browser origins allowed to call the API (your Console's origin). Unset disables cross-origin browser access entirely. |
 | `FILEDROP_MAX_BYTES` | | Upload size ceiling for file drop. |
-| `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. A run the sweep fails raises the "pipeline failed" notification and failure alerts a failed report does, once per run; a live dlt-worker writing to this database also fails its own rows older than 2 hours on an hourly pass, without either. |
+| `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. A run the sweep fails raises the "pipeline failed" notification and failure alerts a failed report does, once per run; a live dlt-worker writing to this database also fails its own rows older than 2 hours on an hourly pass, and reports each, which announces it the same way (§ "Failure alerts: in the app, by email, to a webhook"). |
 | `PIPELINE_RUN_STUCK_TIMEOUT` | | Lengthens that sweep's timeout (a Go duration, e.g. `30h`). A value shorter than the worker's longest legitimate run is raised to it, with a warning. `PIPELINE_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) sets how often it looks. |
-| `TRANSFORMATION_RUN_TIMEOUT_SECONDS` | | The worker's wall-clock limit on one dbt run, read under its name and with its default (2 hours; the worker does not retry dbt). The transformation stuck-run sweep fails a run that has been `running` longer than that plus an hour's grace (3 hours by default) — a run whose worker was interrupted or lost contact and never reported a result — and raises the same "transformation failed" notification and failure alerts a failed report does, once per run. It is the backstop for a worker that is gone or cannot reach the database: a worker that restarts fails and reports its orphans itself, and a live dlt-worker writing to this database also fails rows older than 2 hours on its own hourly pass, without a notification. A late report from the worker still overwrites the row. Give both processes the same value; `0` (no limit) turns the sweep off. |
+| `TRANSFORMATION_RUN_TIMEOUT_SECONDS` | | The worker's wall-clock limit on one dbt run, read under its name and with its default (2 hours; the worker does not retry dbt). The transformation stuck-run sweep fails a run that has been `running` longer than that plus an hour's grace (3 hours by default) — a run whose worker was interrupted or lost contact and never reported a result — and raises the same "transformation failed" notification and failure alerts a failed report does, once per run. It is the backstop for a worker that is gone or cannot reach the database: a worker that restarts fails and reports its orphans itself, and a live dlt-worker writing to this database also fails rows older than 2 hours on its own hourly pass, and reports each, which raises the same notification and alerts. A late report from the worker still overwrites the row. Give both processes the same value; `0` (no limit) turns the sweep off. |
 | `TRANSFORMATION_RUN_STUCK_TIMEOUT` | | Lengthens that sweep's timeout (a Go duration); shorter values are raised to the derived one, with a warning. `TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) sets how often it looks. |
 | `WORKFLOW_RUN_STUCK_TIMEOUT` | | Lengthens how long one workflow **step** may stay running before the workflow stuck-run sweep fails the run (default: the same worker-derived limit as above; shorter values are raised, with a warning). A run with no step running is failed after 15 minutes plus one `WORKFLOW_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) without a step transition. See [docs/workflows.md](./docs/workflows.md).
 | `TRANSFORMATION_SCHEMAS_INTERVAL` | | How often the catalog's grants for transformation schemas are reconciled (a Go duration, default `1h`); they are also reconciled at startup and after each save. Needs `WORKSPACE_LAKEKEEPER_URL` and `WORKSPACE_OIDC_CLIENT_*` (a catalog administrator); without them the setting is kept but nothing is granted. See [docs/transformation-schemas.md](./docs/transformation-schemas.md). |
@@ -641,18 +641,37 @@ worker's run report or config poll, and a stuck-run sweep, return as soon as
 the failure is recorded, and a receiver that hangs delays only its own
 alerts. Four alerts are sent at once, each under a 30-second backstop on top
 of its sender's own bound (about 10 seconds). The queue holds 256 alerts;
-one past that is dropped and logged. On shutdown, after the servers stop, the
-stuck-run sweeps get up to 4 seconds to finish their pass and the queue is
-then drained for up to 15 seconds.
+one past that is dropped and logged. On shutdown, after the servers stop
+(up to 10 seconds), the stuck-run sweeps get up to 4 seconds to finish their
+pass, the queue is then drained for up to 15 seconds, and telemetry gets 5:
+34 seconds in all, more than Kubernetes' default 30-second grace, so the
+workspace-gitops chart gives the pod `terminationGracePeriodSeconds: 45`. A
+deployment of your own needs at least that, or the kill at the end of the
+grace cuts the drain short.
 
 **Once per run.** A failed run is announced (notification and alerts) once,
-on its transition into failed, by whichever path records the failure first:
-the worker's report, a repeated or late report of the same run, or a
-stuck-run sweep (pipelines, transformations, workflows alike). For pipelines
-and transformations the first path claims the run in the database
-(`failure_announced_at`, migration 000029), so a sweep followed by the
-worker's late report alerts once; a later success of the same run is still
+by whichever path records the failure first: the worker's report, a
+repeated, concurrent or late report of the same run, or a stuck-run sweep
+(pipelines, transformations, workflows alike). That path claims the run in
+the database with one conditional `UPDATE` (`failure_announced_at`,
+migration 000029 for pipeline and transformation runs, 000030 for workflow
+runs), and only the caller that stamps it announces, so a sweep followed by
+the worker's late report, or two failed reports arriving together, alert
+once. A sweep announces a run it has committed even when a shutdown cancels
+its pass. A success is announced once per run the same way
+(`success_announced_at` on pipeline and transformation runs, migration
+000030; workflow successes are not announced), and each outcome is claimed
+on its own: a run the sweep failed whose real success then arrives is still
 announced as a success.
+
+The dlt-worker fails its own orphaned `running` rows in this database (all
+of them at its startup, and those older than 2 hours on an hourly pass) and
+then reports each through `ReportPipelineRun` / `ReportTransformationRun`,
+keeping a report it could not deliver to send again (dlt-worker 0.35.0 and
+later). The row already reads failed when that report arrives; the report
+claims it and announces it like any other failure. A worker that never gets
+its report through (it is gone, or its database is a standalone store the
+API cannot see) is what the API's own sweeps are for.
 
 **Setting it.** A workspace administrator (§ "Workspace administrators")
 saves the address with `SetAlertWebhook` (`expected_version` required, "0"
@@ -1319,13 +1338,25 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.84.0 (workflow failures and every success announced once per run)
+adds migration 000030, which adds the nullable `failure_announced_at` to
+`workflow_runs` and `success_announced_at` to `pipeline_runs` and
+`transformation_runs`, and marks the runs already failed (workflows) or
+succeeded (pipelines, transformations) as announced. Its down migration
+drops the three columns and nothing else. Rolling back to 0.82.x or 0.83.x is
+that one down migration, then the older binary, which again announces a
+workflow failure by the run's previous status (two failed reports arriving
+together may both alert) and a success on every success report. 0.83.0 adds
+no migration.
+
 0.82.0 (failure alerts once per run, sent off the request path; the
 pipeline stuck-run sweep announces) adds migration 000029, which adds the
 nullable `failure_announced_at` to `pipeline_runs` and `transformation_runs`
 and marks the runs already failed as announced. Its down migration drops the
 two columns and nothing else. Rolling back is that one down migration, then
 the older binary, which announces a failure on every failed report again, as
-before.
+before, and whose pipeline stuck-run sweep fails runs in SQL alone again:
+a run that sweep fails raises no notification and no alert.
 
 0.81.0 (the failure webhook: `AlertWebhookService`, and
 failed runs of all three kinds POSTed to it) adds migration 000028, which

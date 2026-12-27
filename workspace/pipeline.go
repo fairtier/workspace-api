@@ -229,6 +229,12 @@ type PipelineRepository interface {
 	// The failure is announced (notification, alerts) only on true, so a
 	// sweep and a late report, or a repeated report, announce it once.
 	ClaimPipelineRunFailure(ctx context.Context, runID string) (bool, error)
+	// ClaimPipelineRunSuccess is ClaimPipelineRunFailure for a run's
+	// success: a success reported twice (a report resent because its answer
+	// was lost) is announced once. A run whose failure was announced (the
+	// sweep's guess) still announces its real success: each outcome is
+	// claimed on its own.
+	ClaimPipelineRunSuccess(ctx context.Context, runID string) (bool, error)
 
 	// GetActiveRun returns the run already in flight for a pipeline — the
 	// oldest pending one, else the oldest running one — or (nil, nil) when
@@ -1629,8 +1635,8 @@ func recordPipelineRun(ctx context.Context, run *PipelineRun) {
 
 // notifyRun raises a best-effort in-app notification for a completed run and,
 // for failures, the out-of-band alerts. It never fails the report:
-// notification problems are logged, not propagated. A failure is announced
-// once per run, by whichever path claims it first (claimFailure).
+// notification problems are logged, not propagated. Each outcome is announced
+// once per run, by whichever path claims it first (claimOutcome).
 func (s *PipelineService) notifyRun(ctx context.Context, run *PipelineRun) {
 	if !s.shouldNotifyRun(run) {
 		return
@@ -1644,7 +1650,7 @@ func (s *PipelineService) notifyRun(ctx context.Context, run *PipelineRun) {
 	}
 	// Claimed last, once nothing but the sends is left: a claim taken before
 	// a failed read would mark announced a failure nobody heard of.
-	if run.Status == "failed" && !s.claimFailure(ctx, run) {
+	if !s.claimOutcome(ctx, run) {
 		return
 	}
 
@@ -1654,19 +1660,23 @@ func (s *PipelineService) notifyRun(ctx context.Context, run *PipelineRun) {
 	s.alertRunFailure(ctx, pipeline, run)
 }
 
-// claimFailure reports whether this caller announces a failed run: true for
-// the first path to record its failure (a report, a repeated report, the
-// stuck-run sweep), false for every later one. When the claim itself fails
-// the failure is announced anyway: a duplicate is the lesser harm than a
-// failure nobody hears of.
-func (s *PipelineService) claimFailure(ctx context.Context, run *PipelineRun) bool {
+// claimOutcome reports whether this caller announces a completed run's
+// outcome: true for the first path to record it (a report, a repeated
+// report, the stuck-run sweep for a failure), false for every later one.
+// When the claim itself fails the outcome is announced anyway: a duplicate is
+// the lesser harm than a failure nobody hears of.
+func (s *PipelineService) claimOutcome(ctx context.Context, run *PipelineRun) bool {
 	if run.ID == "" {
 		return true
 	}
-	first, err := s.Pipelines.ClaimPipelineRunFailure(ctx, run.ID)
+	claim := s.Pipelines.ClaimPipelineRunSuccess
+	if run.Status == "failed" {
+		claim = s.Pipelines.ClaimPipelineRunFailure
+	}
+	first, err := claim(ctx, run.ID)
 	if err != nil {
 		if s.Logger != nil {
-			s.Logger.WarnContext(ctx, "notify run: claim failure", "pipeline_id", run.PipelineID, "run_id", run.ID, "err", err)
+			s.Logger.WarnContext(ctx, "notify run: claim "+run.Status, "pipeline_id", run.PipelineID, "run_id", run.ID, "err", err)
 		}
 		return true
 	}

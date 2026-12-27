@@ -54,9 +54,17 @@ api "$SITE" PATCH /admin/users/workspace-api '{"login_name":"workspace-api","sou
 api "$OWNER" POST /user/repos '{"name":"transformations","auto_init":true,"default_branch":"main"}'
 api "$OWNER" PUT /repos/fairtier-admin/transformations/collaborators/workspace-api '{"permission":"admin"}'
 api "$OWNER" PUT /repos/fairtier-admin/transformations/collaborators/alice '{"permission":"write"}'
+# An empty repository, for the first push to a branch that is not the
+# default it was made with.
+api "$OWNER" POST /user/repos '{"name":"pipelines","auto_init":false,"default_branch":"main"}'
+api "$OWNER" PUT /repos/fairtier-admin/pipelines/collaborators/workspace-api '{"permission":"admin"}'
+api "$OWNER" PUT /repos/fairtier-admin/pipelines/collaborators/alice '{"permission":"write"}'
 
 cd "$(dirname "$0")/.."
+# The owner stands for the customer's repository admin, who can change the
+# hook's secret on its settings page (signed in with the run's password).
 GITEA_PUSH_SOAK_URL="$URL" GITEA_PUSH_SOAK_TOKEN="$API" GITEA_PUSH_SOAK_PUSHER_TOKEN="$PUSHER" \
+GITEA_PUSH_SOAK_ADMIN_PASSWORD="$PASSWORD" \
 GITEA_PUSH_SOAK_HOOK_URL="http://host.docker.internal:${HOOK_PORT}/webhooks/gitea/push" \
 GITEA_PUSH_SOAK_LISTEN="0.0.0.0:${HOOK_PORT}" \
   go test ./gitea/ -run TestGiteaPushWebhookSoak -count=1 -v "$@"

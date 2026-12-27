@@ -330,7 +330,7 @@ func (r *Repository) PruneAuditEvents(ctx context.Context, ret workspace.AuditRe
 func (r *Repository) pruneOlder(ctx context.Context, which string, before time.Time) (int64, error) {
 	var total int64
 	for {
-		n, err := r.pruneBatch(ctx, `SELECT id FROM audit_events WHERE `+which+` AND occurred_at < $1 ORDER BY occurred_at LIMIT `+fmt.Sprint(auditPruneBatch), before)
+		n, err := r.pruneBatch(ctx, "audit_events", `SELECT id FROM audit_events WHERE `+which+` AND occurred_at < $1 ORDER BY occurred_at LIMIT `+fmt.Sprint(auditPruneBatch), before)
 		total += n
 		if err != nil || n < auditPruneBatch {
 			return total, err
@@ -350,7 +350,7 @@ func (r *Repository) pruneToCap(ctx context.Context, which string, maxRows int64
 		if over <= 0 {
 			return total, true, nil
 		}
-		n, err := r.pruneBatch(ctx, `SELECT id FROM audit_events WHERE `+which+` AND outcome <> 'pending' ORDER BY occurred_at LIMIT $1`, min(over, auditPruneBatch))
+		n, err := r.pruneBatch(ctx, "audit_events", `SELECT id FROM audit_events WHERE `+which+` AND outcome <> 'pending' ORDER BY occurred_at LIMIT $1`, min(over, auditPruneBatch))
 		total += n
 		if err != nil || n == 0 {
 			return total, false, err
@@ -358,24 +358,24 @@ func (r *Repository) pruneToCap(ctx context.Context, which string, maxRows int64
 	}
 }
 
-// pruneBatch deletes the rows the select names, in one transaction that may
-// delete (fairtier.audit_prune).
-func (r *Repository) pruneBatch(ctx context.Context, sel string, args ...any) (int64, error) {
+// pruneBatch deletes the rows of table (audit_events, git_pushes) the select
+// names, in one transaction that may delete (fairtier.audit_prune).
+func (r *Repository) pruneBatch(ctx context.Context, table, sel string, args ...any) (int64, error) {
 	tx, err := r.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("postgres: prune audit events: %w", err)
+		return 0, fmt.Errorf("postgres: prune %s: %w", table, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `SET LOCAL fairtier.audit_prune = 'on'`); err != nil {
-		return 0, fmt.Errorf("postgres: prune audit events: %w", err)
+		return 0, fmt.Errorf("postgres: prune %s: %w", table, err)
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM audit_events WHERE id IN (`+sel+`)`, args...)
+	res, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id IN (`+sel+`)`, args...)
 	if err != nil {
-		return 0, fmt.Errorf("postgres: prune audit events: %w", err)
+		return 0, fmt.Errorf("postgres: prune %s: %w", table, err)
 	}
 	n, _ := res.RowsAffected()
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("postgres: prune audit events: %w", err)
+		return 0, fmt.Errorf("postgres: prune %s: %w", table, err)
 	}
 	return n, nil
 }

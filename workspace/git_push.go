@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 )
 
 // Who pushed (README § "The audit trail", "Git edits"). A commit's author is
@@ -107,20 +109,34 @@ type GitPushWebhook struct {
 	Secret string
 }
 
+// GitPushHead is the last push the workspace took in for a ref: what the
+// next delivery's before is compared with. Bookkeeping beside the rows
+// (git_push_heads), never pruned: a repeated push (A→B, B→A, A→B) brings no
+// row the first did not, and a replayed old delivery must not move it.
+type GitPushHead struct {
+	Repo     string
+	Ref      string
+	Before   string
+	After    string
+	Delivery string
+}
+
 // GitPushStore keeps the pusher records and the webhooks' secrets.
 // postgres.Repository implements it.
 type GitPushStore interface {
-	// LastGitPushAfter is the after of the newest push stored for repo's
-	// ref; ok false when none is.
-	LastGitPushAfter(ctx context.Context, customerSlug, repo, ref string) (after string, ok bool, err error)
-	// HasGitPush reports whether this push (ref, before, after) is stored.
-	HasGitPush(ctx context.Context, customerSlug, repo, ref, before, after string) (bool, error)
+	// GitPushHead is the last push taken in for repo's ref; ok false when
+	// none is.
+	GitPushHead(ctx context.Context, customerSlug, repo, ref string) (head GitPushHead, ok bool, err error)
 	// KnownGitPushCommits returns which of shas a stored push of repo
 	// brought, on any ref.
 	KnownGitPushCommits(ctx context.Context, customerSlug, repo string, shas []string) (map[string]bool, error)
-	// RecordGitPushes stores the rows in one transaction; a row already
-	// stored is kept as it is.
-	RecordGitPushes(ctx context.Context, customerSlug string, rows []GitPush) error
+	// RecordGitPushes stores the rows and sets the ref's head (a head with
+	// Ref "" leaves it) in one transaction; a row already stored is kept as
+	// it is, except that a signed row replaces a feed row of the same push.
+	RecordGitPushes(ctx context.Context, customerSlug string, rows []GitPush, head GitPushHead) error
+	// UpgradeGitPushes replaces, with the signed rows, the feed rows of the
+	// same push, and adds none: a delivery older than the ref's head.
+	UpgradeGitPushes(ctx context.Context, customerSlug string, rows []GitPush) error
 	GitPusherReader
 	// GetGitPushWebhook returns repo's webhook record, nil when none.
 	GetGitPushWebhook(ctx context.Context, customerSlug, repo string) (*GitPushWebhook, error)
@@ -159,6 +175,8 @@ type RepoPushHistoryClient interface {
 	// ListRepoActivity reads one page (from 1) of the repository's
 	// activity feed, newest first.
 	ListRepoActivity(ctx context.Context, repo string, page, limit int) ([]RepoActivity, error)
+	// BranchExists reports whether repo has the branch.
+	BranchExists(ctx context.Context, repo, branch string) (bool, error)
 }
 
 // Delivery errors the handler answers by.
@@ -171,6 +189,10 @@ var (
 
 // GitPushDelivery is one webhook request as it arrived.
 type GitPushDelivery struct {
+	// Repo is the repository the hook's address names
+	// (POST /webhooks/gitea/push/{repo}): it picks the secret, so nothing
+	// of the body is read before the signature is checked.
+	Repo string
 	// ID is X-Gitea-Delivery.
 	ID string
 	// Signature is X-Gitea-Signature: hex HMAC-SHA256 of Body.
@@ -209,7 +231,11 @@ type GitPushReceiver struct {
 	Owner  string
 	Slug   string
 	Logger *slog.Logger
-	now    func() time.Time
+	// Watch, optional, counts the deliveries refused for their signature
+	// (git_push_watch.go), shared with the GitPushWebhooks that replaces a
+	// hook that keeps failing.
+	Watch *GitPushSignatureWatch
+	now   func() time.Time
 
 	// mu makes deliveries one at a time: each compares its before with
 	// the last after stored.
@@ -221,68 +247,169 @@ type GitPushReceiver struct {
 // other error is the workspace's (the push is not stored, and the next
 // delivery to the ref fills it in as a gap).
 func (r *GitPushReceiver) Receive(ctx context.Context, d GitPushDelivery) error {
+	outcome, err := r.receive(ctx, d)
+	if err != nil {
+		outcome = gitPushOutcome(err)
+	}
+	gitPushDeliveries.Add(ctx, 1, metric.WithAttributes(attrGitRepo.String(metricRepo(d.Repo)), attrOutcome.String(outcome)))
+	return err
+}
+
+// The outcomes of a delivery, as the deliveries metric counts them.
+const (
+	gitPushStored    = "stored"
+	gitPushDuplicate = "duplicate"
+	gitPushStale     = "stale"
+	gitPushRefused   = "refused"
+	gitPushInvalid   = "invalid"
+)
+
+func gitPushOutcome(err error) string {
+	switch {
+	case errors.Is(err, ErrGitPushUnauthenticated):
+		return gitPushRefused
+	case errors.Is(err, ErrGitPushInvalid):
+		return gitPushInvalid
+	}
+	return outcomeError
+}
+
+// metricRepo keeps the metric's repo dimension to the repositories the
+// workspace reads: a path anyone may send adds no series.
+func metricRepo(repo string) string {
+	if isGitPushRepo(repo) {
+		return repo
+	}
+	return "other"
+}
+
+func (r *GitPushReceiver) receive(ctx context.Context, d GitPushDelivery) (string, error) {
 	p, err := r.authenticate(ctx, d)
 	if err != nil {
-		return err
+		return "", err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	repo := p.Repository.Name
-	if seen, err := r.Store.HasGitPush(ctx, r.Slug, repo, p.Ref, p.Before, p.After); err != nil || seen {
-		return err
+	head, known, err := r.Store.GitPushHead(ctx, r.Slug, p.Repository.Name, p.Ref)
+	if err != nil {
+		return "", err
+	}
+	// The ref's last push again: a redelivery (Gitea's "Resend" gives it a
+	// new delivery id).
+	if known && head.Before == p.Before && head.After == p.After {
+		return gitPushDuplicate, nil
 	}
 	client, err := r.client(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	push := GitPush{
-		Repo: repo, Ref: p.Ref, Before: p.Before, After: p.After,
+		Repo: p.Repository.Name, Ref: p.Ref, Before: p.Before, After: p.After,
 		DefaultBranch: p.Repository.DefaultBranch != "" && p.Ref == "refs/heads/"+p.Repository.DefaultBranch,
 		PusherID:      p.Pusher.ID, PusherLogin: p.Pusher.Login,
 		Source: GitPushFromWebhook, Delivery: d.ID, ReceivedAt: r.clock(),
 	}
-	rows, err := r.missedBefore(ctx, client, push)
+	return r.record(ctx, client, push, p.Repository.DefaultBranch, head, known)
+}
+
+// record lists the push's commits (and a gap's before it) and stores them.
+func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string, head GitPushHead, known bool) (string, error) {
+	stale, err := r.olderThanHead(ctx, client, push, head, known)
 	if err != nil {
-		return err
+		// The head's after may be gone (a missed force-push, then git's gc):
+		// failing here would leave the ref's record stuck. Taken as new.
+		r.warn(ctx, "push webhook: compare a push with the ref's last one; taken as new", push.Repo, err)
+		stale = false
 	}
-	// A new ref other than the default branch brought what the default
-	// branch does not have; never the history under it, which was pushed
-	// by others (or before the webhook existed).
-	newRefBase := ""
-	if !push.DefaultBranch && p.Repository.DefaultBranch != "" {
-		newRefBase = "refs/heads/" + p.Repository.DefaultBranch
+	var rows []GitPush
+	if !stale {
+		if rows, err = r.missedBefore(ctx, client, push, head, known); err != nil {
+			return "", err
+		}
 	}
-	shas, err := r.walk(ctx, client, repo, p.After, p.Before, newRefBase)
+	shas, err := r.walk(ctx, client, push.Repo, push.After, push.Before, r.newRefBase(ctx, client, push, defaultBranch))
 	if err != nil {
-		return fmt.Errorf("list the commits of a push to %s: %w", repo, err)
+		return "", fmt.Errorf("list the commits of a push to %s: %w", push.Repo, err)
 	}
 	rows = append(rows, pushRows(push, shas)...)
 	// What was gathered is stored even when the listing used up the
 	// delivery's time.
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPushStoreTimeout)
 	defer cancel()
-	return r.Store.RecordGitPushes(storeCtx, r.Slug, rows)
+	if stale {
+		// A late delivery, or one replayed after its rows were pruned:
+		// it may replace what a gap filled in from the feed, and moves
+		// nothing (no gap is filled, the head stays).
+		return gitPushStale, r.Store.UpgradeGitPushes(storeCtx, r.Slug, rows)
+	}
+	next := GitPushHead{Repo: push.Repo, Ref: push.Ref, Before: push.Before, After: push.After, Delivery: push.Delivery}
+	return gitPushStored, r.Store.RecordGitPushes(storeCtx, r.Slug, rows, next)
+}
+
+// olderThanHead reports whether push is older than the ref's head: its
+// before is not the head's after, and the head already has its after. That
+// is a late delivery, or an old one replayed; a push that brings what the
+// head does not have came after missed ones (a gap). A deletion, or a head
+// that is one, is never older.
+func (r *GitPushReceiver) olderThanHead(ctx context.Context, client RepoPushHistoryClient, push GitPush, head GitPushHead, known bool) (bool, error) {
+	if !known || head.After == push.Before || isZeroSHA(head.After) || isZeroSHA(push.After) {
+		return false, nil
+	}
+	if head.After == push.After {
+		return true, nil
+	}
+	shas, _, err := client.ListCommitRange(ctx, push.Repo, push.After, head.After, 1, 1)
+	if err != nil {
+		return false, err
+	}
+	return len(shas) == 0, nil
+}
+
+// newRefBase is the commits API's not for a new ref other than the default
+// branch: the default branch, whose history it did not bring (others pushed
+// it, or it predates the webhook). "" for the default branch, which is
+// walked until a commit a stored push brought, and for a ref whose
+// repository has no default branch yet (a first push to an empty
+// repository): Gitea makes the first branch pushed the default, but a
+// payload may still name one that does not exist, and the commits API
+// fails on a not it cannot resolve.
+func (r *GitPushReceiver) newRefBase(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string) string {
+	if push.DefaultBranch || defaultBranch == "" || !isZeroSHA(push.Before) {
+		return ""
+	}
+	exists, err := client.BranchExists(ctx, push.Repo, defaultBranch)
+	if err == nil && !exists {
+		return ""
+	}
+	// Unknown (Gitea unreachable): the walk fails the same way.
+	return "refs/heads/" + defaultBranch
 }
 
 // gitPushStoreTimeout bounds the write of a delivery's rows.
 const gitPushStoreTimeout = 30 * time.Second
 
-// authenticate reads the delivery's repository, checks the signature of
-// that repository's webhook, and only then reads the rest of the payload.
+// authenticate checks the signature of the webhook of the repository the
+// address names over the raw body, and only then reads the payload, which
+// must be a push to that repository.
 func (r *GitPushReceiver) authenticate(ctx context.Context, d GitPushDelivery) (*pushPayload, error) {
-	var p pushPayload
-	if err := json.Unmarshal(d.Body, &p); err != nil || !isGitPushRepo(p.Repository.Name) {
+	if !isGitPushRepo(d.Repo) {
 		return nil, ErrGitPushUnauthenticated
 	}
-	hook, err := r.Store.GetGitPushWebhook(ctx, r.Slug, p.Repository.Name)
+	hook, err := r.Store.GetGitPushWebhook(ctx, r.Slug, d.Repo)
 	if err != nil {
-		return nil, fmt.Errorf("read the push webhook of %s: %w", p.Repository.Name, err)
+		return nil, fmt.Errorf("read the push webhook of %s: %w", d.Repo, err)
 	}
-	if hook == nil || !validGitPushSignature(hook.Secret, d.Signature, d.Body) {
+	if hook == nil {
 		return nil, ErrGitPushUnauthenticated
 	}
+	if !validGitPushSignature(hook.Secret, d.Signature, d.Body) {
+		r.Watch.refused(ctx, d.Repo)
+		return nil, ErrGitPushUnauthenticated
+	}
+	r.Watch.signed(d.Repo)
 	// Signed: from here the payload is Gitea's.
-	if !p.valid(r.Owner) {
+	var p pushPayload
+	if err := json.Unmarshal(d.Body, &p); err != nil || p.Repository.Name != d.Repo || !p.valid(r.Owner) {
 		return nil, ErrGitPushInvalid
 	}
 	return &p, nil
@@ -296,17 +423,13 @@ func (p *pushPayload) valid(owner string) bool {
 }
 
 // missedBefore is the rows of the pushes missed before push: none unless
-// the ref's last stored after is not push's before. A new ref (before all
-// zeros) has none: its deletion sent no push.
-func (r *GitPushReceiver) missedBefore(ctx context.Context, client RepoPushHistoryClient, push GitPush) ([]GitPush, error) {
-	if isZeroSHA(push.Before) {
+// the ref's head is not push's before. A new ref (before all zeros) has
+// none: its deletion sent no push.
+func (r *GitPushReceiver) missedBefore(ctx context.Context, client RepoPushHistoryClient, push GitPush, head GitPushHead, known bool) ([]GitPush, error) {
+	if isZeroSHA(push.Before) || !known || head.After == push.Before || isZeroSHA(head.After) {
 		return nil, nil
 	}
-	last, ok, err := r.Store.LastGitPushAfter(ctx, r.Slug, push.Repo, push.Ref)
-	if err != nil || !ok || last == push.Before || isZeroSHA(last) {
-		return nil, err
-	}
-	return r.fillGap(ctx, client, push, last), nil
+	return r.fillGap(ctx, client, push, head.After), nil
 }
 
 func (r *GitPushReceiver) clock() time.Time {
@@ -404,12 +527,12 @@ func (r *GitPushReceiver) fillGap(ctx context.Context, client RepoPushHistoryCli
 		r.warn(ctx, "push webhook: list the commits of missed pushes", push.Repo, err)
 		return nil
 	}
+	if len(gap) == 0 {
+		return nil
+	}
 	if r.Logger != nil {
 		r.Logger.WarnContext(ctx, "push webhook: deliveries were missed; their commits are attributed from the activity feed",
 			"repo", push.Repo, "ref", push.Ref, "commits", len(gap))
-	}
-	if len(gap) == 0 {
-		return nil
 	}
 	missing := make(map[string]bool, len(gap))
 	for _, s := range gap {

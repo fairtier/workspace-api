@@ -4,12 +4,13 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 )
 
 // MemoryGitPushStore is an in-process GitPushStore for tests (in this module
 // and in embedders') and throwaway local runs. It keeps the postgres store's
 // rules: a row already stored is kept (a signed delivery replaces a feed
-// row of the same push), the newest row of a ref is its last, and a
+// row of the same push), each ref's head is kept beside the rows, and a
 // commit's pusher is its push to the default branch first, a signed
 // delivery before a feed entry, one that names the account before one that
 // does not, the earliest. Err, when set,
@@ -17,6 +18,7 @@ import (
 type MemoryGitPushStore struct {
 	mu       sync.Mutex
 	rows     []GitPush
+	heads    map[string]GitPushHead
 	webhooks map[string]GitPushWebhook
 	Err      error
 }
@@ -30,29 +32,14 @@ func (m *MemoryGitPushStore) Rows() []GitPush {
 	return slices.Clone(m.rows)
 }
 
-func (m *MemoryGitPushStore) LastGitPushAfter(_ context.Context, _, repo, ref string) (string, bool, error) {
+func (m *MemoryGitPushStore) GitPushHead(_ context.Context, _, repo, ref string) (GitPushHead, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
-		return "", false, m.Err
+		return GitPushHead{}, false, m.Err
 	}
-	for i := len(m.rows) - 1; i >= 0; i-- {
-		if r := m.rows[i]; r.Repo == repo && r.Ref == ref {
-			return r.After, true, nil
-		}
-	}
-	return "", false, nil
-}
-
-func (m *MemoryGitPushStore) HasGitPush(_ context.Context, _, repo, ref, before, after string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.Err != nil {
-		return false, m.Err
-	}
-	return slices.ContainsFunc(m.rows, func(r GitPush) bool {
-		return r.Repo == repo && r.Ref == ref && r.Before == before && r.After == after && r.Source == GitPushFromWebhook
-	}), nil
+	h, ok := m.heads[repo+"\x00"+ref]
+	return h, ok, nil
 }
 
 func (m *MemoryGitPushStore) KnownGitPushCommits(_ context.Context, _, repo string, shas []string) (map[string]bool, error) {
@@ -70,24 +57,63 @@ func (m *MemoryGitPushStore) KnownGitPushCommits(_ context.Context, _, repo stri
 	return known, nil
 }
 
-func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows []GitPush) error {
+func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows []GitPush, head GitPushHead) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
 		return m.Err
 	}
 	for _, row := range rows {
-		i := slices.IndexFunc(m.rows, func(r GitPush) bool {
-			return r.Repo == row.Repo && r.Ref == row.Ref && r.Before == row.Before && r.After == row.After && r.SHA == row.SHA
-		})
-		switch {
-		case i < 0:
+		if i := m.indexLocked(row); i < 0 {
 			m.rows = append(m.rows, row)
-		case m.rows[i].Source == GitPushFromFeed && row.Source == GitPushFromWebhook:
-			m.rows[i].PusherID, m.rows[i].PusherLogin, m.rows[i].Source, m.rows[i].Delivery = row.PusherID, row.PusherLogin, row.Source, row.Delivery
+		} else {
+			m.upgradeLocked(i, row)
+		}
+	}
+	if head.Ref != "" {
+		if m.heads == nil {
+			m.heads = map[string]GitPushHead{}
+		}
+		m.heads[head.Repo+"\x00"+head.Ref] = head
+	}
+	return nil
+}
+
+func (m *MemoryGitPushStore) UpgradeGitPushes(_ context.Context, _ string, rows []GitPush) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	for _, row := range rows {
+		if i := m.indexLocked(row); i >= 0 {
+			m.upgradeLocked(i, row)
 		}
 	}
 	return nil
+}
+
+// Prune deletes the rows received before t, as the retention sweep does;
+// the heads stay.
+func (m *MemoryGitPushStore) Prune(t time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rows = slices.DeleteFunc(m.rows, func(r GitPush) bool { return r.ReceivedAt.Before(t) })
+}
+
+// indexLocked is the stored row of row's push and commit, -1 when none.
+func (m *MemoryGitPushStore) indexLocked(row GitPush) int {
+	return slices.IndexFunc(m.rows, func(r GitPush) bool {
+		return r.Repo == row.Repo && r.Ref == row.Ref && r.Before == row.Before && r.After == row.After && r.SHA == row.SHA
+	})
+}
+
+// upgradeLocked lets a signed row replace the feed's row i, as the
+// database's trigger allows: who pushed, nothing else.
+func (m *MemoryGitPushStore) upgradeLocked(i int, row GitPush) {
+	if m.rows[i].Source == GitPushFromFeed && row.Source == GitPushFromWebhook {
+		m.rows[i].PusherID, m.rows[i].PusherLogin, m.rows[i].Source, m.rows[i].Delivery = row.PusherID, row.PusherLogin, row.Source, row.Delivery
+	}
 }
 
 func (m *MemoryGitPushStore) GitPushers(_ context.Context, _ string, commits []GitCommitRef) (map[GitCommitRef]GitPusher, error) {

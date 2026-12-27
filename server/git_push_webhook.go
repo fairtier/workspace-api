@@ -12,9 +12,12 @@ import (
 )
 
 // gitPushWebhookRoute is where the box's Gitea delivers its push events
-// (workspace/git_push.go). Authenticated by the hook's signature alone,
-// which is checked before anything else is done.
-const gitPushWebhookRoute = "POST /webhooks/gitea/push"
+// (workspace/git_push.go), one address per repository: the name in the path
+// picks the secret, and the hook's signature over the raw body is checked
+// before any of the body is read. 0.101's one address for every repository
+// (POST /webhooks/gitea/push) is not served: the workspace replaces those
+// hooks.
+const gitPushWebhookRoute = "POST /webhooks/gitea/push/{repo}"
 
 // gitPushBodyMax caps a delivery. Gitea's push payload lists at most
 // FEED_MAX_COMMIT_NUM commits with their changed file names; anything far
@@ -42,19 +45,15 @@ func RegisterGitPushWebhook(mux Router, logger *slog.Logger, receiver GitPushRec
 }
 
 // GitPushWebhookHandler answers a delivery: 204 once it is stored (or is
-// not a push, which the hook does not send), 401 when no webhook of the
-// workspace signed it, 400 when it is not a push to a workspace repository,
-// 500 when the workspace could not store it.
+// not a push, which the hook does not send), 401 when the webhook of the
+// repository the path names did not sign it (no signature included), 400
+// when it is signed but not a push to that repository, 500 when the
+// workspace could not store it.
 func GitPushWebhookHandler(logger *slog.Logger, receiver GitPushReceiver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, gitPushBodyMax))
 		if err != nil {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		sig := r.Header.Get("X-Gitea-Signature")
-		if sig == "" {
-			http.Error(w, workspace.ErrGitPushUnauthenticated.Error(), http.StatusUnauthorized)
 			return
 		}
 		if ev := r.Header.Get("X-Gitea-Event"); ev != "push" {
@@ -63,7 +62,12 @@ func GitPushWebhookHandler(logger *slog.Logger, receiver GitPushReceiver) http.H
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), gitPushWorkTimeout)
 		defer cancel()
-		err = receiver.Receive(ctx, workspace.GitPushDelivery{ID: r.Header.Get("X-Gitea-Delivery"), Signature: sig, Body: body})
+		// A missing signature goes to the receiver too: a hook whose secret
+		// was emptied in Gitea signs nothing, and that is counted.
+		err = receiver.Receive(ctx, workspace.GitPushDelivery{
+			Repo: r.PathValue("repo"), ID: r.Header.Get("X-Gitea-Delivery"),
+			Signature: r.Header.Get("X-Gitea-Signature"), Body: body,
+		})
 		switch {
 		case err == nil:
 			w.WriteHeader(http.StatusNoContent)

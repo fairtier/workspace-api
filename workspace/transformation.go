@@ -149,8 +149,9 @@ type TransformationRepository interface {
 	GetPendingTransformationRun(ctx context.Context, id TransformationID) (*TransformationRun, error)
 	// FailStuckTransformationRuns marks every run stuck in "running" longer
 	// than olderThan (measured from the later of started_at and created_at)
-	// as "failed" with message as its error, and returns the runs it
-	// failed. A non-empty customerSlug restricts it to that workspace's
+	// as "failed" with message as its error (one whose cancel was
+	// requested as "cancelled" with StuckRunCancelledMessage), and returns the
+	// runs it ended. A non-empty customerSlug restricts it to that workspace's
 	// transformations; empty sweeps all workspaces.
 	FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]TransformationRun, error)
 	// ClaimTransformationRunFailure is PipelineRepository's

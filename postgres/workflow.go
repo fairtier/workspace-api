@@ -470,7 +470,7 @@ func (r *Repository) FailStuckWorkflowRun(ctx context.Context, runID string, fai
 }
 
 // writeSweptRun writes the sweep's ending of run (still locked), its step
-// runs, and for an unheeded cancel the cancel of the steps' own runs.
+// runs, and for an unheeded cancel the cancel request of the steps' own runs.
 func writeSweptRun(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun, wasRunning map[int]bool) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE workflow_runs SET status = $2, completed_at = $3, error_message = $4
@@ -485,7 +485,7 @@ func writeSweptRun(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun, 
 	if err := upsertWorkflowStepRuns(ctx, tx, run); err != nil {
 		return err
 	}
-	return cancelStepTargetRuns(ctx, tx, run, wasRunning)
+	return requestStepTargetRunCancels(ctx, tx, run, wasRunning)
 }
 
 // runningSteps are the positions of run's steps that are running.
@@ -499,12 +499,12 @@ func runningSteps(run *workspace.WorkflowRun) map[int]bool {
 	return out
 }
 
-// cancelStepTargetRuns ends the runs of the steps in wasRunning that the
-// sweep cancelled (cancelStepTargetRun).
-func cancelStepTargetRuns(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun, wasRunning map[int]bool) error {
+// requestStepTargetRunCancels marks the runs of the steps in wasRunning
+// that the sweep cancelled (requestStepTargetRunCancel).
+func requestStepTargetRunCancels(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun, wasRunning map[int]bool) error {
 	for _, sr := range run.StepRuns {
 		if wasRunning[sr.Position] && sr.Status == workspace.RunStatusCancelled {
-			if err := cancelStepTargetRun(ctx, tx, sr); err != nil {
+			if err := requestStepTargetRunCancel(ctx, tx, sr); err != nil {
 				return err
 			}
 		}
@@ -512,36 +512,37 @@ func cancelStepTargetRuns(ctx context.Context, tx *sql.Tx, run *workspace.Workfl
 	return nil
 }
 
-// cancelStepTargetRun ends the pipeline or transformation run of a step the
-// sweep cancelled (an unheeded cancel), in the sweep's transaction, so the
-// step and its run agree at once rather than when the run's own stuck sweep
-// fails it, hours later and announced. Only a run still "running", of the
-// step's own target: one that has finished keeps its outcome, and a final
-// report of the run that lands later overwrites this, as it overwrites a
-// sweep's failure. Cancelled is no failure: no claim, no announcement.
-func cancelStepTargetRun(ctx context.Context, tx *sql.Tx, sr workspace.WorkflowStepRun) error {
+// requestStepTargetRunCancel stamps cancel_requested_at (migration 000033)
+// on the pipeline or transformation run of a step the sweep cancelled (an
+// unheeded cancel), in the sweep's transaction, and leaves it "running".
+//
+// The run is not ended here: the usual unheeded cancel is a worker that
+// predates cancel and is still running the step, and a run ended now would
+// leave its pipeline with no active run, so a Run now would queue a second
+// load that the same worker runs after the first. Still running, the run
+// stays the active one; the worker's final report records its real
+// outcome, and if none comes the run's own stuck-run sweep ends it
+// "cancelled", unannounced (FailStuckRunningRuns,
+// FailStuckTransformationRuns), instead of failing and announcing it. Only a
+// run still "running", of the step's own target: one that has finished
+// keeps its outcome. The first stamp is kept.
+func requestStepTargetRunCancel(ctx context.Context, tx *sql.Tx, sr workspace.WorkflowStepRun) error {
 	var q, id string
 	switch {
 	case sr.Kind == workspace.StepKindPipeline && sr.PipelineRunID != "":
-		q, id = `UPDATE pipeline_runs SET status = 'cancelled', completed_at = $3,
-		             error_message = CASE WHEN error_message = '' THEN $4 ELSE error_message END
+		q, id = `UPDATE pipeline_runs SET cancel_requested_at = COALESCE(cancel_requested_at, $3)
 		          WHERE id = $1 AND pipeline_id = $2::uuid AND status = 'running'`, sr.PipelineRunID
 	case sr.Kind == workspace.StepKindTransformation && sr.TransformationRunID != "":
-		q, id = `UPDATE transformation_runs SET status = 'cancelled', completed_at = $3,
-		             error_message = CASE WHEN error_message = '' THEN $4 ELSE error_message END
+		q, id = `UPDATE transformation_runs SET cancel_requested_at = COALESCE(cancel_requested_at, $3)
 		          WHERE id = $1 AND transformation_id = $2::uuid AND status = 'running'`, sr.TransformationRunID
 	default:
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, q, id, sr.RefID, sr.CompletedAt, errStepRunCancelled); err != nil {
-		return fmt.Errorf("postgres: cancel step %d's run: %w", sr.Position, err)
+	if _, err := tx.ExecContext(ctx, q, id, sr.RefID, sr.CompletedAt); err != nil {
+		return fmt.Errorf("postgres: request the cancel of step %d's run: %w", sr.Position, err)
 	}
 	return nil
 }
-
-// errStepRunCancelled is the error a step's run gets when the sweep ends
-// it for an unheeded cancel of its workflow run.
-const errStepRunCancelled = "cancelled: its workflow run was cancelled and the worker did not stop it"
 
 // ClaimWorkflowRunFailure is ClaimPipelineRunFailure for workflow runs
 // (workflow_runs.failure_announced_at, migration 000030).

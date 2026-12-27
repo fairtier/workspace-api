@@ -14,9 +14,10 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-// Workflow Phase 2 follow-ups (migration 000032) against real Postgres: a
-// step run's allowance is a snapshot, the list carries the latest run's id
-// and cancel, and the sweep's cancel ends the step's own run too.
+// Workflow Phase 2 follow-ups (migrations 000032, 000033) against real
+// Postgres: a step run's allowance is a snapshot, the list carries the latest
+// run's id and cancel, and the sweep's cancel requests the cancel of the
+// step's own run, which stays running.
 
 func TestWorkflowStore_MaxAttemptsIsASnapshot(t *testing.T) {
 	fx := newWorkflowDBFixture(t)
@@ -126,56 +127,96 @@ func TestWorkflowStore_ListCarriesTheLastRunIDAndCancel(t *testing.T) {
 	}
 }
 
-// An unheeded cancel ends the running step's own pipeline run cancelled in
-// the sweep's transaction, unannounced; a finished run, and the step runs
-// of a sweep that fails, are left alone.
-func TestWorkflowStore_SweptCancelEndsTheStepsRun(t *testing.T) {
+// An unheeded cancel leaves the running step's own pipeline run running,
+// with its cancel requested: still the pipeline's active run (a Run now
+// queues no second load), ended "cancelled" and unannounced by its own
+// stuck sweep if it never reports, and a final report still records its
+// real outcome. The step runs of a sweep that fails are left alone.
+func TestWorkflowStore_SweptCancelRequestsTheStepsRunCancel(t *testing.T) {
 	fx := newWorkflowDBFixture(t)
 	ctx := context.Background()
 	w := fx.createWorkflow(t, "sweptcancel",
 		workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)),
 		workspace.NewWorkflowStep(workspace.StepKindTransformation, string(fx.tr)))
+	svc := &workspace.WorkflowService{Workflows: fx.repo}
 	started := time.Now().Add(-time.Hour)
+	sweepCancelOf := func(pr *workspace.PipelineRun) {
+		t.Helper()
+		runID := uuid.NewString()
+		if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &started, StepRuns: []workspace.WorkflowStepRun{
+			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Status: workspace.RunStatusRunning, StartedAt: &started, PipelineRunID: pr.ID},
+			{Position: 1, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Status: workspace.RunStatusPending},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, runID, started, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: 24 * time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
+			t.Fatalf("sweep = %d, %v; want 1", n, err)
+		}
+		runs, err := fx.repo.ListWorkflowRuns(ctx, w.ID, 1, nil)
+		if err != nil || runs[0].Status != workspace.RunStatusCancelled || runs[0].StepRuns[0].Status != workspace.RunStatusCancelled {
+			t.Fatalf("swept workflow run = %+v, %v; want it and its step cancelled", runs, err)
+		}
+	}
+	pipelineRun := func(id string) (status, msg string, completed, requested bool) {
+		t.Helper()
+		if err := fx.repo.DB.QueryRowContext(ctx,
+			`SELECT status, error_message, completed_at IS NOT NULL, cancel_requested_at IS NOT NULL FROM pipeline_runs WHERE id = $1`, id,
+		).Scan(&status, &msg, &completed, &requested); err != nil {
+			t.Fatal(err)
+		}
+		return status, msg, completed, requested
+	}
+
 	running := &workspace.PipelineRun{PipelineID: fx.pipe, Status: "running", StartedAt: &started}
 	if err := fx.repo.CreatePipelineRun(ctx, running); err != nil {
 		t.Fatal(err)
 	}
-	runID := uuid.NewString()
-	if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: runID, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &started, StepRuns: []workspace.WorkflowStepRun{
-		{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Status: workspace.RunStatusRunning, StartedAt: &started, PipelineRunID: running.ID},
-		{Position: 1, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Status: workspace.RunStatusPending},
-	}}); err != nil {
+	sweepCancelOf(running)
+	if status, _, completed, requested := pipelineRun(running.ID); status != "running" || completed || !requested {
+		t.Fatalf("step's pipeline run = %s completed=%v requested=%v; want running, not completed, cancel requested", status, completed, requested)
+	}
+	// Still the pipeline's active run: a Run now answers with it.
+	if active, err := fx.repo.GetActiveRun(ctx, fx.pipe); err != nil || active == nil || active.ID != running.ID {
+		t.Fatalf("active run = %+v, %v; want the cancel-requested run %s", active, err, running.ID)
+	}
+	// Its own stuck sweep, with no report, ends it cancelled, not failed.
+	if _, err := fx.repo.DB.ExecContext(ctx, `UPDATE pipeline_runs SET created_at = $2 WHERE id = $1`, running.ID, started); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, runID, started, "x"); err != nil {
+	swept, err := fx.repo.FailStuckRunningRuns(ctx, fx.slug, 30*time.Minute)
+	if err != nil || len(swept) != 1 || swept[0].ID != running.ID || swept[0].Status != workspace.RunStatusCancelled || swept[0].ErrorMessage != workspace.StuckRunCancelledMessage {
+		t.Fatalf("stuck sweep = %+v, %v; want %s cancelled with the cancel message", swept, err, running.ID)
+	}
+	if active, err := fx.repo.GetActiveRun(ctx, fx.pipe); err != nil || active != nil {
+		t.Fatalf("active run after its stuck sweep = %+v, %v; want none", active, err)
+	}
+
+	// A final report from the worker records the real outcome over the
+	// request, and its stuck sweep then has nothing to end.
+	reported := &workspace.PipelineRun{PipelineID: fx.pipe, Status: "running", StartedAt: &started}
+	if err := fx.repo.CreatePipelineRun(ctx, reported); err != nil {
 		t.Fatal(err)
 	}
-	svc := &workspace.WorkflowService{Workflows: fx.repo}
-	if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: 24 * time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
-		t.Fatalf("sweep = %d, %v; want 1", n, err)
-	}
-	var status, msg string
-	var completed, announced bool
-	if err := fx.repo.DB.QueryRowContext(ctx,
-		`SELECT status, error_message, completed_at IS NOT NULL, failure_announced_at IS NOT NULL FROM pipeline_runs WHERE id = $1`, running.ID,
-	).Scan(&status, &msg, &completed, &announced); err != nil {
-		t.Fatal(err)
-	}
-	if status != workspace.RunStatusCancelled || !completed || announced || !strings.Contains(msg, "cancelled") {
-		t.Fatalf("step's pipeline run = %s %q completed=%v announced=%v; want cancelled, completed, not announced", status, msg, completed, announced)
-	}
-	// Its own stuck sweep finds nothing left running.
-	if got, err := fx.repo.GetPipelineRun(ctx, running.ID); err != nil || got.Status != workspace.RunStatusCancelled {
-		t.Fatalf("pipeline run read back = %+v, %v", got, err)
-	}
-	// Its worker's late final report still records the real outcome.
+	sweepCancelOf(reported)
 	done := time.Now()
-	if err := fx.repo.UpdatePipelineRun(ctx, &workspace.PipelineRun{ID: running.ID, PipelineID: fx.pipe, Status: "success", StartedAt: &started, CompletedAt: &done}); err != nil {
-		t.Fatalf("late success over the sweep's cancel: %v", err)
+	if err := fx.repo.UpdatePipelineRun(ctx, &workspace.PipelineRun{ID: reported.ID, PipelineID: fx.pipe, Status: "success", StartedAt: &started, CompletedAt: &done}); err != nil {
+		t.Fatalf("final success over the cancel request: %v", err)
+	}
+	if status, _, completed, _ := pipelineRun(reported.ID); status != "success" || !completed {
+		t.Fatalf("reported run = %s completed=%v; want success", status, completed)
+	}
+	if _, err := fx.repo.DB.ExecContext(ctx, `UPDATE pipeline_runs SET created_at = $2 WHERE id = $1`, reported.ID, started); err != nil {
+		t.Fatal(err)
+	}
+	if swept, err := fx.repo.FailStuckRunningRuns(ctx, fx.slug, 30*time.Minute); err != nil || len(swept) != 0 {
+		t.Fatalf("stuck sweep after the report = %+v, %v; want nothing", swept, err)
 	}
 
 	// A sweep that fails a run (no cancel) leaves the step's run to its own
-	// sweep, as before.
+	// sweep, as before, with no request.
 	stray := &workspace.PipelineRun{PipelineID: fx.pipe, Status: "running", StartedAt: &started}
 	if err := fx.repo.CreatePipelineRun(ctx, stray); err != nil {
 		t.Fatal(err)
@@ -190,8 +231,8 @@ func TestWorkflowStore_SweptCancelEndsTheStepsRun(t *testing.T) {
 	if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
 		t.Fatalf("failing sweep = %d, %v; want 1", n, err)
 	}
-	if got, err := fx.repo.GetPipelineRun(ctx, stray.ID); err != nil || got.Status != "running" {
-		t.Fatalf("a failed sweep's step run = %+v, %v; want running", got, err)
+	if status, _, _, requested := pipelineRun(stray.ID); status != "running" || requested {
+		t.Fatalf("a failed sweep's step run = %s requested=%v; want running, no request", status, requested)
 	}
 }
 
@@ -289,8 +330,18 @@ func TestWorkflowStore_SweptCancelLeavesOtherRuns(t *testing.T) {
 	}
 	run := sweepCancel("trcancel", []workspace.WorkflowStep{workspace.NewWorkflowStep(workspace.StepKindTransformation, string(fx.tr))},
 		[]workspace.WorkflowStepRun{{Position: 0, Kind: workspace.StepKindTransformation, RefID: string(fx.tr), Status: workspace.RunStatusRunning, StartedAt: &started, TransformationRunID: tr.ID}})
-	if got, err := fx.repo.GetTransformationRun(ctx, tr.ID); err != nil || got.Status != workspace.RunStatusCancelled {
-		t.Fatalf("step's transformation run = %+v, %v; want cancelled", got, err)
+	var trStatus string
+	var trRequested bool
+	if err := fx.repo.DB.QueryRowContext(ctx, `SELECT status, cancel_requested_at IS NOT NULL FROM transformation_runs WHERE id = $1`, tr.ID).Scan(&trStatus, &trRequested); err != nil || trStatus != "running" || !trRequested {
+		t.Fatalf("step's transformation run = %s requested=%v, %v; want running with its cancel requested", trStatus, trRequested, err)
+	}
+	// Its own stuck sweep ends it cancelled, with the cancel's message.
+	if _, err := fx.repo.DB.ExecContext(ctx, `UPDATE transformation_runs SET created_at = $2 WHERE id = $1`, tr.ID, started); err != nil {
+		t.Fatal(err)
+	}
+	trSwept, err := fx.repo.FailStuckTransformationRuns(ctx, fx.slug, 30*time.Minute, "failed")
+	if err != nil || len(trSwept) != 1 || trSwept[0].Status != workspace.RunStatusCancelled || trSwept[0].ErrorMessage != workspace.StuckRunCancelledMessage {
+		t.Fatalf("transformation stuck sweep = %+v, %v; want it cancelled", trSwept, err)
 	}
 	if sr := run.StepRuns[0]; sr.Status != workspace.RunStatusCancelled || sr.MaxAttempts != 1 {
 		t.Fatalf("swept step = %+v, want cancelled with max_attempts 1", sr)
@@ -334,7 +385,87 @@ func TestWorkflowStore_SweptCancelLeavesOtherRuns(t *testing.T) {
 	if n, err := svc.SweepStuckRuns(ctx, fx.slug, workspace.WorkflowStuckPolicy{StepTimeout: 24 * time.Hour, IdleGrace: time.Minute}); err != nil || n != 1 {
 		t.Fatalf("sweep = %d, %v; want 1", n, err)
 	}
+	var requested bool
+	if err := fx.repo.DB.QueryRowContext(ctx, `SELECT cancel_requested_at IS NOT NULL FROM pipeline_runs WHERE id = $1`, foreign.ID).Scan(&requested); err != nil || requested {
+		t.Fatalf("another pipeline's run: cancel requested=%v, %v; want untouched", requested, err)
+	}
 	if got, err := fx.repo.GetPipelineRun(ctx, foreign.ID); err != nil || got.Status != "running" {
 		t.Fatalf("another pipeline's run = %+v, %v; want running", got, err)
+	}
+}
+
+// 000033 down drops only the requests (the runs and their outcomes stay);
+// up again restores the columns empty.
+func TestMigration000033_DownAndUp(t *testing.T) {
+	admin := testDB(t)
+	name := "mig33_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	if _, err := admin.Exec(`CREATE DATABASE ` + name); err != nil {
+		t.Fatalf("create scratch database: %v", err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`) })
+	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	db, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	repo := &Repository{DB: db}
+	ctx := context.Background()
+	now := time.Now()
+	p := &workspace.Pipeline{CustomerSlug: "m33", Name: "orders", SourceType: "rest_api", SourceConfig: []byte(`{}`), SourceCredentials: []byte(`{}`), DatasetName: "raw", Enabled: true, CreatedAt: now, UpdatedAt: now}
+	if err := repo.CreatePipeline(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	tr := &workspace.Transformation{CustomerSlug: "m33", Name: "marts", RepoRef: "main", CreatedAt: now, UpdatedAt: now}
+	if err := repo.CreateTransformation(ctx, tr); err != nil {
+		t.Fatal(err)
+	}
+	pr := &workspace.PipelineRun{PipelineID: p.ID, Status: "running", StartedAt: &now}
+	if err := repo.CreatePipelineRun(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	trr := &workspace.TransformationRun{TransformationID: tr.ID, Status: "running", StartedAt: &now}
+	if err := repo.CreateTransformationRun(ctx, trr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE pipeline_runs SET cancel_requested_at = now() WHERE id = $1`, pr.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE transformation_runs SET cancel_requested_at = now() WHERE id = $1`, trr.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	m := migrator(t, db)
+	if err := m.Migrate(32); err != nil {
+		t.Fatalf("000033 down: %v", err)
+	}
+	for _, q := range []string{`SELECT status FROM pipeline_runs WHERE id = $1`, `SELECT status FROM transformation_runs WHERE id = $1`} {
+		id := pr.ID
+		if strings.Contains(q, "transformation") {
+			id = trr.ID
+		}
+		var status string
+		if err := db.QueryRow(q, id).Scan(&status); err != nil || status != "running" {
+			t.Fatalf("%s after down = %s, %v; want running", q, status, err)
+		}
+	}
+	for _, table := range []string{"pipeline_runs", "transformation_runs"} {
+		if _, err := db.Exec(`SELECT cancel_requested_at FROM ` + table); err == nil {
+			t.Fatalf("%s.cancel_requested_at survived down", table)
+		}
+	}
+	if err := m.Up(); err != nil {
+		t.Fatalf("000033 up again: %v", err)
+	}
+	var requested bool
+	if err := db.QueryRow(`SELECT cancel_requested_at IS NOT NULL FROM pipeline_runs WHERE id = $1`, pr.ID).Scan(&requested); err != nil || requested {
+		t.Fatalf("pipeline run's request after up again = %v, %v; want none", requested, err)
 	}
 }

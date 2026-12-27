@@ -239,3 +239,19 @@ func TestTransformationStuckRunTimeoutFor(t *testing.T) {
 		})
 	}
 }
+
+// A run the sweep ends cancelled (its workflow run's cancel went unheeded)
+// is announced by nobody.
+func TestTransformationStuckRunSweepAnnouncesNoCancelledRun(t *testing.T) {
+	repo := newStuckTransformationRepo(nil, nil)
+	repo.failStuckTransformationRunsFn = func(context.Context, string, time.Duration, string) ([]workspace.TransformationRun, error) {
+		return []workspace.TransformationRun{{ID: "run-1", TransformationID: "tr-1", Status: workspace.RunStatusCancelled, ErrorMessage: workspace.StuckRunCancelledMessage}}, nil
+	}
+	notes := &recordingNotifier{}
+	if err := sweeperFor(repo, notes, "acme", time.Hour).SweepOnce(context.Background()); err != nil {
+		t.Fatalf("SweepOnce: %v", err)
+	}
+	if len(notes.notes) != 0 {
+		t.Fatalf("notifications = %+v, want none", notes.notes)
+	}
+}

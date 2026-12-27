@@ -391,15 +391,16 @@ func scanTransformationRuns(rows *sql.Rows) ([]workspace.TransformationRun, erro
 // to it carries an old created_at, but the worker stamps started_at when it
 // really begins. A non-empty customerSlug scopes the sweep to that
 // workspace's transformations (transformation_runs carries no slug of its
-// own, so the scope goes through the join). See
-// workspace.TransformationStuckRunSweeper.
+// own, so the scope goes through the join). A run whose cancel was requested
+// (migration 000033) ends "cancelled" with workspace.StuckRunCancelledMessage,
+// as for pipeline runs. See workspace.TransformationStuckRunSweeper.
 func (r *Repository) FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error) {
 	cutoff := time.Now().Add(-olderThan)
 	rows, err := r.DB.QueryContext(ctx,
 		`UPDATE transformation_runs r
-		    SET status = 'failed',
+		    SET status = CASE WHEN r.cancel_requested_at IS NULL THEN 'failed' ELSE 'cancelled' END,
 		        completed_at = now(),
-		        error_message = $3
+		        error_message = CASE WHEN r.cancel_requested_at IS NULL THEN $3 ELSE $4 END
 		   FROM transformations t
 		  WHERE t.id = r.transformation_id
 		    AND r.status = 'running'
@@ -408,7 +409,7 @@ func (r *Repository) FailStuckTransformationRuns(ctx context.Context, customerSl
 		RETURNING r.id, r.transformation_id, r.status, r.started_at, r.completed_at, r.commit_sha,
 		          r.models_total, r.models_failed, r.tests_total, r.tests_failed, r.model_results,
 		          r.error_message, r.created_at`,
-		cutoff, customerSlug, message,
+		cutoff, customerSlug, message, workspace.StuckRunCancelledMessage,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: fail stuck transformation runs: %w", err)

@@ -1048,7 +1048,8 @@ func (s *WorkflowService) announceFailure(ctx context.Context, w *Workflow, run 
 //   - a step "running" for longer than StepTimeout is past anything the
 //     worker allows one attempt of a step (StuckRunTimeoutFor, the pipeline
 //     sweep's own derivation from the worker's limits), times the step's
-//     attempts plus its retries' waits (WorkflowStep.Retries); 0 turns this
+//     attempts plus its retries' waits (the step run's MaxAttempts snapshot,
+//     else WorkflowStep.Retries; runStep); 0 turns this
 //     rule off, as a worker without a time limit leaves no age that proves a
 //     step dead;
 //   - a run with no step "running" whose last transition (run start, or any
@@ -1078,7 +1079,7 @@ const (
 	errStuckIdle = "no report from the worker for %s since its last step transition, with no step running: the run was marked failed (the worker probably restarted or was killed mid-run)"
 	// errCancelUnheeded is recorded on a run being cancelled that the
 	// worker did not stop.
-	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the running step's pipeline or transformation run is marked cancelled too (a later report of its outcome replaces that)"
+	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the running step's pipeline or transformation run is left to finish and records its own outcome (cancelled, if it never reports one)"
 )
 
 // SweepStuckRuns ends the workspace's "running" workflow runs that policy
@@ -1167,7 +1168,7 @@ func (p WorkflowStuckPolicy) stuck(run *WorkflowRun, w *Workflow, now time.Time)
 	}
 	for _, sr := range run.StepRuns {
 		if sr.Status == RunStatusRunning {
-			return p.stuckStep(sr, stepAt(w, sr), last, now)
+			return p.stuckStep(sr, runStep(w, sr), last, now)
 		}
 		if sr.StartedAt != nil {
 			last = laterOf(last, *sr.StartedAt)
@@ -1182,9 +1183,23 @@ func (p WorkflowStuckPolicy) stuck(run *WorkflowRun, w *Workflow, now time.Time)
 	return "", false
 }
 
+// runStep is the failure policy a step run runs under, for timing it: its
+// own snapshot of the attempts it was allowed (MaxAttempts, migration
+// 000032) when it has one, so an edit of the step's retries during the run
+// neither cuts its timeout short nor stretches it. The retry delay has no
+// snapshot and comes from stepAt. A step run without the snapshot (recorded
+// before it, and not yet reported since) takes stepAt's retries.
+func runStep(w *Workflow, sr WorkflowStepRun) WorkflowStep {
+	st := stepAt(w, sr)
+	if sr.MaxAttempts > 0 {
+		st.Retries = sr.MaxAttempts - 1
+	}
+	return st
+}
+
 // stepAt is w's step that a step run ran: the one at its position, when it
-// still runs the same target. A step changed since gets no retries: its
-// timeout is one attempt's, the policy of before per-step retries.
+// still runs the same target. A step changed since gets no retries and no
+// delay: its timeout is one attempt's, the policy of before per-step retries.
 func stepAt(w *Workflow, sr WorkflowStepRun) WorkflowStep {
 	for _, st := range w.Steps {
 		if st.Position == sr.Position && st.Kind == sr.Kind && st.RefID() == sr.RefID {

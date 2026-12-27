@@ -9,9 +9,9 @@ import (
 // definition file edited, added, moved or removed by a push and adopted into
 // the database is a "system" event with git as its actor, listing the
 // commits git made to the file since the workspace's last render. The pusher
-// is not known here (Gitea's feed is a later item), so the commit's author
-// is recorded as claimed_author: what the commit says, which anyone with
-// push access can write.
+// is not known here (a push webhook is the planned source, README § Audit),
+// so the commit's author is recorded as claimed_author: what the commit
+// says, which anyone with push access can write.
 //
 // An adoption is recorded in two phases like any change: the row is begun
 // before the database is written, and a failure to begin fails the pass, so

@@ -1168,6 +1168,22 @@ What is covered, and how:
   `claimed_author`. A refused edit or a held deletion is one event
   (`git.refused`, `git.import_refused`, `git.delete_held`) when it is first
   reported. Who pushed is not known here: the author is what the commit says.
+
+  Where the pusher can come from (checked against Gitea 1.27.3, with the
+  rights workspace-api's Gitea user has: admin collaborator on its repos,
+  not site admin). A **push webhook** per repository is the one complete
+  source: a repo admin may create it, its payload's `pusher` is the
+  account that pushed whatever its profile settings, and `before..after`
+  names the range (its `commits` list is cut to 5, so the range is listed
+  through the commits API). Gitea refuses deliveries to in-cluster hosts
+  unless `[webhook] ALLOWED_HOST_LIST` admits them, and does not retry a
+  failed one, so a gap (a `before` that is not the last `after` seen) has to
+  be detected. The **activity feed** (`GET /repos/{owner}/{repo}/activities/feeds`,
+  `op_type` `commit_repo`, `act_user`) is readable by any repo reader but,
+  for a caller that is not site admin, omits every user who keeps their
+  activity private: a gap filler, never the record. A **server-side git
+  hook** (`GITEA_PUSHER_NAME`) needs site admin and `DISABLE_GIT_HOOKS=false`,
+  which lets hook editors run code on the server: not used.
 - **MCP tool calls** (docs/mcp.md § Audit): a write tool is a change event;
   a read tool is an `access` event. `access` events are MCP tool calls by an
   agent's credential only: they record that the call was made, never what it

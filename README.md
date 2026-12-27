@@ -1059,7 +1059,8 @@ Per resource, what this adds:
 ### Catalog service accounts
 
 A service account is a Casdoor application (`lk-<workspace slug>-<name>`,
-`client_credentials` only, tagged `dcr`) plus a Lakekeeper principal
+`client_credentials` only, tagged `dcr` and `workspace:<workspace slug>`)
+plus a Lakekeeper principal
 (`oidc~admin/<app name>`) holding one role on one warehouse. Casdoor is the
 identity provider that issues its client id and secret, and the tokens
 Lakekeeper accepts. Service accounts live only there: they are not
@@ -1067,12 +1068,44 @@ workspace files, so there is no git form to validate.
 
 **Which applications are accounts.** The workspace's Casdoor organization
 also holds the box's own client-credentials applications (DuckFlight's, the
-worker's, Rill's, ...). Only the `lk-<workspace slug>-<name>` ones, with a
-non-empty name, are service accounts: `ListUsers` and `GetUser` show those
-alone (since 0.99.0; before, `ListUsers` showed every client-credentials
-application with its client id), and every change refuses any other name
-with `NOT_FOUND`, after the administrator check and before any application
-is read or changed. One predicate (`isDataPlatformApp`) decides both.
+worker's, Rill's, ...). An application is one of the workspace's service
+accounts when it is in the workspace's organization, carries the tag
+`workspace:<workspace slug>` and no other workspace's, and is named
+`lk-<workspace slug>-<name>` with a non-empty name. `ListUsers` and `GetUser`
+show those alone (since 0.99.0; before, `ListUsers` showed every
+client-credentials application with its client id), and every change
+refuses anything else with `NOT_FOUND`, after the administrator check. One
+predicate (`isDataPlatformApp`) decides both; a change reads the account
+through it before it writes, `RemoveUser` too, with or without an
+`expected_version`.
+
+The name alone is not the boundary, for two reasons (since 0.100.0; until
+then it was):
+
+- **A slug may contain `-`.** For workspace `acme` the namespace `lk-acme-`
+  also holds `lk-acme-x-bob`, workspace `acme-x`'s account for Bob. Where
+  several workspaces share one Casdoor organization (a fully-managed form),
+  a name prefix would let `acme` read, rotate and remove `acme-x`'s accounts.
+  The tag says whose an application is; the name only has to be unique.
+- **Casdoor deletes an application by its owner, name and organization,
+  and looks at nothing else** (checked against 4.29.0): no tag, so within
+  one organization the delete takes whatever has that name. Only an
+  application `isDataPlatformApp` accepted may reach `DeleteApp`.
+
+Names are still global in Casdoor (owner `admin`), so `acme`'s `AddUser`
+of `x-bob` is refused while `acme-x` has a `bob`: a name is taken, never
+overwritten. Accounts made before 0.100.0 carry only `dcr`: on start,
+workspace-api tags each application in its own organization and namespace
+that carries no `workspace:` tag yet, writing only the `tags` column (the
+key and the tags, `dcr` kept, under the account-writes lock, idempotent),
+and retries each minute until one pass succeeds; an application tagged for
+another workspace is never claimed. That converge is for a Casdoor that
+serves one workspace, which is every box today: on a Casdoor that several
+workspaces share, an untagged `lk-acme-x-…` is claimed by whichever of
+`acme` and `acme-x` starts first, so a shared Casdoor must hold only
+accounts made by 0.100.0 or later. Casdoor 4.29 also reads an application's
+other tags as a sign-in allowlist for people; a client-credentials
+application signs nobody in, so the tag limits nothing.
 
 **Names.** `AddUser` takes a DNS-1123 label: lowercase letters, digits and
 hyphens, starting and ending with a letter or digit, at most 63 characters,
@@ -1129,8 +1162,9 @@ credentials.
 that live one hour (`core.ServiceAccountTokenHours`, Casdoor's
 `expireInHours`); the client-credentials answer carries `expires_in` and no
 refresh token. Accounts made before 0.98.0 issued seven-day tokens: on start,
-workspace-api sets every `lk-<slug>-*` application whose lifetime is
-anything else to one hour, and retries each minute until one pass succeeds.
+workspace-api sets every service account whose lifetime is anything else to
+one hour (after the tag converge above, so an old account gets both in one
+pass), and retries each minute until one pass succeeds.
 The update names that column and sends only the application's key and the
 lifetime: Casdoor 4.29 also stores every other field a body carries, so the
 application as read would write back a secret a concurrent rotation had just

@@ -176,17 +176,58 @@ func displayName(slug, casdoorAppName string) string {
 	return casdoorAppName
 }
 
-// isDataPlatformApp reports whether casdoorAppName is a data platform user
-// app that AddUser could have created for the given workspace — i.e. it lies
-// in the workspace's own "lk-<slug>-" namespace and has a non-empty user
-// name. It is what ListUsers and GetUser show, and the authorization
-// boundary for every change (userWorkspace) and above all RemoveUser:
-// Casdoor deletes an application by owner-qualified name alone, so any other
-// name (the workspace's OIDC app, the dlt-worker's service account, another
-// tenant's namespace on a shared Casdoor) must never reach the delete call.
-func isDataPlatformApp(slug, casdoorAppName string) bool {
+// serviceAccountTagPrefix starts the tag AddUser puts on every application
+// it creates; the workspace's slug follows (serviceAccountTag).
+const serviceAccountTagPrefix = "workspace:"
+
+// serviceAccountTag is the tag that makes an application one of slug's
+// service accounts.
+func serviceAccountTag(slug string) string { return serviceAccountTagPrefix + slug }
+
+// inAccountNamespace reports whether casdoorAppName is in the workspace's
+// "lk-<slug>-" namespace with a non-empty user name: the shape of every name
+// AddUser makes. It is a cheap first refusal, never the boundary on its own:
+// slugs may contain "-", so for workspace "acme" the namespace also holds
+// "lk-acme-x-bob", workspace "acme-x"'s account for Bob.
+func inAccountNamespace(slug, casdoorAppName string) bool {
 	name, ok := strings.CutPrefix(casdoorAppName, "lk-"+slug+"-")
 	return ok && name != ""
+}
+
+// workspaceTags is the service-account tags app carries: its own workspace's
+// and any other's.
+func workspaceTags(app core.CasdoorApp) []string {
+	var tags []string
+	for _, t := range app.Tags {
+		if strings.HasPrefix(t, serviceAccountTagPrefix) {
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
+// isDataPlatformApp reports whether app is one of ws's service accounts: in
+// the workspace's name namespace (inAccountNamespace), in its Casdoor
+// organization, and tagged with its slug (serviceAccountTag) and no other
+// workspace's. It is what ListUsers and GetUser show, and the authorization
+// boundary for every change (each reads the account through list first) and
+// above all RemoveUser: Casdoor deletes an application by its owner, name and
+// organization and looks at no tag, so within one organization (several
+// workspaces sharing a Casdoor) the name alone would reach another
+// workspace's account.
+func isDataPlatformApp(ws *Workspace, app core.CasdoorApp) bool {
+	if !inAccountNamespace(ws.Slug, app.Name) || app.Organization != ws.CasdoorOrg {
+		return false
+	}
+	tags := workspaceTags(app)
+	return len(tags) == 1 && tags[0] == serviceAccountTag(ws.Slug)
+}
+
+// isUntaggedAccount reports whether app is one ConvergeWorkspaceTags claims
+// for ws: in its namespace and organization and carrying no workspace's tag
+// at all (made before AddUser tagged them).
+func isUntaggedAccount(ws *Workspace, app core.CasdoorApp) bool {
+	return inAccountNamespace(ws.Slug, app.Name) && app.Organization == ws.CasdoorOrg && len(workspaceTags(app)) == 0
 }
 
 // lakekeeperID returns the Lakekeeper principal ID for a Casdoor application.
@@ -211,7 +252,7 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 	org := ws.CasdoorOrg
 	an := appName(ws.Slug, name)
 
-	app, err := s.casdoorAppsFor(ws).AddApp(ctx, org, an)
+	app, err := s.casdoorAppsFor(ws).AddApp(ctx, org, an, serviceAccountTag(ws.Slug))
 	if err != nil {
 		return nil, fmt.Errorf("casdoor add app: %w", err)
 	}
@@ -280,8 +321,11 @@ func (s *LakekeeperUserService) registerLakekeeperUser(ctx context.Context, ws *
 
 // RemoveUser removes a user from Lakekeeper and Casdoor.
 // Removes warehouse roles across all warehouses to ensure full cleanup.
-// pre, when set, must be the account's version (*ErrVersionConflict
-// otherwise), and then an account that is gone is core.ErrUserNotFound.
+// The account is read first, with or without pre: Casdoor deletes by name
+// and organization alone, so only an application isDataPlatformApp accepts
+// may reach the delete (core.ErrUserNotFound otherwise, also for one that is
+// gone). pre, when set, must be the account's version (*ErrVersionConflict
+// otherwise).
 func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.UserID, userID string, pre Precondition) error {
 	ws, err := s.userWorkspace(ctx, callerID, userID)
 	if err != nil {
@@ -289,10 +333,8 @@ func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.Us
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	if pre.Set() {
-		if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
-			return err
-		}
+	if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
+		return err
 	}
 
 	token, err := s.Tokens.GetClientToken(ctx, ws.CasdoorIssuer, ws.OIDCClientID, ws.OIDCClientSecret)
@@ -355,9 +397,9 @@ func (s *LakekeeperUserService) ListUsers(ctx context.Context, callerID core.Use
 	return s.list(ctx, ws, false)
 }
 
-// list is the workspace's service accounts: its applications in the
-// "lk-<slug>-" namespace (isDataPlatformApp), the one predicate the reads
-// and the write guard share. strict fails when a role cannot
+// list is the workspace's service accounts: its applications that
+// isDataPlatformApp accepts (namespace, organization and tag), the one
+// predicate the reads and the write guard share. strict fails when a role cannot
 // be read, rather than showing the account without one: what a version is
 // derived from must be what is there.
 func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict bool) ([]LakekeeperUserResult, error) {
@@ -381,7 +423,7 @@ func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict 
 		// the box's client-credentials applications (DuckFlight, the
 		// worker, Rill, ...), which are not service accounts and whose
 		// client ids are not for members to see.
-		if !isDataPlatformApp(ws.Slug, a.Name) {
+		if !isDataPlatformApp(ws, a) {
 			continue
 		}
 		principalID := lakekeeperID(a.Name)
@@ -443,14 +485,16 @@ func (s *LakekeeperUserService) adminWorkspace(ctx context.Context, callerID cor
 	return ws, nil
 }
 
-// userWorkspace is adminWorkspace for a change to userID, which must be one
-// of the workspace's own service accounts (core.ErrUserNotFound otherwise).
+// userWorkspace is adminWorkspace for a change to userID, refused with
+// core.ErrUserNotFound when the name is not in the workspace's namespace,
+// before anything is read. The change itself must still read the account
+// (userAt), which is where its organization and tag are checked.
 func (s *LakekeeperUserService) userWorkspace(ctx context.Context, callerID core.UserID, userID string) (*Workspace, error) {
 	ws, err := s.adminWorkspace(ctx, callerID)
 	if err != nil {
 		return nil, err
 	}
-	if !isDataPlatformApp(ws.Slug, userID) {
+	if !inAccountNamespace(ws.Slug, userID) {
 		return nil, core.ErrUserNotFound
 	}
 	return ws, nil
@@ -572,7 +616,7 @@ func (s *LakekeeperUserService) ConvergeTokenLifetimes(ctx context.Context, ws *
 	changed := 0
 	var errs []error
 	for _, a := range apps {
-		if !isDataPlatformApp(ws.Slug, a.Name) || a.TokenLifetimeHours == core.ServiceAccountTokenHours {
+		if !isDataPlatformApp(ws, a) || a.TokenLifetimeHours == core.ServiceAccountTokenHours {
 			continue
 		}
 		// Under the lock of the account writes, so no rotation of this
@@ -597,18 +641,69 @@ func (s *LakekeeperUserService) ConvergeTokenLifetimes(ctx context.Context, ws *
 	return changed, errors.Join(errs...)
 }
 
-// ConvergeTokenLifetimesOnce runs ConvergeTokenLifetimes until one pass
+// ConvergeWorkspaceTags gives every application of ws that is shaped like
+// one of its service accounts but carries no workspace's tag
+// (isUntaggedAccount: made before AddUser tagged them) the workspace's
+// service-account tag, writing only its tags, and returns how many it
+// changed. An application carrying another workspace's tag is never
+// claimed. Idempotent: a second pass changes nothing.
+func (s *LakekeeperUserService) ConvergeWorkspaceTags(ctx context.Context, ws *Workspace) (int, error) {
+	if err := s.checkAvailable(ws); err != nil {
+		return 0, err
+	}
+	apps, err := s.casdoorAppsFor(ws).ListApps(ctx, ws.CasdoorOrg)
+	if err != nil {
+		return 0, fmt.Errorf("list casdoor apps: %w", err)
+	}
+	tag := serviceAccountTag(ws.Slug)
+	changed := 0
+	var errs []error
+	for _, a := range apps {
+		if !isUntaggedAccount(ws, a) {
+			continue
+		}
+		// Under the lock of the account writes, as the lifetime converge.
+		s.writes.Lock()
+		err := s.casdoorAppsFor(ws).AddAppTag(ctx, ws.CasdoorOrg, a.Name, tag)
+		s.writes.Unlock()
+		switch {
+		case errors.Is(err, core.ErrUserNotFound):
+			continue // removed meanwhile
+		case err != nil:
+			errs = append(errs, fmt.Errorf("tag %s: %w", a.Name, err))
+			continue
+		}
+		changed++
+		if s.Logger != nil {
+			s.Logger.InfoContext(ctx, "service account tagged with its workspace", "account", a.Name, "tag", tag)
+		}
+	}
+	return changed, errors.Join(errs...)
+}
+
+// ConvergeServiceAccounts runs the startup converges in order: the tags
+// first, since the lifetime converge, like every other path, sees only
+// tagged accounts.
+func (s *LakekeeperUserService) ConvergeServiceAccounts(ctx context.Context, ws *Workspace) error {
+	if _, err := s.ConvergeWorkspaceTags(ctx, ws); err != nil {
+		return err
+	}
+	_, err := s.ConvergeTokenLifetimes(ctx, ws)
+	return err
+}
+
+// ConvergeServiceAccountsOnce runs ConvergeServiceAccounts until one pass
 // succeeds, waiting retry after a failed one (Casdoor may start after this
 // process), or until ctx ends. A workspace that manages no service accounts
 // has nothing to converge.
-func (s *LakekeeperUserService) ConvergeTokenLifetimesOnce(ctx context.Context, ws *Workspace, retry time.Duration) {
+func (s *LakekeeperUserService) ConvergeServiceAccountsOnce(ctx context.Context, ws *Workspace, retry time.Duration) {
 	for {
-		_, err := s.ConvergeTokenLifetimes(ctx, ws)
+		err := s.ConvergeServiceAccounts(ctx, ws)
 		if err == nil || errors.Is(err, ErrCustomerNotProvisioned) || errors.Is(err, ErrLakekeeperUsersUnavailable) {
 			return
 		}
 		if s.Logger != nil {
-			s.Logger.WarnContext(ctx, "shorten service account token lifetimes; retrying", "error", err, "retry", retry)
+			s.Logger.WarnContext(ctx, "converge service accounts (workspace tags, token lifetimes); retrying", "error", err, "retry", retry)
 		}
 		select {
 		case <-ctx.Done():

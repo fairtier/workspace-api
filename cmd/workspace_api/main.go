@@ -581,9 +581,10 @@ func run() error {
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
-	// Service accounts made before 0.98 issue week-long tokens: shorten
-	// them once, retrying while Casdoor is not up yet.
-	go lakekeeperUserSvc.ConvergeTokenLifetimesOnce(ctx, ws, time.Minute)
+	// Service accounts made before 0.100 carry no workspace tag, and those
+	// made before 0.98 issue week-long tokens: tag them and shorten them
+	// once, retrying while Casdoor is not up yet.
+	go lakekeeperUserSvc.ConvergeServiceAccountsOnce(ctx, ws, time.Minute)
 	go workspace.SweepExpiredSourceTests(ctx, repo, loadDurationEnv("SOURCE_TEST_SWEEP_INTERVAL", 15*time.Minute), logger)
 	if googleOAuth != nil {
 		// This binary now mints grants, so it inherits the abandoned-grant

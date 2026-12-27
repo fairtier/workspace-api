@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,18 +157,52 @@ func TestSetAppTokenLifetime_WritesOnlyThatColumn(t *testing.T) {
 	}
 }
 
-// ListApps reports each application's token lifetime.
+// The tag is written as the secret is: the key and the one column, the
+// application's tags as read with the new one after them ("dcr" kept).
+func TestAddAppTag_WritesOnlyTheTags(t *testing.T) {
+	f, m := newFakeApps(t)
+	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.query) != 1 || f.query[0] != "columns=tags&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=tags" {
+		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=tags", f.query)
+	}
+	tags, _ := f.body["tags"].([]any)
+	if len(f.body) != 4 || len(tags) != 2 || tags[0] != "dcr" || tags[1] != "workspace:acme" || f.body["owner"] != "admin" ||
+		f.body["name"] != "lk-acme-jane" || f.body["organization"] != "customer-acme" {
+		t.Errorf("update body = %v, want owner, name, organization and tags [dcr workspace:acme] only", f.body)
+	}
+	// Already tagged: nothing is written.
+	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err != nil || len(f.query) != 1 {
+		t.Errorf("second call: err = %v, updates %v", err, f.query)
+	}
+	f, m = newFakeApps(t)
+	if err := m.AddAppTag(t.Context(), "customer-other", "lk-acme-jane", "workspace:acme"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+		t.Errorf("another organization's app: err = %v, updates %v", err, f.query)
+	}
+	f, m = newFakeApps(t)
+	f.updateAns = "Affected" // without storing it
+	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err == nil {
+		t.Error("tags Casdoor does not hold were reported stored")
+	}
+}
+
+// ListApps reports each application's token lifetime, organization and tags.
 func TestListApps_TokenLifetime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "data": []map[string]any{
-			{"name": "lk-acme-jane", "clientId": "j", "grantTypes": []string{"client_credentials"}, "expireInHours": 168},
+			{
+				"name": "lk-acme-jane", "clientId": "j", "grantTypes": []string{"client_credentials"}, "expireInHours": 168,
+				"organization": "customer-acme", "tags": []string{"dcr", "workspace:acme"},
+			},
 			{"name": "acme-console", "clientId": "c", "grantTypes": []string{"authorization_code"}, "expireInHours": 168},
 		}})
 	}))
 	t.Cleanup(srv.Close)
 	m := &AppManager{Endpoint: srv.URL, ClientID: "admin-id", ClientSecret: "admin-secret"}
 	apps, err := m.ListApps(t.Context(), "customer-acme")
-	if err != nil || len(apps) != 1 || apps[0].Name != "lk-acme-jane" || apps[0].TokenLifetimeHours != 168 {
+	if err != nil || len(apps) != 1 || apps[0].Name != "lk-acme-jane" || apps[0].TokenLifetimeHours != 168 ||
+		apps[0].Organization != "customer-acme" || !slices.Equal(apps[0].Tags, []string{"dcr", "workspace:acme"}) {
 		t.Errorf("ListApps = %+v, %v", apps, err)
 	}
 }

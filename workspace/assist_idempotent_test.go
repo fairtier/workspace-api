@@ -118,6 +118,14 @@ func TestCheckIdempotentModels(t *testing.T) {
 			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if execute and is_incremental() %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
 		},
 		{
+			name:  "a condition over two lines",
+			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if execute\n   and is_incremental() %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
+		},
+		{
+			name:  "is_incremental() in an elif",
+			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if var('backfill', false) %}\nwhere true\n{% elif is_incremental() %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
+		},
+		{
 			name:  "is_incremental() in parentheses",
 			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if (is_incremental()) %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
 		},

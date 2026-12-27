@@ -94,8 +94,9 @@ var (
 	jinjaTag     = regexp.MustCompile(`(?s)\{%-?\s*(.*?)\s*-?%\}`)
 	thisRef      = regexp.MustCompile(`\{\{-?\s*this\b`)
 	jinjaComment = regexp.MustCompile(`(?s)\{#.*?#\}`)
-	// An if whose condition calls is_incremental() and does not negate it.
-	isIncr    = regexp.MustCompile(`^if\b.*\bis_incremental\s*\(\s*\)`)
+	// An if or elif whose condition calls is_incremental() and does not
+	// negate it.
+	isIncr    = regexp.MustCompile(`(?s)^(el)?if\b.*\bis_incremental\s*\(\s*\)`)
 	notIsIncr = regexp.MustCompile(`\bnot\s+\(?\s*is_incremental\b`)
 	// geMax is ">= the largest value the table holds", bare or in a
 	// coalesce: (select max(c) from {{ this }}),

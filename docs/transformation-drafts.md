@@ -40,7 +40,8 @@ Why delete+insert and merge are allowed: DuckDB 2.0.1, the engine in the
 worker's dbt since dlt-worker 0.23.0, deletes correctly from the Iceberg
 tables dbt writes, partitioned or not. dlt-worker's `scripts/dbt-read-check`
 builds one model of each strategy and has every workspace reader check the
-result; it passed on dlt-worker 0.42.0 on 2026-12-27. Before 0.23.0 only append worked,
+result; a local run passed on dlt-worker 0.42.0 on 2026-12-27 (not in that
+script's results table). Before 0.23.0 only append worked,
 and the prompt said so. A table with delete files is not compacted by
 iceberg-maintenance, which is one more reason the prompt prefers `table`.
 

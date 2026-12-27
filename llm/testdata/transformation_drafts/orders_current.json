@@ -1,0 +1,21 @@
+{
+  "prompt": "Keep a current-state copy of orders: orders get updated when their status changes and the pipeline appends every new version, so I want one row per order id with its latest status, and I want it updated incrementally rather than rebuilt.",
+  "model_output": {
+    "status": "ok",
+    "name": "Current orders (incremental)",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/staging/orders_current.sql",
+        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='merge',\n    unique_key='order_id'\n) }}\n\nwith new_versions as (\n    select\n        id as order_id,\n        customer_id,\n        status,\n        amount,\n        created_at,\n        updated_at,\n        _dlt_load_id\n    from {{ source('shop', 'orders') }}\n    {% if is_incremental() %}\n    where _dlt_load_id > coalesce((select max(_dlt_load_id) from {{ this }}), '')\n    {% endif %}\n),\n\nranked as (\n    select\n        *,\n        row_number() over (\n            partition by order_id\n            order by updated_at desc, _dlt_load_id desc\n        ) as rn\n    from new_versions\n)\n\nselect\n    order_id,\n    customer_id,\n    status,\n    amount,\n    created_at,\n    updated_at,\n    _dlt_load_id\nfrom ranked\nwhere rn = 1\n"
+      },
+      {
+        "path": "models/staging/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: orders_current\n    description: One row per order id with its latest version from shop.orders, maintained incrementally.\n    columns:\n      - name: order_id\n        data_tests:\n          - unique\n          - not_null\n      - name: status\n        data_tests:\n          - not_null\n      - name: updated_at\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Incremental merge on unique_key order_id: each run reads only order versions from loads newer than the newest _dlt_load_id already in the table (coalesce to '' so the first run loads everything), keeps the latest version per order id among them (by updated_at, then load id) so the key is unique, and merges it over the existing row. A rerun with no new load selects nothing and changes nothing. This assumes a newer load never carries an older updated_at for an order than one already merged.",
+    "unsupported_reason": ""
+  }
+}

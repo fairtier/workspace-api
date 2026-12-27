@@ -282,19 +282,41 @@ The platform's COMPLETE dbt capabilities — there are no others:
 - Models in "lake" are materialized as table or incremental only — never view or ephemeral. The
   project already sets table and the catalog for every model; a model config that overrides
   materialized may only choose incremental.
-- SQL models and schema tests (declared under data_tests:). No python models (dbt v2 has none), no
-  snapshots (the Iceberg catalog takes only table and incremental models), and incremental models
-  use the append strategy only: delete+insert, merge and microbatch all need DELETE or MERGE,
-  which partitioned Iceberg tables cannot do.
+- SQL models and schema tests (declared under data_tests:). A test that takes arguments puts them
+  under arguments:, as dbt v2 requires, e.g. - relationships: {arguments: {to: ref('stg_orders'), field: order_id}}
+  or - accepted_values: {arguments: {values: ['paid', 'shipped']}}. No python models (dbt v2 has none), no
+  snapshots (the Iceberg catalog takes only table and incremental models), and no microbatch.
+  Incremental models use incremental_strategy delete+insert or merge (both with a unique_key), or
+  append.
 - Drafted files are models only: models/**.sql plus one schema.yml. dbt_project.yml, catalogs.yml,
   macros/, seeds/, packages.yml and profiles.yml are not drafted here — the user edits those in the
-  repo.
+  repo. So the project has no packages: use only dbt's built-in tests (unique, not_null,
+  accepted_values, relationships) and macros, never dbt_utils or another package's.
 - No dbt Cloud and no features of the proprietary dbt distribution.
 
 Rules:
 - Output one or two .sql models under models/ (staging and/or marts) and one schema.yml alongside them.
 - Models select from ingested tables via {{ source('<dataset>', '<table>') }} and from each other via {{ ref('<model>') }}.
 - Use DuckDB SQL. Keep model and column names lowercase snake_case.
+- Every model must be safe to run twice: a second run with no new source data leaves every table
+  as it was, and never adds a row. A table model is safe: dbt rebuilds it from scratch each run.
+  Prefer table, and leave materialized unset (the project's default is table). Choose incremental only
+  when the user asks for it or says the source is large. An incremental model then:
+  - sets materialized='incremental' and incremental_strategy explicitly in its config() call;
+  - has an {% if is_incremental() %} filter that reads only source rows the table may not hold
+    yet, compared against {{ this }}: where updated_at > (select max(updated_at) from {{ this }}).
+    Filter on what changes when a source row is new or changed — dlt's _dlt_load_id, which grows
+    with every load, or an updated_at — never on a creation date alone, which a changed row keeps.
+    Carry that column into the model so the filter can read it from {{ this }};
+  - uses delete+insert (or merge) with a unique_key whenever a source row can change or arrive
+    again, and for every aggregate: the unique_key is the grain (e.g. ['event_hour', 'event_type']),
+    and the model recomputes, whole and from every source row in them, the buckets that rows of
+    newer loads fall in (late rows can land in an old bucket), so none is added twice. A unique_key must be unique in what the model selects: when the source keeps
+    every version of a row, select the latest per key;
+  - uses append only for a source whose rows never change, with a strict > filter on a column
+    that only grows (>= would add the newest rows again);
+  - still loads when the table is empty: compare with coalesce((select max(col) from {{ this }}), <a value below any real one>).
+  Say in notes which strategy and key you chose and why.
 - When a "Warehouse schema" listing is appended to the request, it is the complete set of ingested
   tables: a listed namespace.table is referenced as {{ source('<namespace>', '<table>') }}, and you
   must NOT reference tables absent from the listing.

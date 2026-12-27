@@ -1,0 +1,21 @@
+{
+  "prompt": "Hourly count of web events by event type. The events table is huge, so make it incremental.",
+  "model_output": {
+    "status": "ok",
+    "name": "Hourly web events by type (incremental)",
+    "schedule": "",
+    "dbt_selector": "",
+    "files": [
+      {
+        "path": "models/marts/hourly_events.sql",
+        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='delete+insert',\n    unique_key=['event_hour', 'event_type']\n) }}\n\nwith events as (\n    select\n        event_id,\n        date_trunc('hour', occurred_at) as event_hour,\n        lower(trim(event_type)) as event_type,\n        _dlt_load_id\n    from {{ source('web', 'events') }}\n    where occurred_at is not null\n      and event_type is not null\n)\n\n{% if is_incremental() %}\n, touched_buckets as (\n    -- buckets that rows of loads newer than the table fall in (late rows can land in an old hour)\n    select distinct event_hour, event_type\n    from events\n    where _dlt_load_id > coalesce((select max(_dlt_load_id) from {{ this }}), '')\n)\n{% endif %}\n\nselect\n    e.event_hour,\n    e.event_type,\n    count(distinct e.event_id) as event_count,\n    max(e._dlt_load_id) as _dlt_load_id\nfrom events e\n{% if is_incremental() %}\njoin touched_buckets b\n  on b.event_hour = e.event_hour\n and b.event_type = e.event_type\n{% endif %}\ngroup by e.event_hour, e.event_type\n"
+      },
+      {
+        "path": "models/marts/schema.yml",
+        "content": "version: 2\n\nmodels:\n  - name: hourly_events\n    description: Count of web events per hour and event type, maintained incrementally.\n    columns:\n      - name: event_hour\n        data_tests:\n          - not_null\n      - name: event_type\n        data_tests:\n          - not_null\n      - name: event_count\n        data_tests:\n          - not_null\n"
+      }
+    ],
+    "notes": "Incremental delete+insert with unique_key ['event_hour', 'event_type'] (the grain): each run finds the hour/type buckets that rows from loads newer than the table's max _dlt_load_id fall in, and recomputes those buckets whole from every web.events row in them, so late events update an old hour instead of adding a second row; a rerun with no new load touches nothing. event_count counts distinct event_id so a re-delivered event is not counted twice; hours are truncated in the session time zone (UTC by default).",
+    "unsupported_reason": ""
+  }
+}

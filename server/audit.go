@@ -148,11 +148,12 @@ var auditRPCs = map[string]auditSpec{
 	"/demo.v1.DemoService/RemoveDemoProject": {class: auditChange, action: "demo.remove", kind: "demo", childAction: "demo.prune_file"},
 	"/demo.v1.DemoService/GetDemoStatus":     none,
 	// Catalog users hand out client secrets.
-	"/lakekeeper_user.v1.LakekeeperUserService/AddUser":    credential("lakekeeper_user.add", "lakekeeper_user"),
-	"/lakekeeper_user.v1.LakekeeperUserService/RemoveUser": credential("lakekeeper_user.remove", "lakekeeper_user").uid("user_id"),
-	"/lakekeeper_user.v1.LakekeeperUserService/UpdateUser": credential("lakekeeper_user.update", "lakekeeper_user").uid("user_id"),
-	"/lakekeeper_user.v1.LakekeeperUserService/ListUsers":  none,
-	"/lakekeeper_user.v1.LakekeeperUserService/GetUser":    none,
+	"/lakekeeper_user.v1.LakekeeperUserService/AddUser":          credential("lakekeeper_user.add", "lakekeeper_user"),
+	"/lakekeeper_user.v1.LakekeeperUserService/RemoveUser":       credential("lakekeeper_user.remove", "lakekeeper_user").uid("user_id"),
+	"/lakekeeper_user.v1.LakekeeperUserService/UpdateUser":       credential("lakekeeper_user.update", "lakekeeper_user").uid("user_id"),
+	"/lakekeeper_user.v1.LakekeeperUserService/RotateUserSecret": credential("lakekeeper_user.rotate_secret", "lakekeeper_user").uid("user_id"),
+	"/lakekeeper_user.v1.LakekeeperUserService/ListUsers":        none,
+	"/lakekeeper_user.v1.LakekeeperUserService/GetUser":          none,
 	// The machine's status: read only.
 	"/machine.v1.MachineService/GetMachineStatus": none,
 	// The maintenance job's run report: served on the internal mux only, and

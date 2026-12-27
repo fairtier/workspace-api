@@ -834,7 +834,8 @@ Every update and delete takes an `expected_version`:
 `SetTransformationEnabled`, `DeleteTransformation`,
 `UpdateWorkflow`, `SetWorkflowEnabled`, `DeleteWorkflow`, `UpdateConnection`,
 `DeleteConnection`, `UpdateWarehouse`, `DeleteWarehouse`, `UpdateUser`,
-`RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror`,
+`RemoveUser`, `RotateUserSecret` (required from its first release),
+`SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror`,
 `DeletePushMirror`. For the last four, which set a thing that may not be
 there, `"0"` means "expect none": a set that must create, a delete that
 must find nothing. When the resource has changed since
@@ -900,10 +901,17 @@ The three kinds whose state is mostly elsewhere (migration `000026`):
   read before Gitea is touched, and put back when Gitea refuses.
 - A **catalog service account** has no row here at all: its app and client
   are Casdoor's, its role Lakekeeper's, and neither keeps a revision. Its
-  version is derived from its state (id, role, warehouse, client id), so it
-  moves on any change made through any client. An account changed and
-  changed back is at its old version again, which is the state the caller
-  read: accepted, since a write against it changes what is there now.
+  version is derived from its state (id, role, warehouse, client id, and
+  the client secret as an HMAC keyed with the workspace's Casdoor admin
+  secret, so a version cannot be used to test guesses of a secret), so it
+  moves on any change made through any client, a rotated secret included,
+  and every account's version moves once when that admin secret is
+  rotated.
+  An account changed and changed back is at its old version again, which is
+  the state the caller read: accepted, since a write against it changes
+  what is there now. Since 0.96.0 every account's version moved once (the
+  secret joined the derivation): a client holding an older read gets one
+  `ABORTED`, reads again and goes on.
 
 Versions are not written into files. A file's own version is its blob SHA,
 which `write_repo_file` and git already check, and a server-made number in a
@@ -1044,7 +1052,52 @@ Per resource, what this adds:
   (role and warehouse in place; the client and its secret stay), the
   account's `client_id` and `version` in every read, `expected_version` on
   `RemoveUser`. A person's act only, never an access token's, like the rest
-  of the service.
+  of the service. See § "Catalog service accounts" below for the name rule
+  and `RotateUserSecret`.
+
+### Catalog service accounts
+
+A service account is a Casdoor application (`lk-<workspace slug>-<name>`,
+`client_credentials` only, tagged `dcr`) plus a Lakekeeper principal
+(`oidc~admin/<app name>`) holding one role on one warehouse. Casdoor is the
+identity provider that issues its client id and secret, and the tokens
+Lakekeeper accepts. Service accounts live only there: they are not
+workspace files, so there is no git form to validate.
+
+**Names.** `AddUser` takes a DNS-1123 label: lowercase letters, digits and
+hyphens, starting and ending with a letter or digit, at most 63 characters,
+and short enough that the application name fits Casdoor's 100 (the error
+names the limit for the workspace). Anything else is `INVALID_ARGUMENT` with
+a `ValidationErrors` violation on `name`, before Casdoor is touched. The
+Console checks the same rule before it sends. Accounts added before 0.96.0
+keep whatever name they have; they read, update and remove as before.
+
+**Rotating the secret.** `RotateUserSecret(user_id, expected_version)`
+replaces the client secret in place: workspace-api generates it (32 random
+bytes, hex), writes only the application's `clientSecret` column in Casdoor
+(the application is read and written back with that one column named, so
+no field the SDK does not know is zeroed), reads it back to confirm, and
+answers the account with the new secret, once. The id, the client id, the
+role and the warehouse stay, so the audience list and every grant are
+untouched; the version moves.
+
+- **No overlap.** Casdoor keeps one secret per application, so the old one
+  stops working the moment the new one is stored. Swap it in the tool that
+  uses it right after the rotation.
+- **Tokens already issued stay valid until they expire** (168 hours for a
+  service account's application): Lakekeeper checks a token's signature, not
+  Casdoor. A leaked secret is closed by a rotation; a leaked *token* only by
+  removing the account (its principal and grants go with it).
+- **Audit.** One `credential` event, `lakekeeper_user.rotate_secret`, with
+  the account's id and the version before and after. The secret is never in
+  it: the response's `client_secret` is `[debug_redact = true]` and the trail
+  reads only a response's resource id and version.
+- If the call fails after Casdoor stored the new secret (the answer lost on
+  the way), the account holds a secret nobody saw: rotate again.
+- **Who may.** Any member of the workspace who may manage service accounts
+  at all (as for `AddUser`, `UpdateUser` and `RemoveUser`, no role is
+  checked) may rotate any of them, an `admin`-role account's included, and
+  so learn its new secret. Never an access token.
 - **OAuth client**: `version`, `client_secret_fingerprint`, and
   `expected_version` on Set and Delete.
 - **Push mirror**: `remote_username`, `remote_password_fingerprint`,
@@ -1115,6 +1168,22 @@ What is covered, and how:
   `claimed_author`. A refused edit or a held deletion is one event
   (`git.refused`, `git.import_refused`, `git.delete_held`) when it is first
   reported. Who pushed is not known here: the author is what the commit says.
+
+  Where the pusher can come from (checked against Gitea 1.27.3, with the
+  rights workspace-api's Gitea user has: admin collaborator on its repos,
+  not site admin). A **push webhook** per repository is the one complete
+  source: a repo admin may create it, its payload's `pusher` is the
+  account that pushed whatever its profile settings, and `before..after`
+  names the range (its `commits` list is cut to 5, so the range is listed
+  through the commits API). Gitea refuses deliveries to in-cluster hosts
+  unless `[webhook] ALLOWED_HOST_LIST` admits them, and does not retry a
+  failed one, so a gap (a `before` that is not the last `after` seen) has to
+  be detected. The **activity feed** (`GET /repos/{owner}/{repo}/activities/feeds`,
+  `op_type` `commit_repo`, `act_user`) is readable by any repo reader but,
+  for a caller that is not site admin, omits every user who keeps their
+  activity private: a gap filler, never the record. A **server-side git
+  hook** (`GITEA_PUSHER_NAME`) needs site admin and `DISABLE_GIT_HOOKS=false`,
+  which lets hook editors run code on the server: not used.
 - **MCP tool calls** (docs/mcp.md § Audit): a write tool is a change event;
   a read tool is an `access` event. `access` events are MCP tool calls by an
   agent's credential only: they record that the call was made, never what it

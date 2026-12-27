@@ -311,6 +311,8 @@ func TestRefusingHandlersRefuseTokensThemselves(t *testing.T) {
 	wantCode(t, "LakekeeperUserServer.AddUser", err, connect.CodePermissionDenied)
 	_, err = (&LakekeeperUserServer{}).RemoveUser(ctx, connect.NewRequest(&lakekeeperuserv1.RemoveUserRequest{UserId: "x"}))
 	wantCode(t, "LakekeeperUserServer.RemoveUser", err, connect.CodePermissionDenied)
+	_, err = (&LakekeeperUserServer{}).RotateUserSecret(ctx, connect.NewRequest(&lakekeeperuserv1.RotateUserSecretRequest{UserId: "x"}))
+	wantCode(t, "LakekeeperUserServer.RotateUserSecret", err, connect.CodePermissionDenied)
 	_, err = (&LakekeeperUserServer{}).ListUsers(ctx, connect.NewRequest(&lakekeeperuserv1.ListUsersRequest{}))
 	wantCode(t, "LakekeeperUserServer.ListUsers", err, connect.CodePermissionDenied)
 	_, err = (&BoxRepoServer{}).SetPushMirror(ctx, connect.NewRequest(&boxrepov1.SetPushMirrorRequest{}))
@@ -388,6 +390,7 @@ func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
 		pipelinev1connect.PipelineServiceReportPipelineRunProcedure,
 		accesstokenv1connect.AccessTokenServiceCreateAccessTokenProcedure,
 		lakekeeperuserv1connect.LakekeeperUserServiceAddUserProcedure,
+		lakekeeperuserv1connect.LakekeeperUserServiceRotateUserSecretProcedure,
 		boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
 		oauthclientv1connect.OAuthClientServiceSetOAuthClientProcedure,
 	} {

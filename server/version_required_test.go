@@ -95,6 +95,10 @@ func TestRequiredVersions(t *testing.T) {
 			_, err := users.UpdateUser(ctx, connect.NewRequest(&lakekeeperuserv1.UpdateUserRequest{UserId: "sa1", Role: "reader"}))
 			return err
 		},
+		"RotateUserSecret": func() error {
+			_, err := users.RotateUserSecret(ctx, connect.NewRequest(&lakekeeperuserv1.RotateUserSecretRequest{UserId: "sa1"}))
+			return err
+		},
 		"RemoveUser": func() error {
 			_, err := users.RemoveUser(ctx, connect.NewRequest(&lakekeeperuserv1.RemoveUserRequest{UserId: "sa1"}))
 			return err

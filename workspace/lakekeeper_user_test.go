@@ -30,6 +30,17 @@ type mockCasdoorAppManager struct {
 	listAppsFn  func(ctx context.Context, org string) ([]core.CasdoorApp, error)
 	addedApps   []string
 	deletedApps []string
+	// setSecretFn, when set, answers SetAppSecret; secrets records each call.
+	setSecretFn func(org, name, secret string) error
+	secrets     []string
+}
+
+func (m *mockCasdoorAppManager) SetAppSecret(_ context.Context, org, name, secret string) error {
+	m.secrets = append(m.secrets, name+"="+secret)
+	if m.setSecretFn != nil {
+		return m.setSecretFn(org, name, secret)
+	}
+	return nil
 }
 
 func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name string) (*core.CasdoorApp, error) {

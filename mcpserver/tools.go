@@ -53,6 +53,7 @@ func toolset() []tool {
 		writeTool("trigger_workflow", "Run a workflow now", triggerWorkflowDesc, effects{destructive: true, openWorld: true}, triggerWorkflow),
 		writeTool("create_workflow", "Create a workflow", createWorkflowDesc, effects{}, createWorkflow),
 		writeTool("update_workflow", "Change a workflow", updateWorkflowDesc, effects{destructive: true, idempotent: true}, updateWorkflow),
+		writeTool("cancel_workflow_run", "Cancel a workflow run", cancelWorkflowRunDesc, effects{destructive: true, idempotent: true}, cancelWorkflowRun),
 		// What pipelines connect with and write to.
 		readTool("list_connections", "List connections", listConnectionsDesc, listConnections),
 		readTool("list_warehouses", "List warehouses", listWarehousesDesc, listWarehouses),

@@ -359,6 +359,7 @@ func stepRunFromReport(sr *workflowv1.WorkflowStepRunReport) (workspace.Workflow
 		CompletedAt:         completedAt,
 		ErrorMessage:        sr.ErrorMessage,
 		Attempt:             int(sr.Attempt),
+		MaxAttempts:         int(sr.MaxAttempts),
 	}, nil
 }
 
@@ -377,27 +378,29 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 		})
 	}
 	return &workflowv1.Workflow{
-		Id:                     string(w.ID),
-		CustomerSlug:           w.CustomerSlug,
-		Name:                   w.DisplayName,
-		DisplayName:            w.DisplayName,
-		Slug:                   w.Name,
-		RefusedBlobSha:         w.RepoFile.RefusedBlobSHA,
-		DeletionPending:        w.RepoFile.DeletionPending,
-		Description:            w.Description,
-		Schedule:               w.Schedule,
-		Enabled:                w.Enabled,
-		Steps:                  steps,
-		CreatedAt:              formatTime(&w.CreatedAt),
-		UpdatedAt:              formatTime(&w.UpdatedAt),
-		LastRunAt:              formatTime(w.LastRunAt),
-		LastRunStatus:          w.LastRunStatus,
-		LastRunError:           w.LastRunError,
-		LastFailedStepPosition: optionalInt32(w.LastFailedStepPosition),
-		LastFailedStepName:     w.LastFailedStepName,
-		Version:                versionToPB(w.Version),
-		LastRunWarnedSteps:     int32(w.LastRunWarnedSteps), //nolint:gosec // at most MaxWorkflowSteps
-		LastRunWarningCodes:    w.LastRunWarningCodes,
+		Id:                       string(w.ID),
+		CustomerSlug:             w.CustomerSlug,
+		Name:                     w.DisplayName,
+		DisplayName:              w.DisplayName,
+		Slug:                     w.Name,
+		RefusedBlobSha:           w.RepoFile.RefusedBlobSHA,
+		DeletionPending:          w.RepoFile.DeletionPending,
+		Description:              w.Description,
+		Schedule:                 w.Schedule,
+		Enabled:                  w.Enabled,
+		Steps:                    steps,
+		CreatedAt:                formatTime(&w.CreatedAt),
+		UpdatedAt:                formatTime(&w.UpdatedAt),
+		LastRunAt:                formatTime(w.LastRunAt),
+		LastRunStatus:            w.LastRunStatus,
+		LastRunError:             w.LastRunError,
+		LastFailedStepPosition:   optionalInt32(w.LastFailedStepPosition),
+		LastFailedStepName:       w.LastFailedStepName,
+		Version:                  versionToPB(w.Version),
+		LastRunWarnedSteps:       int32(w.LastRunWarnedSteps), //nolint:gosec // at most MaxWorkflowSteps
+		LastRunWarningCodes:      w.LastRunWarningCodes,
+		LastRunId:                w.LastRunID,
+		LastRunCancelRequestedAt: formatTime(w.LastRunCancelRequestedAt),
 	}
 }
 
@@ -462,7 +465,8 @@ func workflowRunToPB(r *workspace.WorkflowRun) *workflowv1.WorkflowRun {
 			CompletedAt:         formatTime(sr.CompletedAt),
 			ErrorMessage:        sr.ErrorMessage,
 			Warnings:            runWarningsToPB(sr.Warnings),
-			Attempt:             int32(sr.Attempt), //nolint:gosec // 0..MaxStepRetries+1
+			Attempt:             int32(sr.Attempt),     //nolint:gosec // 0..MaxStepRetries+1
+			MaxAttempts:         int32(sr.MaxAttempts), //nolint:gosec // 0..MaxStepRetries+1
 		})
 	}
 	return &workflowv1.WorkflowRun{

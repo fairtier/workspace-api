@@ -1438,6 +1438,15 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.94.0 (workflow Phase 2 follow-ups: the MCP tool `cancel_workflow_run`,
+a step run's `max_attempts`, a workflow's `last_run_id` and
+`last_run_cancel_requested_at`; docs/workflows.md) adds
+`000032_workflow_step_max_attempts`: rolling back to 0.93.x is one down
+migration, then the older binary. The down drops the step runs'
+`max_attempts` (the allowance each run had) and nothing else; a dlt-worker
+that sends it is answered as before, the older API ignoring the field. A run
+the newer sweep cancelled, with its step's run, stays cancelled.
+
 0.93.0 (workflow Phase 2: cancel a run, a step's retries and
 `on_failure`, `GetPipelineRun` / `GetTransformationRun`; docs/workflows.md)
 adds `000031_workflow_cancel_retries`: rolling back to 0.92.x is one down

@@ -39,6 +39,7 @@ var toolResourceKinds = map[string]string{
 	"trigger_workflow":       "workflow",
 	"create_workflow":        "workflow",
 	"update_workflow":        "workflow",
+	"cancel_workflow_run":    "workflow",
 	"get_workflow":           "workflow",
 	"list_workflow_runs":     "workflow",
 }

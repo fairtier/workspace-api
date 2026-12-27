@@ -27,7 +27,7 @@ workspace's git repository, and edits made there are adopted back — see
 | `workflows` | `customer_slug`, `name` (the slug: a DNS label, unique per workspace, fixed at create, the file's stem), `display_name` (unique per workspace), `description`, `schedule` (`''` = manual only), `enabled`. |
 | `workflow_steps` | `(workflow_id, position)`, `kind` (`pipeline` \| `transformation`), and exactly one of `pipeline_id` / `transformation_id` (FKs). A target appears at most once per workflow. The step's failure policy: `retries` (0–5), `retry_delay_seconds` (0–3600), `on_failure` (`stop` \| `continue`) (migration 000031). |
 | `workflow_runs` | `status` (`pending` \| `running` \| `success` \| `failed` \| `cancelled`), `trigger` (`manual` \| `schedule`), timestamps, `error_message`, `cancel_requested_at` (a person's cancel, 000031). |
-| `workflow_step_runs` | `(workflow_run_id, position)`, a snapshot of `kind` / `ref_id` / `name`, `status` (`pending` \| `running` \| `success` \| `failed` \| `skipped` \| `cancelled`), the `pipeline_run_id` or `transformation_run_id` the step produced (its latest attempt's), `attempt` (1-based; 0 on rows from before 000031), timestamps, `error_message`. |
+| `workflow_step_runs` | `(workflow_run_id, position)`, a snapshot of `kind` / `ref_id` / `name`, `status` (`pending` \| `running` \| `success` \| `failed` \| `skipped` \| `cancelled`), the `pipeline_run_id` or `transformation_run_id` the step produced (its latest attempt's), `attempt` (1-based; 0 on rows from before 000031), `max_attempts` (the attempts the step was allowed in this run, its `retries` + 1 then; 0 on rows from before 000032), timestamps, `error_message`. |
 
 Run statuses use the same words as pipeline and transformation runs
 (`success`, not `succeeded`), so one status vocabulary serves every run in the
@@ -66,7 +66,12 @@ new step gets the default):
 | `on_failure` | `stop` | `stop`: the later steps are skipped. `continue`: they run anyway. |
 
 Each attempt is a fresh run of the target with its own run id; the step run
-shows the latest attempt's id and its `attempt` number. A step whose target is
+shows the latest attempt's id, its `attempt` number and `max_attempts`, the
+allowance the run had: a snapshot, so editing a step's `retries` later does
+not change what an earlier run says. The worker reports it with the step
+(`WorkflowStepRunReport.max_attempts`); a worker that predates it leaves it
+0 and the server takes it from the definition at that report. The first
+non-zero value a step run gets is kept. A step whose target is
 missing or disabled fails without being retried (no attempt can succeed). A
 run in which a `continue` step failed still ends **`failed`** (the error
 names the first failed step), so a failure is never reported as a success;
@@ -75,9 +80,11 @@ the later steps' outcomes are their own. A pipeline's own retries
 
 ### Cancelling a run
 
-`CancelWorkflowRun{workflow_id, run_id}` (a person in the Console, or a
-`workspace:manage` access token; no MCP tool offers it yet) stops a run that
-has not finished:
+`CancelWorkflowRun{workflow_id, run_id}` (a person in the Console, a
+`workspace:manage` access token over the API, or an agent through the MCP
+tool `cancel_workflow_run`, which needs `workspace:write` as every MCP write
+tool does; an agent may cancel because stopping a run starts no data flow)
+stops a run that has not finished:
 
 - **`pending`** (queued, not started): it becomes `cancelled` at once with
   "cancelled before it started", and is neither served nor a cron baseline.
@@ -99,6 +106,21 @@ person asked for it). A run being cancelled that the worker reports
 `failed` before it heard of the cancel keeps that outcome, unannounced. A pipeline or transformation
 run the cancelled step stopped is recorded as `cancelled` too. The audit
 trail records each cancel (`workflow.cancel_run`).
+
+`ListWorkflows` and `GetWorkflow` carry the latest run's `last_run_id` and
+`last_run_cancel_requested_at` next to `last_run_status`, so a client can
+offer Cancel on a workflow (and show that one is under way) without reading
+its runs.
+
+When the stuck-run sweep ends a cancel the worker did not act on (below),
+the step that was running ends `cancelled`, and so does that step's own
+pipeline or transformation run if it is still `running`, in the sweep's
+transaction: it is not left for its own stuck sweep to fail and announce
+hours later. A final report of that run arriving afterwards still records its
+real outcome. The trade-off: a worker that predates cancel is still running
+that step when the sweep ends it, so until its report lands the pipeline
+reads as having no active run, and a Run now meanwhile queues a second run,
+which that worker runs after the first.
 
 ### Step run deep links
 
@@ -355,7 +377,8 @@ workflows, then transformations:
    - A failed attempt with `retries` left: wait the step's delay (doubled per
      retry), run the target again under a fresh run id and report the step
      `running` with the new id and `attempt`. A run reused from earlier in
-     the tick counts as attempt 1.
+     the tick counts as attempt 1. Send `max_attempts` (the step's
+     `retries` + 1 in the config this run uses) in every step report.
    - Report the workflow run again with the step's terminal status.
    - While a step runs, re-send the current report every so often (the
      reference worker: `WORKFLOW_CANCEL_POLL_SECONDS`); an answer with
@@ -470,7 +493,5 @@ its progress reports in between are dropped (above).
 
 ## Follow-ups
 
-- **An MCP tool to cancel a run** (the RPC is open to write-scope tokens;
-  no tool is offered yet).
 - **Step target schedule info on `GetWorkflow`**, so the Console can warn
   about the double-run setup above.

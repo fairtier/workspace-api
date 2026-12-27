@@ -72,7 +72,8 @@ func TestMigration000031_DownAndUp(t *testing.T) {
 	mustExec(`INSERT INTO transformation_runs (transformation_id, status, error_message) VALUES ($1, 'cancelled', 'stopped by a person')`, tr)
 
 	m := migrator(t, db)
-	if err := m.Steps(-1); err != nil {
+	// To 30, not one step: later migrations are on top of 000031.
+	if err := m.Migrate(30); err != nil {
 		t.Fatalf("000031 down: %v", err)
 	}
 	var status, msg string

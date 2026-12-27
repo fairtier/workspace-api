@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -47,5 +48,26 @@ func TestCancelWorkflowRunRequiresIDs(t *testing.T) {
 func TestWorkflowRunAlreadyFinishedIsFailedPrecondition(t *testing.T) {
 	if code := connect.CodeOf(domainError(workspace.ErrWorkflowRunAlreadyFinished)); code != connect.CodeFailedPrecondition {
 		t.Fatalf("code = %v, want FailedPrecondition", code)
+	}
+}
+
+// The step run's allowance travels both ways, and the workflow carries its
+// latest run's id and cancel.
+func TestWorkflowPB_MaxAttemptsAndLastRun(t *testing.T) {
+	sr, err := stepRunFromReport(&workflowv1.WorkflowStepRunReport{Position: 0, Kind: "pipeline", Status: "running", Attempt: 2, MaxAttempts: 3})
+	if err != nil || sr.MaxAttempts != 3 || sr.Attempt != 2 {
+		t.Fatalf("stepRunFromReport = %+v, %v", sr, err)
+	}
+	pb := workflowRunToPB(&workspace.WorkflowRun{ID: "r", StepRuns: []workspace.WorkflowStepRun{sr}})
+	if got := pb.StepRuns[0]; got.MaxAttempts != 3 || got.Attempt != 2 {
+		t.Fatalf("workflowRunToPB step = %+v", got)
+	}
+	at := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	w := workflowToPB(&workspace.Workflow{LastRunID: "r", LastRunStatus: "running", LastRunCancelRequestedAt: &at})
+	if w.LastRunId != "r" || w.LastRunCancelRequestedAt != "2026-12-27T10:00:00Z" {
+		t.Fatalf("workflowToPB last run = %q, %q", w.LastRunId, w.LastRunCancelRequestedAt)
+	}
+	if w := workflowToPB(&workspace.Workflow{}); w.LastRunId != "" || w.LastRunCancelRequestedAt != "" {
+		t.Fatalf("never run: %q, %q", w.LastRunId, w.LastRunCancelRequestedAt)
 	}
 }

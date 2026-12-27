@@ -206,7 +206,7 @@ var (
 		"list_connections", "list_warehouses", "list_repo_files", "read_repo_file", "get_repo_file_status", "get_file_schema", "list_notifications", "list_changes",
 		"machine_status",
 	}
-	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
+	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "cancel_workflow_run", "write_repo_file"}
 )
 
 func TestMCP_ToolsListDependsOnScope(t *testing.T) {
@@ -233,7 +233,7 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 	slices.Sort(got)
 	want = append(slices.Clone(readTools), writeTools...)
 	slices.Sort(want)
-	if !slices.Equal(got, want) || len(got) != 28 {
+	if !slices.Equal(got, want) || len(got) != 29 {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 
@@ -269,17 +269,18 @@ func TestMCP_WriteToolWithReadTokenFails(t *testing.T) {
 	s := env.connect(t, readPAT)
 
 	for name, args := range map[string]map[string]any{
-		"trigger_pipeline": {"id": "p1"},
-		"trigger_workflow": {"id": "w1"},
-		"create_workflow":  {"name": "x", "steps": []any{map[string]any{"kind": "pipeline", "ref_id": "p1"}}},
-		"update_workflow":  {"id": "w1", "enabled": false},
+		"trigger_pipeline":    {"id": "p1"},
+		"trigger_workflow":    {"id": "w1"},
+		"create_workflow":     {"name": "x", "steps": []any{map[string]any{"kind": "pipeline", "ref_id": "p1"}}},
+		"update_workflow":     {"id": "w1", "enabled": false},
+		"cancel_workflow_run": {"workflow_id": "w1", "run_id": "wr1"},
 	} {
 		res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 		if err == nil && !res.IsError {
 			t.Fatalf("%s with a read token succeeded: %s", name, text(res))
 		}
 	}
-	for _, c := range []string{"TriggerPipeline", "TriggerWorkflow", "CreateWorkflow", "UpdateWorkflow", "GetWorkflow"} {
+	for _, c := range []string{"TriggerPipeline", "TriggerWorkflow", "CreateWorkflow", "UpdateWorkflow", "GetWorkflow", "CancelWorkflowRun"} {
 		if env.fake.called(c) {
 			t.Fatalf("the backend was reached: %s", c)
 		}
@@ -381,6 +382,19 @@ func TestMCP_WorkflowHappyPath(t *testing.T) {
 	run := structured[workflowRunOut](t, call(t, s, "trigger_workflow", map[string]any{"id": "w2"})).Run
 	if run.Status != "pending" || run.Trigger != "manual" {
 		t.Errorf("trigger_workflow run = %+v", run)
+	}
+
+	// An agent may cancel a run (it only stops work); the answer is the run
+	// as the API left it, and a finished run's refusal reaches the agent.
+	cancelled := structured[workflowRunOut](t, call(t, s, "cancel_workflow_run", map[string]any{"workflow_id": "w2", "run_id": "wr3"})).Run
+	if cancelled.ID != "wr3" || cancelled.CancelRequestedAt == "" {
+		t.Errorf("cancel_workflow_run run = %+v", cancelled)
+	}
+	if res := call(t, s, "cancel_workflow_run", map[string]any{"workflow_id": "w2", "run_id": "wr-done"}); !res.IsError || !strings.Contains(text(res), "already finished") {
+		t.Errorf("cancel of a finished run: %s", text(res))
+	}
+	if res := call(t, s, "cancel_workflow_run", map[string]any{"workflow_id": "w2"}); !res.IsError {
+		t.Error("cancel_workflow_run without run_id succeeded")
 	}
 
 	got := structured[getWorkflowOut](t, call(t, s, "get_workflow", map[string]any{"id": "w1"}))

@@ -275,6 +275,9 @@ func validateStepRunReport(field string, sr WorkflowStepRun) error {
 	if sr.Attempt < 0 || sr.Attempt > MaxStepRetries+1 {
 		return &ErrInvalidWorkflow{Field: field + ".attempt", Msg: fmt.Sprintf("attempt must be 0 to %d", MaxStepRetries+1)}
 	}
+	if sr.MaxAttempts < 0 || sr.MaxAttempts > MaxStepRetries+1 {
+		return &ErrInvalidWorkflow{Field: field + ".max_attempts", Msg: fmt.Sprintf("max_attempts must be 0 to %d", MaxStepRetries+1)}
+	}
 	return validateStepRunLinks(field, sr)
 }
 

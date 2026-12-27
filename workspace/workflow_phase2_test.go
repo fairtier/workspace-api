@@ -342,3 +342,38 @@ func TestWorkflowService_FailureOfARunBeingCancelledIsNotAnnounced(t *testing.T)
 		t.Fatalf("notifications = %+v, want none", fx.notes.notes)
 	}
 }
+
+// The workflow carries its latest run's id and cancel, so a client can
+// cancel it from the workflow; a report's allowance is bounded as attempt is.
+func TestWorkflowService_LastRunIDAndMaxAttemptsBounds(t *testing.T) {
+	fx := newWorkflowFixture()
+	ctx := context.Background()
+	w := fx.create(t, "nightly", pipeStep(pipeAcme))
+	run, err := fx.svc.TriggerWorkflow(ctx, "user-acme", w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := fx.svc.GetWorkflow(ctx, "user-acme", w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastRunID != run.ID || got.LastRunCancelRequestedAt != nil {
+		t.Fatalf("last run = %q, cancel %v; want %q, none", got.LastRunID, got.LastRunCancelRequestedAt, run.ID)
+	}
+	if _, err := fx.svc.CancelWorkflowRun(ctx, "user-acme", w.ID, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err = fx.svc.GetWorkflow(ctx, "user-acme", w.ID); err != nil || got.LastRunCancelRequestedAt == nil {
+		t.Fatalf("after the cancel: cancel %v, %v; want set", got.LastRunCancelRequestedAt, err)
+	}
+
+	for _, n := range []int{-1, workspace.MaxStepRetries + 2} {
+		err := fx.svc.ReportWorkflowRun(ctx, "acme", &workspace.WorkflowRun{
+			ID: "00000000-0000-4000-8000-000000000032", WorkflowID: w.ID, Status: workspace.RunStatusRunning,
+			StepRuns: []workspace.WorkflowStepRun{{Position: 0, Kind: workspace.StepKindPipeline, RefID: pipeAcme, Status: workspace.RunStatusRunning, MaxAttempts: n}},
+		})
+		if got := invalidField(t, err); got != "step_runs[0].max_attempts" {
+			t.Fatalf("max_attempts %d: field = %q, want step_runs[0].max_attempts (err %v)", n, got, err)
+		}
+	}
+}

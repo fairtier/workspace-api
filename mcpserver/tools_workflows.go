@@ -35,6 +35,15 @@ const updateWorkflowDesc = workflowModel + `
 
 Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Turning a disabled workflow on is refused (permission_denied): a person enables it in the Console. Pass expected_version (the version you read) to have the change refused if someone else changed the workflow since; a refusal means: read it again, then redo the change. There is deliberately no delete tool — a person deletes workflows in the Console.`
 
+const cancelWorkflowRunDesc = workflowModel + `
+
+Cancels one run of a workflow that has not finished: a pending run (queued, not started) is cancelled at once; a running one is marked and keeps status running until the worker stops the step in flight, records it cancelled and the later steps skipped, and ends the run cancelled — follow it with get_workflow (cancel_requested_at is set meanwhile). Tables the stopped step had already committed stay as they are. A run that has already finished is refused (failed_precondition); cancelling a run already being cancelled changes nothing. The latest run's id is list_workflows' / get_workflow's last_run_id; older ones are in recent_runs. Stopping a run starts no data flow, so an agent may do it; it is not a way to undo a run.`
+
+type cancelWorkflowRunIn struct {
+	WorkflowID string `json:"workflow_id" jsonschema:"the workflow's id, as list_workflows reports it"`
+	RunID      string `json:"run_id" jsonschema:"the run's id: last_run_id, or an id from get_workflow's recent_runs"`
+}
+
 type workflowStepIn struct {
 	Kind              string  `json:"kind" jsonschema:"pipeline or transformation"`
 	RefID             string  `json:"ref_id" jsonschema:"the pipeline's or transformation's id, as list_pipelines / list_transformations report it"`
@@ -64,6 +73,10 @@ type workflowSummary struct {
 	LastRunStatus string         `json:"last_run_status,omitempty"`
 	LastRunAt     string         `json:"last_run_at,omitempty"`
 	LastRunError  string         `json:"last_run_error,omitempty"`
+	// LastRunID is the latest run's id (cancel_workflow_run's run_id), and
+	// LastRunCancelRequestedAt set while that run is being cancelled.
+	LastRunID                string `json:"last_run_id,omitempty"`
+	LastRunCancelRequestedAt string `json:"last_run_cancel_requested_at,omitempty"`
 	// 1-based, as a person counts steps; 0 = no failed step.
 	LastFailedStep     int    `json:"last_failed_step,omitempty"`
 	LastFailedStepName string `json:"last_failed_step_name,omitempty"`
@@ -94,6 +107,9 @@ type workflowStepRun struct {
 	// Attempt is the attempt the step is on or ended on (1 = first run of
 	// its target); the run ids are that attempt's.
 	Attempt int32 `json:"attempt,omitempty"`
+	// MaxAttempts is how many attempts the step was allowed in this run
+	// (its retries + 1 then); 0 for runs recorded before it was kept.
+	MaxAttempts int32 `json:"max_attempts,omitempty"`
 }
 
 type workflowRun struct {
@@ -164,7 +180,8 @@ func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
 		ID: w.Id, Name: w.Name, Slug: w.Slug, Description: w.Description, Schedule: w.Schedule, Enabled: w.Enabled,
 		Steps: make([]workflowStep, 0, len(w.Steps)), LastRunStatus: w.LastRunStatus, LastRunAt: w.LastRunAt,
 		LastRunError: redactCutURL(redactString(w.LastRunError)), LastFailedStepName: w.LastFailedStepName,
-		Version:            w.Version,
+		Version:   w.Version,
+		LastRunID: w.LastRunId, LastRunCancelRequestedAt: w.LastRunCancelRequestedAt,
 		LastRunWarnedSteps: int(w.LastRunWarnedSteps), LastRunWarningCodes: statusWarningCodes(w.LastRunWarningCodes),
 	}
 	if w.LastFailedStepPosition != nil {
@@ -196,6 +213,7 @@ func workflowRunOf(r *workflowv1.WorkflowRun) workflowRun {
 			ErrorMessage: truncate(redactString(sr.ErrorMessage), maxErrorMessageLen),
 			Warnings:     runWarningsOf(sr.Warnings),
 			Attempt:      sr.Attempt,
+			MaxAttempts:  sr.MaxAttempts,
 		})
 	}
 	return out
@@ -253,6 +271,19 @@ func listWorkflowRuns(ctx context.Context, b Backends, in listWorkflowRunsIn) (l
 
 func triggerWorkflow(ctx context.Context, b Backends, in idIn) (workflowRunOut, error) {
 	resp, err := b.Workflows.TriggerWorkflow(ctx, connect.NewRequest(&workflowv1.TriggerWorkflowRequest{Id: in.ID}))
+	if err != nil {
+		return workflowRunOut{}, err
+	}
+	return workflowRunOut{Run: workflowRunOf(resp.Msg.Run)}, nil
+}
+
+func cancelWorkflowRun(ctx context.Context, b Backends, in cancelWorkflowRunIn) (workflowRunOut, error) {
+	if in.WorkflowID == "" || in.RunID == "" {
+		return workflowRunOut{}, errors.New("workflow_id and run_id are required")
+	}
+	resp, err := b.Workflows.CancelWorkflowRun(ctx, connect.NewRequest(&workflowv1.CancelWorkflowRunRequest{
+		WorkflowId: in.WorkflowID, RunId: in.RunID,
+	}))
 	if err != nil {
 		return workflowRunOut{}, err
 	}

@@ -25,8 +25,19 @@ func (f *fakeReceiver) Receive(ctx context.Context, d workspace.GitPushDelivery)
 	return f.err
 }
 
+// mount serves the receiver at the push route, as the workspace does.
+func mount(f server.GitPushReceiver) http.Handler {
+	mux := http.NewServeMux()
+	server.RegisterGitPushWebhook(mux, nil, f)
+	return mux
+}
+
 func deliver(h http.Handler, event, sig, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/gitea/push", strings.NewReader(body))
+	return deliverTo(h, "/webhooks/gitea/push/transformations", event, sig, body)
+}
+
+func deliverTo(h http.Handler, path, event, sig, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	if event != "" {
 		req.Header.Set("X-Gitea-Event", event)
 	}
@@ -39,7 +50,9 @@ func deliver(h http.Handler, event, sig, body string) *httptest.ResponseRecorder
 	return rec
 }
 
-// A delivery is handed over whole, and answered by what came of it.
+// A delivery is handed over whole, with the repository its address names,
+// and answered by what came of it. A missing signature is the receiver's to
+// count too.
 func TestGitPushWebhookHandler(t *testing.T) {
 	for name, tc := range map[string]struct {
 		event, sig string
@@ -48,7 +61,7 @@ func TestGitPushWebhookHandler(t *testing.T) {
 		received   bool
 	}{
 		"stored":         {event: "push", sig: "ab", want: http.StatusNoContent, received: true},
-		"unsigned":       {event: "push", want: http.StatusUnauthorized},
+		"unsigned":       {event: "push", err: workspace.ErrGitPushUnauthenticated, want: http.StatusUnauthorized, received: true},
 		"not ours":       {event: "push", sig: "ab", err: workspace.ErrGitPushUnauthenticated, want: http.StatusUnauthorized, received: true},
 		"not a push":     {event: "push", sig: "ab", err: workspace.ErrGitPushInvalid, want: http.StatusBadRequest, received: true},
 		"store down":     {event: "push", sig: "ab", err: errors.New("database"), want: http.StatusInternalServerError, received: true},
@@ -57,7 +70,7 @@ func TestGitPushWebhookHandler(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeReceiver{err: tc.err}
-			rec := deliver(server.GitPushWebhookHandler(nil, f), tc.event, tc.sig, `{"ref":"refs/heads/main"}`)
+			rec := deliver(mount(f), tc.event, tc.sig, `{"ref":"refs/heads/main"}`)
 			if rec.Code != tc.want {
 				t.Errorf("status = %d, want %d", rec.Code, tc.want)
 			}
@@ -65,14 +78,19 @@ func TestGitPushWebhookHandler(t *testing.T) {
 				t.Fatalf("received %d deliveries", len(f.got))
 			}
 			if tc.received {
-				if d := f.got[0]; d.ID != "d-1" || d.Signature != "ab" || string(d.Body) != `{"ref":"refs/heads/main"}` || !f.done {
+				if d := f.got[0]; d.Repo != "transformations" || d.ID != "d-1" || d.Signature != tc.sig || string(d.Body) != `{"ref":"refs/heads/main"}` || !f.done {
 					t.Errorf("delivery = %+v", d)
 				}
 			}
 		})
 	}
 	big := strings.Repeat("x", 5<<20)
-	if rec := deliver(server.GitPushWebhookHandler(nil, &fakeReceiver{}), "push", "ab", big); rec.Code != http.StatusRequestEntityTooLarge {
+	if rec := deliver(mount(&fakeReceiver{}), "push", "ab", big); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("a 5 MiB body: status %d", rec.Code)
+	}
+	// 0.101's one address for every repository is not served.
+	f := &fakeReceiver{}
+	if rec := deliverTo(mount(f), "/webhooks/gitea/push", "push", "ab", "{}"); rec.Code != http.StatusNotFound || len(f.got) != 0 {
+		t.Errorf("the old address: status %d, %d received", rec.Code, len(f.got))
 	}
 }

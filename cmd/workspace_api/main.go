@@ -696,16 +696,19 @@ func newHTTPServer(addr string, h http.Handler, protocols *http.Protocols) *http
 // which its [security] ALLOWED_HOST_LIST must admit; unset makes none) and
 // returns the receiver of their deliveries. Every
 // GIT_PUSH_WEBHOOK_ENSURE_INTERVAL (10 minutes) a deleted or disabled hook
-// is put back.
+// is put back, and a hook whose deliveries keep failing the signature check
+// is replaced as soon as they do (workspace/git_push_watch.go).
 func startGitPushWebhooks(ctx context.Context, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver, creds workspace.BoxGitCredentialStore, repo *postgres.Repository, auditor *workspace.Auditor) *workspace.GitPushReceiver {
+	watch := workspace.NewGitPushSignatureWatch(ws.Slug, auditor)
 	hooks := &workspace.GitPushWebhooks{
 		Workspaces: resolver, Credentials: creds, NewClient: gitea.NewHookClient, Store: repo,
 		URL: strings.TrimSpace(os.Getenv("WORKSPACE_GITEA_WEBHOOK_URL")), Slug: ws.Slug, Auditor: auditor, Logger: logger,
+		Watch: watch,
 	}
 	go hooks.Run(workspace.ContextWithAuditSlug(ctx, ws.Slug), loadDurationEnv("GIT_PUSH_WEBHOOK_ENSURE_INTERVAL", 10*time.Minute))
 	return &workspace.GitPushReceiver{
 		Workspaces: resolver, Credentials: creds, NewClient: gitea.NewPushHistoryClient, Store: repo,
-		Owner: gitea.Owner, Slug: ws.Slug, Logger: logger,
+		Owner: gitea.Owner, Slug: ws.Slug, Logger: logger, Watch: watch,
 	}
 }
 

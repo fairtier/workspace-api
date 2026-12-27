@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -100,6 +101,11 @@ func (g *fakeGit) ListCommitRange(_ context.Context, _, head, base string, page,
 	return all[from:to], to < len(all), nil
 }
 
+func (g *fakeGit) BranchExists(_ context.Context, _, branch string) (bool, error) {
+	_, ok := g.refs["refs/heads/"+branch]
+	return ok, nil
+}
+
 func (g *fakeGit) ListRepoActivity(_ context.Context, _ string, page, limit int) ([]workspace.RepoActivity, error) {
 	from := (page - 1) * limit
 	if from >= len(g.feed) {
@@ -112,13 +118,19 @@ func (g *fakeGit) ListRepoActivity(_ context.Context, _ string, page, limit int)
 // signed with secret.
 func pushTo(t *testing.T, secret, repo, ref, before, after, login string) workspace.GitPushDelivery {
 	t.Helper()
+	return pushWith(t, secret, repo, ref, before, after, login, "main")
+}
+
+// pushWith is pushTo with the default branch the payload names.
+func pushWith(t *testing.T, secret, repo, ref, before, after, login, defaultBranch string) workspace.GitPushDelivery {
+	t.Helper()
 	p := map[string]any{
 		"ref": ref, "before": before, "after": after,
 		"pusher": map[string]any{"id": 7, "login": login},
 		// The payload's own list is cut to five; the receiver never reads it.
 		"commits": []map[string]any{{"id": after}},
 		"repository": map[string]any{
-			"name": repo, "default_branch": "main", "owner": map[string]any{"login": "fairtier-admin"},
+			"name": repo, "default_branch": defaultBranch, "owner": map[string]any{"login": "fairtier-admin"},
 		},
 	}
 	body, err := json.Marshal(p)
@@ -127,7 +139,7 @@ func pushTo(t *testing.T, secret, repo, ref, before, after, login string) worksp
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
-	return workspace.GitPushDelivery{ID: "d-" + after[:8], Signature: hex.EncodeToString(mac.Sum(nil)), Body: body}
+	return workspace.GitPushDelivery{Repo: repo, ID: "d-" + after[:8], Signature: hex.EncodeToString(mac.Sum(nil)), Body: body}
 }
 
 func receiverFor(t *testing.T, git *fakeGit) (*workspace.GitPushReceiver, *workspace.MemoryGitPushStore) {
@@ -201,12 +213,25 @@ func TestGitPush_RefusesWhatItDidNotSign(t *testing.T) {
 		"wrong secret":   pushTo(t, "guess", "transformations", "refs/heads/main", c[0], c[1], "alice"),
 		"no record":      pushTo(t, "s3cret", "pipelines", "refs/heads/main", c[0], c[1], "alice"),
 		"not ours":       pushTo(t, "s3cret", "other", "refs/heads/main", c[0], c[1], "alice"),
-		"no signature":   {Body: pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice").Body},
-		"not hex":        {Signature: "zz", Body: pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice").Body},
-		"not json":       {Signature: "00", Body: []byte("{")},
+		"no signature":   {Repo: "transformations", Body: pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice").Body},
+		"not hex":        {Repo: "transformations", Signature: "zz", Body: pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice").Body},
+		"not json":       {Repo: "transformations", Signature: "00", Body: []byte("{")},
+		"no repository":  {Signature: "00", Body: pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice").Body},
 		"body tampering": tamper(pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice")),
 	} {
 		if err := r.Receive(ctx, d); !errors.Is(err, workspace.ErrGitPushUnauthenticated) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// Signed, but not JSON, or a push to another repository than the
+	// address names.
+	signedJunk := pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice")
+	signedJunk.Body = []byte("{")
+	signedJunk.Signature = sign("s3cret", signedJunk.Body)
+	other := pushTo(t, "s3cret", "pipelines", "refs/heads/main", c[0], c[1], "alice")
+	other.Repo, other.Signature = "transformations", sign("s3cret", other.Body)
+	for name, d := range map[string]workspace.GitPushDelivery{"signed, not json": signedJunk, "signed, another repository": other} {
+		if err := r.Receive(ctx, d); !errors.Is(err, workspace.ErrGitPushInvalid) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -222,6 +247,12 @@ func TestGitPush_RefusesWhatItDidNotSign(t *testing.T) {
 	if n := len(store.Rows()); n != 0 {
 		t.Errorf("%d rows stored", n)
 	}
+}
+
+func sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func tamper(d workspace.GitPushDelivery) workspace.GitPushDelivery {
@@ -316,8 +347,8 @@ func TestGitPush_FillsAGapFromTheFeed(t *testing.T) {
 	if row := by[last[0]]; row.PusherLogin != "alice" || row.Source != workspace.GitPushFromWebhook {
 		t.Errorf("the delivered commit: %+v", row)
 	}
-	if after, _, _ := store.LastGitPushAfter(ctx, "acme", "transformations", "refs/heads/main"); after != last[0] {
-		t.Errorf("last after = %s, want the delivery's", after)
+	if h, _, _ := store.GitPushHead(ctx, "acme", "transformations", "refs/heads/main"); h.Before != dave[1] || h.After != last[0] {
+		t.Errorf("head = %+v, want the delivery's", h)
 	}
 	pushers, err := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{{Repo: "transformations", SHA: carol[0]}, {Repo: "transformations", SHA: dave[1]}})
 	if err != nil {
@@ -356,7 +387,7 @@ func TestFillGitPushers(t *testing.T) {
 	if err := store.RecordGitPushes(ctx, "acme", []workspace.GitPush{
 		{Repo: "transformations", Ref: "refs/heads/feature", SHA: sha, PusherLogin: "bob", Source: "webhook"},
 		{Repo: "transformations", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherLogin: "alice", Source: "webhook"},
-	}); err != nil {
+	}, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	git := workspace.AuditActor{Kind: workspace.AuditActorGit}
@@ -404,5 +435,97 @@ func TestGitPush_ALateDeliveryReplacesTheFeed(t *testing.T) {
 	}
 	if p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref}); p[ref].Source != "webhook" || p[ref].Login != "carol" || !p[ref].Final {
 		t.Errorf("after the late delivery: %+v", p[ref])
+	}
+}
+
+// noFeedRows fails on any row a gap filled in.
+func noFeedRows(t *testing.T, store *workspace.MemoryGitPushStore, why string) {
+	t.Helper()
+	for _, row := range store.Rows() {
+		if row.Source == workspace.GitPushFromFeed {
+			t.Errorf("%s: a gap was filled in: %+v", why, row)
+		}
+	}
+}
+
+// A push repeated after it was undone (A→B, B→A, A→B) brings no row the
+// first did not, but it is the ref's last push: the next one is no gap.
+func TestGitPush_ARepeatedPushIsNoGap(t *testing.T) {
+	git := newFakeGit()
+	a := git.line("", 1)[0]
+	b := git.line(a, 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	for _, d := range []workspace.GitPushDelivery{
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "alice"),
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", b, a, "bob"),
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "carol"),
+	} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h, _, _ := store.GitPushHead(ctx, "acme", "transformations", "refs/heads/main"); h.Before != a || h.After != b {
+		t.Fatalf("head = %+v, want the third push", h)
+	}
+	c := git.line(b, 1)[0]
+	calls := git.calls
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", b, c, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	noFeedRows(t, store, "after a repeated push")
+	// One listing, of the push itself: no gap was walked.
+	if n := git.calls - calls; n != 1 {
+		t.Errorf("the next push listed %d times, want 1", n)
+	}
+}
+
+// An old delivery sent again after the retention sweep pruned its rows (a
+// "Resend" in Gitea's settings) is older than the ref's head: it adds no
+// row, fills no gap and leaves the head.
+func TestGitPush_AReplayAfterThePruneIsNoGap(t *testing.T) {
+	git := newFakeGit()
+	base := git.line("", 1)[0]
+	c := git.line(base, 2)
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	old := pushTo(t, "s3cret", "transformations", "refs/heads/main", base, c[0], "alice")
+	for _, d := range []workspace.GitPushDelivery{old, pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice")} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.Prune(time.Now().Add(time.Hour))
+	if err := r.Receive(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if rows := store.Rows(); len(rows) != 0 {
+		t.Errorf("the replay stored %+v", rows)
+	}
+	if h, _, _ := store.GitPushHead(ctx, "acme", "transformations", "refs/heads/main"); h.After != c[1] {
+		t.Errorf("the replay moved the head: %+v", h)
+	}
+	next := git.line(c[1], 1)[0]
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", c[1], next, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	noFeedRows(t, store, "after a replay")
+	if got := shasOf(store.Rows()); !slices.Equal(got, []string{next}) {
+		t.Errorf("stored %v, want only the new push", got)
+	}
+}
+
+// A first push to an empty repository whose payload names a default branch
+// that does not exist yet stores every commit it brought, rather than
+// failing on the commits API's not.
+func TestGitPush_FirstPushToAnEmptyRepository(t *testing.T) {
+	git := newFakeGit()
+	c := git.line("", 2)
+	r, store := receiverFor(t, git)
+	if err := r.Receive(context.Background(), pushWith(t, "s3cret", "transformations", "refs/heads/feature", zeroSHA, c[1], "bob", "main")); err != nil {
+		t.Fatal(err)
+	}
+	if got := shasOf(store.Rows()); !slices.Equal(got, newestFirst(c)) {
+		t.Errorf("stored %v, want both commits", got)
 	}
 }

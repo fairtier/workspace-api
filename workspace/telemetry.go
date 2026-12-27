@@ -54,6 +54,7 @@ const (
 	attrNotificationTyp = attribute.Key("workspace.notification.type")
 	attrDraftKind       = attribute.Key("workspace.draft.kind")
 	attrFileFormat      = attribute.Key("workspace.file.format")
+	attrGitRepo         = attribute.Key("workspace.git.repo")
 )
 
 // The mirrored planes, as a metric dimension. Workflows have no repo of their
@@ -170,6 +171,21 @@ var (
 	fileDropUploadSize, _ = meter.Int64Histogram("workspace.filedrop.upload.size",
 		metric.WithDescription("Size of files accepted by the upload path."),
 		metric.WithUnit("By"))
+
+	// gitPushDeliveries counts the push webhooks' deliveries by repository
+	// and outcome (stored, duplicate, stale, refused, invalid, error). A
+	// run of "refused" for one repository is a hook whose secret was
+	// changed in Gitea: the workspace replaces the hook after a few
+	// (git_push_watch.go), and the pushes in between are filled in from the
+	// activity feed.
+	gitPushDeliveries, _ = meter.Int64Counter("workspace.git_push.deliveries",
+		metric.WithDescription("Push webhook deliveries by repository and outcome (refused: no webhook of the workspace signed it)."),
+		metric.WithUnit("{delivery}"))
+	// gitPushHookReplacements counts the hooks replaced because their
+	// deliveries kept failing the signature check.
+	gitPushHookReplacements, _ = meter.Int64Counter("workspace.git_push.hook_replacements",
+		metric.WithDescription("Push webhooks replaced after repeated signature failures, by repository."),
+		metric.WithUnit("{hook}"))
 
 	// assistDrafts separates a model failure from a rate-limited caller, which
 	// look identical from the RPC error alone.

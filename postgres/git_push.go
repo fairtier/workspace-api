@@ -13,32 +13,19 @@ import (
 // The pushes the box's Gitea reported and its push webhooks (migration
 // 000034, workspace/git_push.go).
 
-// LastGitPushAfter is the after of the newest push stored for repo's ref.
-func (r *Repository) LastGitPushAfter(ctx context.Context, customerSlug, repo, ref string) (string, bool, error) {
-	var after string
+// GitPushHead is the last push taken in for repo's ref.
+func (r *Repository) GitPushHead(ctx context.Context, customerSlug, repo, ref string) (workspace.GitPushHead, bool, error) {
+	h := workspace.GitPushHead{Repo: repo, Ref: ref}
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT after_sha FROM git_pushes WHERE customer_slug = $1 AND repo = $2 AND ref = $3
-		 ORDER BY id DESC LIMIT 1`, customerSlug, repo, ref).Scan(&after)
+		`SELECT before_sha, after_sha, delivery FROM git_push_heads WHERE customer_slug = $1 AND repo = $2 AND ref = $3`,
+		customerSlug, repo, ref).Scan(&h.Before, &h.After, &h.Delivery)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return workspace.GitPushHead{}, false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("postgres: last git push: %w", err)
+		return workspace.GitPushHead{}, false, fmt.Errorf("postgres: git push head: %w", err)
 	}
-	return after, true, nil
-}
-
-// HasGitPush reports whether the push (ref, before, after) is stored.
-func (r *Repository) HasGitPush(ctx context.Context, customerSlug, repo, ref, before, after string) (bool, error) {
-	var found bool
-	err := r.DB.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM git_pushes WHERE customer_slug = $1 AND repo = $2 AND ref = $3
-		   AND before_sha = $4 AND after_sha = $5 AND source = 'webhook')`,
-		customerSlug, repo, ref, before, after).Scan(&found)
-	if err != nil {
-		return false, fmt.Errorf("postgres: has git push: %w", err)
-	}
-	return found, nil
+	return h, true, nil
 }
 
 // KnownGitPushCommits returns which of shas a stored push of repo brought.
@@ -69,46 +56,99 @@ func (r *Repository) KnownGitPushCommits(ctx context.Context, customerSlug, repo
 	return known, rows.Err()
 }
 
-// RecordGitPushes stores the rows in one transaction, keeping a row that is
-// already stored, except that a signed delivery replaces what a gap filled
-// in from the feed for the same push.
-func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush) error {
+// RecordGitPushes stores the rows and moves the ref's head (head.Ref ""
+// leaves it) in one transaction, keeping a row that is already stored,
+// except that a signed delivery replaces what a gap filled in from the feed
+// for the same push.
+func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush, head workspace.GitPushHead) error {
+	return r.writeGitPushes(ctx, "record", func(tx *sql.Tx) error {
+		if err := execGitPushRows(ctx, tx, customerSlug, rows,
+			`INSERT INTO git_pushes (customer_slug, repo, ref, before_sha, after_sha, sha, default_branch,
+			     pusher_id, pusher_login, source, delivery, received_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			 ON CONFLICT (customer_slug, repo, ref, before_sha, after_sha, sha) DO UPDATE
+			     SET pusher_id = EXCLUDED.pusher_id, pusher_login = EXCLUDED.pusher_login,
+			         source = EXCLUDED.source, delivery = EXCLUDED.delivery
+			   WHERE git_pushes.source = 'feed' AND EXCLUDED.source = 'webhook'`); err != nil {
+			return err
+		}
+		if head.Ref == "" {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO git_push_heads (customer_slug, repo, ref, before_sha, after_sha, delivery, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, now())
+			 ON CONFLICT (customer_slug, repo, ref) DO UPDATE SET before_sha = EXCLUDED.before_sha,
+			     after_sha = EXCLUDED.after_sha, delivery = EXCLUDED.delivery, updated_at = now()`,
+			customerSlug, head.Repo, head.Ref, head.Before, head.After, head.Delivery)
+		return err
+	})
+}
+
+// UpgradeGitPushes replaces, with the signed rows, the rows a gap filled in
+// from the feed for the same push; it adds none.
+func (r *Repository) UpgradeGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush) error {
+	return r.writeGitPushes(ctx, "upgrade", func(tx *sql.Tx) error {
+		for _, p := range rows {
+			if p.Source != workspace.GitPushFromWebhook {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE git_pushes SET pusher_id = $7, pusher_login = $8, source = 'webhook', delivery = $9
+				  WHERE customer_slug = $1 AND repo = $2 AND ref = $3 AND before_sha = $4 AND after_sha = $5
+				    AND sha = $6 AND source = 'feed'`,
+				customerSlug, p.Repo, p.Ref, p.Before, p.After, p.SHA, pusherID(p), p.PusherLogin, p.Delivery); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// writeGitPushes runs write in one transaction.
+func (r *Repository) writeGitPushes(ctx context.Context, what string, write func(*sql.Tx) error) error {
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("postgres: %s git pushes: %w", what, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := write(tx); err != nil {
+		return fmt.Errorf("postgres: %s git pushes: %w", what, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("postgres: %s git pushes: %w", what, err)
+	}
+	return nil
+}
+
+// pusherID is NULL for a pusher nobody named.
+func pusherID(p workspace.GitPush) sql.NullInt64 {
+	if p.PusherID == 0 {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: p.PusherID, Valid: true}
+}
+
+// execGitPushRows runs query once per row, with the row's twelve columns as
+// $1..$12 in git_pushes' order.
+func execGitPushRows(ctx context.Context, tx *sql.Tx, customerSlug string, rows []workspace.GitPush, query string) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	tx, err := r.DB.BeginTx(ctx, nil)
+	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
-		return fmt.Errorf("postgres: record git pushes: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO git_pushes (customer_slug, repo, ref, before_sha, after_sha, sha, default_branch,
-		     pusher_id, pusher_login, source, delivery, received_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		 ON CONFLICT (customer_slug, repo, ref, before_sha, after_sha, sha) DO UPDATE
-		     SET pusher_id = EXCLUDED.pusher_id, pusher_login = EXCLUDED.pusher_login,
-		         source = EXCLUDED.source, delivery = EXCLUDED.delivery
-		   WHERE git_pushes.source = 'feed' AND EXCLUDED.source = 'webhook'`)
-	if err != nil {
-		return fmt.Errorf("postgres: record git pushes: %w", err)
+		return err
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, p := range rows {
-		var pusherID sql.NullInt64
-		if p.PusherID != 0 {
-			pusherID = sql.NullInt64{Int64: p.PusherID, Valid: true}
-		}
 		at := p.ReceivedAt
 		if at.IsZero() {
 			at = time.Now()
 		}
 		if _, err := stmt.ExecContext(ctx, customerSlug, p.Repo, p.Ref, p.Before, p.After, p.SHA, p.DefaultBranch,
-			pusherID, p.PusherLogin, p.Source, p.Delivery, at); err != nil {
-			return fmt.Errorf("postgres: record git push: %w", err)
+			pusherID(p), p.PusherLogin, p.Source, p.Delivery, at); err != nil {
+			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("postgres: record git pushes: %w", err)
 	}
 	return nil
 }
@@ -198,25 +238,17 @@ func (r *Repository) SetGitPushWebhook(ctx context.Context, customerSlug string,
 	return nil
 }
 
-// pruneGitPushes deletes the pushes older than before, in batches, except
-// each ref's newest, which the next delivery's gap check compares with.
+// pruneGitPushes deletes the pushes older than before, in batches, each in
+// a transaction that may delete (fairtier.audit_prune, migration 000035).
+// The ref's head is in git_push_heads, which is not pruned.
 func (r *Repository) pruneGitPushes(ctx context.Context, before time.Time) (int64, error) {
 	var total int64
 	for {
-		res, err := r.DB.ExecContext(ctx,
-			`DELETE FROM git_pushes WHERE id IN (
-			   SELECT p.id FROM git_pushes p
-			    WHERE p.received_at < $1
-			      AND p.id <> (SELECT max(id) FROM git_pushes l
-			                    WHERE l.customer_slug = p.customer_slug AND l.repo = p.repo AND l.ref = p.ref)
-			    LIMIT $2)`, before, auditPruneBatch)
-		if err != nil {
-			return total, fmt.Errorf("postgres: prune git pushes: %w", err)
-		}
-		n, _ := res.RowsAffected()
+		n, err := r.pruneBatch(ctx, "git_pushes",
+			`SELECT id FROM git_pushes WHERE received_at < $1 ORDER BY received_at LIMIT `+fmt.Sprint(auditPruneBatch), before)
 		total += n
-		if n < auditPruneBatch {
-			return total, nil
+		if err != nil || n < auditPruneBatch {
+			return total, err
 		}
 	}
 }

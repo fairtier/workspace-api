@@ -73,15 +73,29 @@ DROP TRIGGER IF EXISTS git_push_events_no_truncate ON git_push_events;
 CREATE TRIGGER git_push_events_no_truncate BEFORE TRUNCATE ON git_push_events
     FOR EACH STATEMENT EXECUTE FUNCTION git_push_events_no_truncate();
 
+-- The account that pushed each ref's last push: the same range again by
+-- another account (after an undo whose delivery was missed) is a push of its
+-- own, not a Resend. Bookkeeping like the rest of git_push_heads; filled
+-- below from the push's event.
+ALTER TABLE git_push_heads ADD COLUMN IF NOT EXISTS pusher_id BIGINT;
+
 -- The pushes git_pushes already holds, one event per push as 0.101 to 0.103
 -- stored them (its rows share the range, the pusher and the delivery), at
 -- the time its first row was received. A push repeated after it was undone
 -- left no row and has no event. Going up again after a down adds only the
--- pushes stored meanwhile.
+-- pushes stored meanwhile; a signed push whose rows the older release
+-- upgraded from a feed event's supersedes that event, as 0.104 records it.
 INSERT INTO git_push_events (customer_slug, repo, ref, before_sha, after_sha, default_branch,
-                             pusher_id, pusher_login, source, delivery, received_at)
+                             pusher_id, pusher_login, source, delivery, received_at, supersedes)
 SELECT p.customer_slug, p.repo, p.ref, p.before_sha, p.after_sha, bool_or(p.default_branch),
-       p.pusher_id, p.pusher_login, p.source, p.delivery, min(p.received_at)
+       p.pusher_id, p.pusher_login, p.source, p.delivery, min(p.received_at),
+       CASE WHEN p.source = 'webhook' THEN (
+           SELECT f.id FROM git_push_events f
+            WHERE f.customer_slug = p.customer_slug AND f.repo = p.repo AND f.ref = p.ref
+              AND f.before_sha = p.before_sha AND f.after_sha = p.after_sha AND f.source = 'feed'
+              AND (f.pusher_id IS NULL OR f.pusher_id = p.pusher_id)
+              AND NOT EXISTS (SELECT 1 FROM git_push_events s WHERE s.supersedes = f.id)
+            ORDER BY f.id DESC LIMIT 1) END
   FROM git_pushes p
  WHERE NOT EXISTS (
        SELECT 1 FROM git_push_events e
@@ -91,3 +105,13 @@ SELECT p.customer_slug, p.repo, p.ref, p.before_sha, p.after_sha, bool_or(p.defa
           AND e.source = p.source AND e.delivery = p.delivery)
  GROUP BY p.customer_slug, p.repo, p.ref, p.before_sha, p.after_sha, p.pusher_id, p.pusher_login, p.source, p.delivery
  ORDER BY min(p.received_at), min(p.id);
+
+-- Every head, also one 0.104 wrote before a down: 0.103.x moves a head
+-- without its pusher, which would leave the column naming an older push.
+UPDATE git_push_heads h
+   SET pusher_id = (SELECT e.pusher_id FROM git_push_events e
+                     WHERE e.customer_slug = h.customer_slug AND e.repo = h.repo AND e.ref = h.ref
+                       AND e.before_sha = h.before_sha AND e.after_sha = h.after_sha
+                       AND e.source = 'webhook' AND e.delivery = h.delivery
+                     ORDER BY e.id DESC LIMIT 1)
+ WHERE h.delivery <> '';

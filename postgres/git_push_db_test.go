@@ -297,6 +297,33 @@ func TestGitPushEvents_RecordReadPrune(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 5 {
 		t.Errorf("%d events (%v), want 5: four pushes and the late delivery", n, err)
 	}
+	// A feed entry of mallory's own push of a range: alice's late delivery
+	// of the same range keeps it, and its row.
+	malRows, malEv := push(sha("d"), sha("f"), "mallory", "feed", "", 6*time.Second, sha("f"))
+	record(malRows, malEv)
+	aliceRows, aliceEv := push(sha("d"), sha("f"), "alice", "webhook", "d6", 7*time.Second, sha("f"))
+	if err := r.UpgradeGitPushes(ctx, slug, aliceRows, aliceEv); err != nil {
+		t.Fatal(err)
+	}
+	if got, p := pushesOf(sha("f")); fmt.Sprint(got) != "[mallory@feed refs/heads/main alice@webhook refs/heads/main]" || p.Login != "mallory" {
+		t.Errorf("f's pushes = %v (pusher %q), want mallory's feed entry kept beside alice's", got, p.Login)
+	}
+	// Nor is a replay of a push whose rows are gone recorded.
+	goneRows, goneEv := push(sha("7"), sha("8"), "alice", "webhook", "d7", 8*time.Second, sha("8"))
+	if err := r.UpgradeGitPushes(ctx, slug, goneRows, goneEv); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 7 {
+		t.Errorf("%d events (%v), want 7", n, err)
+	}
+	// The head keeps who pushed it.
+	head := workspace.GitPushHead{Repo: repo, Ref: ref, Before: sha("a"), After: sha("b"), Delivery: "d3", PusherID: 5}
+	if err := r.RecordGitPushes(ctx, slug, nil, nil, head); err != nil {
+		t.Fatal(err)
+	}
+	if h, _, err := r.GitPushHead(ctx, slug, repo, ref); err != nil || h != head {
+		t.Errorf("head = %+v %v, want %+v", h, err, head)
+	}
 
 	// Append-only: no update, no delete or TRUNCATE but the sweep's.
 	for _, q := range []string{
@@ -324,7 +351,7 @@ func TestGitPushEvents_RecordReadPrune(t *testing.T) {
 	if _, err := db.ExecContext(ctx, string(up)); err != nil {
 		t.Fatalf("the up migration again: %v", err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 6 {
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 8 {
 		t.Errorf("after the backfill: %d events (%v), want 6", n, err)
 	}
 	c := workspace.GitCommitRef{Repo: repo, SHA: sha("e")}
@@ -332,8 +359,27 @@ func TestGitPushEvents_RecordReadPrune(t *testing.T) {
 		t.Errorf("e's pushes after the backfill = %+v", p[c].Pushes)
 	}
 
-	// Past retention the events go with the rows.
+	// The up again sets each head's pusher from its push's event.
+	if h, _, _ := r.GitPushHead(ctx, slug, repo, ref); h.PusherID != 5 {
+		t.Errorf("head after the up again = %+v, want carol's push (d3)", h)
+	}
+
+	// Past retention the events go with the rows, but a row an event of
+	// its range still needs (a repeat inside the retention) stays.
+	repeat := workspace.GitPushEvent{Repo: repo, Ref: ref, Before: sha("a"), After: sha("b"), PusherLogin: "erin", Source: "webhook", Delivery: "d8", ReceivedAt: time.Now()}
+	if err := r.RecordGitPushes(ctx, slug, nil, []workspace.GitPushEvent{repeat}, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.PruneAuditEvents(ctx, workspace.AuditRetention{Days: 400}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pushesOf(sha("c")); fmt.Sprint(got) != "[erin@webhook refs/heads/main]" {
+		t.Errorf("after the prune: c's pushes = %v, want the repeat's, its rows kept", got)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_pushes WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 2 {
+		t.Errorf("after the prune: %d rows (%v), want the two of the repeat's range", n, err)
+	}
+	if _, err := r.PruneAuditEvents(ctx, workspace.AuditRetention{Days: 400}, time.Now().AddDate(0, 0, 401)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 0 {

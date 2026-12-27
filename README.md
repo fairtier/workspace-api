@@ -1353,14 +1353,17 @@ What is covered, and how:
   repository its default). At most 1000 commits a push are listed.
   Each ref's last push is kept beside the rows (`git_push_heads`) and every
   delivery is compared with it: the same push again (Gitea's Resend) is
-  stored once; a push repeated after it was undone (A→B, B→A, A→B) adds no
+  stored once (the same range by another account, after an undo whose
+  delivery was missed, is no Resend: each head keeps who pushed it); a
+  push repeated after it was undone (A→B, B→A, A→B) adds no
   row, since its commits already have one, but is a push of its own (below)
   and the ref's last push; a delivery whose `after` the last push already
   has (a late one, or an old one sent again after its rows were pruned)
   only replaces feed rows of the same push and moves nothing. When Gitea
   fails that comparison the delivery fails (taken as new, a late delivery
-  could move the ref's head back) and the push is filled in at the next
-  one; only a head whose commit Gitea says is gone (a missed force-push,
+  could move the ref's head back) and the push is filled in from the feed
+  at the next delivery to the ref, like any failed one (a failed first push
+  of a new ref is not: there is no head to compare with); only a head whose commit Gitea says is gone (a missed force-push,
   then git's gc) lets the push be taken as new. Gitea does not retry a failed delivery,
   so a delivery whose `before` is not the last push's `after`, and which
   brings what that push did not have, shows pushes were missed. Their commits are listed too and attributed from the
@@ -1387,10 +1390,14 @@ What is covered, and how:
   attribute), with its ref, range, pusher, source, delivery id and the time
   it was received. A commit's pushes are the events whose range has a row
   of the commit: A→B by alice, B→A by bob and A→B again by carol list both
-  alice and carol for B's commits. A late signed delivery that replaces
-  feed rows is an event of its own that supersedes the feed event of its
-  range (which is then not read), never an update; a replay of a push
-  already recorded signed adds none. The pushes 0.101.x to 0.103.x
+  alice and carol for B's commits. A late signed delivery is an event of
+  its own, never an update: it supersedes the newest feed event of its
+  range that names no account or the same one (which is then not read),
+  and replaces only such feed rows, so a feed entry of another account's
+  push of the same range keeps its account. A replay of a push the same
+  account's signed event already records, or of one whose rows were
+  pruned, adds none. The retention sweep keeps a row as long as an event
+  of its range is kept, so a later repeat still names its commits. The pushes 0.101.x to 0.103.x
   recorded are events too (the migration makes one per push from
   `git_pushes`); the repeats they did not record are not.
 

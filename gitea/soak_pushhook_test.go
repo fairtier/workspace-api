@@ -286,6 +286,25 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 		t.Errorf("after the resend: stored %v, want only the new push and no gap", got)
 	}
 
+	// The undo's delivery missed: alice A→B, B→A (missed), bob A→B. bob's
+	// is no Resend of the head, though its range is the head's.
+	a2 := git(t, wc, "rev-parse", "HEAD")
+	b2 := commit(t, wc, "undo-missed")
+	git(t, wc, "push", "-q", "origin", "main")
+	wait(http.StatusNoContent)
+	git(t, bc, "fetch", "-q", "origin")
+	down()
+	git(t, wc, "reset", "-q", "--hard", a2)
+	git(t, wc, "push", "-q", "-f", "origin", "main")
+	time.Sleep(3 * time.Second)
+	up()
+	git(t, bc, "push", "-q", "origin", b2+":refs/heads/main")
+	wait(http.StatusNoContent)
+	git(t, wc, "pull", "-q", "--ff-only", "origin", "main")
+	if got := pushLogins(t, store, repo, b2); !slices.Equal(got, []string{"alice@webhook", "bob@webhook"}) {
+		t.Errorf("a repeat after a missed undo: pushes %v, want alice's and bob's", got)
+	}
+
 	// The repository's admin changes the hook's secret in Gitea: every
 	// delivery is refused. Five in a row are one denied event, and the loop
 	// replaces the hook; the pushes refused meanwhile are filled in from the

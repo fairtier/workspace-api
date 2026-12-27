@@ -17,8 +17,8 @@ import (
 func (r *Repository) GitPushHead(ctx context.Context, customerSlug, repo, ref string) (workspace.GitPushHead, bool, error) {
 	h := workspace.GitPushHead{Repo: repo, Ref: ref}
 	err := r.DB.QueryRowContext(ctx,
-		`SELECT before_sha, after_sha, delivery FROM git_push_heads WHERE customer_slug = $1 AND repo = $2 AND ref = $3`,
-		customerSlug, repo, ref).Scan(&h.Before, &h.After, &h.Delivery)
+		`SELECT before_sha, after_sha, delivery, COALESCE(pusher_id, 0) FROM git_push_heads WHERE customer_slug = $1 AND repo = $2 AND ref = $3`,
+		customerSlug, repo, ref).Scan(&h.Before, &h.After, &h.Delivery, &h.PusherID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workspace.GitPushHead{}, false, nil
 	}
@@ -81,20 +81,22 @@ func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, r
 			return nil
 		}
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO git_push_heads (customer_slug, repo, ref, before_sha, after_sha, delivery, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, now())
+			`INSERT INTO git_push_heads (customer_slug, repo, ref, before_sha, after_sha, delivery, pusher_id, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, now())
 			 ON CONFLICT (customer_slug, repo, ref) DO UPDATE SET before_sha = EXCLUDED.before_sha,
-			     after_sha = EXCLUDED.after_sha, delivery = EXCLUDED.delivery, updated_at = now()`,
-			customerSlug, head.Repo, head.Ref, head.Before, head.After, head.Delivery)
+			     after_sha = EXCLUDED.after_sha, delivery = EXCLUDED.delivery, pusher_id = EXCLUDED.pusher_id, updated_at = now()`,
+			customerSlug, head.Repo, head.Ref, head.Before, head.After, head.Delivery,
+			sql.NullInt64{Int64: head.PusherID, Valid: head.PusherID != 0})
 		return err
 	})
 }
 
 // UpgradeGitPushes replaces, with the signed rows, the rows a gap filled in
-// from the feed for the same push; it adds none. The signed event is added
-// when a feed event of its range is not superseded yet, and supersedes the
-// newest such; a delivery replayed after its push was recorded signed adds
-// nothing.
+// from the feed for the same push that name no account or the same one; it
+// adds none. The signed event is added unless the same account's signed
+// event of its range is already read (a replay) or no row of its range is
+// stored (a replay after the prune), and supersedes the newest feed event
+// of its range that names no account or the same one.
 func (r *Repository) UpgradeGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush, event workspace.GitPushEvent) error {
 	return r.writeGitPushes(ctx, "upgrade", func(tx *sql.Tx) error {
 		for _, p := range rows {
@@ -104,30 +106,42 @@ func (r *Repository) UpgradeGitPushes(ctx context.Context, customerSlug string, 
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE git_pushes SET pusher_id = $7, pusher_login = $8, source = 'webhook', delivery = $9
 				  WHERE customer_slug = $1 AND repo = $2 AND ref = $3 AND before_sha = $4 AND after_sha = $5
-				    AND sha = $6 AND source = 'feed'`,
+				    AND sha = $6 AND source = 'feed' AND (pusher_id IS NULL OR pusher_id = $7)`,
 				customerSlug, p.Repo, p.Ref, p.Before, p.After, p.SHA, pusherID(p), p.PusherLogin, p.Delivery); err != nil {
 				return err
 			}
 		}
-		if event.Source != workspace.GitPushFromWebhook {
-			return nil
-		}
-		var feed int64
-		err := tx.QueryRowContext(ctx,
-			`SELECT e.id FROM git_push_events e
-			  WHERE e.customer_slug = $1 AND e.repo = $2 AND e.ref = $3 AND e.before_sha = $4 AND e.after_sha = $5
-			    AND e.source = 'feed'
-			    AND NOT EXISTS (SELECT 1 FROM git_push_events s WHERE s.supersedes = e.id)
-			  ORDER BY e.id DESC LIMIT 1`,
-			customerSlug, event.Repo, event.Ref, event.Before, event.After).Scan(&feed)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return insertGitPushEvent(ctx, tx, customerSlug, event, sql.NullInt64{Int64: feed, Valid: true})
+		return upgradeGitPushEvent(ctx, tx, customerSlug, event)
 	})
+}
+
+// upgradeGitPushEvent adds a late signed delivery's event, as
+// UpgradeGitPushes says.
+func upgradeGitPushEvent(ctx context.Context, tx *sql.Tx, customerSlug string, event workspace.GitPushEvent) error {
+	if event.Source != workspace.GitPushFromWebhook {
+		return nil
+	}
+	id := sql.NullInt64{Int64: event.PusherID, Valid: event.PusherID != 0}
+	var replay, stored bool
+	var feed sql.NullInt64
+	err := tx.QueryRowContext(ctx,
+		`WITH open AS (
+			     SELECT e.* FROM git_push_events e
+			      WHERE e.customer_slug = $1 AND e.repo = $2 AND e.ref = $3 AND e.before_sha = $4 AND e.after_sha = $5
+			        AND NOT EXISTS (SELECT 1 FROM git_push_events s WHERE s.supersedes = e.id))
+			 SELECT EXISTS (SELECT 1 FROM open WHERE source = 'webhook' AND pusher_id IS NOT DISTINCT FROM $6),
+			        EXISTS (SELECT 1 FROM git_pushes p WHERE p.customer_slug = $1 AND p.repo = $2 AND p.ref = $3
+			                   AND p.before_sha = $4 AND p.after_sha = $5),
+			        (SELECT id FROM open WHERE source = 'feed' AND (pusher_id IS NULL OR pusher_id = $6)
+			          ORDER BY id DESC LIMIT 1)`,
+		customerSlug, event.Repo, event.Ref, event.Before, event.After, id).Scan(&replay, &stored, &feed)
+	if err != nil {
+		return err
+	}
+	if replay || (!stored && !feed.Valid) {
+		return nil
+	}
+	return insertGitPushEvent(ctx, tx, customerSlug, event, feed)
 }
 
 // insertGitPushEvent adds one event to git_push_events, superseding the
@@ -344,10 +358,18 @@ func (r *Repository) SetGitPushWebhook(ctx context.Context, customerSlug string,
 // is not pruned.
 func (r *Repository) pruneGitPushes(ctx context.Context, before time.Time) (int64, error) {
 	var total int64
-	for _, table := range []string{"git_pushes", "git_push_events"} {
+	// The events first: a row an event of its range still needs (a push
+	// repeated after the row's own) stays until that event goes.
+	for _, sel := range []struct{ table, sel string }{
+		{"git_push_events", `SELECT id FROM git_push_events WHERE received_at < $1 ORDER BY received_at LIMIT `},
+		{"git_pushes", `SELECT p.id FROM git_pushes p WHERE p.received_at < $1
+		    AND NOT EXISTS (SELECT 1 FROM git_push_events e WHERE e.customer_slug = p.customer_slug AND e.repo = p.repo
+		                       AND e.ref = p.ref AND e.before_sha = p.before_sha AND e.after_sha = p.after_sha)
+		  ORDER BY p.received_at LIMIT `},
+	} {
+		table := sel.table
 		for {
-			n, err := r.pruneBatch(ctx, table,
-				`SELECT id FROM `+table+` WHERE received_at < $1 ORDER BY received_at LIMIT `+fmt.Sprint(auditPruneBatch), before)
+			n, err := r.pruneBatch(ctx, table, sel.sel+fmt.Sprint(auditPruneBatch), before)
 			total += n
 			if err != nil {
 				return total, err

@@ -158,6 +158,9 @@ type GitPushHead struct {
 	Before   string
 	After    string
 	Delivery string
+	// PusherID is the account that pushed it (0: not recorded): the same
+	// range again by another account is no redelivery.
+	PusherID int64
 }
 
 // GitPushStore keeps the pusher records and the webhooks' secrets.
@@ -175,9 +178,12 @@ type GitPushStore interface {
 	// feed row of the same push. Every event is added.
 	RecordGitPushes(ctx context.Context, customerSlug string, rows []GitPush, events []GitPushEvent, head GitPushHead) error
 	// UpgradeGitPushes replaces, with the signed rows, the feed rows of the
-	// same push, and adds none: a delivery older than the ref's head. The
-	// event is added only when a feed event of its range is not yet
-	// superseded, and supersedes the newest such.
+	// same push that name no account or the same one, and adds none: a
+	// delivery older than the ref's head. The event is added unless the
+	// same account's signed event of its range is already read (a replay)
+	// or no row of its range is stored (a replay after the prune); it
+	// supersedes the newest feed event of its range that names no account
+	// or the same one.
 	UpgradeGitPushes(ctx context.Context, customerSlug string, rows []GitPush, event GitPushEvent) error
 	GitPusherReader
 	// GetGitPushWebhook returns repo's webhook record, nil when none.
@@ -340,9 +346,12 @@ func (r *GitPushReceiver) receive(ctx context.Context, d GitPushDelivery) (strin
 	if err != nil {
 		return "", err
 	}
-	// The ref's last push again: a redelivery (Gitea's "Resend" gives it a
-	// new delivery id).
-	if known && head.Before == p.Before && head.After == p.After {
+	// The ref's last push again, by the same account: a redelivery
+	// (Gitea's "Resend" gives it a new delivery id). The same range pushed
+	// by another account, after an undo whose delivery was missed, is a
+	// push of its own. A head that names no account (none recorded) is
+	// taken for the same.
+	if known && head.Before == p.Before && head.After == p.After && (head.PusherID == 0 || head.PusherID == p.Pusher.ID) {
 		return gitPushDuplicate, nil
 	}
 	client, err := r.client(ctx)
@@ -366,7 +375,8 @@ func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClie
 		// failing then would leave the ref's record stuck, so the push is
 		// taken as new. Any other failure fails the delivery: taking it as
 		// new could move the head back to a late delivery's after; the
-		// next delivery fills the push in as a gap.
+		// next delivery to the ref fills the push in as a gap (unless
+		// this is a new ref's first push, which has no head to compare).
 		gone, gerr := r.commitGone(ctx, client, push.Repo, head.After)
 		if gerr != nil || !gone {
 			return "", fmt.Errorf("compare a push to %s with the ref's last one: %w", push.Repo, err)
@@ -396,7 +406,7 @@ func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClie
 		// nothing (no gap is filled, the head stays).
 		return gitPushStale, r.Store.UpgradeGitPushes(storeCtx, r.Slug, rows, gitPushEvents(own)[0])
 	}
-	next := GitPushHead{Repo: push.Repo, Ref: push.Ref, Before: push.Before, After: push.After, Delivery: push.Delivery}
+	next := GitPushHead{Repo: push.Repo, Ref: push.Ref, Before: push.Before, After: push.After, Delivery: push.Delivery, PusherID: push.PusherID}
 	return gitPushStored, r.Store.RecordGitPushes(storeCtx, r.Slug, rows, gitPushEvents(rows), next)
 }
 

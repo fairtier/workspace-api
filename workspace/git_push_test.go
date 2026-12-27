@@ -150,7 +150,7 @@ func pushWith(t *testing.T, secret, repo, ref, before, after, login, defaultBran
 	t.Helper()
 	p := map[string]any{
 		"ref": ref, "before": before, "after": after,
-		"pusher": map[string]any{"id": 7, "login": login},
+		"pusher": map[string]any{"id": accountID[login], "login": login},
 		// The payload's own list is cut to five; the receiver never reads it.
 		"commits": []map[string]any{{"id": after}},
 		"repository": map[string]any{
@@ -165,6 +165,10 @@ func pushWith(t *testing.T, secret, repo, ref, before, after, login, defaultBran
 	mac.Write(body)
 	return workspace.GitPushDelivery{Repo: repo, ID: "d-" + after[:8], Signature: hex.EncodeToString(mac.Sum(nil)), Body: body}
 }
+
+// accountID is each test account's Gitea id, as its deliveries and the
+// feed name it.
+var accountID = map[string]int64{"alice": 7, "bob": 5, "carol": 9, "dave": 6, "erin": 4}
 
 func receiverFor(t *testing.T, git *fakeGit) (*workspace.GitPushReceiver, *workspace.MemoryGitPushStore) {
 	t.Helper()
@@ -817,5 +821,97 @@ func TestGitPush_ARecreatedDefaultBranchAfterThePrune(t *testing.T) {
 	}
 	if !slices.Contains(shasOf(store.Rows()), other[0]) {
 		t.Errorf("rows %v lack the pushed commit", shasOf(store.Rows()))
+	}
+}
+
+// The same range pushed again by another account after an undo whose
+// delivery was missed is no Resend: it is a push of its own.
+func TestGitPush_ARepeatAfterAMissedUndoIsNoResend(t *testing.T) {
+	git := newFakeGit()
+	a := git.line("", 1)[0]
+	b := git.line(a, 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	carol := pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "carol")
+	carol.ID = "d-carol"
+	// bob's B→A in between is never delivered; carol's is sent twice.
+	for _, d := range []workspace.GitPushDelivery{pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "alice"), carol, carol} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := pushesOf(t, store, b); !slices.Equal(got, []string{"alice@webhook", "carol@webhook"}) {
+		t.Errorf("b's pushes = %v, want alice's and carol's once", got)
+	}
+}
+
+// A late delivery replaces only what the feed attributed to no account or
+// to the same one: alice's late A→B leaves carol's feed entry of her own
+// A→B, and each one's own delivery then stands for it.
+func TestGitPush_ALateDeliveryKeepsAnotherAccountsFeedEntry(t *testing.T) {
+	git := newFakeGit()
+	x := git.line("", 1)[0]
+	a := git.line(x, 1)[0]
+	b := git.line(a, 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", x, a, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	// Missed: alice A→B, bob B→A, carol A→B. The feed lists them newest
+	// first; dave's B→C is delivered.
+	git.feed = []workspace.RepoActivity{
+		{OpType: "commit_repo", RefName: "refs/heads/main", ActorID: 9, ActorLogin: "carol", Before: a, After: b, Commits: []string{b}},
+		{OpType: "commit_repo", RefName: "refs/heads/main", ActorID: 5, ActorLogin: "bob", Before: b, After: a},
+		{OpType: "commit_repo", RefName: "refs/heads/main", ActorID: 7, ActorLogin: "alice", Before: a, After: b, Commits: []string{b}},
+	}
+	c := git.line(b, 1)[0]
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", b, c, "dave")); err != nil {
+		t.Fatal(err)
+	}
+	if got := pushesOf(t, store, b); !slices.Equal(got, []string{"carol@feed"}) {
+		t.Fatalf("b's pushes from the feed = %v", got)
+	}
+	late := func(login string) {
+		t.Helper()
+		d := pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, login)
+		d.ID = "d-late-" + login
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late("alice")
+	if got := pushesOf(t, store, b); !slices.Equal(got, []string{"carol@feed", "alice@webhook"}) {
+		t.Errorf("after alice's late delivery: %v, want carol's feed entry kept", got)
+	}
+	ref := workspace.GitCommitRef{Repo: "transformations", SHA: b}
+	if p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref}); p[ref].Login != "carol" {
+		t.Errorf("b's row was taken from carol: %+v", p[ref])
+	}
+	late("carol")
+	late("alice")
+	if got := pushesOf(t, store, b); !slices.Equal(got, []string{"alice@webhook", "carol@webhook"}) {
+		t.Errorf("after carol's: %v, want both signed, once each", got)
+	}
+}
+
+// The sweep keeps a row an event of its range still needs: a push repeated
+// inside the retention still names its commits after the first one's
+// rows are past it.
+func TestGitPush_ThePruneKeepsARepeatsRows(t *testing.T) {
+	store := &workspace.MemoryGitPushStore{}
+	ctx := context.Background()
+	sha := strings.Repeat("ef", 20)
+	old, recent := time.Now().AddDate(0, 0, -100), time.Now().AddDate(0, 0, -5)
+	row := workspace.GitPush{Repo: "transformations", Ref: "refs/heads/main", SHA: sha, PusherLogin: "alice", Source: "webhook", ReceivedAt: old}
+	ev := func(login string, at time.Time) workspace.GitPushEvent {
+		return workspace.GitPushEvent{Repo: row.Repo, Ref: row.Ref, PusherLogin: login, Source: "webhook", ReceivedAt: at}
+	}
+	if err := store.RecordGitPushes(ctx, "acme", []workspace.GitPush{row}, []workspace.GitPushEvent{ev("alice", old), ev("carol", recent)}, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	store.Prune(time.Now().AddDate(0, 0, -90))
+	if got := pushesOf(t, store, sha); !slices.Equal(got, []string{"carol@webhook"}) {
+		t.Errorf("after the prune: %v, want carol's repeat, with its commit", got)
 	}
 }

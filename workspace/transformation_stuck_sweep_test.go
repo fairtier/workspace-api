@@ -26,7 +26,7 @@ type stuckTransformationRepo struct {
 func newStuckTransformationRepo(swept []workspace.TransformationRun, err error) *stuckTransformationRepo {
 	r := &stuckTransformationRepo{swept: swept, err: err}
 	r.getTransformationFn = func(_ context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
-		return &workspace.Transformation{ID: id, CustomerSlug: "acme", Name: "fokume", DisplayName: "fokume"}, nil
+		return &workspace.Transformation{ID: id, CustomerSlug: "acme", Name: "orders-model", DisplayName: "Orders model"}, nil
 	}
 	r.failStuckTransformationRunsFn = func(_ context.Context, slug string, olderThan time.Duration, msg string) ([]workspace.TransformationRun, error) {
 		r.calls++
@@ -119,7 +119,7 @@ func TestTransformationStuckRunSweepNotifiesEachFailedRun(t *testing.T) {
 	if n.Type != "transformation_run" || n.CustomerSlug != "acme" {
 		t.Errorf("notification type/slug = %q/%q, want transformation_run/acme", n.Type, n.CustomerSlug)
 	}
-	if n.Title != `Transformation "fokume" failed` {
+	if n.Title != `Transformation "Orders model" failed` {
 		t.Errorf("Title = %q", n.Title)
 	}
 	if n.Link != "/transformations?transformation=tf-1" {
@@ -153,6 +153,33 @@ func TestTransformationStuckRunSweepNotifiesOncePerRun(t *testing.T) {
 	}
 	if notified != 1 {
 		t.Errorf("notifications over two passes = %d, want 1", notified)
+	}
+}
+
+// The sweep failed a run, then the worker's own failed report of it
+// arrives: the failure was announced by the sweep, and the report announces
+// nothing more — neither the notification nor the alert.
+func TestTransformationStuckRunSweepThenLateReportAnnouncesOnce(t *testing.T) {
+	started := time.Now().Add(-5 * time.Hour)
+	repo := newStuckTransformationRepo([]workspace.TransformationRun{{ID: "run-1", TransformationID: "tf-1", StartedAt: &started}}, nil)
+	repo.updateTransformationRunFn = func(context.Context, *workspace.TransformationRun) error { return nil }
+	notified := 0
+	s := sweeperFor(repo, notifierFunc(func(context.Context, workspace.Notification) error {
+		notified++
+		return nil
+	}), "acme", 0)
+	alerter := &mockAlerter{}
+	s.Service.Alerts = alerter
+
+	if err := s.SweepOnce(context.Background()); err != nil {
+		t.Fatalf("SweepOnce: %v", err)
+	}
+	late := &workspace.TransformationRun{ID: "run-1", TransformationID: "tf-1", Status: "failed", ErrorMessage: "dbt: killed"}
+	if err := s.Service.ReportTransformationRun(context.Background(), "", late); err != nil {
+		t.Fatalf("ReportTransformationRun: %v", err)
+	}
+	if notified != 1 || len(alerter.calls) != 1 {
+		t.Errorf("notifications = %d, alerts = %d, want 1 and 1", notified, len(alerter.calls))
 	}
 }
 

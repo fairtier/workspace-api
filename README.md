@@ -135,9 +135,9 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `MCP_QUERY_TIMEOUT` | `30s` | How long one agent (MCP) statement — `run_query`, `list_tables`, `describe_table` — may run, a Go duration. The deadline goes to DuckFlight with the call and cancels the query there. At most the Console's own 65 s; an invalid value is logged and the default used. Reported to the agent as `workspace_status`'s `agent_sql.statement_timeout_seconds`. See [docs/mcp.md](./docs/mcp.md#statement-time-limit). |
 | `CORS_ALLOWED_ORIGINS` | | Comma-separated browser origins allowed to call the API (your Console's origin). Unset disables cross-origin browser access entirely. |
 | `FILEDROP_MAX_BYTES` | | Upload size ceiling for file drop. |
-| `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. |
+| `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES`, `PIPELINE_RETRY_BASE_DELAY`, `PIPELINE_SUBPROCESS` | | The pipeline worker's own run limits, read under the worker's names and with its defaults (6 hours per attempt, 2 retries, 30 s doubling backoff). Give both processes the same values: the orphaned-run sweep fails a run only once it has been `running` longer than every attempt plus the backoff plus an hour's grace (19 h 1 min 30 s by default), so it never fails a run the worker is still allowed to finish. A worker with no limit (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS=0`) turns the sweep off. A run the sweep fails raises the "pipeline failed" notification and failure alerts a failed report does, once per run; a live dlt-worker writing to this database also fails its own rows older than 2 hours on an hourly pass, without either. |
 | `PIPELINE_RUN_STUCK_TIMEOUT` | | Lengthens that sweep's timeout (a Go duration, e.g. `30h`). A value shorter than the worker's longest legitimate run is raised to it, with a warning. `PIPELINE_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) sets how often it looks. |
-| `TRANSFORMATION_RUN_TIMEOUT_SECONDS` | | The worker's wall-clock limit on one dbt run, read under its name and with its default (2 hours; the worker does not retry dbt). The transformation stuck-run sweep fails a run that has been `running` longer than that plus an hour's grace (3 hours by default) — a run whose worker was interrupted or lost contact and never reported a result — and raises the same "transformation failed" notification a failed report does. It is the backstop for a worker that is gone or cannot reach the database: a worker that restarts fails and reports its orphans itself, and a live dlt-worker writing to this database also fails rows older than 2 hours on its own hourly pass, without a notification. A late report from the worker still overwrites the row. Give both processes the same value; `0` (no limit) turns the sweep off. |
+| `TRANSFORMATION_RUN_TIMEOUT_SECONDS` | | The worker's wall-clock limit on one dbt run, read under its name and with its default (2 hours; the worker does not retry dbt). The transformation stuck-run sweep fails a run that has been `running` longer than that plus an hour's grace (3 hours by default) — a run whose worker was interrupted or lost contact and never reported a result — and raises the same "transformation failed" notification and failure alerts a failed report does, once per run. It is the backstop for a worker that is gone or cannot reach the database: a worker that restarts fails and reports its orphans itself, and a live dlt-worker writing to this database also fails rows older than 2 hours on its own hourly pass, without a notification. A late report from the worker still overwrites the row. Give both processes the same value; `0` (no limit) turns the sweep off. |
 | `TRANSFORMATION_RUN_STUCK_TIMEOUT` | | Lengthens that sweep's timeout (a Go duration); shorter values are raised to the derived one, with a warning. `TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) sets how often it looks. |
 | `WORKFLOW_RUN_STUCK_TIMEOUT` | | Lengthens how long one workflow **step** may stay running before the workflow stuck-run sweep fails the run (default: the same worker-derived limit as above; shorter values are raised, with a warning). A run with no step running is failed after 15 minutes plus one `WORKFLOW_RUN_STUCK_SWEEP_INTERVAL` (default `5m`) without a step transition. See [docs/workflows.md](./docs/workflows.md).
 | `TRANSFORMATION_SCHEMAS_INTERVAL` | | How often the catalog's grants for transformation schemas are reconciled (a Go duration, default `1h`); they are also reconciled at startup and after each save. Needs `WORKSPACE_LAKEKEEPER_URL` and `WORKSPACE_OIDC_CLIENT_*` (a catalog administrator); without them the setting is kept but nothing is granted. See [docs/transformation-schemas.md](./docs/transformation-schemas.md). |
@@ -630,11 +630,29 @@ ways, independently of each other:
 
 The webhook and the relay are two senders behind one port
 (`workspace.FailureAlerter`, fanned out by `workspace.FanOutAlerts` in
-`cmd/workspace_api`): each failed run goes to both at once, a failure of one
-does not stop the other, and the worker's run report waits for the slower one
-(at most about 10 seconds each). A hosted workspace with a webhook set
-therefore gets the email and the webhook; a self-hosted one, without the
-relay, gets the webhook alone. Neither replaces the in-app notification.
+`cmd/workspace_api`): each failed run goes to both at once, and a failure of
+one does not stop the other. A hosted workspace with a webhook set therefore
+gets the email and the webhook; a self-hosted one, without the relay, gets
+the webhook alone. Neither replaces the in-app notification.
+
+**Off the request path.** The alerts are sent from a queue
+(`workspace.AlertQueue`), not by the request that recorded the failure: a
+worker's run report or config poll, and a stuck-run sweep, return as soon as
+the failure is recorded, and a receiver that hangs delays only its own
+alerts. Four alerts are sent at once, each under a 30-second backstop on top
+of its sender's own bound (about 10 seconds). The queue holds 256 alerts;
+one past that is dropped and logged. On shutdown, after the servers stop, the
+stuck-run sweeps get up to 4 seconds to finish their pass and the queue is
+then drained for up to 15 seconds.
+
+**Once per run.** A failed run is announced (notification and alerts) once,
+on its transition into failed, by whichever path records the failure first:
+the worker's report, a repeated or late report of the same run, or a
+stuck-run sweep (pipelines, transformations, workflows alike). For pipelines
+and transformations the first path claims the run in the database
+(`failure_announced_at`, migration 000029), so a sweep followed by the
+worker's late report alerts once; a later success of the same run is still
+announced as a success.
 
 **Setting it.** A workspace administrator (§ "Workspace administrators")
 saves the address with `SetAlertWebhook` (`expected_version` required, "0"
@@ -663,7 +681,7 @@ followed: point it at the final address.
 **Delivery.** One `POST` with `Content-Type: application/json`; each attempt
 has 4 seconds, the delivery 10. A failure is retried once, after a second,
 only when the receiver may recover (no answer, HTTP 429 or 5xx); a 4xx is not
-retried. Nothing is queued: a receiver that is down costs that alert. An
+retried. Nothing is stored for later: a receiver that is down costs that alert. An
 error never quotes the address.
 
 **The body** is Slack-compatible: Slack, Mattermost, Rocket.Chat and other

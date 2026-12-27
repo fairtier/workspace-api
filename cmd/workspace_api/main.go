@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -418,7 +419,14 @@ func run() error {
 		ConsoleURL: firstCORSOrigin(),
 		Logger:     logger,
 	}
-	alerts := workspace.FanOutAlerts(buildAlertRelay(os.Getenv, logger), alertWebhookSvc)
+	// Sent off the request path (workspace.AlertQueue): a worker's report
+	// or config poll records the failure and returns; a receiver that hangs
+	// delays only its own alerts. Drained on shutdown.
+	alertQueue := workspace.NewAlertQueue(
+		workspace.FanOutAlerts(buildAlertRelay(os.Getenv, logger), alertWebhookSvc),
+		workspace.AlertQueueOptions{Logger: logger})
+	defer drainAlerts(logger, alertQueue)
+	alerts := alertQueue.Alerter()
 	pipelineSvc.Alerts = alerts
 	transformationSvc.Alerts = alerts
 	workflowSvc.Alerts = alerts
@@ -536,17 +544,22 @@ func run() error {
 	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...), capped))
 	internalMux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...), capped))
 
-	startBackgroundSweeps(ctx, logger, backgroundSweeps{
+	// Waited for before the alert queue drains (defers run last first):
+	// a sweep finishing its pass at shutdown still gets its alerts out.
+	sweeps := startBackgroundSweeps(ctx, logger, backgroundSweeps{
 		Slug:                 ws.Slug,
 		Repo:                 repo,
 		Resolver:             resolver,
 		PipelineMirror:       pipelineMirror,
 		TransformationMirror: transformationMirror,
 		WorkflowMirror:       workflowMirror,
+		Pipelines:            pipelineSvc,
 		Workflows:            workflowSvc,
 		Transformations:      transformationSvc,
 		Audit:                auditor,
 	})
+	defer waitSweeps(logger, sweeps)
+	defer cancel() // runs first: the sweeps stop on ctx, even on an early return
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
@@ -570,6 +583,43 @@ func run() error {
 	internalServer := newHTTPServer(":"+internalPort, tracedInternalMux, h2cProtocols)
 
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
+}
+
+// A shutdown's budget inside the 30s a pod gets: the servers' own 10s, then
+// sweepStopTimeout for the stuck-run sweeps to finish their pass, then
+// alertDrainTimeout for the queued failure alerts.
+const (
+	sweepStopTimeout  = 4 * time.Second
+	alertDrainTimeout = 15 * time.Second
+)
+
+// waitSweeps waits, at most sweepStopTimeout, for the stuck-run sweeps to
+// queue the alerts of the pass they are in; a sweep stalled on the database
+// is left behind rather than costing the drain its time.
+func waitSweeps(logger *slog.Logger, sweeps *sync.WaitGroup) {
+	stopped := make(chan struct{})
+	go func() {
+		sweeps.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(sweepStopTimeout):
+		logger.Warn("stuck-run sweeps still running at shutdown; their alerts may be lost")
+	}
+}
+
+// drainAlerts sends the failure alerts still queued when run returns: the
+// servers have stopped taking reports by then, so nothing more is queued.
+func drainAlerts(logger *slog.Logger, q *workspace.AlertQueue) {
+	if q == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), alertDrainTimeout)
+	defer cancel()
+	if err := q.Close(ctx); err != nil {
+		logger.Warn("failure alerts", "err", err)
+	}
 }
 
 // apiTokens is what verifies access tokens on the ConnectRPC services: the
@@ -632,6 +682,7 @@ type backgroundSweeps struct {
 	PipelineMirror       *workspace.PipelineMirror
 	TransformationMirror *workspace.TransformationMirror
 	WorkflowMirror       *workspace.WorkflowMirror
+	Pipelines            *workspace.PipelineService
 	Workflows            *workspace.WorkflowService
 	Transformations      *workspace.TransformationService
 	Audit                *workspace.Auditor
@@ -641,8 +692,10 @@ type backgroundSweeps struct {
 // platform-worker today; this binary is single-replica on the box, so it
 // hosts them itself. The stuck-run sweeps are scoped to the box's own slug: every other box write
 // path is slug-gated in depth, and this keeps a mispointed PG_DSN from
-// failing another tenant's in-flight runs.
-func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroundSweeps) {
+// failing another tenant's in-flight runs. The returned WaitGroup is done
+// once the stuck-run sweeps, which raise failure alerts, have stopped.
+func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroundSweeps) *sync.WaitGroup {
+	var alerting sync.WaitGroup
 	// Both planes are git-primary unconditionally since the Phase 2.5
 	// cleanup, so the adopt sweep — the read-only half that pulls
 	// out-of-band repo edits back into the cache — always runs.
@@ -670,7 +723,7 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Policy:  workflowStuckPolicy(logger, workflowInterval),
 		Logger:  logger,
 	}
-	go workflowSweeper.Run(ctx, workflowInterval)
+	alerting.Go(func() { workflowSweeper.Run(ctx, workflowInterval) })
 
 	if timeout := transformationStuckRunTimeout(logger); timeout > 0 {
 		transformationSweeper := &workspace.TransformationStuckRunSweeper{
@@ -679,20 +732,24 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 			Timeout: timeout,
 			Logger:  logger,
 		}
-		go transformationSweeper.Run(ctx, loadDurationEnv("TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+		interval := loadDurationEnv("TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute)
+		alerting.Go(func() { transformationSweeper.Run(ctx, interval) })
 	}
 
 	timeout := stuckRunTimeout(logger)
 	if timeout == 0 {
-		return
+		return &alerting
 	}
 	stuckSweeper := &workspace.StuckRunSweeper{
 		Store:   s.Repo,
+		Service: s.Pipelines,
 		Slug:    s.Slug,
 		Timeout: timeout,
 		Logger:  logger,
 	}
-	go stuckSweeper.Run(ctx, loadDurationEnv("PIPELINE_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+	interval := loadDurationEnv("PIPELINE_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute)
+	alerting.Go(func() { stuckSweeper.Run(ctx, interval) })
+	return &alerting
 }
 
 // transformationStuckRunTimeout resolves the transformation stuck-run sweep's

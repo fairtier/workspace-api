@@ -165,8 +165,12 @@ workspace's own failure webhook (`AlertWebhookService`, adapter `webhook/`)
 and, on a hosted workspace, the FairTier API's relay (`relay/`, pipelines
 only): never make one depend on the other, and keep the webhook's two SSRF
 checks (the save's `ValidateAlertWebhookURL`, the adapter's per-connection
-dial check) and its bounds (one retry, about 10s) — README § "Failure alerts:
-in the app, by email, to a webhook".
+dial check) and its bounds (one retry, about 10s). Alerts leave through
+`workspace.AlertQueue`, never inline in a worker's request, and a pipeline or
+transformation failure is announced once per run by the path that claims it
+in the database (`Claim*RunFailure`, `failure_announced_at`), never by an
+in-memory cache — README § "Failure alerts: in the app, by email, to a
+webhook".
 
 Every statement gets its own DuckFlight session, closed when it is done —
 also after an error, a cancelled request or a timeout (`duckflight/client.go`).

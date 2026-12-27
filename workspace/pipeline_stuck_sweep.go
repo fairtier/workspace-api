@@ -125,8 +125,8 @@ type StuckRunStore interface {
 	// created_at) as "failed", stamping completed_at and an error message.
 	// A non-empty customerSlug restricts the sweep to that workspace's
 	// pipelines; empty sweeps all workspaces (the central deployment).
-	// Returns the number of rows swept.
-	FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) (int64, error)
+	// Returns the runs it failed.
+	FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) ([]PipelineRun, error)
 }
 
 // StuckRunSweeper fails pipeline runs orphaned in "running" by a box dlt-worker
@@ -137,9 +137,14 @@ type StuckRunStore interface {
 // says nothing about box liveness. The sweep is therefore time-based:
 // only a run past the timeout is dead, and it runs periodically (not just at
 // boot) so a run that goes zombie mid-uptime still heals. Runs in the worker
-// (single replica).
+// (single replica). With Service set, each run it fails raises what a failed
+// report raises — the in-app notification and the FailureAlerter — once per
+// run, as the transformation and workflow sweeps do.
 type StuckRunSweeper struct {
 	Store StuckRunStore
+	// Service, when set, announces each failed run as ReportPipelineRun
+	// would (PipelineService.notifyRun). Nil fails runs silently.
+	Service *PipelineService
 	// Slug scopes the sweep to one workspace's pipelines. A box sets its
 	// static slug so a mispointed PG_DSN cannot fail another tenant's
 	// in-flight runs; empty means all workspaces (the central deployment,
@@ -179,7 +184,8 @@ func (s *StuckRunSweeper) timeout() time.Duration {
 }
 
 // SweepOnce fails every run stuck in "running" past the timeout in one
-// statement. A no-op (0 rows) is the common case and stays silent.
+// statement, then announces each (Service). A no-op (0 rows) is the common
+// case and stays silent.
 //
 // The sweep gets its own root span: it runs on a ticker with no inbound
 // request to hang off, and without one the statement it issues would appear in
@@ -190,15 +196,26 @@ func (s *StuckRunSweeper) SweepOnce(ctx context.Context) (err error) {
 	))
 	defer func() { endSpan(span, err) }()
 
-	n, err := s.Store.FailStuckRunningRuns(ctx, s.Slug, s.timeout())
+	runs, err := s.Store.FailStuckRunningRuns(ctx, s.Slug, s.timeout())
 	if err != nil {
 		return fmt.Errorf("fail stuck running runs: %w", err)
 	}
+	n := int64(len(runs))
 	span.SetAttributes(attribute.Int64("workspace.pipeline.runs.swept", n))
-	if n > 0 {
-		pipelineRunsStuck.Add(ctx, n)
-		s.Logger.WarnContext(ctx, "failed pipeline runs orphaned in 'running' past timeout",
-			"count", n, "timeout", s.timeout())
+	if n == 0 {
+		return nil
+	}
+	pipelineRunsStuck.Add(ctx, n)
+	s.Logger.WarnContext(ctx, "failed pipeline runs orphaned in 'running' past timeout",
+		"count", n, "timeout", s.timeout())
+	if s.Service != nil {
+		// The runs are failed and committed: announce them even if a
+		// shutdown cancels ctx now, or no later pass would find them.
+		actx := context.WithoutCancel(ctx)
+		for i := range runs {
+			recordPipelineRun(actx, &runs[i])
+			s.Service.notifyRun(actx, &runs[i])
+		}
 	}
 	return nil
 }

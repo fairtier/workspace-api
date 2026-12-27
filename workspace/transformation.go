@@ -142,6 +142,9 @@ type TransformationRepository interface {
 	// failed. A non-empty customerSlug restricts it to that workspace's
 	// transformations; empty sweeps all workspaces.
 	FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]TransformationRun, error)
+	// ClaimTransformationRunFailure is PipelineRepository's
+	// ClaimPipelineRunFailure for transformation runs.
+	ClaimTransformationRunFailure(ctx context.Context, runID string) (bool, error)
 }
 
 // PipelineReader is the narrow pipeline lookup the transformation service
@@ -838,6 +841,7 @@ func recordTransformationRun(ctx context.Context, run *TransformationRun) {
 
 // notifyRun raises a best-effort in-app notification for a completed run. It
 // never fails the report: notification problems are logged, not propagated.
+// A failure is announced once per run, as for pipelines (claimFailure).
 func (s *TransformationService) notifyRun(ctx context.Context, run *TransformationRun) {
 	if s.Notifications == nil && s.Alerts == nil {
 		return
@@ -852,12 +856,31 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 		}
 		return
 	}
+	// Claimed after the read, as for pipelines.
+	if run.Status == "failed" && !s.claimFailure(ctx, run) {
+		return
+	}
 
 	title, body := transformationRunNotificationText(t.DisplayName, run)
 	if run.Status == "failed" {
 		s.alertRunFailure(ctx, t, run, body)
 	}
 	s.publishRunNotification(ctx, t, run, title, body)
+}
+
+// claimFailure is PipelineService.claimFailure for transformation runs.
+func (s *TransformationService) claimFailure(ctx context.Context, run *TransformationRun) bool {
+	if run.ID == "" {
+		return true
+	}
+	first, err := s.Transformations.ClaimTransformationRunFailure(ctx, run.ID)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.WarnContext(ctx, "notify run: claim failure", "transformation_id", run.TransformationID, "run_id", run.ID, "err", err)
+		}
+		return true
+	}
+	return first
 }
 
 // publishRunNotification raises the in-app notification for a completed run.

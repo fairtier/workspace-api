@@ -10,7 +10,7 @@ import (
 
 // A workflow failure is announced once per run by the path that claims it
 // (ClaimWorkflowRunFailure), whichever path fails the run first. The
-// concurrent case runs against Postgres (postgres/workflow_announce_db_test.go).
+// concurrent case runs against Postgres (postgres/run_announce_db_test.go).
 
 // The sweep failed a run, then the worker's own failed report of it arrives:
 // the sweep announced the failure, the report announces nothing more.

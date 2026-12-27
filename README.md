@@ -645,8 +645,9 @@ one past that is dropped and logged. On shutdown, after the servers stop
 (up to 10 seconds), the stuck-run sweeps get up to 4 seconds to finish their
 pass, the queue is then drained for up to 15 seconds, and telemetry gets 5:
 34 seconds in all, more than Kubernetes' default 30-second grace, so the
-workspace-gitops chart gives the pod `terminationGracePeriodSeconds: 45`. A
-deployment of your own needs at least that, or the kill at the end of the
+workspace-gitops chart gives the pod `terminationGracePeriodSeconds: 45`
+(and refuses less than 44: the 34 seconds plus 10 of headroom). A
+deployment of your own needs at least 44, or the kill at the end of the
 grace cuts the drain short.
 
 **Once per run.** A failed run is announced (notification and alerts) once,

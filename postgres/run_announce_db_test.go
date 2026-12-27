@@ -61,7 +61,8 @@ func TestClaimWorkflowRunFailure(t *testing.T) {
 }
 
 // Two (here eight) failed reports of one workflow run arriving together each
-// read the run as running before they wrote it: the claim, not the previous
+// read the run as running before they wrote it (held so by an open
+// transaction, so the test does not depend on the scheduler): the claim, not the previous
 // status, decides, so the failure is announced once.
 func TestReportWorkflowRun_ConcurrentFailedReportsAnnounceOnce(t *testing.T) {
 	fx := newWorkflowDBFixture(t)
@@ -75,6 +76,16 @@ func TestReportWorkflowRun_ConcurrentFailedReportsAnnounceOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A report still in its transaction holds the row: the others block on
+	// it, and each then reads the previous status it committed — running —
+	// so a dedupe by previous status announces every one of them.
+	holder, err := fx.repo.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(ctx, `UPDATE workflow_runs SET status = 'running' WHERE id = $1`, runID); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -86,6 +97,10 @@ func TestReportWorkflowRun_ConcurrentFailedReportsAnnounceOnce(t *testing.T) {
 				t.Errorf("ReportWorkflowRun: %v", err)
 			}
 		})
+	}
+	time.Sleep(300 * time.Millisecond) // the reports reach the row lock
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	wg.Wait()
 	sinks.want(t, "concurrent failed reports", 1, 1)

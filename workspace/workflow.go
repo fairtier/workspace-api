@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/fairtier/workspace-api/core"
@@ -482,21 +481,25 @@ func keepWorkflowName(w, existing *Workflow) error {
 		return &ErrInvalidWorkflow{Field: "slug", Msg: nameChangeMsg("workflow", existing.Name)}
 	}
 	w.Name = existing.Name
-	if strings.TrimSpace(w.DisplayName) == "" {
+	if w.DisplayName == "" {
 		w.DisplayName = existing.DisplayName
 	}
 	return nil
 }
 
-// reload re-reads a just-written workflow so the response carries resolved
-// step names. A failed re-read returns what was written.
+// reload is a save's answer: the workflow as stored, read back the way
+// GetWorkflow reads it (withRecentRuns), still under the saves hold, so that
+// every write answers with what a read then shows (resolved step names, the
+// last-run fields, its file's state in git). The save is done when it is
+// called; a failed read says so.
 func (s *WorkflowService) reload(ctx context.Context, w *Workflow) (*Workflow, error) {
 	fresh, err := s.Workflows.GetWorkflow(ctx, w.ID)
 	if err != nil {
-		if s.Logger != nil {
-			s.Logger.WarnContext(ctx, "reload workflow after write", "workflow_id", w.ID, "err", err)
-		}
-		return w, nil
+		return nil, fmt.Errorf("workflow saved, but reading it back failed: %w", err)
+	}
+	fresh, _, err = s.withRecentRuns(ctx, fresh)
+	if err != nil {
+		return nil, fmt.Errorf("workflow saved, but reading it back failed: %w", err)
 	}
 	return fresh, nil
 }

@@ -49,9 +49,24 @@ func ValidateSourceConfig(sourceType string, raw json.RawMessage) error {
 }
 
 // validatePipelineSourceConfig validates a pipeline's source_config as a run
-// will see it, with its write_disposition and merge_strategy.
+// will see it, with its write_disposition and merge_strategy. Every write path
+// runs it (the API's create and update, a file's adopt, import and restore),
+// so it is also where an empty write_disposition becomes the one it means.
 func validatePipelineSourceConfig(p *Pipeline) error {
+	defaultWriteDisposition(p)
 	return validateSourceConfig(p.SourceType, p.SourceConfig, p.WriteDisposition, p.MergeStrategy)
+}
+
+// DefaultWriteDisposition is what an empty or absent write_disposition means,
+// and is stored as.
+const DefaultWriteDisposition = "append"
+
+// defaultWriteDisposition stores an empty write_disposition as the one it
+// means, on a create and an update alike: a read never shows it empty.
+func defaultWriteDisposition(p *Pipeline) {
+	if p.WriteDisposition == "" {
+		p.WriteDisposition = DefaultWriteDisposition
+	}
 }
 
 func validateSourceConfig(sourceType string, raw json.RawMessage, writeDisposition, mergeStrategy string) error {

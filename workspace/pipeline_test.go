@@ -36,6 +36,29 @@ type mockPipelineRepo struct {
 	movePipelineFn            func(ctx context.Context, p *workspace.Pipeline) error
 	purgePipelineFn           func(ctx context.Context, id workspace.PipelineID) error
 	claimed                   claimedRuns
+	// written is each pipeline as its last create or update left it: what
+	// GetPipeline then returns, as a store would (a save answers with its
+	// read-back).
+	written map[workspace.PipelineID]*workspace.Pipeline
+}
+
+// remember keeps a copy of a row a write stored.
+func (m *mockPipelineRepo) remember(p *workspace.Pipeline) {
+	if m.written == nil {
+		m.written = map[workspace.PipelineID]*workspace.Pipeline{}
+	}
+	cp := *p
+	m.written[p.ID] = &cp
+}
+
+// recalled is the row a write stored for id, as a fresh copy.
+func (m *mockPipelineRepo) recalled(id workspace.PipelineID) (*workspace.Pipeline, bool) {
+	p, ok := m.written[id]
+	if !ok {
+		return nil, false
+	}
+	cp := *p
+	return &cp, true
 }
 
 // GetPipelineIncludingArchived is getPipelineFn: a mock row is archived
@@ -75,12 +98,19 @@ func (m *mockPipelineRepo) PurgePipeline(ctx context.Context, id workspace.Pipel
 }
 
 func (m *mockPipelineRepo) CreatePipeline(ctx context.Context, p *workspace.Pipeline) error {
-	return m.createPipelineFn(ctx, p)
+	if err := m.createPipelineFn(ctx, p); err != nil {
+		return err
+	}
+	m.remember(p)
+	return nil
 }
 
 // GetPipeline defaults to a scan of listPipelinesByCustomerFn (whose slug
 // argument the mocks ignore).
 func (m *mockPipelineRepo) GetPipeline(ctx context.Context, id workspace.PipelineID) (*workspace.Pipeline, error) {
+	if p, ok := m.recalled(id); ok {
+		return p, nil
+	}
 	if m.getPipelineFn != nil || m.listPipelinesByCustomerFn == nil {
 		return m.getPipelineFn(ctx, id)
 	}
@@ -148,7 +178,11 @@ func (m *mockPipelineRepo) ListPipelinesByCustomer(ctx context.Context, customer
 }
 
 func (m *mockPipelineRepo) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) error {
-	return m.updatePipelineFn(ctx, p)
+	if err := m.updatePipelineFn(ctx, p); err != nil {
+		return err
+	}
+	m.remember(p)
+	return nil
 }
 
 func (m *mockPipelineRepo) DeletePipeline(ctx context.Context, id workspace.PipelineID) error {
@@ -216,6 +250,9 @@ func (m *mockPipelineRepo) GetActiveRun(ctx context.Context, pipelineID workspac
 }
 
 func (m *mockPipelineRepo) ListRecentRuns(ctx context.Context, pipelineID workspace.PipelineID, limit int) ([]workspace.PipelineRun, error) {
+	if m.listRecentRunsFn == nil {
+		return nil, nil // no runs: a save's answer reads them too
+	}
 	return m.listRecentRunsFn(ctx, pipelineID, limit)
 }
 

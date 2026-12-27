@@ -199,7 +199,8 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 	if err != nil {
 		return nil, err
 	}
-	displayName = strings.TrimSpace(displayName)
+	// The display name is kept as given, as every resource's is; empty keeps
+	// the current one.
 	rename := displayName != "" && displayName != w.DisplayName
 	if u.credential != nil {
 		return w, s.rotateCredential(ctx, c, w, cmp.Or(displayName, w.DisplayName), *u.credential, pre)
@@ -419,7 +420,6 @@ func (s *WarehouseService) relabel(ctx context.Context, customerSlug string, w *
 // If customS3 is nil, the workspace's effective S3 config is used.
 // If keyPrefix is empty, it defaults to the warehouse name.
 func (s *WarehouseService) CreateWarehouse(ctx context.Context, callerID core.UserID, names WarehouseNames, keyPrefix string, customS3 *core.S3Config) (*core.Warehouse, error) {
-	names.DisplayName = strings.TrimSpace(names.DisplayName)
 	if err := validateCreateWarehouse(names, keyPrefix, customS3); err != nil {
 		return nil, err
 	}

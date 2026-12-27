@@ -395,9 +395,6 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	now := time.Now()
 	p.CreatedAt = now
 	p.UpdatedAt = now
-	if p.WriteDisposition == "" {
-		p.WriteDisposition = "append"
-	}
 	// An agent's pipeline starts disabled (agentcall.go), and so does one
 	// the caller asks for disabled.
 	p.Enabled = !IsAgentCall(ctx) && !p.CreateDisabled
@@ -429,7 +426,47 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 		return nil, err
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
+	return s.savedPipeline(ctx, p.ID)
+}
+
+// savedPipeline is a save's answer: the pipeline as stored, read back the way
+// GetPipeline reads it (pipelineDetail), still under the saves hold, so that
+// every write answers with what a read then shows. The save is done when it
+// is called; a failed read says so.
+func (s *PipelineService) savedPipeline(ctx context.Context, id PipelineID) (*Pipeline, error) {
+	p, err := s.Pipelines.GetPipeline(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline saved, but reading it back failed: %w", err)
+	}
+	if _, err := s.pipelineDetail(ctx, p); err != nil {
+		return nil, fmt.Errorf("pipeline saved, but reading it back failed: %w", err)
+	}
 	return p, nil
+}
+
+// pipelineDetail completes a pipeline read from the store into what every
+// single-pipeline read answers (GetPipeline, GetPipelineByName, a save's
+// answer): its file's state in git, and the last-run fields the list view
+// shows, from its most recent run. It returns the recent runs.
+func (s *PipelineService) pipelineDetail(ctx context.Context, p *Pipeline) ([]PipelineRun, error) {
+	if err := s.withRepoFile(ctx, p); err != nil {
+		return nil, err
+	}
+	runs, err := s.Pipelines.ListRecentRuns(ctx, p.ID, 10)
+	if err != nil {
+		return nil, fmt.Errorf("list recent runs: %w", err)
+	}
+	if len(runs) > 0 {
+		latest := runs[0]
+		p.LastRunStatus = latest.Status
+		p.LastRunWarnings = latest.Warnings
+		if latest.StartedAt != nil {
+			p.LastRunTime = latest.StartedAt
+		} else {
+			p.LastRunTime = &latest.CreatedAt
+		}
+	}
+	return runs, nil
 }
 
 // prepareNewSource fills in what a new pipeline's source needs before its
@@ -635,15 +672,10 @@ func (s *PipelineService) GetPipeline(ctx context.Context, callerID core.UserID,
 	if pipeline.CustomerSlug != ws.Slug {
 		return nil, nil, ErrPipelineNotFound
 	}
-	if err := s.withRepoFile(ctx, pipeline); err != nil {
+	runs, err := s.pipelineDetail(ctx, pipeline)
+	if err != nil {
 		return nil, nil, err
 	}
-
-	runs, err := s.Pipelines.ListRecentRuns(ctx, id, 10)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list recent runs: %w", err)
-	}
-
 	return pipeline, runs, nil
 }
 
@@ -661,12 +693,9 @@ func (s *PipelineService) GetPipelineByName(ctx context.Context, callerID core.U
 	if err != nil {
 		return nil, nil, fmt.Errorf("get pipeline: %w", err)
 	}
-	if err := s.withRepoFile(ctx, pipeline); err != nil {
-		return nil, nil, err
-	}
-	runs, err := s.Pipelines.ListRecentRuns(ctx, pipeline.ID, 10)
+	runs, err := s.pipelineDetail(ctx, pipeline)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list recent runs: %w", err)
+		return nil, nil, err
 	}
 	return pipeline, runs, nil
 }
@@ -890,7 +919,7 @@ func (s *PipelineService) finishUpdate(ctx context.Context, callerID core.UserID
 	}); err != nil {
 		return nil, err
 	}
-	return p, nil
+	return s.savedPipeline(ctx, p.ID)
 }
 
 // credentialBookkeeping is what a save that touched the credentials also

@@ -217,6 +217,8 @@ message Warehouse {
   // under. A different slug is a different warehouse.
   string slug = 3;
   // What the Console shows and renames. Mutable; the slug until one is set.
+  // Kept exactly as written, surrounding spaces included (since
+  // workspace-api 0.84.0; before, it was trimmed).
   string display_name = 4;
   // The warehouse's version, as the workspace API keeps it: it changes on
   // every change made through this API, a display name or a storage

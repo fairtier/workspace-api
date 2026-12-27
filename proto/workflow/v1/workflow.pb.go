@@ -123,7 +123,8 @@ type Workflow struct {
 	Name        string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	// Five-field cron expression (UTC), or empty for manual runs only. @macros
-	// such as "@daily" are rejected, as the Console rejects them.
+	// such as "@daily" are rejected, as the Console rejects them. A save drops
+	// the spaces and tabs around it.
 	Schedule string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Enabled  bool   `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Steps in run order.
@@ -147,7 +148,10 @@ type Workflow struct {
 	// is a real step, hence the presence.
 	LastFailedStepPosition *int32 `protobuf:"varint,13,opt,name=last_failed_step_position,json=lastFailedStepPosition,proto3,oneof" json:"last_failed_step_position,omitempty"`
 	LastFailedStepName     string `protobuf:"bytes,14,opt,name=last_failed_step_name,json=lastFailedStepName,proto3" json:"last_failed_step_name,omitempty"`
-	// What the Console shows and renames. Mutable, unique per workspace.
+	// What the Console shows and renames. Mutable, unique per workspace. Kept
+	// exactly as written, surrounding spaces included, as a pipeline's and a
+	// transformation's are (since workspace-api 0.84.0; before, a workflow's
+	// was trimmed).
 	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The workflow's name: a lowercase DNS label
 	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
@@ -726,8 +730,11 @@ func (x *CreateWorkflowRequest) GetSlug() string {
 }
 
 type CreateWorkflowResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      *Workflow              `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workflow as stored, read back after the write: field for field what
+	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// echoed the request or were unset).
+	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1078,8 +1085,11 @@ func (x *UpdateWorkflowRequest) GetExpectedVersion() string {
 }
 
 type UpdateWorkflowResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      *Workflow              `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workflow as stored, read back after the write: field for field what
+	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// echoed the request or were unset).
+	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1188,8 +1198,11 @@ func (x *SetWorkflowEnabledRequest) GetExpectedVersion() string {
 }
 
 type SetWorkflowEnabledResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workflow      *Workflow              `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workflow as stored, read back after the write: field for field what
+	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// echoed the request or were unset).
+	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

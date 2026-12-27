@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -25,9 +26,11 @@ type mockTransformationRepo struct {
 	createTransformationRunFn       func(ctx context.Context, run *workspace.TransformationRun) error
 	updateTransformationRunFn       func(ctx context.Context, run *workspace.TransformationRun) error
 	listRecentTransformationRunsFn  func(ctx context.Context, id workspace.TransformationID, limit int) ([]workspace.TransformationRun, error)
-	getPendingTransformationRunFn   func(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error)
-	failStuckTransformationRunsFn   func(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error)
-	claimed                         claimedRuns
+	// written is each transformation as its last create or update left it.
+	written                       map[workspace.TransformationID]*workspace.Transformation
+	getPendingTransformationRunFn func(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error)
+	failStuckTransformationRunsFn func(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error)
+	claimed                       claimedRuns
 }
 
 func (m *mockTransformationRepo) ClaimTransformationRunFailure(_ context.Context, runID string) (bool, error) {
@@ -53,26 +56,50 @@ func (m *mockTransformationRepo) GetPendingTransformationRun(ctx context.Context
 }
 
 func (m *mockTransformationRepo) CreateTransformation(ctx context.Context, t *workspace.Transformation) error {
-	return m.createTransformationFn(ctx, t)
+	if err := m.createTransformationFn(ctx, t); err != nil {
+		return err
+	}
+	if t.ID == "" {
+		// A store gives every row an id; the read-back finds it by it.
+		t.ID = workspace.TransformationID(fmt.Sprintf("mock-%d", len(m.written)+1))
+	}
+	m.remember(t)
+	return nil
+}
+
+// remember keeps a copy of a row a write stored: what GetTransformation then
+// returns, as a store would (a save answers with its read-back).
+func (m *mockTransformationRepo) remember(t *workspace.Transformation) {
+	if m.written == nil {
+		m.written = map[workspace.TransformationID]*workspace.Transformation{}
+	}
+	cp := *t
+	m.written[t.ID] = &cp
 }
 
 // GetTransformation defaults to a scan of listTransformationsByCustomerFn
-// (whose slug argument the mocks ignore).
+// (whose slug argument the mocks ignore); a row neither has is what a write
+// stored.
 func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
 	if m.getTransformationFn != nil {
-		return m.getTransformationFn(ctx, id)
-	}
-	if m.listTransformationsByCustomerFn == nil {
-		return nil, workspace.ErrTransformationNotFound
-	}
-	all, err := m.listTransformationsByCustomerFn(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	for i := range all {
-		if all[i].ID == id {
-			return &all[i], nil
+		t, err := m.getTransformationFn(ctx, id)
+		if !errors.Is(err, workspace.ErrTransformationNotFound) {
+			return t, err
 		}
+	} else if m.listTransformationsByCustomerFn != nil {
+		all, err := m.listTransformationsByCustomerFn(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		for i := range all {
+			if all[i].ID == id {
+				return &all[i], nil
+			}
+		}
+	}
+	if t, ok := m.written[id]; ok {
+		cp := *t
+		return &cp, nil
 	}
 	return nil, workspace.ErrTransformationNotFound
 }
@@ -109,7 +136,11 @@ func (m *mockTransformationRepo) ListTransformationsByCustomer(ctx context.Conte
 }
 
 func (m *mockTransformationRepo) UpdateTransformation(ctx context.Context, t *workspace.Transformation) error {
-	return m.updateTransformationFn(ctx, t)
+	if err := m.updateTransformationFn(ctx, t); err != nil {
+		return err
+	}
+	m.remember(t)
+	return nil
 }
 
 func (m *mockTransformationRepo) TransformationDependants(ctx context.Context, id workspace.TransformationID) ([]workspace.Dependant, error) {
@@ -136,6 +167,9 @@ func (m *mockTransformationRepo) UpdateTransformationRun(ctx context.Context, ru
 }
 
 func (m *mockTransformationRepo) ListRecentTransformationRuns(ctx context.Context, id workspace.TransformationID, limit int) ([]workspace.TransformationRun, error) {
+	if m.listRecentTransformationRunsFn == nil {
+		return nil, nil // no runs: a save's answer reads them too
+	}
 	return m.listRecentTransformationRunsFn(ctx, id, limit)
 }
 

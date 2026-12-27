@@ -152,19 +152,6 @@ func (s *PipelineServer) GetPipeline(ctx context.Context, req *connect.Request[p
 		runsPB = append(runsPB, pipelineRunToPB(&r))
 	}
 
-	// Mirror the list view's last-run fields from the most recent run so the
-	// detail page is consistent with the list.
-	if len(runs) > 0 {
-		latest := runs[0]
-		pipeline.LastRunStatus = latest.Status
-		pipeline.LastRunWarnings = latest.Warnings
-		if latest.StartedAt != nil {
-			pipeline.LastRunTime = latest.StartedAt
-		} else {
-			pipeline.LastRunTime = &latest.CreatedAt
-		}
-	}
-
 	// The connection reference and the has-credentials flag are detail-view
 	// only: the list path never selects credentials, so deriving them there
 	// would silently report "no connection" for every pipeline.

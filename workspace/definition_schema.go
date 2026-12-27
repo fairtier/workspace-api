@@ -334,10 +334,10 @@ func pipelineFileSchema() *jsonschema.Schema {
 		Type: "string", MinLength: ptr(1),
 		Description: "The namespace the tables are written to.",
 	}
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: manual only.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: manual only.")
 	s.Properties["write_disposition"] = &jsonschema.Schema{
 		Type: "string", Enum: enumOf("append", "replace", "merge"),
-		Description: "How a run writes its rows; absent means append.",
+		Description: "How a run writes its rows; absent means append, and is stored and read as append.",
 	}
 	s.Properties["merge_strategy"] = &jsonschema.Schema{
 		Type: "string", Enum: enumOf("delete-insert", "upsert", "insert-only", "scd2"),
@@ -567,7 +567,7 @@ func transformationFileSchema() *jsonschema.Schema {
 		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
 	}
 	describe(prop(s, "repo_ref"), "The branch, tag or commit to run; main when empty.")
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: on its trigger or manually.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: on its trigger or manually.")
 	s.Properties["trigger_after_pipeline"] = &jsonschema.Schema{
 		Type: "string", Pattern: `^$|` + labelPattern,
 		Description: "The name of the pipeline whose successful run starts this transformation.",
@@ -596,7 +596,7 @@ func workflowFileSchema() *jsonschema.Schema {
 	s.Required = []string{"steps"}
 	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
 	prop(s, "description").MaxLength = ptr(maxWorkflowDescription)
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts. Empty or absent: manual only.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: manual only.")
 	describe(prop(s, "enabled"), "Whether the schedule runs; true when absent.")
 	steps := describe(prop(s, "steps"), "The steps, in order; each runs one pipeline or one transformation, at most once.")
 	steps.Types, steps.Type = nil, "array" // required: null is no steps

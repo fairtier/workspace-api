@@ -293,7 +293,8 @@ const auditPruneBatch = 5000
 
 // PruneAuditEvents deletes, in batches, the access events older than
 // AccessDays, the others older than Days, and then the oldest rows above
-// MaxRows (access events first).
+// MaxRows (access events first). The pusher records (git_pushes) older than
+// Days go with them; they are not counted in what it returns.
 func (r *Repository) PruneAuditEvents(ctx context.Context, ret workspace.AuditRetention, now time.Time) (int64, error) {
 	var total int64
 	if ret.AccessDays > 0 {
@@ -305,6 +306,9 @@ func (r *Repository) PruneAuditEvents(ctx context.Context, ret workspace.AuditRe
 	if ret.Days > 0 {
 		n, err := r.pruneOlder(ctx, "category <> 'access'", now.AddDate(0, 0, -ret.Days))
 		if total += n; err != nil {
+			return total, err
+		}
+		if _, err := r.pruneGitPushes(ctx, now.AddDate(0, 0, -ret.Days)); err != nil {
 			return total, err
 		}
 	}

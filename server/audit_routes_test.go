@@ -13,6 +13,7 @@ import (
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/mcpserver"
 	"github.com/fairtier/workspace-api/server"
+	"github.com/fairtier/workspace-api/workspace"
 )
 
 // recordingRouter is a mux that only remembers what was mounted on it.
@@ -57,6 +58,7 @@ func TestAuditRPCs_EveryRouteClassified(t *testing.T) {
 	}, connect.WithInterceptors())
 	server.RegisterWorkspacePlainHTTP(mux, nil, core.UserAuth{}, nil, nil, nil, nil, nil, nil, "", nil)
 	server.RegisterWorkspaceBootstrap(mux, nil, &server.WorkspaceBootstrap{})
+	server.RegisterGitPushWebhook(mux, nil, &workspace.GitPushReceiver{})
 	mcpserver.Register(mux, mcpserver.Backends{}, mcpserver.Options{AuthorizationServers: []string{"https://auth.example.test"}})
 
 	// The MCP layer's own routes: /mcp records each tool call itself (the

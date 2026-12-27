@@ -448,7 +448,7 @@ func run() error {
 		ClientIPHeader:  strings.TrimSpace(os.Getenv("AUDIT_CLIENT_IP_HEADER")),
 		IsReadOnlySQL:   func(sql string) bool { return mcpserver.CheckReadOnlySQL(sql) == nil },
 	}
-	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo}
+	auditServer := &server.AuditServer{Workspaces: resolver, Log: repo, Members: pipelineSvc.Members, Tokens: repo, Pushers: repo}
 	mcpQuery := buildMCPQuery(mcpCfg, logger, resolver, duckflightClient)
 	// One set of buckets for /mcp and the API: a credential and its person
 	// spend the same budget wherever they call (docs/mcp.md § Rate limits).
@@ -543,6 +543,10 @@ func run() error {
 	bootstrap.AdvertiseGiteaOwner(gitea.Owner)
 	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
+	// Who pushed: the box's Gitea delivers each push here, signed by a
+	// webhook this process makes on each repository (README § "The audit
+	// trail", "Git edits").
+	server.RegisterGitPushWebhook(mux, logger, startGitPushWebhooks(ctx, logger, ws, resolver, boxCreds, repo, auditor))
 
 	// Internal mux (:8081): the local dlt-worker's poll + run reporting, and
 	// the maintenance job's run report.
@@ -685,6 +689,24 @@ const readHeaderTimeout = 10 * time.Second
 
 func newHTTPServer(addr string, h http.Handler, protocols *http.Protocols) *http.Server {
 	return &http.Server{Addr: addr, Handler: h, Protocols: protocols, ReadHeaderTimeout: readHeaderTimeout}
+}
+
+// startGitPushWebhooks keeps a push webhook on each of the box's repositories
+// (WORKSPACE_GITEA_WEBHOOK_URL: the address the box's Gitea delivers to,
+// which its [security] ALLOWED_HOST_LIST must admit; unset makes none) and
+// returns the receiver of their deliveries. Every
+// GIT_PUSH_WEBHOOK_ENSURE_INTERVAL (10 minutes) a deleted or disabled hook
+// is put back.
+func startGitPushWebhooks(ctx context.Context, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver, creds workspace.BoxGitCredentialStore, repo *postgres.Repository, auditor *workspace.Auditor) *workspace.GitPushReceiver {
+	hooks := &workspace.GitPushWebhooks{
+		Workspaces: resolver, Credentials: creds, NewClient: gitea.NewHookClient, Store: repo,
+		URL: strings.TrimSpace(os.Getenv("WORKSPACE_GITEA_WEBHOOK_URL")), Slug: ws.Slug, Auditor: auditor, Logger: logger,
+	}
+	go hooks.Run(workspace.ContextWithAuditSlug(ctx, ws.Slug), loadDurationEnv("GIT_PUSH_WEBHOOK_ENSURE_INTERVAL", 10*time.Minute))
+	return &workspace.GitPushReceiver{
+		Workspaces: resolver, Credentials: creds, NewClient: gitea.NewPushHistoryClient, Store: repo,
+		Owner: gitea.Owner, Slug: ws.Slug, Logger: logger,
+	}
 }
 
 // wireRepoImport turns on hydration (control-plane/workspace-split Phase 3B).
@@ -1368,6 +1390,7 @@ func buildAuditor(logger *slog.Logger, repo *postgres.Repository, resolver works
 		Fingerprint: fp,
 		Keyed:       !keyless,
 		Members:     members,
+		Pushers:     repo,
 		Logger:      logger,
 	}
 }

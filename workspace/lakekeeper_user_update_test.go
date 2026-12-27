@@ -236,3 +236,37 @@ func TestLakekeeperUser_AddValidatesName(t *testing.T) {
 		t.Error("a refused name reached Casdoor")
 	}
 }
+
+// The organization holds the box's own client-credentials applications
+// (DuckFlight, the worker, Rill) beside the service accounts: ListUsers and
+// GetUser show only the workspace's "lk-<slug>-" ones, never another
+// application's client id.
+func TestLakekeeperUser_ReadsShowOnlyTheWorkspaceAccounts(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := usersFixture()
+	svc.CasdoorApps = &mockCasdoorAppManager{listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
+		return []core.CasdoorApp{
+			{Name: "lk-acme-jane", ClientID: "jane-client"},
+			{Name: "duckflight", ClientID: "duckflight-client"},
+			{Name: "dlt-worker", ClientID: "worker-client"},
+			{Name: "rill-iceberg", ClientID: "rill-client"},
+			{Name: "lk-other-bob", ClientID: "other-client"},
+			{Name: "lk-acme-", ClientID: "empty-client"},
+		}, nil
+	}}
+	users, err := svc.ListUsers(ctx, "caller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 1 || users[0].ID != "lk-acme-jane" || users[0].ClientID != "jane-client" {
+		t.Errorf("ListUsers = %+v, want lk-acme-jane alone", users)
+	}
+	for _, id := range []string{"duckflight", "dlt-worker", "rill-iceberg", "lk-other-bob", "lk-acme-"} {
+		if u, err := svc.GetUser(ctx, "caller", id, ""); !errors.Is(err, core.ErrUserNotFound) {
+			t.Errorf("GetUser(id %q) = %+v, %v, want ErrUserNotFound", id, u, err)
+		}
+		if u, err := svc.GetUser(ctx, "caller", "", id); !errors.Is(err, core.ErrUserNotFound) {
+			t.Errorf("GetUser(name %q) = %+v, %v, want ErrUserNotFound", id, u, err)
+		}
+	}
+}

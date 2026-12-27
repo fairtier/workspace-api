@@ -179,7 +179,8 @@ func displayName(slug, casdoorAppName string) string {
 // isDataPlatformApp reports whether casdoorAppName is a data platform user
 // app that AddUser could have created for the given workspace — i.e. it lies
 // in the workspace's own "lk-<slug>-" namespace and has a non-empty user
-// name. It is the authorization boundary for RemoveUser: Casdoor deletes an
+// name. It is what ListUsers and GetUser show, and the authorization
+// boundary for every change (userWorkspace) and above all RemoveUser: Casdoor deletes an
 // application by owner-qualified name alone, so any other name (the
 // workspace's OIDC app, the dlt-worker's service account, another tenant's
 // namespace on a shared Casdoor) must never reach the delete call.
@@ -354,7 +355,9 @@ func (s *LakekeeperUserService) ListUsers(ctx context.Context, callerID core.Use
 	return s.list(ctx, ws, false)
 }
 
-// list is the workspace's service accounts. strict fails when a role cannot
+// list is the workspace's service accounts: its applications in the
+// "lk-<slug>-" namespace (isDataPlatformApp), the one predicate the reads
+// and the write guard share. strict fails when a role cannot
 // be read, rather than showing the account without one: what a version is
 // derived from must be what is there.
 func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict bool) ([]LakekeeperUserResult, error) {
@@ -374,6 +377,13 @@ func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict 
 
 	results := make([]LakekeeperUserResult, 0, len(apps))
 	for _, a := range apps {
+		// Only the workspace's own accounts: the organization also holds
+		// the box's client-credentials applications (DuckFlight, the
+		// worker, Rill, ...), which are not service accounts and whose
+		// client ids are not for members to see.
+		if !isDataPlatformApp(ws.Slug, a.Name) {
+			continue
+		}
 		principalID := lakekeeperID(a.Name)
 		r := LakekeeperUserResult{
 			ID:        a.Name,
@@ -399,9 +409,6 @@ func (s *LakekeeperUserService) user(ctx context.Context, ws *Workspace, id, nam
 	}
 	for i := range users {
 		u := &users[i]
-		if !isDataPlatformApp(ws.Slug, u.ID) {
-			continue
-		}
 		if (id != "" && u.ID == id) || (id == "" && u.Name == name) {
 			return u, nil
 		}

@@ -45,9 +45,14 @@ type GitPushSignatureWatch struct {
 }
 
 type gitPushRefusals struct {
-	inARow     int
-	lastEvent  time.Time
-	lastRepair time.Time
+	inARow    int
+	lastEvent time.Time
+	// lastWake is when a replacement was last asked for; pending until the
+	// loop has made the hook anew. Asked at most once an hour, whether or
+	// not the loop could act on it (a repository it skips, Gitea down), so
+	// a sender's rate never sets the loop's.
+	lastWake time.Time
+	pending  bool
 }
 
 // NewGitPushSignatureWatch returns an empty watch for slug.
@@ -92,7 +97,10 @@ func (w *GitPushSignatureWatch) refused(ctx context.Context, repo string) {
 	if event {
 		s.lastEvent = now
 	}
-	due := w.dueLocked(s, now)
+	wake := s.inARow >= gitPushRefusalsToReplace && now.Sub(s.lastWake) >= gitPushRefusalEvery
+	if wake {
+		s.lastWake, s.pending = now, true
+	}
 	w.mu.Unlock()
 	if event {
 		w.Auditor.Record(ctx, &AuditEvent{
@@ -102,7 +110,7 @@ func (w *GitPushSignatureWatch) refused(ctx context.Context, repo string) {
 			ResourceKind: "push_webhook", ResourceName: repo,
 		})
 	}
-	if due {
+	if wake {
 		select {
 		case w.wake <- struct{}{}:
 		default:
@@ -122,7 +130,7 @@ func (w *GitPushSignatureWatch) signed(repo string) {
 	}
 }
 
-// due reports whether repo's hook is to be replaced now.
+// due reports whether repo's hook is to be replaced.
 func (w *GitPushSignatureWatch) due(repo string) bool {
 	if w == nil {
 		return false
@@ -130,11 +138,7 @@ func (w *GitPushSignatureWatch) due(repo string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s, ok := w.repos[repo]
-	return ok && w.dueLocked(s, w.now())
-}
-
-func (w *GitPushSignatureWatch) dueLocked(s *gitPushRefusals, now time.Time) bool {
-	return s.inARow >= gitPushRefusalsToReplace && (s.lastRepair.IsZero() || now.Sub(s.lastRepair) >= gitPushRefusalEvery)
+	return ok && s.pending
 }
 
 // replaced records that repo's hook was made anew: its count starts again.
@@ -146,5 +150,5 @@ func (w *GitPushSignatureWatch) replaced(ctx context.Context, repo string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.state(repo)
-	s.inARow, s.lastRepair = 0, w.now()
+	s.inARow, s.pending = 0, false
 }

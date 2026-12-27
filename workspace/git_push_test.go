@@ -29,6 +29,8 @@ type fakeGit struct {
 	refs    map[string]string
 	calls   int
 	failAt  int
+	// failBase fails every listing whose not is it (a commit gc took).
+	failBase string
 }
 
 func newFakeGit() *fakeGit {
@@ -81,6 +83,9 @@ func (g *fakeGit) ListCommitRange(_ context.Context, _, head, base string, page,
 	g.calls++
 	if g.failAt != 0 && g.calls >= g.failAt {
 		return nil, false, errors.New("gitea down")
+	}
+	if g.failBase != "" && base == g.failBase {
+		return nil, false, errors.New("unknown revision")
 	}
 	in := g.reach(head)
 	if base != "" {
@@ -527,5 +532,31 @@ func TestGitPush_FirstPushToAnEmptyRepository(t *testing.T) {
 	}
 	if got := shasOf(store.Rows()); !slices.Equal(got, newestFirst(c)) {
 		t.Errorf("stored %v, want both commits", got)
+	}
+}
+
+// A ref whose head's after is gone from the repository (a missed
+// force-push, then git's gc) is not stuck: the next delivery is stored and
+// becomes the head, with no gap filled.
+func TestGitPush_AHeadGoneFromGitIsNotStuck(t *testing.T) {
+	git := newFakeGit()
+	w := git.line("", 1)[0]
+	x := git.line(w, 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", w, x, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	y := git.line(w, 1)[0]
+	z := git.line(y, 1)[0]
+	git.failBase = x
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", y, z, "alice")); err != nil {
+		t.Fatalf("err = %v, want the push stored", err)
+	}
+	if h, _, _ := store.GitPushHead(ctx, "acme", "transformations", "refs/heads/main"); h.After != z {
+		t.Errorf("head = %+v, want the new push", h)
+	}
+	if !slices.Contains(shasOf(store.Rows()), z) {
+		t.Errorf("rows %v lack the pushed commit", shasOf(store.Rows()))
 	}
 }

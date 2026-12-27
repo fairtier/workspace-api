@@ -148,8 +148,8 @@ func (w *GitPushWebhooks) ensure(ctx context.Context, client RepoHookClient, rep
 	}
 	ours, strays := w.sortHooks(repo, hooks, rec)
 	// Its deliveries keep failing the signature: its secret was changed.
-	refused := ours != nil && w.Watch.due(repo)
-	if refused {
+	refused := w.Watch.due(repo)
+	if refused && ours != nil {
 		strays, ours = append(strays, *ours), nil
 	}
 	if err := deleteHooks(ctx, client, repo, strays); err != nil {

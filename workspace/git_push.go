@@ -316,7 +316,10 @@ func (r *GitPushReceiver) receive(ctx context.Context, d GitPushDelivery) (strin
 func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string, head GitPushHead, known bool) (string, error) {
 	stale, err := r.olderThanHead(ctx, client, push, head, known)
 	if err != nil {
-		return "", fmt.Errorf("compare a push to %s with the last one: %w", push.Repo, err)
+		// The head's after may be gone (a missed force-push, then git's gc):
+		// failing here would leave the ref's record stuck. Taken as new.
+		r.warn(ctx, "push webhook: compare a push with the ref's last one; taken as new", push.Repo, err)
+		stale = false
 	}
 	var rows []GitPush
 	if !stale {

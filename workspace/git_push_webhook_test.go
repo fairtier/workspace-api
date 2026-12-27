@@ -310,3 +310,35 @@ func TestGitPushWebhooks_ReplacesAHookWhoseSignatureKeepsFailing(t *testing.T) {
 		t.Errorf("record = %+v, want the hook made again", rec)
 	}
 }
+
+// However fast refusals come, the loop is woken at most once an hour per
+// repository, also for one it skips (a rill turned off keeps its record).
+func TestGitPushWebhooks_RefusalsWakeTheLoopOnceAnHour(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := &workspace.MemoryGitPushStore{}
+	if err := store.SetGitPushWebhook(context.Background(), "acme", workspace.GitPushWebhook{Repo: "rill", HookID: 5, URL: hookURL + "/rill", Secret: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	watch := workspace.NewGitPushSignatureWatch("acme", nil)
+	watch.Now = func() time.Time { return now }
+	git := newFakeGit()
+	c := git.line("", 2)
+	r := &workspace.GitPushReceiver{
+		Workspaces:  &workspace.StaticResolver{Workspace: workspace.Workspace{Slug: "acme", OnVM: true, CustomerDomain: "acme.example.test"}},
+		Credentials: &workspace.StaticBoxCredentials{Slug: "acme", GitUsername: "workspace-api", GitToken: "t"},
+		NewClient:   func(string, string, string) workspace.RepoPushHistoryClient { return git },
+		Store:       store, Owner: "fairtier-admin", Slug: "acme", Watch: watch,
+	}
+	wakes := 0
+	for range 50 {
+		_ = r.Receive(context.Background(), pushTo(t, "guess", "rill", "refs/heads/main", c[0], c[1], "mallory"))
+		select {
+		case <-watch.Wake():
+			wakes++
+		default:
+		}
+	}
+	if wakes != 1 {
+		t.Errorf("50 refusals woke the loop %d times, want once", wakes)
+	}
+}

@@ -404,3 +404,29 @@ func TestAudit_PutFileCommitsOnItsEvent(t *testing.T) {
 		t.Errorf("%d events, want only the write's", len(log.Events()))
 	}
 }
+
+// An adoption names who pushed its newest commit when the push webhook's
+// delivery is already stored, beside what the commit claims.
+func TestAudit_AdoptionNamesThePusher(t *testing.T) {
+	log, repo, m, _, _, _ := adoptSetup(t)
+	pushers := &workspace.MemoryGitPushStore{}
+	a := &workspace.Auditor{Log: log, Pushers: pushers}
+	ctx := workspace.ContextWithAuditSlug(a.SystemScope(context.Background(), "adopt-sweep", "converge.render"), "acme")
+	const path = "pipelines/orders.yaml"
+	sha := repo.push(path, strings.Replace(repo.files[path], `schedule: ""`, `schedule: "0 6 * * *"`, 1), "Mallory", "m@example.test")
+	if err := pushers.RecordGitPushes(ctx, "acme", []workspace.GitPush{
+		{Repo: "pipelines", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherID: 4, PusherLogin: "alice", Source: workspace.GitPushFromWebhook},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	evs := eventsWith(log, "git.adopt")
+	if len(evs) != 1 {
+		t.Fatalf("git.adopt events = %+v", evs)
+	}
+	if d := evs[0].Detail; d.ClaimedAuthor != "Mallory <m@example.test>" || d.Pusher != "alice" || d.PusherSource != "webhook" {
+		t.Errorf("detail = claimed %q, pusher %q from %q", d.ClaimedAuthor, d.Pusher, d.PusherSource)
+	}
+}

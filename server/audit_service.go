@@ -28,6 +28,10 @@ type AuditServer struct {
 	// Tokens lists the access tokens a person owns, whose events are theirs
 	// to see.
 	Tokens AuditTokenLister
+	// Pushers, optional, names who pushed the commit a git event lists
+	// when the event was written before its push was known
+	// (workspace.FillGitPushers).
+	Pushers workspace.GitPusherReader
 }
 
 // AuditTokenLister lists a person's own access tokens.
@@ -135,6 +139,7 @@ func (s *AuditServer) ListAuditEvents(ctx context.Context, req *connect.Request[
 		events = events[:size]
 		out.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(events[size-1].ID))
 	}
+	workspace.FillGitPushers(ctx, s.Pushers, slug, events)
 	out.Events = make([]*auditv1.AuditEvent, 0, len(events))
 	for i := range events {
 		out.Events = append(out.Events, AuditEventToPB(&events[i]))
@@ -210,7 +215,9 @@ func (s *AuditServer) GetAuditEvent(ctx context.Context, req *connect.Request[au
 	if sha := req.Msg.GetCommitSha(); sha != "" && !madeCommit(ev, sha) {
 		return nil, notFound
 	}
-	return connect.NewResponse(&auditv1.GetAuditEventResponse{Event: AuditEventToPB(ev)}), nil
+	one := []workspace.AuditEvent{*ev}
+	workspace.FillGitPushers(ctx, s.Pushers, slug, one)
+	return connect.NewResponse(&auditv1.GetAuditEventResponse{Event: AuditEventToPB(&one[0])}), nil
 }
 
 // madeCommit reports whether the event lists the commit, by its full sha
@@ -259,7 +266,7 @@ func AuditEventToPB(ev *workspace.AuditEvent) *auditv1.AuditEvent {
 	d := ev.Detail
 	pd := &auditv1.Detail{
 		Fields: d.Fields, RunId: d.RunID, MintedBy: d.MintedBy, Scopes: d.Scopes, ExpiresAt: d.ExpiresAt,
-		ClaimedAuthor: d.ClaimedAuthor, CommitsTotal: int32(min(d.CommitsTotal, 1<<30)), CommitsTruncated: d.CommitsTruncated,
+		ClaimedAuthor: d.ClaimedAuthor, Pusher: d.Pusher, PusherSource: d.PusherSource, CommitsTotal: int32(min(d.CommitsTotal, 1<<30)), CommitsTruncated: d.CommitsTruncated,
 		ErrorField: d.ErrorField, Tool: d.Tool, Truncated: d.Truncated,
 	}
 	for _, sf := range d.Secrets {
@@ -296,5 +303,6 @@ func (s *AuditServer) ListChanges(ctx context.Context, kind, name string, since 
 	if err != nil {
 		return nil, domainError(err)
 	}
+	workspace.FillGitPushers(ctx, s.Pushers, ws.Slug, events)
 	return events, nil
 }

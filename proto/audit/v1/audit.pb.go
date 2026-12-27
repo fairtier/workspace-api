@@ -698,7 +698,16 @@ type Detail struct {
 	// The MCP tool.
 	Tool string `protobuf:"bytes,13,opt,name=tool,proto3" json:"tool,omitempty"`
 	// The detail was cut to its size bound.
-	Truncated     bool `protobuf:"varint,14,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Truncated bool `protobuf:"varint,14,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// The Gitea account that pushed the newest listed commit, as the
+	// workspace's Gitea reported it: not what the commit claims. Empty when
+	// not known.
+	Pusher string `protobuf:"bytes,15,opt,name=pusher,proto3" json:"pusher,omitempty"`
+	// Where pusher comes from: "webhook" (a signed push delivery) or "feed"
+	// (a delivery that was missed, filled in from the repository's activity
+	// feed; with pusher empty, the feed hid the account, so the push is
+	// unverified). Empty: no push of the commit is known.
+	PusherSource  string `protobuf:"bytes,16,opt,name=pusher_source,json=pusherSource,proto3" json:"pusher_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -829,6 +838,20 @@ func (x *Detail) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *Detail) GetPusher() string {
+	if x != nil {
+		return x.Pusher
+	}
+	return ""
+}
+
+func (x *Detail) GetPusherSource() string {
+	if x != nil {
+		return x.PusherSource
+	}
+	return ""
 }
 
 type SecretField struct {
@@ -1099,7 +1122,7 @@ const file_audit_proto_rawDesc = "" +
 	"\bResource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
-	"\x03uid\x18\x03 \x01(\tR\x03uid\"\xde\x03\n" +
+	"\x03uid\x18\x03 \x01(\tR\x03uid\"\x9b\x04\n" +
 	"\x06Detail\x12\x16\n" +
 	"\x06fields\x18\x01 \x03(\tR\x06fields\x12/\n" +
 	"\asecrets\x18\x02 \x03(\v2\x15.audit.v1.SecretFieldR\asecrets\x12*\n" +
@@ -1117,7 +1140,9 @@ const file_audit_proto_rawDesc = "" +
 	"\verror_field\x18\f \x01(\tR\n" +
 	"errorField\x12\x12\n" +
 	"\x04tool\x18\r \x01(\tR\x04tool\x12\x1c\n" +
-	"\ttruncated\x18\x0e \x01(\bR\ttruncated\"E\n" +
+	"\ttruncated\x18\x0e \x01(\bR\ttruncated\x12\x16\n" +
+	"\x06pusher\x18\x0f \x01(\tR\x06pusher\x12#\n" +
+	"\rpusher_source\x18\x10 \x01(\tR\fpusherSource\"E\n" +
 	"\vSecretField\x12\x14\n" +
 	"\x05field\x18\x01 \x01(\tR\x05field\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xbe\x01\n" +

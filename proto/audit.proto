@@ -164,6 +164,15 @@ message Detail {
   string tool = 13;
   // The detail was cut to its size bound.
   bool truncated = 14;
+  // The Gitea account that pushed the newest listed commit, as the
+  // workspace's Gitea reported it: not what the commit claims. Empty when
+  // not known.
+  string pusher = 15;
+  // Where pusher comes from: "webhook" (a signed push delivery) or "feed"
+  // (a delivery that was missed, filled in from the repository's activity
+  // feed; with pusher empty, the feed hid the account, so the push is
+  // unverified). Empty: no push of the commit is known.
+  string pusher_source = 16;
 }
 
 message SecretField {

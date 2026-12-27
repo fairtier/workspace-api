@@ -8,10 +8,12 @@ import (
 // What git changed, as the workspace takes it in, is recorded too: a
 // definition file edited, added, moved or removed by a push and adopted into
 // the database is a "system" event with git as its actor, listing the
-// commits git made to the file since the workspace's last render. The pusher
-// is not known here (a push webhook is the planned source, README § Audit),
-// so the commit's author is recorded as claimed_author: what the commit
-// says, which anyone with push access can write.
+// commits git made to the file since the workspace's last render. The
+// commit's author is recorded as claimed_author: what the commit says, which
+// anyone with push access can write. Beside it, pusher is the account the
+// box's Gitea says pushed the newest of them (git_push.go), when its push
+// webhook's delivery is stored by then; the trail's readers fill it in later
+// (FillGitPushers).
 //
 // An adoption is recorded in two phases like any change: the row is begun
 // before the database is written, and a failure to begin fails the pass, so
@@ -66,7 +68,7 @@ func gitEvent(ctx context.Context, client RepoFileClient, slug, action, repo, pa
 	}
 	ev.ResourceKind, ev.ResourceName = AuditResourceForPath(repo, path)
 	if client != nil {
-		ev.Commits, ev.Detail.ClaimedAuthor, ev.Detail.CommitsTotal, ev.Detail.CommitsTruncated = a.foreignCommits(ctx, client, slug, repo, path)
+		a.foreignCommits(ctx, client, slug, repo, path, ev)
 	}
 	return a, ev
 }
@@ -133,11 +135,28 @@ func recordGitRefusal(ctx context.Context, client RepoFileClient, slug, action, 
 	a.Record(ctx, ev)
 }
 
-// foreignCommits lists the commits git made to path since the last one an
-// event of the workspace already lists (the workspace's own render, or an
+// foreignCommits sets on ev the commits git made to path since the last one
+// an event of the workspace already lists (the workspace's own render, or an
 // earlier adoption): newest first, at most gitCommitWalk, with the newest
-// one's claimed author. Best-effort: a failure lists nothing.
-func (a *Auditor) foreignCommits(ctx context.Context, client RepoFileClient, slug, repo, path string) (shas []string, author string, total int, truncated bool) {
+// one's claimed author and, when known, its pusher. Best-effort: a failure
+// lists nothing.
+func (a *Auditor) foreignCommits(ctx context.Context, client RepoFileClient, slug, repo, path string, ev *AuditEvent) {
+	shas, author, total, truncated := a.listForeignCommits(ctx, client, slug, repo, path)
+	ev.Commits, ev.Detail.ClaimedAuthor, ev.Detail.CommitsTotal, ev.Detail.CommitsTruncated = shas, author, total, truncated
+	if len(shas) == 0 || a.Pushers == nil {
+		return
+	}
+	ref := GitCommitRef{Repo: repo, SHA: shas[0]}
+	pushers, err := a.Pushers.GitPushers(ctx, slug, []GitCommitRef{ref})
+	if err != nil {
+		return
+	}
+	if p, ok := pushers[ref]; ok {
+		ev.Detail.Pusher, ev.Detail.PusherSource = p.Login, p.Source
+	}
+}
+
+func (a *Auditor) listForeignCommits(ctx context.Context, client RepoFileClient, slug, repo, path string) (shas []string, author string, total int, truncated bool) {
 	commits, err := client.ListCommits(ctx, repo, path, gitCommitWalk+1)
 	if err != nil || len(commits) == 0 {
 		return nil, "", 0, false

@@ -168,7 +168,13 @@ type AuditDetail struct {
 	ExpiresAt string   `json:"expires_at,omitempty"`
 	// ClaimedAuthor is a git commit's author as written in the commit:
 	// anyone with push access can write any name.
-	ClaimedAuthor    string `json:"claimed_author,omitempty"`
+	ClaimedAuthor string `json:"claimed_author,omitempty"`
+	// Pusher is the Gitea account that pushed the newest listed commit, as
+	// the box's Gitea reported it (git_push.go); PusherSource says how
+	// ("webhook", or "feed" for a missed delivery, where an empty Pusher
+	// means the feed hid the account). Both empty: no push of it is known.
+	Pusher           string `json:"pusher,omitempty"`
+	PusherSource     string `json:"pusher_source,omitempty"`
 	CommitsTotal     int    `json:"commits_total,omitempty"`
 	CommitsTruncated bool   `json:"commits_truncated,omitempty"`
 	// ErrorField is the request field a refusal named (a validation error).
@@ -294,6 +300,8 @@ type Auditor struct {
 	Keyed bool
 	// Members, optional, labels a person a token acts for.
 	Members MemberDirectory
+	// Pushers, optional, names who pushed the commits a git event lists.
+	Pushers GitPusherReader
 	Logger  *slog.Logger
 	now     func() time.Time
 }
@@ -752,7 +760,7 @@ func sanitizeAuditDetail(d *AuditDetail) {
 	if d.SQL != nil {
 		d.SQL.Kind = sanitizeAuditText(d.SQL.Kind, 40)
 	}
-	for _, p := range []*string{&d.RunID, &d.MintedBy, &d.ExpiresAt, &d.ClaimedAuthor, &d.ErrorField, &d.Tool} {
+	for _, p := range []*string{&d.RunID, &d.MintedBy, &d.ExpiresAt, &d.ClaimedAuthor, &d.Pusher, &d.PusherSource, &d.ErrorField, &d.Tool} {
 		*p = sanitizeAuditText(*p, auditTextMax)
 	}
 	fitAuditDetail(d)

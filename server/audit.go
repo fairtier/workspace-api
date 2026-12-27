@@ -253,6 +253,11 @@ var auditHTTPRoutes = map[string]auditSpec{
 	"GET /.well-known/fairtier-workspace": none,
 	// The definition files' JSON Schemas, the same for every workspace.
 	definitionSchemaRoute: none,
+	// The box's Gitea reporting a push (workspace/git_push.go): it changes
+	// nothing of the workspace, and what it stores, git_pushes, is itself
+	// the trail's record of who pushed. The webhooks it is signed by are
+	// made by the workspace, which records that (push_webhook.create).
+	gitPushWebhookRoute: none,
 }
 
 // auditSpecFor is the classification of a procedure; an unknown one is

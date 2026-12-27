@@ -69,6 +69,13 @@ func (m *TransformationMirror) applyPendingDisplayName(ctx context.Context, cust
 		m.setPendingDisplayName(ctx, id, "") // renamed since, in the Console or the file
 		return nil
 	}
+	if displayNameProblem(display) != "" {
+		// Recorded before 0.86.0 from a file's padded display_name, which
+		// the schema now refuses: the row keeps its name, and the next
+		// render writes that into the file.
+		m.setPendingDisplayName(ctx, id, "")
+		return nil
+	}
 	t.DisplayName, t.UpdatedAt = display, time.Now()
 	err = m.Transformations.UpdateTransformation(ctx, t)
 	if errors.Is(err, ErrTransformationAlreadyExists) {

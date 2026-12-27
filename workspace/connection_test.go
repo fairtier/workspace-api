@@ -521,9 +521,11 @@ func TestConnectionService_DisplayNameWhitespace(t *testing.T) {
 		refused("create "+name, err)
 		_, err = svc.UpdateConnection(ctx, "acme", "c1", name, "", Precondition{})
 		refused("update "+name, err)
+		_, err = svc.UpdateConnection(ctx, "acme", "c1", name, "", Precondition{}, WithGoogleGrant("g1"))
+		refused("re-authorizing update "+name, err)
 	}
 	if grants.grant == nil {
-		t.Fatal("a refused create spent the grant")
+		t.Fatal("a refused create or update spent the grant")
 	}
 	if c, err := svc.GetConnection(ctx, "acme", "c1", ""); err != nil || c.DisplayName != "Finance " || c.Version != 5 {
 		t.Fatalf("after refusals: %+v, %v; want the stored connection unchanged", c, err)

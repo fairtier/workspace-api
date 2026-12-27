@@ -160,6 +160,13 @@ func (m *WorkflowMirror) applyPendingDisplayName(ctx context.Context, customerSl
 		m.setPendingDisplayName(ctx, id, "") // renamed since, in the Console or the file
 		return nil
 	}
+	if displayNameProblem(display) != "" {
+		// Recorded before 0.86.0 from a file's padded display_name, which
+		// the schema now refuses: the row keeps its name, and the next
+		// render writes that into the file.
+		m.setPendingDisplayName(ctx, id, "")
+		return nil
+	}
 	w.DisplayName, w.UpdatedAt = display, time.Now()
 	err = m.Workflows.UpdateWorkflow(ctx, w)
 	if errors.Is(err, ErrWorkflowAlreadyExists) {

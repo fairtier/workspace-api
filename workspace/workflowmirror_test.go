@@ -1175,3 +1175,21 @@ func TestWorkflowMirror_GuardAgentWorkflowWrite(t *testing.T) {
 		t.Errorf("commits = %d, want 3 (refusals commit nothing)", commits)
 	}
 }
+
+// A display name waiting since before 0.86.0 for its holder to go, from a
+// file's padded display_name, is not applied: the workflow keeps its name.
+func TestWorkflowMirror_PaddedPendingDisplayNameIsDropped(t *testing.T) {
+	fx := newWorkflowMirrorFixture(t)
+	w := fx.create(t, "copy", "", pipeStep(pipeAcme))
+	fx.sync(t)
+	row := fx.renders.rows[w.ID]
+	row.PendingDisplayName = "Nightly "
+	fx.renders.rows[w.ID] = row
+	fx.adopt(t)
+	if got := fx.store.workflows[w.ID].DisplayName; got != "copy" {
+		t.Errorf("display name = %q, want the name kept", got)
+	}
+	if r := fx.renders.rows[w.ID]; r.PendingDisplayName != "" {
+		t.Errorf("still waits for %q", r.PendingDisplayName)
+	}
+}

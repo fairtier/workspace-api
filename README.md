@@ -950,10 +950,12 @@ otherwise:
   running; the next save that writes it must fix it: any update of a
   pipeline, transformation or workflow (they replace the whole state, so an
   update that sends no display name keeps, and so writes, the stored one), a
-  rename of a connection or warehouse (their updates write the name only
+  rename of a connection or warehouse (their updates check the name only
   when they send one, so a re-authorization or a credential rotation alone
-  leaves it). `SetWorkflowEnabled` changes nothing else and is not held to
-  it.
+  keeps it as stored). `SetWorkflowEnabled` changes nothing else and is not
+  held to it. A display name an import is waiting to give a transformation
+  or workflow once its holder is gone, recorded before 0.86.0 from a padded
+  `display_name:`, is dropped instead of applied.
 - **`write_disposition`** empty is stored as `append` on every write path:
   an API create or update, a file's adopt, import or restore
   (`defaultWriteDisposition`). Before 0.85.0 an update stored it empty, and

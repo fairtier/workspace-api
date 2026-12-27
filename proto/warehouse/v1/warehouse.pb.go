@@ -1046,8 +1046,9 @@ type Warehouse struct {
 	// No spaces or other whitespace at its start or end, and not whitespace
 	// only: a create or update that sends such a name is refused with
 	// INVALID_ARGUMENT and a ValidationErrors violation on "display_name"
-	// (since workspace-api 0.86.0; a name stored before still reads, and only a
-	// rename writes it).
+	// (since workspace-api 0.86.0; a name stored before still reads, and an
+	// update that sends none, a credential rotation included, keeps it as
+	// stored).
 	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The warehouse's version, as the workspace API keeps it: it changes on
 	// every change made through this API, a display name or a storage

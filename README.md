@@ -1395,8 +1395,8 @@ What is covered, and how:
   range that names no account or the same one (which is then not read),
   and replaces only such feed rows, so a feed entry of another account's
   push of the same range keeps its account. A replay of a push the same
-  account's signed event already records, or of one whose rows were
-  pruned, adds none. The retention sweep keeps a row as long as an event
+  account's signed event already records, or of one whose range has no
+  stored rows (pruned, or a gap filled in over a wider range), adds none. The retention sweep keeps a row as long as an event
   of its range is kept, so a later repeat still names its commits. The pushes 0.101.x to 0.103.x
   recorded are events too (the migration makes one per push from
   `git_pushes`); the repeats they did not record are not.

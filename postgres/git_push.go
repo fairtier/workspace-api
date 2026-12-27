@@ -95,7 +95,7 @@ func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, r
 // from the feed for the same push that name no account or the same one; it
 // adds none. The signed event is added unless the same account's signed
 // event of its range is already read (a replay) or no row of its range is
-// stored (a replay after the prune), and supersedes the newest feed event
+// stored (pruned, or a gap filled in over a wider range), and supersedes the newest feed event
 // of its range that names no account or the same one.
 func (r *Repository) UpgradeGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush, event workspace.GitPushEvent) error {
 	return r.writeGitPushes(ctx, "upgrade", func(tx *sql.Tx) error {

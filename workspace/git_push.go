@@ -181,7 +181,8 @@ type GitPushStore interface {
 	// same push that name no account or the same one, and adds none: a
 	// delivery older than the ref's head. The event is added unless the
 	// same account's signed event of its range is already read (a replay)
-	// or no row of its range is stored (a replay after the prune); it
+	// or no row of its range is stored (pruned, or a gap filled in over a
+	// wider range); it
 	// supersedes the newest feed event of its range that names no account
 	// or the same one.
 	UpgradeGitPushes(ctx context.Context, customerSlug string, rows []GitPush, event GitPushEvent) error

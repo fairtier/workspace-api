@@ -344,6 +344,14 @@ func TestGitPushEvents_RecordReadPrune(t *testing.T) {
 	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{{Repo: repo, Ref: "refs/heads/other", Before: sha("0"), After: sha("e"), SHA: sha("e"), PusherLogin: "dave", Source: "webhook", Delivery: "d5", ReceivedAt: at}}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
+	// And a feed push whose rows 0.103 upgraded to a signed delivery: the
+	// backfill's event supersedes the feed event.
+	upRows, upEv := push(sha("5"), sha("6"), "", "feed", "", 9*time.Second, sha("6"))
+	record(upRows, upEv)
+	if _, err := db.ExecContext(ctx, `UPDATE git_pushes SET source = 'webhook', pusher_id = 9, pusher_login = 'zed', delivery = 'd9'
+	    WHERE customer_slug = $1 AND sha = $2`, slug, sha("6")); err != nil {
+		t.Fatal(err)
+	}
 	up, err := migrations.ReadFile("migrations/000036_git_push_events.up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -351,8 +359,11 @@ func TestGitPushEvents_RecordReadPrune(t *testing.T) {
 	if _, err := db.ExecContext(ctx, string(up)); err != nil {
 		t.Fatalf("the up migration again: %v", err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 8 {
-		t.Errorf("after the backfill: %d events (%v), want 6", n, err)
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 10 {
+		t.Errorf("after the backfill: %d events (%v), want 10", n, err)
+	}
+	if got, _ := pushesOf(sha("6")); fmt.Sprint(got) != "[zed@webhook refs/heads/main]" {
+		t.Errorf("an upgraded feed push after the backfill: %v, want only the signed one", got)
 	}
 	c := workspace.GitCommitRef{Repo: repo, SHA: sha("e")}
 	if p, _ := r.GitPushers(ctx, slug, []workspace.GitCommitRef{c}); len(p[c].Pushes) != 1 || p[c].Pushes[0].Login != "dave" {

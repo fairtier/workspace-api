@@ -74,6 +74,12 @@ service TransformationService {
   // means it never runs, so the run would never be picked up.
   rpc TriggerTransformation(TriggerTransformationRequest) returns (TriggerTransformationResponse) {}
 
+  // GetTransformationRun returns one run of a transformation of the caller's
+  // workspace by its id, whatever its age: the run a workflow step links to
+  // (WorkflowStepRun.transformation_run_id). A run of another workspace's
+  // transformation is NOT_FOUND, as a missing one is.
+  rpc GetTransformationRun(GetTransformationRunRequest) returns (GetTransformationRunResponse) {}
+
   // --- Worker-facing (internal only) ---
 
   // GetTransformationConfigs returns all enabled transformations for a
@@ -192,7 +198,8 @@ message TransformationRun {
   string id = 1;
   // Transformation this run belongs to.
   string transformation_id = 2;
-  // "pending", "running", "success", or "failed".
+  // "pending", "running", "success", "failed", or "cancelled" (stopped by a
+  // cancel of the workflow run it was a step of).
   string status = 3;
   // RFC 3339 timestamps.
   string started_at = 4;
@@ -378,6 +385,15 @@ message TriggerTransformationRequest {
 }
 
 message TriggerTransformationResponse {
+  TransformationRun run = 1;
+}
+
+message GetTransformationRunRequest {
+  // The run's id (TransformationRun.id).
+  string id = 1;
+}
+
+message GetTransformationRunResponse {
   TransformationRun run = 1;
 }
 

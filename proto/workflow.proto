@@ -10,7 +10,9 @@ import "pipeline.proto";
 // each step running an existing pipeline or transformation. A workflow has at
 // most one cron schedule (empty = manual only), runs its steps one after the
 // other, and stops at the first failed step — the remaining steps are recorded
-// as skipped. There is deliberately no DAG, no parallelism and no parameters.
+// as skipped — unless that step's on_failure is "continue". A step may be
+// retried (retries, retry_delay_seconds) before it counts as failed. There is
+// deliberately no DAG, no parallelism and no parameters.
 //
 // Execution happens on the box: the dlt-worker polls GetWorkflowConfigs,
 // runs each step through the same code paths it uses for a pipeline or a
@@ -19,7 +21,8 @@ import "pipeline.proto";
 //
 // User-facing RPCs (require JWT auth, available on public port):
 //   CreateWorkflow, ListWorkflows, GetWorkflow, UpdateWorkflow,
-//   SetWorkflowEnabled, DeleteWorkflow, TriggerWorkflow, ListWorkflowRuns
+//   SetWorkflowEnabled, DeleteWorkflow, TriggerWorkflow, ListWorkflowRuns,
+//   CancelWorkflowRun
 //
 // Worker-facing RPCs (served on the authenticated internal port, not the
 // public one; tenant-bound service tokens):
@@ -62,6 +65,19 @@ service WorkflowService {
   // ListWorkflowRuns pages through a workflow's run history, newest first.
   rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse) {}
 
+  // CancelWorkflowRun stops a run that has not finished. A pending run
+  // (queued, not picked up yet) becomes "cancelled" at once. A running run is
+  // marked (WorkflowRun.cancel_requested_at) and the worker stops it: between
+  // steps, or by killing the step in flight (its pipeline or dbt run ends
+  // "cancelled" too); the run then ends "cancelled", the step that was
+  // running "cancelled" and the steps after it "skipped". A run whose worker
+  // never acts on the mark (it predates cancel, or is gone) is cancelled by
+  // the stuck-run sweep. A cancelled run raises no failure notification or
+  // alert. Asking again for a run already being cancelled returns it
+  // unchanged; a finished run (success, failed, cancelled) is refused with
+  // FAILED_PRECONDITION.
+  rpc CancelWorkflowRun(CancelWorkflowRunRequest) returns (CancelWorkflowRunResponse) {}
+
   // --- Worker-facing (internal only) ---
 
   // GetWorkflowConfigs returns the workflows the worker should act on: every
@@ -77,7 +93,9 @@ service WorkflowService {
 
   // ReportWorkflowRun records a workflow run's progress. It is an idempotent
   // upsert on run_id, step runs included, so the worker reports after every
-  // step and may safely repeat a report.
+  // step and may safely repeat a report. The answer says whether the run is
+  // to be cancelled (ReportWorkflowRunResponse.cancel_requested): a worker
+  // re-sends its current report while a step runs to learn of a cancel.
   //
   // Errors a worker must NOT retry (the same report will fail the same way):
   //   InvalidArgument   — malformed report (bad UUID, status, timestamp,
@@ -113,6 +131,20 @@ message WorkflowStep {
   // name, as a file does); given with ref_id, both must name the same one
   // (INVALID_ARGUMENT otherwise).
   string ref_slug = 5;
+  // How many times the step is run again after a failed attempt before it
+  // counts as failed: 0 to 5. Each attempt is a run of its own of the target
+  // (a pipeline's own internal retries happen inside every attempt). A read
+  // always sets it. On input, absent keeps the value of the stored step that
+  // runs the same target (0 for a new one), so a client that predates the
+  // field never clears it.
+  optional int32 retries = 6;
+  // Seconds to wait before the first retry, doubled before each further one
+  // (60 with 3 retries: 60, 120, 240): 0 to 3600. Absent: as retries.
+  optional int32 retry_delay_seconds = 7;
+  // What a failed step (after its retries) does to the run: "stop" (the
+  // default) skips every later step; "continue" runs them anyway. Either way
+  // the run ends "failed" when any step failed. Absent: as retries.
+  optional string on_failure = 8;
 }
 
 // Workflow is a named, linear sequence of pipeline/transformation steps.
@@ -139,7 +171,7 @@ message Workflow {
   // run.
   string last_run_at = 10;
   // Status of the most recent run ("pending", "running", "success",
-  // "failed"), empty if never run.
+  // "failed", "cancelled"), empty if never run.
   string last_run_status = 11;
   // When the most recent run failed: the line of its error that names the
   // cause (introductory lines such as one ending in "exception:", and
@@ -206,8 +238,9 @@ message WorkflowStepRun {
   string ref_id = 3;
   // Name of the referenced pipeline or transformation at run time.
   string name = 4;
-  // "pending", "running", "success", "failed", or "skipped" (not run because
-  // an earlier step failed).
+  // "pending", "running", "success", "failed", "skipped" (not run because
+  // an earlier step failed, or the run was cancelled before it), or
+  // "cancelled" (stopped while it ran, by a cancel of the run).
   string status = 5;
   // The pipeline run this step produced (kind "pipeline"), empty if none.
   string pipeline_run_id = 6;
@@ -224,6 +257,12 @@ message WorkflowStepRun {
   // for a transformation step, a step that has not produced a run yet, and
   // a run that reported none.
   repeated pipeline.v1.RunWarning warnings = 11;
+  // Which attempt the step is on, or ended on: 1 for the first run of its
+  // target, 2 for the first retry, and so on (WorkflowStep.retries). The
+  // pipeline_run_id / transformation_run_id are the latest attempt's.
+  // 0 for a step that has not started, and for runs reported before
+  // attempts were counted.
+  int32 attempt = 12;
 }
 
 // WorkflowRun records one execution of a workflow.
@@ -232,7 +271,7 @@ message WorkflowRun {
   string id = 1;
   // Workflow this run belongs to.
   string workflow_id = 2;
-  // "pending", "running", "success", or "failed".
+  // "pending", "running", "success", "failed", or "cancelled".
   string status = 3;
   // "manual" or "schedule".
   string trigger = 4;
@@ -243,6 +282,10 @@ message WorkflowRun {
   string created_at = 8;
   // Step runs in position order. Empty while the run is still pending.
   repeated WorkflowStepRun step_runs = 9;
+  // RFC 3339 time at which a cancel of this run was asked for
+  // (CancelWorkflowRun), empty if none was. A running run with it set is
+  // being stopped.
+  string cancel_requested_at = 10;
 }
 
 // --- User-facing requests/responses ---
@@ -384,6 +427,19 @@ message ListWorkflowRunsResponse {
   string next_page_token = 2;
 }
 
+message CancelWorkflowRunRequest {
+  // The workflow the run belongs to.
+  string workflow_id = 1;
+  // The run to cancel (WorkflowRun.id).
+  string run_id = 2;
+}
+
+message CancelWorkflowRunResponse {
+  // The run after the request: "cancelled" when it was pending, still
+  // "running" with cancel_requested_at set when the worker has it.
+  WorkflowRun run = 1;
+}
+
 // --- Worker-facing requests/responses ---
 
 message GetWorkflowConfigsRequest {
@@ -414,6 +470,13 @@ message WorkflowConfigStep {
   // stem of its file in the worker's checkout (Pipeline.slug), for a
   // transformation Transformation.slug (empty from releases before it).
   string ref_slug = 6;
+  // The step's failure policy (WorkflowStep): retries after a failed
+  // attempt, the delay before the first retry in seconds (doubled before
+  // each further one), and "stop" or "continue". Releases before them send
+  // none: 0, 0 and "" (read as "stop").
+  int32 retries = 7;
+  int32 retry_delay_seconds = 8;
+  string on_failure = 9;
 }
 
 message WorkflowConfigItem {
@@ -451,9 +514,10 @@ message WorkflowStepRunReport {
   string ref_id = 3;
   // Name of the referenced pipeline or transformation (snapshot).
   string name = 4;
-  // "pending", "running", "success", "failed", or "skipped".
+  // "pending", "running", "success", "failed", "skipped" or "cancelled".
   string status = 5;
-  // UUID of the pipeline run the step produced (kind "pipeline").
+  // UUID of the pipeline run the step produced (kind "pipeline"): its
+  // latest attempt's.
   string pipeline_run_id = 6;
   // UUID of the transformation run the step produced (kind
   // "transformation").
@@ -462,6 +526,9 @@ message WorkflowStepRunReport {
   string started_at = 8;
   string completed_at = 9;
   string error_message = 10;
+  // The attempt the step is on or ended on (WorkflowStepRun.attempt); 0
+  // keeps the stored value.
+  int32 attempt = 11;
 }
 
 message ReportWorkflowRunRequest {
@@ -469,7 +536,8 @@ message ReportWorkflowRunRequest {
   // a worker-generated UUID that stays the same for every report of the run.
   string run_id = 1;
   string workflow_id = 2;
-  // "running", "success", or "failed".
+  // "running", "success", "failed", or "cancelled" (the worker stopped the
+  // run because cancel_requested said so).
   string status = 3;
   // "manual" or "schedule". Empty keeps the stored value ("schedule" for a
   // run first seen in this report).
@@ -483,4 +551,13 @@ message ReportWorkflowRunRequest {
   repeated WorkflowStepRunReport step_runs = 8;
 }
 
-message ReportWorkflowRunResponse {}
+message ReportWorkflowRunResponse {
+  // True when the run is to be stopped: a cancel was asked for
+  // (CancelWorkflowRun), or the run is already "cancelled" (cancelled while
+  // it was still pending, and this report started it). The worker then
+  // stops the step in flight, reports that step "cancelled" and the steps
+  // after it "skipped", and reports the run "cancelled". Set also when the
+  // report itself was dropped as late (a progress report of a finished
+  // run). False from releases before cancel.
+  bool cancel_requested = 1;
+}

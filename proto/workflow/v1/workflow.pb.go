@@ -41,7 +41,21 @@ type WorkflowStep struct {
 	// file names it by. On input it names the target in place of ref_id (by
 	// name, as a file does); given with ref_id, both must name the same one
 	// (INVALID_ARGUMENT otherwise).
-	RefSlug       string `protobuf:"bytes,5,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
+	RefSlug string `protobuf:"bytes,5,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
+	// How many times the step is run again after a failed attempt before it
+	// counts as failed: 0 to 5. Each attempt is a run of its own of the target
+	// (a pipeline's own internal retries happen inside every attempt). A read
+	// always sets it. On input, absent keeps the value of the stored step that
+	// runs the same target (0 for a new one), so a client that predates the
+	// field never clears it.
+	Retries *int32 `protobuf:"varint,6,opt,name=retries,proto3,oneof" json:"retries,omitempty"`
+	// Seconds to wait before the first retry, doubled before each further one
+	// (60 with 3 retries: 60, 120, 240): 0 to 3600. Absent: as retries.
+	RetryDelaySeconds *int32 `protobuf:"varint,7,opt,name=retry_delay_seconds,json=retryDelaySeconds,proto3,oneof" json:"retry_delay_seconds,omitempty"`
+	// What a failed step (after its retries) does to the run: "stop" (the
+	// default) skips every later step; "continue" runs them anyway. Either way
+	// the run ends "failed" when any step failed. Absent: as retries.
+	OnFailure     *string `protobuf:"bytes,8,opt,name=on_failure,json=onFailure,proto3,oneof" json:"on_failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -111,6 +125,27 @@ func (x *WorkflowStep) GetRefSlug() string {
 	return ""
 }
 
+func (x *WorkflowStep) GetRetries() int32 {
+	if x != nil && x.Retries != nil {
+		return *x.Retries
+	}
+	return 0
+}
+
+func (x *WorkflowStep) GetRetryDelaySeconds() int32 {
+	if x != nil && x.RetryDelaySeconds != nil {
+		return *x.RetryDelaySeconds
+	}
+	return 0
+}
+
+func (x *WorkflowStep) GetOnFailure() string {
+	if x != nil && x.OnFailure != nil {
+		return *x.OnFailure
+	}
+	return ""
+}
+
 // Workflow is a named, linear sequence of pipeline/transformation steps.
 type Workflow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -136,7 +171,7 @@ type Workflow struct {
 	// run.
 	LastRunAt string `protobuf:"bytes,10,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`
 	// Status of the most recent run ("pending", "running", "success",
-	// "failed"), empty if never run.
+	// "failed", "cancelled"), empty if never run.
 	LastRunStatus string `protobuf:"bytes,11,opt,name=last_run_status,json=lastRunStatus,proto3" json:"last_run_status,omitempty"`
 	// When the most recent run failed: the line of its error that names the
 	// cause (introductory lines such as one ending in "exception:", and
@@ -383,8 +418,9 @@ type WorkflowStepRun struct {
 	RefId string `protobuf:"bytes,3,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
 	// Name of the referenced pipeline or transformation at run time.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// "pending", "running", "success", "failed", or "skipped" (not run because
-	// an earlier step failed).
+	// "pending", "running", "success", "failed", "skipped" (not run because
+	// an earlier step failed, or the run was cancelled before it), or
+	// "cancelled" (stopped while it ran, by a cancel of the run).
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
 	// The pipeline run this step produced (kind "pipeline"), empty if none.
 	PipelineRunId string `protobuf:"bytes,6,opt,name=pipeline_run_id,json=pipelineRunId,proto3" json:"pipeline_run_id,omitempty"`
@@ -400,7 +436,13 @@ type WorkflowStepRun struct {
 	// loaded less than the source holds. Read from that pipeline run, so empty
 	// for a transformation step, a step that has not produced a run yet, and
 	// a run that reported none.
-	Warnings      []*v1.RunWarning `protobuf:"bytes,11,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	Warnings []*v1.RunWarning `protobuf:"bytes,11,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// Which attempt the step is on, or ended on: 1 for the first run of its
+	// target, 2 for the first retry, and so on (WorkflowStep.retries). The
+	// pipeline_run_id / transformation_run_id are the latest attempt's.
+	// 0 for a step that has not started, and for runs reported before
+	// attempts were counted.
+	Attempt       int32 `protobuf:"varint,12,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -512,6 +554,13 @@ func (x *WorkflowStepRun) GetWarnings() []*v1.RunWarning {
 	return nil
 }
 
+func (x *WorkflowStepRun) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 // WorkflowRun records one execution of a workflow.
 type WorkflowRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -519,7 +568,7 @@ type WorkflowRun struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Workflow this run belongs to.
 	WorkflowId string `protobuf:"bytes,2,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
-	// "pending", "running", "success", or "failed".
+	// "pending", "running", "success", "failed", or "cancelled".
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	// "manual" or "schedule".
 	Trigger string `protobuf:"bytes,4,opt,name=trigger,proto3" json:"trigger,omitempty"`
@@ -529,9 +578,13 @@ type WorkflowRun struct {
 	ErrorMessage string `protobuf:"bytes,7,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	CreatedAt    string `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	// Step runs in position order. Empty while the run is still pending.
-	StepRuns      []*WorkflowStepRun `protobuf:"bytes,9,rep,name=step_runs,json=stepRuns,proto3" json:"step_runs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StepRuns []*WorkflowStepRun `protobuf:"bytes,9,rep,name=step_runs,json=stepRuns,proto3" json:"step_runs,omitempty"`
+	// RFC 3339 time at which a cancel of this run was asked for
+	// (CancelWorkflowRun), empty if none was. A running run with it set is
+	// being stopped.
+	CancelRequestedAt string `protobuf:"bytes,10,opt,name=cancel_requested_at,json=cancelRequestedAt,proto3" json:"cancel_requested_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *WorkflowRun) Reset() {
@@ -625,6 +678,13 @@ func (x *WorkflowRun) GetStepRuns() []*WorkflowStepRun {
 		return x.StepRuns
 	}
 	return nil
+}
+
+func (x *WorkflowRun) GetCancelRequestedAt() string {
+	if x != nil {
+		return x.CancelRequestedAt
+	}
+	return ""
 }
 
 type CreateWorkflowRequest struct {
@@ -1546,6 +1606,106 @@ func (x *ListWorkflowRunsResponse) GetNextPageToken() string {
 	return ""
 }
 
+type CancelWorkflowRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workflow the run belongs to.
+	WorkflowId string `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
+	// The run to cancel (WorkflowRun.id).
+	RunId         string `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelWorkflowRunRequest) Reset() {
+	*x = CancelWorkflowRunRequest{}
+	mi := &file_workflow_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelWorkflowRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelWorkflowRunRequest) ProtoMessage() {}
+
+func (x *CancelWorkflowRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_workflow_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelWorkflowRunRequest.ProtoReflect.Descriptor instead.
+func (*CancelWorkflowRunRequest) Descriptor() ([]byte, []int) {
+	return file_workflow_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CancelWorkflowRunRequest) GetWorkflowId() string {
+	if x != nil {
+		return x.WorkflowId
+	}
+	return ""
+}
+
+func (x *CancelWorkflowRunRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type CancelWorkflowRunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run after the request: "cancelled" when it was pending, still
+	// "running" with cancel_requested_at set when the worker has it.
+	Run           *WorkflowRun `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelWorkflowRunResponse) Reset() {
+	*x = CancelWorkflowRunResponse{}
+	mi := &file_workflow_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelWorkflowRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelWorkflowRunResponse) ProtoMessage() {}
+
+func (x *CancelWorkflowRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_workflow_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelWorkflowRunResponse.ProtoReflect.Descriptor instead.
+func (*CancelWorkflowRunResponse) Descriptor() ([]byte, []int) {
+	return file_workflow_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *CancelWorkflowRunResponse) GetRun() *WorkflowRun {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
 type GetWorkflowConfigsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CustomerSlug  string                 `protobuf:"bytes,1,opt,name=customer_slug,json=customerSlug,proto3" json:"customer_slug,omitempty"`
@@ -1555,7 +1715,7 @@ type GetWorkflowConfigsRequest struct {
 
 func (x *GetWorkflowConfigsRequest) Reset() {
 	*x = GetWorkflowConfigsRequest{}
-	mi := &file_workflow_proto_msgTypes[20]
+	mi := &file_workflow_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1727,7 @@ func (x *GetWorkflowConfigsRequest) String() string {
 func (*GetWorkflowConfigsRequest) ProtoMessage() {}
 
 func (x *GetWorkflowConfigsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[20]
+	mi := &file_workflow_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1740,7 @@ func (x *GetWorkflowConfigsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkflowConfigsRequest.ProtoReflect.Descriptor instead.
 func (*GetWorkflowConfigsRequest) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{20}
+	return file_workflow_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetWorkflowConfigsRequest) GetCustomerSlug() string {
@@ -1599,7 +1759,7 @@ type GetWorkflowConfigsResponse struct {
 
 func (x *GetWorkflowConfigsResponse) Reset() {
 	*x = GetWorkflowConfigsResponse{}
-	mi := &file_workflow_proto_msgTypes[21]
+	mi := &file_workflow_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1611,7 +1771,7 @@ func (x *GetWorkflowConfigsResponse) String() string {
 func (*GetWorkflowConfigsResponse) ProtoMessage() {}
 
 func (x *GetWorkflowConfigsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[21]
+	mi := &file_workflow_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1624,7 +1784,7 @@ func (x *GetWorkflowConfigsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkflowConfigsResponse.ProtoReflect.Descriptor instead.
 func (*GetWorkflowConfigsResponse) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{21}
+	return file_workflow_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetWorkflowConfigsResponse) GetWorkflows() []*WorkflowConfigItem {
@@ -1654,14 +1814,21 @@ type WorkflowConfigStep struct {
 	// The referenced pipeline's or transformation's slug: for a pipeline the
 	// stem of its file in the worker's checkout (Pipeline.slug), for a
 	// transformation Transformation.slug (empty from releases before it).
-	RefSlug       string `protobuf:"bytes,6,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RefSlug string `protobuf:"bytes,6,opt,name=ref_slug,json=refSlug,proto3" json:"ref_slug,omitempty"`
+	// The step's failure policy (WorkflowStep): retries after a failed
+	// attempt, the delay before the first retry in seconds (doubled before
+	// each further one), and "stop" or "continue". Releases before them send
+	// none: 0, 0 and "" (read as "stop").
+	Retries           int32  `protobuf:"varint,7,opt,name=retries,proto3" json:"retries,omitempty"`
+	RetryDelaySeconds int32  `protobuf:"varint,8,opt,name=retry_delay_seconds,json=retryDelaySeconds,proto3" json:"retry_delay_seconds,omitempty"`
+	OnFailure         string `protobuf:"bytes,9,opt,name=on_failure,json=onFailure,proto3" json:"on_failure,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *WorkflowConfigStep) Reset() {
 	*x = WorkflowConfigStep{}
-	mi := &file_workflow_proto_msgTypes[22]
+	mi := &file_workflow_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1673,7 +1840,7 @@ func (x *WorkflowConfigStep) String() string {
 func (*WorkflowConfigStep) ProtoMessage() {}
 
 func (x *WorkflowConfigStep) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[22]
+	mi := &file_workflow_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1686,7 +1853,7 @@ func (x *WorkflowConfigStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowConfigStep.ProtoReflect.Descriptor instead.
 func (*WorkflowConfigStep) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{22}
+	return file_workflow_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *WorkflowConfigStep) GetPosition() int32 {
@@ -1731,6 +1898,27 @@ func (x *WorkflowConfigStep) GetRefSlug() string {
 	return ""
 }
 
+func (x *WorkflowConfigStep) GetRetries() int32 {
+	if x != nil {
+		return x.Retries
+	}
+	return 0
+}
+
+func (x *WorkflowConfigStep) GetRetryDelaySeconds() int32 {
+	if x != nil {
+		return x.RetryDelaySeconds
+	}
+	return 0
+}
+
+func (x *WorkflowConfigStep) GetOnFailure() string {
+	if x != nil {
+		return x.OnFailure
+	}
+	return ""
+}
+
 type WorkflowConfigItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1761,7 +1949,7 @@ type WorkflowConfigItem struct {
 
 func (x *WorkflowConfigItem) Reset() {
 	*x = WorkflowConfigItem{}
-	mi := &file_workflow_proto_msgTypes[23]
+	mi := &file_workflow_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1773,7 +1961,7 @@ func (x *WorkflowConfigItem) String() string {
 func (*WorkflowConfigItem) ProtoMessage() {}
 
 func (x *WorkflowConfigItem) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[23]
+	mi := &file_workflow_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1786,7 +1974,7 @@ func (x *WorkflowConfigItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowConfigItem.ProtoReflect.Descriptor instead.
 func (*WorkflowConfigItem) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{23}
+	return file_workflow_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *WorkflowConfigItem) GetId() string {
@@ -1870,24 +2058,28 @@ type WorkflowStepRunReport struct {
 	RefId string `protobuf:"bytes,3,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
 	// Name of the referenced pipeline or transformation (snapshot).
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// "pending", "running", "success", "failed", or "skipped".
+	// "pending", "running", "success", "failed", "skipped" or "cancelled".
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	// UUID of the pipeline run the step produced (kind "pipeline").
+	// UUID of the pipeline run the step produced (kind "pipeline"): its
+	// latest attempt's.
 	PipelineRunId string `protobuf:"bytes,6,opt,name=pipeline_run_id,json=pipelineRunId,proto3" json:"pipeline_run_id,omitempty"`
 	// UUID of the transformation run the step produced (kind
 	// "transformation").
 	TransformationRunId string `protobuf:"bytes,7,opt,name=transformation_run_id,json=transformationRunId,proto3" json:"transformation_run_id,omitempty"`
 	// RFC 3339 timestamps.
-	StartedAt     string `protobuf:"bytes,8,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	CompletedAt   string `protobuf:"bytes,9,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	ErrorMessage  string `protobuf:"bytes,10,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	StartedAt    string `protobuf:"bytes,8,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	CompletedAt  string `protobuf:"bytes,9,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	ErrorMessage string `protobuf:"bytes,10,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// The attempt the step is on or ended on (WorkflowStepRun.attempt); 0
+	// keeps the stored value.
+	Attempt       int32 `protobuf:"varint,11,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkflowStepRunReport) Reset() {
 	*x = WorkflowStepRunReport{}
-	mi := &file_workflow_proto_msgTypes[24]
+	mi := &file_workflow_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +2091,7 @@ func (x *WorkflowStepRunReport) String() string {
 func (*WorkflowStepRunReport) ProtoMessage() {}
 
 func (x *WorkflowStepRunReport) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[24]
+	mi := &file_workflow_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1912,7 +2104,7 @@ func (x *WorkflowStepRunReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowStepRunReport.ProtoReflect.Descriptor instead.
 func (*WorkflowStepRunReport) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{24}
+	return file_workflow_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *WorkflowStepRunReport) GetPosition() int32 {
@@ -1985,13 +2177,21 @@ func (x *WorkflowStepRunReport) GetErrorMessage() string {
 	return ""
 }
 
+func (x *WorkflowStepRunReport) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 type ReportWorkflowRunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// UUID of the run: the config's pending_run_id for a manual run, otherwise
 	// a worker-generated UUID that stays the same for every report of the run.
 	RunId      string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	WorkflowId string `protobuf:"bytes,2,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
-	// "running", "success", or "failed".
+	// "running", "success", "failed", or "cancelled" (the worker stopped the
+	// run because cancel_requested said so).
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	// "manual" or "schedule". Empty keeps the stored value ("schedule" for a
 	// run first seen in this report).
@@ -2009,7 +2209,7 @@ type ReportWorkflowRunRequest struct {
 
 func (x *ReportWorkflowRunRequest) Reset() {
 	*x = ReportWorkflowRunRequest{}
-	mi := &file_workflow_proto_msgTypes[25]
+	mi := &file_workflow_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2021,7 +2221,7 @@ func (x *ReportWorkflowRunRequest) String() string {
 func (*ReportWorkflowRunRequest) ProtoMessage() {}
 
 func (x *ReportWorkflowRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[25]
+	mi := &file_workflow_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2034,7 +2234,7 @@ func (x *ReportWorkflowRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportWorkflowRunRequest.ProtoReflect.Descriptor instead.
 func (*ReportWorkflowRunRequest) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{25}
+	return file_workflow_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ReportWorkflowRunRequest) GetRunId() string {
@@ -2094,14 +2294,22 @@ func (x *ReportWorkflowRunRequest) GetStepRuns() []*WorkflowStepRunReport {
 }
 
 type ReportWorkflowRunResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the run is to be stopped: a cancel was asked for
+	// (CancelWorkflowRun), or the run is already "cancelled" (cancelled while
+	// it was still pending, and this report started it). The worker then
+	// stops the step in flight, reports that step "cancelled" and the steps
+	// after it "skipped", and reports the run "cancelled". Set also when the
+	// report itself was dropped as late (a progress report of a finished
+	// run). False from releases before cancel.
+	CancelRequested bool `protobuf:"varint,1,opt,name=cancel_requested,json=cancelRequested,proto3" json:"cancel_requested,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ReportWorkflowRunResponse) Reset() {
 	*x = ReportWorkflowRunResponse{}
-	mi := &file_workflow_proto_msgTypes[26]
+	mi := &file_workflow_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2113,7 +2321,7 @@ func (x *ReportWorkflowRunResponse) String() string {
 func (*ReportWorkflowRunResponse) ProtoMessage() {}
 
 func (x *ReportWorkflowRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_proto_msgTypes[26]
+	mi := &file_workflow_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2126,20 +2334,35 @@ func (x *ReportWorkflowRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportWorkflowRunResponse.ProtoReflect.Descriptor instead.
 func (*ReportWorkflowRunResponse) Descriptor() ([]byte, []int) {
-	return file_workflow_proto_rawDescGZIP(), []int{26}
+	return file_workflow_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ReportWorkflowRunResponse) GetCancelRequested() bool {
+	if x != nil {
+		return x.CancelRequested
+	}
+	return false
 }
 
 var File_workflow_proto protoreflect.FileDescriptor
 
 const file_workflow_proto_rawDesc = "" +
 	"\n" +
-	"\x0eworkflow.proto\x12\vworkflow.v1\x1a\x0epipeline.proto\"\x84\x01\n" +
+	"\x0eworkflow.proto\x12\vworkflow.v1\x1a\x0epipeline.proto\"\xaf\x02\n" +
 	"\fWorkflowStep\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x15\n" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
 	"\bposition\x18\x04 \x01(\x05R\bposition\x12\x19\n" +
-	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xa7\x06\n" +
+	"\bref_slug\x18\x05 \x01(\tR\arefSlug\x12\x1d\n" +
+	"\aretries\x18\x06 \x01(\x05H\x00R\aretries\x88\x01\x01\x123\n" +
+	"\x13retry_delay_seconds\x18\a \x01(\x05H\x01R\x11retryDelaySeconds\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"on_failure\x18\b \x01(\tH\x02R\tonFailure\x88\x01\x01B\n" +
+	"\n" +
+	"\b_retriesB\x16\n" +
+	"\x14_retry_delay_secondsB\r\n" +
+	"\v_on_failure\"\xa7\x06\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2165,7 +2388,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\aversion\x18\x13 \x01(\tR\aversion\x121\n" +
 	"\x15last_run_warned_steps\x18\x14 \x01(\x05R\x12lastRunWarnedSteps\x123\n" +
 	"\x16last_run_warning_codes\x18\x15 \x03(\tR\x13lastRunWarningCodesB\x1c\n" +
-	"\x1a_last_failed_step_position\"\xfc\x02\n" +
+	"\x1a_last_failed_step_position\"\x96\x03\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2179,7 +2402,8 @@ const file_workflow_proto_rawDesc = "" +
 	"\fcompleted_at\x18\t \x01(\tR\vcompletedAt\x12#\n" +
 	"\rerror_message\x18\n" +
 	" \x01(\tR\ferrorMessage\x123\n" +
-	"\bwarnings\x18\v \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\"\xb1\x02\n" +
+	"\bwarnings\x18\v \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\x12\x18\n" +
+	"\aattempt\x18\f \x01(\x05R\aattempt\"\xe1\x02\n" +
 	"\vWorkflowRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
@@ -2192,7 +2416,9 @@ const file_workflow_proto_rawDesc = "" +
 	"\rerror_message\x18\a \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\b \x01(\tR\tcreatedAt\x129\n" +
-	"\tstep_runs\x18\t \x03(\v2\x1c.workflow.v1.WorkflowStepRunR\bstepRuns\"\xfc\x01\n" +
+	"\tstep_runs\x18\t \x03(\v2\x1c.workflow.v1.WorkflowStepRunR\bstepRuns\x12.\n" +
+	"\x13cancel_requested_at\x18\n" +
+	" \x01(\tR\x11cancelRequestedAt\"\xfc\x01\n" +
 	"\x15CreateWorkflowRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1a\n" +
@@ -2249,11 +2475,17 @@ const file_workflow_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"p\n" +
 	"\x18ListWorkflowRunsResponse\x12,\n" +
 	"\x04runs\x18\x01 \x03(\v2\x18.workflow.v1.WorkflowRunR\x04runs\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"@\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"R\n" +
+	"\x18CancelWorkflowRunRequest\x12\x1f\n" +
+	"\vworkflow_id\x18\x01 \x01(\tR\n" +
+	"workflowId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"G\n" +
+	"\x19CancelWorkflowRunResponse\x12*\n" +
+	"\x03run\x18\x01 \x01(\v2\x18.workflow.v1.WorkflowRunR\x03run\"@\n" +
 	"\x19GetWorkflowConfigsRequest\x12#\n" +
 	"\rcustomer_slug\x18\x01 \x01(\tR\fcustomerSlug\"[\n" +
 	"\x1aGetWorkflowConfigsResponse\x12=\n" +
-	"\tworkflows\x18\x01 \x03(\v2\x1f.workflow.v1.WorkflowConfigItemR\tworkflows\"\xab\x01\n" +
+	"\tworkflows\x18\x01 \x03(\v2\x1f.workflow.v1.WorkflowConfigItemR\tworkflows\"\x94\x02\n" +
 	"\x12WorkflowConfigStep\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2261,7 +2493,11 @@ const file_workflow_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x1f\n" +
 	"\vref_enabled\x18\x05 \x01(\bR\n" +
 	"refEnabled\x12\x19\n" +
-	"\bref_slug\x18\x06 \x01(\tR\arefSlug\"\xc8\x02\n" +
+	"\bref_slug\x18\x06 \x01(\tR\arefSlug\x12\x18\n" +
+	"\aretries\x18\a \x01(\x05R\aretries\x12.\n" +
+	"\x13retry_delay_seconds\x18\b \x01(\x05R\x11retryDelaySeconds\x12\x1d\n" +
+	"\n" +
+	"on_failure\x18\t \x01(\tR\tonFailure\"\xc8\x02\n" +
 	"\x12WorkflowConfigItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -2274,7 +2510,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\vlast_run_at\x18\b \x01(\tR\tlastRunAt\x12&\n" +
 	"\x0flast_run_status\x18\t \x01(\tR\rlastRunStatus\x12\x12\n" +
 	"\x04slug\x18\n" +
-	" \x01(\tR\x04slug\"\xcd\x02\n" +
+	" \x01(\tR\x04slug\"\xe7\x02\n" +
 	"\x15WorkflowStepRunReport\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2287,7 +2523,8 @@ const file_workflow_proto_rawDesc = "" +
 	"started_at\x18\b \x01(\tR\tstartedAt\x12!\n" +
 	"\fcompleted_at\x18\t \x01(\tR\vcompletedAt\x12#\n" +
 	"\rerror_message\x18\n" +
-	" \x01(\tR\ferrorMessage\"\xac\x02\n" +
+	" \x01(\tR\ferrorMessage\x12\x18\n" +
+	"\aattempt\x18\v \x01(\x05R\aattempt\"\xac\x02\n" +
 	"\x18ReportWorkflowRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
@@ -2298,8 +2535,9 @@ const file_workflow_proto_rawDesc = "" +
 	"started_at\x18\x05 \x01(\tR\tstartedAt\x12!\n" +
 	"\fcompleted_at\x18\x06 \x01(\tR\vcompletedAt\x12#\n" +
 	"\rerror_message\x18\a \x01(\tR\ferrorMessage\x12?\n" +
-	"\tstep_runs\x18\b \x03(\v2\".workflow.v1.WorkflowStepRunReportR\bstepRuns\"\x1b\n" +
-	"\x19ReportWorkflowRunResponse2\xd1\a\n" +
+	"\tstep_runs\x18\b \x03(\v2\".workflow.v1.WorkflowStepRunReportR\bstepRuns\"F\n" +
+	"\x19ReportWorkflowRunResponse\x12)\n" +
+	"\x10cancel_requested\x18\x01 \x01(\bR\x0fcancelRequested2\xb7\b\n" +
 	"\x0fWorkflowService\x12[\n" +
 	"\x0eCreateWorkflow\x12\".workflow.v1.CreateWorkflowRequest\x1a#.workflow.v1.CreateWorkflowResponse\"\x00\x12X\n" +
 	"\rListWorkflows\x12!.workflow.v1.ListWorkflowsRequest\x1a\".workflow.v1.ListWorkflowsResponse\"\x00\x12R\n" +
@@ -2308,7 +2546,8 @@ const file_workflow_proto_rawDesc = "" +
 	"\x12SetWorkflowEnabled\x12&.workflow.v1.SetWorkflowEnabledRequest\x1a'.workflow.v1.SetWorkflowEnabledResponse\"\x00\x12[\n" +
 	"\x0eDeleteWorkflow\x12\".workflow.v1.DeleteWorkflowRequest\x1a#.workflow.v1.DeleteWorkflowResponse\"\x00\x12^\n" +
 	"\x0fTriggerWorkflow\x12#.workflow.v1.TriggerWorkflowRequest\x1a$.workflow.v1.TriggerWorkflowResponse\"\x00\x12a\n" +
-	"\x10ListWorkflowRuns\x12$.workflow.v1.ListWorkflowRunsRequest\x1a%.workflow.v1.ListWorkflowRunsResponse\"\x00\x12g\n" +
+	"\x10ListWorkflowRuns\x12$.workflow.v1.ListWorkflowRunsRequest\x1a%.workflow.v1.ListWorkflowRunsResponse\"\x00\x12d\n" +
+	"\x11CancelWorkflowRun\x12%.workflow.v1.CancelWorkflowRunRequest\x1a&.workflow.v1.CancelWorkflowRunResponse\"\x00\x12g\n" +
 	"\x12GetWorkflowConfigs\x12&.workflow.v1.GetWorkflowConfigsRequest\x1a'.workflow.v1.GetWorkflowConfigsResponse\"\x00\x12d\n" +
 	"\x11ReportWorkflowRun\x12%.workflow.v1.ReportWorkflowRunRequest\x1a&.workflow.v1.ReportWorkflowRunResponse\"\x00B@Z>github.com/fairtier/workspace-api/proto/workflow/v1;workflowv1b\x06proto3"
 
@@ -2324,7 +2563,7 @@ func file_workflow_proto_rawDescGZIP() []byte {
 	return file_workflow_proto_rawDescData
 }
 
-var file_workflow_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_workflow_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_workflow_proto_goTypes = []any{
 	(*WorkflowStep)(nil),               // 0: workflow.v1.WorkflowStep
 	(*Workflow)(nil),                   // 1: workflow.v1.Workflow
@@ -2346,18 +2585,20 @@ var file_workflow_proto_goTypes = []any{
 	(*TriggerWorkflowResponse)(nil),    // 17: workflow.v1.TriggerWorkflowResponse
 	(*ListWorkflowRunsRequest)(nil),    // 18: workflow.v1.ListWorkflowRunsRequest
 	(*ListWorkflowRunsResponse)(nil),   // 19: workflow.v1.ListWorkflowRunsResponse
-	(*GetWorkflowConfigsRequest)(nil),  // 20: workflow.v1.GetWorkflowConfigsRequest
-	(*GetWorkflowConfigsResponse)(nil), // 21: workflow.v1.GetWorkflowConfigsResponse
-	(*WorkflowConfigStep)(nil),         // 22: workflow.v1.WorkflowConfigStep
-	(*WorkflowConfigItem)(nil),         // 23: workflow.v1.WorkflowConfigItem
-	(*WorkflowStepRunReport)(nil),      // 24: workflow.v1.WorkflowStepRunReport
-	(*ReportWorkflowRunRequest)(nil),   // 25: workflow.v1.ReportWorkflowRunRequest
-	(*ReportWorkflowRunResponse)(nil),  // 26: workflow.v1.ReportWorkflowRunResponse
-	(*v1.RunWarning)(nil),              // 27: pipeline.v1.RunWarning
+	(*CancelWorkflowRunRequest)(nil),   // 20: workflow.v1.CancelWorkflowRunRequest
+	(*CancelWorkflowRunResponse)(nil),  // 21: workflow.v1.CancelWorkflowRunResponse
+	(*GetWorkflowConfigsRequest)(nil),  // 22: workflow.v1.GetWorkflowConfigsRequest
+	(*GetWorkflowConfigsResponse)(nil), // 23: workflow.v1.GetWorkflowConfigsResponse
+	(*WorkflowConfigStep)(nil),         // 24: workflow.v1.WorkflowConfigStep
+	(*WorkflowConfigItem)(nil),         // 25: workflow.v1.WorkflowConfigItem
+	(*WorkflowStepRunReport)(nil),      // 26: workflow.v1.WorkflowStepRunReport
+	(*ReportWorkflowRunRequest)(nil),   // 27: workflow.v1.ReportWorkflowRunRequest
+	(*ReportWorkflowRunResponse)(nil),  // 28: workflow.v1.ReportWorkflowRunResponse
+	(*v1.RunWarning)(nil),              // 29: pipeline.v1.RunWarning
 }
 var file_workflow_proto_depIdxs = []int32{
 	0,  // 0: workflow.v1.Workflow.steps:type_name -> workflow.v1.WorkflowStep
-	27, // 1: workflow.v1.WorkflowStepRun.warnings:type_name -> pipeline.v1.RunWarning
+	29, // 1: workflow.v1.WorkflowStepRun.warnings:type_name -> pipeline.v1.RunWarning
 	2,  // 2: workflow.v1.WorkflowRun.step_runs:type_name -> workflow.v1.WorkflowStepRun
 	0,  // 3: workflow.v1.CreateWorkflowRequest.steps:type_name -> workflow.v1.WorkflowStep
 	1,  // 4: workflow.v1.CreateWorkflowResponse.workflow:type_name -> workflow.v1.Workflow
@@ -2369,34 +2610,37 @@ var file_workflow_proto_depIdxs = []int32{
 	1,  // 10: workflow.v1.SetWorkflowEnabledResponse.workflow:type_name -> workflow.v1.Workflow
 	3,  // 11: workflow.v1.TriggerWorkflowResponse.run:type_name -> workflow.v1.WorkflowRun
 	3,  // 12: workflow.v1.ListWorkflowRunsResponse.runs:type_name -> workflow.v1.WorkflowRun
-	23, // 13: workflow.v1.GetWorkflowConfigsResponse.workflows:type_name -> workflow.v1.WorkflowConfigItem
-	22, // 14: workflow.v1.WorkflowConfigItem.steps:type_name -> workflow.v1.WorkflowConfigStep
-	24, // 15: workflow.v1.ReportWorkflowRunRequest.step_runs:type_name -> workflow.v1.WorkflowStepRunReport
-	4,  // 16: workflow.v1.WorkflowService.CreateWorkflow:input_type -> workflow.v1.CreateWorkflowRequest
-	6,  // 17: workflow.v1.WorkflowService.ListWorkflows:input_type -> workflow.v1.ListWorkflowsRequest
-	8,  // 18: workflow.v1.WorkflowService.GetWorkflow:input_type -> workflow.v1.GetWorkflowRequest
-	10, // 19: workflow.v1.WorkflowService.UpdateWorkflow:input_type -> workflow.v1.UpdateWorkflowRequest
-	12, // 20: workflow.v1.WorkflowService.SetWorkflowEnabled:input_type -> workflow.v1.SetWorkflowEnabledRequest
-	14, // 21: workflow.v1.WorkflowService.DeleteWorkflow:input_type -> workflow.v1.DeleteWorkflowRequest
-	16, // 22: workflow.v1.WorkflowService.TriggerWorkflow:input_type -> workflow.v1.TriggerWorkflowRequest
-	18, // 23: workflow.v1.WorkflowService.ListWorkflowRuns:input_type -> workflow.v1.ListWorkflowRunsRequest
-	20, // 24: workflow.v1.WorkflowService.GetWorkflowConfigs:input_type -> workflow.v1.GetWorkflowConfigsRequest
-	25, // 25: workflow.v1.WorkflowService.ReportWorkflowRun:input_type -> workflow.v1.ReportWorkflowRunRequest
-	5,  // 26: workflow.v1.WorkflowService.CreateWorkflow:output_type -> workflow.v1.CreateWorkflowResponse
-	7,  // 27: workflow.v1.WorkflowService.ListWorkflows:output_type -> workflow.v1.ListWorkflowsResponse
-	9,  // 28: workflow.v1.WorkflowService.GetWorkflow:output_type -> workflow.v1.GetWorkflowResponse
-	11, // 29: workflow.v1.WorkflowService.UpdateWorkflow:output_type -> workflow.v1.UpdateWorkflowResponse
-	13, // 30: workflow.v1.WorkflowService.SetWorkflowEnabled:output_type -> workflow.v1.SetWorkflowEnabledResponse
-	15, // 31: workflow.v1.WorkflowService.DeleteWorkflow:output_type -> workflow.v1.DeleteWorkflowResponse
-	17, // 32: workflow.v1.WorkflowService.TriggerWorkflow:output_type -> workflow.v1.TriggerWorkflowResponse
-	19, // 33: workflow.v1.WorkflowService.ListWorkflowRuns:output_type -> workflow.v1.ListWorkflowRunsResponse
-	21, // 34: workflow.v1.WorkflowService.GetWorkflowConfigs:output_type -> workflow.v1.GetWorkflowConfigsResponse
-	26, // 35: workflow.v1.WorkflowService.ReportWorkflowRun:output_type -> workflow.v1.ReportWorkflowRunResponse
-	26, // [26:36] is the sub-list for method output_type
-	16, // [16:26] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	3,  // 13: workflow.v1.CancelWorkflowRunResponse.run:type_name -> workflow.v1.WorkflowRun
+	25, // 14: workflow.v1.GetWorkflowConfigsResponse.workflows:type_name -> workflow.v1.WorkflowConfigItem
+	24, // 15: workflow.v1.WorkflowConfigItem.steps:type_name -> workflow.v1.WorkflowConfigStep
+	26, // 16: workflow.v1.ReportWorkflowRunRequest.step_runs:type_name -> workflow.v1.WorkflowStepRunReport
+	4,  // 17: workflow.v1.WorkflowService.CreateWorkflow:input_type -> workflow.v1.CreateWorkflowRequest
+	6,  // 18: workflow.v1.WorkflowService.ListWorkflows:input_type -> workflow.v1.ListWorkflowsRequest
+	8,  // 19: workflow.v1.WorkflowService.GetWorkflow:input_type -> workflow.v1.GetWorkflowRequest
+	10, // 20: workflow.v1.WorkflowService.UpdateWorkflow:input_type -> workflow.v1.UpdateWorkflowRequest
+	12, // 21: workflow.v1.WorkflowService.SetWorkflowEnabled:input_type -> workflow.v1.SetWorkflowEnabledRequest
+	14, // 22: workflow.v1.WorkflowService.DeleteWorkflow:input_type -> workflow.v1.DeleteWorkflowRequest
+	16, // 23: workflow.v1.WorkflowService.TriggerWorkflow:input_type -> workflow.v1.TriggerWorkflowRequest
+	18, // 24: workflow.v1.WorkflowService.ListWorkflowRuns:input_type -> workflow.v1.ListWorkflowRunsRequest
+	20, // 25: workflow.v1.WorkflowService.CancelWorkflowRun:input_type -> workflow.v1.CancelWorkflowRunRequest
+	22, // 26: workflow.v1.WorkflowService.GetWorkflowConfigs:input_type -> workflow.v1.GetWorkflowConfigsRequest
+	27, // 27: workflow.v1.WorkflowService.ReportWorkflowRun:input_type -> workflow.v1.ReportWorkflowRunRequest
+	5,  // 28: workflow.v1.WorkflowService.CreateWorkflow:output_type -> workflow.v1.CreateWorkflowResponse
+	7,  // 29: workflow.v1.WorkflowService.ListWorkflows:output_type -> workflow.v1.ListWorkflowsResponse
+	9,  // 30: workflow.v1.WorkflowService.GetWorkflow:output_type -> workflow.v1.GetWorkflowResponse
+	11, // 31: workflow.v1.WorkflowService.UpdateWorkflow:output_type -> workflow.v1.UpdateWorkflowResponse
+	13, // 32: workflow.v1.WorkflowService.SetWorkflowEnabled:output_type -> workflow.v1.SetWorkflowEnabledResponse
+	15, // 33: workflow.v1.WorkflowService.DeleteWorkflow:output_type -> workflow.v1.DeleteWorkflowResponse
+	17, // 34: workflow.v1.WorkflowService.TriggerWorkflow:output_type -> workflow.v1.TriggerWorkflowResponse
+	19, // 35: workflow.v1.WorkflowService.ListWorkflowRuns:output_type -> workflow.v1.ListWorkflowRunsResponse
+	21, // 36: workflow.v1.WorkflowService.CancelWorkflowRun:output_type -> workflow.v1.CancelWorkflowRunResponse
+	23, // 37: workflow.v1.WorkflowService.GetWorkflowConfigs:output_type -> workflow.v1.GetWorkflowConfigsResponse
+	28, // 38: workflow.v1.WorkflowService.ReportWorkflowRun:output_type -> workflow.v1.ReportWorkflowRunResponse
+	28, // [28:39] is the sub-list for method output_type
+	17, // [17:28] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_workflow_proto_init() }
@@ -2404,6 +2648,7 @@ func file_workflow_proto_init() {
 	if File_workflow_proto != nil {
 		return
 	}
+	file_workflow_proto_msgTypes[0].OneofWrappers = []any{}
 	file_workflow_proto_msgTypes[1].OneofWrappers = []any{}
 	file_workflow_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
@@ -2412,7 +2657,7 @@ func file_workflow_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workflow_proto_rawDesc), len(file_workflow_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

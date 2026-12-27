@@ -57,6 +57,9 @@ const (
 	// WorkflowServiceListWorkflowRunsProcedure is the fully-qualified name of the WorkflowService's
 	// ListWorkflowRuns RPC.
 	WorkflowServiceListWorkflowRunsProcedure = "/workflow.v1.WorkflowService/ListWorkflowRuns"
+	// WorkflowServiceCancelWorkflowRunProcedure is the fully-qualified name of the WorkflowService's
+	// CancelWorkflowRun RPC.
+	WorkflowServiceCancelWorkflowRunProcedure = "/workflow.v1.WorkflowService/CancelWorkflowRun"
 	// WorkflowServiceGetWorkflowConfigsProcedure is the fully-qualified name of the WorkflowService's
 	// GetWorkflowConfigs RPC.
 	WorkflowServiceGetWorkflowConfigsProcedure = "/workflow.v1.WorkflowService/GetWorkflowConfigs"
@@ -92,6 +95,18 @@ type WorkflowServiceClient interface {
 	TriggerWorkflow(context.Context, *connect.Request[v1.TriggerWorkflowRequest]) (*connect.Response[v1.TriggerWorkflowResponse], error)
 	// ListWorkflowRuns pages through a workflow's run history, newest first.
 	ListWorkflowRuns(context.Context, *connect.Request[v1.ListWorkflowRunsRequest]) (*connect.Response[v1.ListWorkflowRunsResponse], error)
+	// CancelWorkflowRun stops a run that has not finished. A pending run
+	// (queued, not picked up yet) becomes "cancelled" at once. A running run is
+	// marked (WorkflowRun.cancel_requested_at) and the worker stops it: between
+	// steps, or by killing the step in flight (its pipeline or dbt run ends
+	// "cancelled" too); the run then ends "cancelled", the step that was
+	// running "cancelled" and the steps after it "skipped". A run whose worker
+	// never acts on the mark (it predates cancel, or is gone) is cancelled by
+	// the stuck-run sweep. A cancelled run raises no failure notification or
+	// alert. Asking again for a run already being cancelled returns it
+	// unchanged; a finished run (success, failed, cancelled) is refused with
+	// FAILED_PRECONDITION.
+	CancelWorkflowRun(context.Context, *connect.Request[v1.CancelWorkflowRunRequest]) (*connect.Response[v1.CancelWorkflowRunResponse], error)
 	// GetWorkflowConfigs returns the workflows the worker should act on: every
 	// enabled workflow, plus a disabled one that has a pending (manually
 	// triggered) run. Omitted: workflows without steps (a pending run of one is
@@ -104,7 +119,9 @@ type WorkflowServiceClient interface {
 	GetWorkflowConfigs(context.Context, *connect.Request[v1.GetWorkflowConfigsRequest]) (*connect.Response[v1.GetWorkflowConfigsResponse], error)
 	// ReportWorkflowRun records a workflow run's progress. It is an idempotent
 	// upsert on run_id, step runs included, so the worker reports after every
-	// step and may safely repeat a report.
+	// step and may safely repeat a report. The answer says whether the run is
+	// to be cancelled (ReportWorkflowRunResponse.cancel_requested): a worker
+	// re-sends its current report while a step runs to learn of a cancel.
 	//
 	// Errors a worker must NOT retry (the same report will fail the same way):
 	//   InvalidArgument   — malformed report (bad UUID, status, timestamp,
@@ -178,6 +195,12 @@ func NewWorkflowServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(workflowServiceMethods.ByName("ListWorkflowRuns")),
 			connect.WithClientOptions(opts...),
 		),
+		cancelWorkflowRun: connect.NewClient[v1.CancelWorkflowRunRequest, v1.CancelWorkflowRunResponse](
+			httpClient,
+			baseURL+WorkflowServiceCancelWorkflowRunProcedure,
+			connect.WithSchema(workflowServiceMethods.ByName("CancelWorkflowRun")),
+			connect.WithClientOptions(opts...),
+		),
 		getWorkflowConfigs: connect.NewClient[v1.GetWorkflowConfigsRequest, v1.GetWorkflowConfigsResponse](
 			httpClient,
 			baseURL+WorkflowServiceGetWorkflowConfigsProcedure,
@@ -203,6 +226,7 @@ type workflowServiceClient struct {
 	deleteWorkflow     *connect.Client[v1.DeleteWorkflowRequest, v1.DeleteWorkflowResponse]
 	triggerWorkflow    *connect.Client[v1.TriggerWorkflowRequest, v1.TriggerWorkflowResponse]
 	listWorkflowRuns   *connect.Client[v1.ListWorkflowRunsRequest, v1.ListWorkflowRunsResponse]
+	cancelWorkflowRun  *connect.Client[v1.CancelWorkflowRunRequest, v1.CancelWorkflowRunResponse]
 	getWorkflowConfigs *connect.Client[v1.GetWorkflowConfigsRequest, v1.GetWorkflowConfigsResponse]
 	reportWorkflowRun  *connect.Client[v1.ReportWorkflowRunRequest, v1.ReportWorkflowRunResponse]
 }
@@ -247,6 +271,11 @@ func (c *workflowServiceClient) ListWorkflowRuns(ctx context.Context, req *conne
 	return c.listWorkflowRuns.CallUnary(ctx, req)
 }
 
+// CancelWorkflowRun calls workflow.v1.WorkflowService.CancelWorkflowRun.
+func (c *workflowServiceClient) CancelWorkflowRun(ctx context.Context, req *connect.Request[v1.CancelWorkflowRunRequest]) (*connect.Response[v1.CancelWorkflowRunResponse], error) {
+	return c.cancelWorkflowRun.CallUnary(ctx, req)
+}
+
 // GetWorkflowConfigs calls workflow.v1.WorkflowService.GetWorkflowConfigs.
 func (c *workflowServiceClient) GetWorkflowConfigs(ctx context.Context, req *connect.Request[v1.GetWorkflowConfigsRequest]) (*connect.Response[v1.GetWorkflowConfigsResponse], error) {
 	return c.getWorkflowConfigs.CallUnary(ctx, req)
@@ -284,6 +313,18 @@ type WorkflowServiceHandler interface {
 	TriggerWorkflow(context.Context, *connect.Request[v1.TriggerWorkflowRequest]) (*connect.Response[v1.TriggerWorkflowResponse], error)
 	// ListWorkflowRuns pages through a workflow's run history, newest first.
 	ListWorkflowRuns(context.Context, *connect.Request[v1.ListWorkflowRunsRequest]) (*connect.Response[v1.ListWorkflowRunsResponse], error)
+	// CancelWorkflowRun stops a run that has not finished. A pending run
+	// (queued, not picked up yet) becomes "cancelled" at once. A running run is
+	// marked (WorkflowRun.cancel_requested_at) and the worker stops it: between
+	// steps, or by killing the step in flight (its pipeline or dbt run ends
+	// "cancelled" too); the run then ends "cancelled", the step that was
+	// running "cancelled" and the steps after it "skipped". A run whose worker
+	// never acts on the mark (it predates cancel, or is gone) is cancelled by
+	// the stuck-run sweep. A cancelled run raises no failure notification or
+	// alert. Asking again for a run already being cancelled returns it
+	// unchanged; a finished run (success, failed, cancelled) is refused with
+	// FAILED_PRECONDITION.
+	CancelWorkflowRun(context.Context, *connect.Request[v1.CancelWorkflowRunRequest]) (*connect.Response[v1.CancelWorkflowRunResponse], error)
 	// GetWorkflowConfigs returns the workflows the worker should act on: every
 	// enabled workflow, plus a disabled one that has a pending (manually
 	// triggered) run. Omitted: workflows without steps (a pending run of one is
@@ -296,7 +337,9 @@ type WorkflowServiceHandler interface {
 	GetWorkflowConfigs(context.Context, *connect.Request[v1.GetWorkflowConfigsRequest]) (*connect.Response[v1.GetWorkflowConfigsResponse], error)
 	// ReportWorkflowRun records a workflow run's progress. It is an idempotent
 	// upsert on run_id, step runs included, so the worker reports after every
-	// step and may safely repeat a report.
+	// step and may safely repeat a report. The answer says whether the run is
+	// to be cancelled (ReportWorkflowRunResponse.cancel_requested): a worker
+	// re-sends its current report while a step runs to learn of a cancel.
 	//
 	// Errors a worker must NOT retry (the same report will fail the same way):
 	//   InvalidArgument   — malformed report (bad UUID, status, timestamp,
@@ -366,6 +409,12 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 		connect.WithSchema(workflowServiceMethods.ByName("ListWorkflowRuns")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workflowServiceCancelWorkflowRunHandler := connect.NewUnaryHandler(
+		WorkflowServiceCancelWorkflowRunProcedure,
+		svc.CancelWorkflowRun,
+		connect.WithSchema(workflowServiceMethods.ByName("CancelWorkflowRun")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workflowServiceGetWorkflowConfigsHandler := connect.NewUnaryHandler(
 		WorkflowServiceGetWorkflowConfigsProcedure,
 		svc.GetWorkflowConfigs,
@@ -396,6 +445,8 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 			workflowServiceTriggerWorkflowHandler.ServeHTTP(w, r)
 		case WorkflowServiceListWorkflowRunsProcedure:
 			workflowServiceListWorkflowRunsHandler.ServeHTTP(w, r)
+		case WorkflowServiceCancelWorkflowRunProcedure:
+			workflowServiceCancelWorkflowRunHandler.ServeHTTP(w, r)
 		case WorkflowServiceGetWorkflowConfigsProcedure:
 			workflowServiceGetWorkflowConfigsHandler.ServeHTTP(w, r)
 		case WorkflowServiceReportWorkflowRunProcedure:
@@ -439,6 +490,10 @@ func (UnimplementedWorkflowServiceHandler) TriggerWorkflow(context.Context, *con
 
 func (UnimplementedWorkflowServiceHandler) ListWorkflowRuns(context.Context, *connect.Request[v1.ListWorkflowRunsRequest]) (*connect.Response[v1.ListWorkflowRunsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("workflow.v1.WorkflowService.ListWorkflowRuns is not implemented"))
+}
+
+func (UnimplementedWorkflowServiceHandler) CancelWorkflowRun(context.Context, *connect.Request[v1.CancelWorkflowRunRequest]) (*connect.Response[v1.CancelWorkflowRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("workflow.v1.WorkflowService.CancelWorkflowRun is not implemented"))
 }
 
 func (UnimplementedWorkflowServiceHandler) GetWorkflowConfigs(context.Context, *connect.Request[v1.GetWorkflowConfigsRequest]) (*connect.Response[v1.GetWorkflowConfigsResponse], error) {

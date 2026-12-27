@@ -74,6 +74,13 @@ service PipelineService {
   // instead of queueing another.
   rpc TriggerPipeline(TriggerPipelineRequest) returns (TriggerPipelineResponse) {}
 
+  // GetPipelineRun returns one run of a pipeline of the caller's workspace by
+  // its id, whatever its age: the run a workflow step links to
+  // (WorkflowStepRun.pipeline_run_id). A run of another workspace's pipeline
+  // is NOT_FOUND, as a missing one is. A run of an archived (deleted)
+  // pipeline is still served, with that pipeline's id.
+  rpc GetPipelineRun(GetPipelineRunRequest) returns (GetPipelineRunResponse) {}
+
   // ListPipelineVersions returns the newest-first history of the pipeline's
   // rendered definition file in the workspace's git repo (VM boxes only;
   // FAILED_PRECONDITION elsewhere). History follows the current file path —
@@ -276,7 +283,8 @@ message PipelineRun {
   string id = 1;
   // Pipeline this run belongs to.
   string pipeline_id = 2;
-  // "pending", "running", "success", or "failed".
+  // "pending", "running", "success", "failed", or "cancelled" (stopped by a
+  // cancel of the workflow run it was a step of).
   string status = 3;
   // RFC 3339 timestamps.
   string started_at = 4;
@@ -554,6 +562,15 @@ message TriggerPipelineRequest {
 }
 
 message TriggerPipelineResponse {
+  PipelineRun run = 1;
+}
+
+message GetPipelineRunRequest {
+  // The run's id (PipelineRun.id).
+  string id = 1;
+}
+
+message GetPipelineRunResponse {
   PipelineRun run = 1;
 }
 

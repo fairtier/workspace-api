@@ -57,6 +57,9 @@ const (
 	// TransformationServiceTriggerTransformationProcedure is the fully-qualified name of the
 	// TransformationService's TriggerTransformation RPC.
 	TransformationServiceTriggerTransformationProcedure = "/transformation.v1.TransformationService/TriggerTransformation"
+	// TransformationServiceGetTransformationRunProcedure is the fully-qualified name of the
+	// TransformationService's GetTransformationRun RPC.
+	TransformationServiceGetTransformationRunProcedure = "/transformation.v1.TransformationService/GetTransformationRun"
 	// TransformationServiceGetTransformationConfigsProcedure is the fully-qualified name of the
 	// TransformationService's GetTransformationConfigs RPC.
 	TransformationServiceGetTransformationConfigsProcedure = "/transformation.v1.TransformationService/GetTransformationConfigs"
@@ -105,6 +108,11 @@ type TransformationServiceClient interface {
 	// one. A disabled transformation is refused (FailedPrecondition): disabled
 	// means it never runs, so the run would never be picked up.
 	TriggerTransformation(context.Context, *connect.Request[v1.TriggerTransformationRequest]) (*connect.Response[v1.TriggerTransformationResponse], error)
+	// GetTransformationRun returns one run of a transformation of the caller's
+	// workspace by its id, whatever its age: the run a workflow step links to
+	// (WorkflowStepRun.transformation_run_id). A run of another workspace's
+	// transformation is NOT_FOUND, as a missing one is.
+	GetTransformationRun(context.Context, *connect.Request[v1.GetTransformationRunRequest]) (*connect.Response[v1.GetTransformationRunResponse], error)
 	// GetTransformationConfigs returns all enabled transformations for a
 	// customer, including the git deploy token. Called by the dlt-worker poll
 	// loop alongside GetPipelineConfigs.
@@ -173,6 +181,12 @@ func NewTransformationServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(transformationServiceMethods.ByName("TriggerTransformation")),
 			connect.WithClientOptions(opts...),
 		),
+		getTransformationRun: connect.NewClient[v1.GetTransformationRunRequest, v1.GetTransformationRunResponse](
+			httpClient,
+			baseURL+TransformationServiceGetTransformationRunProcedure,
+			connect.WithSchema(transformationServiceMethods.ByName("GetTransformationRun")),
+			connect.WithClientOptions(opts...),
+		),
 		getTransformationConfigs: connect.NewClient[v1.GetTransformationConfigsRequest, v1.GetTransformationConfigsResponse](
 			httpClient,
 			baseURL+TransformationServiceGetTransformationConfigsProcedure,
@@ -198,6 +212,7 @@ type transformationServiceClient struct {
 	deleteTransformation         *connect.Client[v1.DeleteTransformationRequest, v1.DeleteTransformationResponse]
 	listTransformationDependants *connect.Client[v1.ListTransformationDependantsRequest, v1.ListTransformationDependantsResponse]
 	triggerTransformation        *connect.Client[v1.TriggerTransformationRequest, v1.TriggerTransformationResponse]
+	getTransformationRun         *connect.Client[v1.GetTransformationRunRequest, v1.GetTransformationRunResponse]
 	getTransformationConfigs     *connect.Client[v1.GetTransformationConfigsRequest, v1.GetTransformationConfigsResponse]
 	reportTransformationRun      *connect.Client[v1.ReportTransformationRunRequest, v1.ReportTransformationRunResponse]
 }
@@ -241,6 +256,11 @@ func (c *transformationServiceClient) ListTransformationDependants(ctx context.C
 // TriggerTransformation calls transformation.v1.TransformationService.TriggerTransformation.
 func (c *transformationServiceClient) TriggerTransformation(ctx context.Context, req *connect.Request[v1.TriggerTransformationRequest]) (*connect.Response[v1.TriggerTransformationResponse], error) {
 	return c.triggerTransformation.CallUnary(ctx, req)
+}
+
+// GetTransformationRun calls transformation.v1.TransformationService.GetTransformationRun.
+func (c *transformationServiceClient) GetTransformationRun(ctx context.Context, req *connect.Request[v1.GetTransformationRunRequest]) (*connect.Response[v1.GetTransformationRunResponse], error) {
+	return c.getTransformationRun.CallUnary(ctx, req)
 }
 
 // GetTransformationConfigs calls transformation.v1.TransformationService.GetTransformationConfigs.
@@ -294,6 +314,11 @@ type TransformationServiceHandler interface {
 	// one. A disabled transformation is refused (FailedPrecondition): disabled
 	// means it never runs, so the run would never be picked up.
 	TriggerTransformation(context.Context, *connect.Request[v1.TriggerTransformationRequest]) (*connect.Response[v1.TriggerTransformationResponse], error)
+	// GetTransformationRun returns one run of a transformation of the caller's
+	// workspace by its id, whatever its age: the run a workflow step links to
+	// (WorkflowStepRun.transformation_run_id). A run of another workspace's
+	// transformation is NOT_FOUND, as a missing one is.
+	GetTransformationRun(context.Context, *connect.Request[v1.GetTransformationRunRequest]) (*connect.Response[v1.GetTransformationRunResponse], error)
 	// GetTransformationConfigs returns all enabled transformations for a
 	// customer, including the git deploy token. Called by the dlt-worker poll
 	// loop alongside GetPipelineConfigs.
@@ -358,6 +383,12 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 		connect.WithSchema(transformationServiceMethods.ByName("TriggerTransformation")),
 		connect.WithHandlerOptions(opts...),
 	)
+	transformationServiceGetTransformationRunHandler := connect.NewUnaryHandler(
+		TransformationServiceGetTransformationRunProcedure,
+		svc.GetTransformationRun,
+		connect.WithSchema(transformationServiceMethods.ByName("GetTransformationRun")),
+		connect.WithHandlerOptions(opts...),
+	)
 	transformationServiceGetTransformationConfigsHandler := connect.NewUnaryHandler(
 		TransformationServiceGetTransformationConfigsProcedure,
 		svc.GetTransformationConfigs,
@@ -388,6 +419,8 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 			transformationServiceListTransformationDependantsHandler.ServeHTTP(w, r)
 		case TransformationServiceTriggerTransformationProcedure:
 			transformationServiceTriggerTransformationHandler.ServeHTTP(w, r)
+		case TransformationServiceGetTransformationRunProcedure:
+			transformationServiceGetTransformationRunHandler.ServeHTTP(w, r)
 		case TransformationServiceGetTransformationConfigsProcedure:
 			transformationServiceGetTransformationConfigsHandler.ServeHTTP(w, r)
 		case TransformationServiceReportTransformationRunProcedure:
@@ -431,6 +464,10 @@ func (UnimplementedTransformationServiceHandler) ListTransformationDependants(co
 
 func (UnimplementedTransformationServiceHandler) TriggerTransformation(context.Context, *connect.Request[v1.TriggerTransformationRequest]) (*connect.Response[v1.TriggerTransformationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.TriggerTransformation is not implemented"))
+}
+
+func (UnimplementedTransformationServiceHandler) GetTransformationRun(context.Context, *connect.Request[v1.GetTransformationRunRequest]) (*connect.Response[v1.GetTransformationRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.GetTransformationRun is not implemented"))
 }
 
 func (UnimplementedTransformationServiceHandler) GetTransformationConfigs(context.Context, *connect.Request[v1.GetTransformationConfigsRequest]) (*connect.Response[v1.GetTransformationConfigsResponse], error) {

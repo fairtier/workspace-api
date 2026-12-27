@@ -76,7 +76,7 @@ type CasdoorApp struct {
 	// service-account tag on one AddApp made).
 	Tags []string
 	// Confined reports whether its client pair is confined to the token
-	// endpoints (Casdoor's "dcr" tag); one that is not acts as an
+	// endpoints (Casdoor's "dcr" or "cimd" tag); one that is not acts as an
 	// administrator of its organization.
 	Confined bool
 	// TokenLifetimeHours is how long the access tokens it issues live

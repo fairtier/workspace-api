@@ -1109,10 +1109,11 @@ hyphen-separated word (`org`, `my-org`, `a-org-b`) therefore cannot have
 service accounts at all: every one of its names contains `-org-`, and
 `AddUser` says so (and workspace-api warns at start; it still starts, since
 nothing else depends on the slug's words). A name Casdoor already holds,
-this workspace's or another's, is `ALREADY_EXISTS` (since 0.101.0; before,
+this workspace's or another's, is `ALREADY_EXISTS` (since 0.102.0; before,
 Casdoor's unique key reached the caller as an internal error carrying the
 database's text): `AddUser` reads the name after a failed add and answers
-the same whoever holds it, naming nobody. Accounts made before 0.100.0 carry only `dcr`: on start,
+the same whoever holds it, naming nobody. Accounts made between 0.11.0 and 0.100.0 carry only `dcr` (older ones no
+tag at all): on start,
 workspace-api tags each application in its own organization and namespace
 that carries no `workspace:` tag yet, writing only the `tags` column (the
 key and the tags, `dcr` kept, under the account-writes lock, idempotent),
@@ -1129,12 +1130,12 @@ catalog grants do not go through the tag). The lifetime pass runs after the
 tag pass on every attempt, also when one account cannot be tagged.
 
 **Confinement.** Accounts made before 0.11.0 carry no tag at all, not
-even `dcr`, and an application without `dcr` (or Casdoor's `cimd`) is
+even `dcr`, and an application with neither `dcr` nor Casdoor's `cimd` is
 `app/<name>` to Casdoor: on 4.29 an administrator of its organization,
 which on a box is the workspace's (its users above all), on 3.x of the
 whole Casdoor. Its client pair, handed to whoever holds the account, could
 list and add the workspace's people (checked against 4.29.0; tagged `dcr`
-the same pair is refused both and still gets its token). Since 0.101.0 the
+the same pair is refused both and still gets its token). Since 0.102.0 the
 startup pass, between the tag pass and the lifetime pass, adds `dcr` to
 each of the workspace's accounts (`isDataPlatformApp`, so after the tag
 pass has claimed it) that lacks it, writing only the `tags` column, under

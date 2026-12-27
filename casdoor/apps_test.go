@@ -279,6 +279,14 @@ func TestAddApp_NameTaken(t *testing.T) {
 	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-free", "workspace:acme"); err == nil || errors.Is(err, core.ErrUserAlreadyExists) {
 		t.Errorf("a failed add of a free name: err = %v", err)
 	}
+	// The read-back fails too: the add's own error, never "taken".
+	f, m = newFakeApps(t)
+	f.addErr = "casdoor is down"
+	f.failGet = true
+	f.gets = 1
+	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err == nil || errors.Is(err, core.ErrUserAlreadyExists) {
+		t.Errorf("a failed add whose read-back fails: err = %v", err)
+	}
 }
 
 // The confinement is written as the tag is: the key and the tags as read

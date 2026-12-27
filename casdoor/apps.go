@@ -110,7 +110,9 @@ func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.Cas
 // answered unaffected). Names are global (owner "admin"), and Casdoor 4.29
 // refuses a taken one only by its database's unique key, an error whose
 // text is the database's: a name that reads back is core.ErrUserAlreadyExists,
-// whoever holds it, here or in another organization, and names nobody.
+// whoever holds it, here or in another organization, and names nobody. An add
+// Casdoor stored but whose answer was lost reads back too and is reported as
+// taken: the application is left (it may be anyone's by the time of the read).
 func (m *AppManager) addFailed(org, name string, err error) error {
 	if taken, _ := m.client(org).GetApplication(name); taken != nil || err == nil {
 		return core.ErrUserAlreadyExists
@@ -178,6 +180,10 @@ func (m *AppManager) AddAppTag(_ context.Context, org, name, tag, exclusive stri
 // (AddApp says why); ConfineApp adds it to an application made without it.
 const dcrTag = "dcr"
 
+// cimdTag confines a pair as "dcr" does (Casdoor's IsDynamicClient); no
+// application here is made with it.
+const cimdTag = "cimd"
+
 // ConfineApp adds "dcr" to an application's tags, keeping the others and
 // the rest of it (updateColumn), and reports whether it wrote: workspace-api
 // before 0.11.0 made service accounts without it, so their client pair is
@@ -197,7 +203,7 @@ func (m *AppManager) ConfineApp(_ context.Context, org, name, owner, ownerPrefix
 		if len(owners) != 1 || owners[0] != owner {
 			return "", true
 		}
-		if slices.Contains(tags, dcrTag) {
+		if slices.Contains(tags, dcrTag) || slices.Contains(tags, cimdTag) {
 			return "", false
 		}
 		return dcrTag, false
@@ -322,7 +328,7 @@ func (m *AppManager) ListApps(_ context.Context, org string) ([]core.CasdoorApp,
 			ClientSecret:       a.ClientSecret,
 			Organization:       a.Organization,
 			Tags:               a.Tags,
-			Confined:           slices.Contains(a.Tags, dcrTag),
+			Confined:           slices.Contains(a.Tags, dcrTag) || slices.Contains(a.Tags, cimdTag),
 			TokenLifetimeHours: a.ExpireInHours,
 		})
 	}

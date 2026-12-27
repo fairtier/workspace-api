@@ -299,12 +299,20 @@ func (s *WarehouseService) rotateCredential(ctx context.Context, c *warehouseCat
 // credentialFor fits a rotated credential to the warehouse's storage: its
 // kind follows the delegation (an R2 token is only used with vended
 // credentials), and an R2 warehouse that vends needs the Cloudflare account
-// and token, or the catalog would get a plain key pair.
+// and token, or the catalog would get a plain key pair. A warehouse whose
+// temporary keys come from an STS endpoint of its own (the R2 signer) takes
+// the key pair alone: a Cloudflare account and token sent with it are
+// dropped, so the catalog never holds a token it does not use.
 func credentialFor(st *core.WarehouseStorage, cred core.S3Config) (core.S3Config, error) {
 	if st == nil {
 		return cred, nil
 	}
 	cred.CredentialDelegationMode = st.CredentialDelegationMode
+	if st.StorageProvider == "cloudflare-r2" && st.CredentialDelegationMode == "vended" && st.STSEndpoint != "" {
+		cred.STSEndpoint = st.STSEndpoint
+		cred.CloudflareAccountID, cred.CloudflareAPIToken = "", ""
+		return cred, nil
+	}
 	if st.StorageProvider == "cloudflare-r2" && cred.CredentialDelegationMode == "vended" &&
 		(cred.CloudflareAccountID == "" || cred.CloudflareAPIToken == "") {
 		return cred, ErrInvalidR2Credential

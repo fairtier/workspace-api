@@ -51,6 +51,10 @@ type WarehouseStorage struct {
 	// CredentialDelegationMode is "vended", "remote-signing" or "none".
 	CredentialDelegationMode string
 	AssumeRoleARN            string
+	// STSEndpoint is where the catalog asks for temporary keys when that is
+	// not the storage itself: for R2, the signer beside the catalog
+	// (docs/r2-temporary-keys.md). Empty for the storage's own STS.
+	STSEndpoint string
 }
 
 // LakekeeperUser represents a user registered in Lakekeeper.

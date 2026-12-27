@@ -3,6 +3,7 @@ package lakekeeper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -890,5 +891,72 @@ func TestCreateNamespace_Forbidden(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "WarehouseActionForbidden") {
 		t.Errorf("error should carry status and body, got: %v", err)
+	}
+}
+
+// With an STS endpoint the catalog gets the key pair and nothing else, also when
+// an API token is still configured.
+func TestCreateWarehouse_StorageProfile_STSEndpoint(t *testing.T) {
+	fs := newFakeServer(t)
+	fs.handle("POST /management/v1/warehouse", http.StatusCreated, nil)
+
+	c := &Client{}
+	if _, err := c.CreateWarehouse(context.Background(), fs.URL(), "test-token", "default", core.S3Config{
+		Bucket:                   "ft-test",
+		Region:                   "auto",
+		Endpoint:                 "https://acct.r2.cloudflarestorage.com",
+		AccessKeyID:              "ak",
+		SecretAccessKey:          "sk",
+		CredentialDelegationMode: "vended",
+		CloudflareAPIToken:       "cf-token",
+		CloudflareAccountID:      "cf-acct",
+		STSEndpoint:              "http://127.0.0.1:8085/r2-sts",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := fs.lastCall().bodyMap()
+	var profile, cred map[string]json.RawMessage
+	if err := json.Unmarshal(body["storage-profile"], &profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body["storage-credential"], &cred); err != nil {
+		t.Fatal(err)
+	}
+	assertJSONField(t, profile, "sts-enabled", "true")
+	assertJSONField(t, profile, "sts-endpoint", `"http://127.0.0.1:8085/r2-sts"`)
+	assertJSONField(t, cred, "credential-type", `"access-key"`)
+	if _, ok := cred["token"]; ok {
+		t.Error("the API token was sent to the catalog")
+	}
+}
+
+func TestSTSEndpointRefusesRole(t *testing.T) {
+	fs := newFakeServer(t) // answers nothing: the refusal comes before any request
+	c := &Client{}
+	s3 := core.S3Config{Bucket: "b", STSEndpoint: "http://127.0.0.1:8085/r2-sts", AssumeRoleARN: "arn:aws:iam::1:role/r", CredentialDelegationMode: "vended"}
+	if _, err := c.CreateWarehouse(t.Context(), fs.URL(), "t", "default", s3); !errors.Is(err, errRoleWithSTSEndpoint) {
+		t.Errorf("CreateWarehouse: %v", err)
+	}
+	if err := c.UpdateWarehouseStorage(t.Context(), fs.URL(), "t", "id", s3); !errors.Is(err, errRoleWithSTSEndpoint) {
+		t.Errorf("UpdateWarehouseStorage: %v", err)
+	}
+}
+
+// AWS may have an STS endpoint of its own together with a role; an endpoint
+// without vending would be dropped, so it is refused.
+func TestSTSEndpointRules(t *testing.T) {
+	aws := core.S3Config{
+		Bucket: "b", StorageProvider: "aws", CredentialDelegationMode: "vended",
+		STSEndpoint: "https://sts.eu-central-1.amazonaws.com", AssumeRoleARN: "arn:aws:iam::1:role/r",
+	}
+	if _, _, err := buildStorageConfig(aws); err != nil {
+		t.Errorf("aws with endpoint and role: %v", err)
+	}
+	for _, mode := range []string{"remote-signing", "none"} {
+		s3 := core.S3Config{Bucket: "b", CredentialDelegationMode: mode, STSEndpoint: "http://127.0.0.1:8085/r2-sts"}
+		if _, _, err := buildStorageConfig(s3); !errors.Is(err, errSTSEndpointWithoutVending) {
+			t.Errorf("%s: %v", mode, err)
+		}
 	}
 }

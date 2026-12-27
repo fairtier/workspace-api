@@ -25,6 +25,10 @@ func TestWarehouseStorage(t *testing.T) {
 			in:   &managementv1.StorageProfileS3{Bucket: "b", Region: "auto", Endpoint: str("https://acct.r2.cloudflarestorage.com"), PathStyleAccess: &yes},
 			want: &core.WarehouseStorage{Bucket: "b", Region: "auto", Endpoint: "https://acct.r2.cloudflarestorage.com", PathStyleAccess: true, StorageProvider: "cloudflare-r2", CredentialDelegationMode: "remote-signing"},
 		},
+		"r2, vended through the signer": {
+			in:   &managementv1.StorageProfileS3{Bucket: "b", Region: "auto", Endpoint: str("https://acct.r2.cloudflarestorage.com"), StsEnabled: true, StsEndpoint: str("http://127.0.0.1:8085/r2-sts")},
+			want: &core.WarehouseStorage{Bucket: "b", Region: "auto", Endpoint: "https://acct.r2.cloudflarestorage.com", StorageProvider: "cloudflare-r2", CredentialDelegationMode: "vended", STSEndpoint: "http://127.0.0.1:8085/r2-sts"},
+		},
 		"s3-compat, no delegation": {
 			in:   &managementv1.StorageProfileS3{Bucket: "b", Region: "local", Endpoint: str("https://s3.example.com"), RemoteSigningEnabled: &no},
 			want: &core.WarehouseStorage{Bucket: "b", Region: "local", Endpoint: "https://s3.example.com", StorageProvider: "s3-compat", CredentialDelegationMode: "none"},

@@ -70,7 +70,7 @@ func (m *TransformationMirror) applyPendingDisplayName(ctx context.Context, cust
 		return nil
 	}
 	if displayNameProblem(display) != "" {
-		// Recorded before 0.86.0 from a file's padded display_name, which
+		// Recorded before 0.87.0 from a file's padded display_name, which
 		// the schema now refuses: the row keeps its name, and the next
 		// render writes that into the file.
 		m.setPendingDisplayName(ctx, id, "")

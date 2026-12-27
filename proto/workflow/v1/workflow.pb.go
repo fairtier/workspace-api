@@ -153,7 +153,7 @@ type Workflow struct {
 	// workspace-api 0.85.0; before, a workflow's was trimmed).
 	// No spaces or other whitespace at its start or end, and not whitespace
 	// only: a save that sends such a name is refused with INVALID_ARGUMENT and a
-	// ValidationErrors violation on "display_name" (since workspace-api 0.86.0;
+	// ValidationErrors violation on "display_name" (since workspace-api 0.87.0;
 	// a name stored before still reads, and the next save must fix it).
 	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The workflow's name: a lowercase DNS label

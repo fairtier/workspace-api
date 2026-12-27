@@ -7,7 +7,7 @@ import (
 
 // A display name — what the Console shows for a pipeline, transformation,
 // workflow, connection or warehouse — is kept exactly as written (since
-// 0.85.0), and so cannot start or end with whitespace (since 0.86.0): a name
+// 0.85.0), and so cannot start or end with whitespace (since 0.87.0): a name
 // that differs from another only in its padding ("Finance" and "Finance ")
 // would look like a duplicate, and one of spaces only would look empty. Every
 // write refuses it, the API's saves and a definition file's adopt, import and

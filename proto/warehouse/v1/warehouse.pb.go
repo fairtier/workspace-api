@@ -488,7 +488,7 @@ func (x *UpdateWarehouseRequest) GetStorageCredential() *StorageCredential {
 type UpdateWarehouseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The warehouse as stored, read back after the write: field for field what
-	// GetWarehouse by id then answers (since workspace-api 0.86.0; before, it
+	// GetWarehouse by id then answers (since workspace-api 0.87.0; before, it
 	// was the warehouse read before the write with the change applied).
 	Warehouse     *Warehouse `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -984,7 +984,7 @@ func (x *S3Config) GetStorageMode() string {
 type CreateWarehouseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The created warehouse as stored, read back after the write: field for
-	// field what GetWarehouse by id then answers (since workspace-api 0.86.0;
+	// field what GetWarehouse by id then answers (since workspace-api 0.87.0;
 	// before, a failed read-back answered with what was sent).
 	Warehouse     *Warehouse `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1046,7 +1046,7 @@ type Warehouse struct {
 	// No spaces or other whitespace at its start or end, and not whitespace
 	// only: a create or update that sends such a name is refused with
 	// INVALID_ARGUMENT and a ValidationErrors violation on "display_name"
-	// (since workspace-api 0.86.0; a name stored before still reads, and an
+	// (since workspace-api 0.87.0; a name stored before still reads, and an
 	// update that sends none, a credential rotation included, keeps it as
 	// stored).
 	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`

@@ -97,7 +97,7 @@ message UpdateWarehouseRequest {
 
 message UpdateWarehouseResponse {
   // The warehouse as stored, read back after the write: field for field what
-  // GetWarehouse by id then answers (since workspace-api 0.86.0; before, it
+  // GetWarehouse by id then answers (since workspace-api 0.87.0; before, it
   // was the warehouse read before the write with the change applied).
   Warehouse warehouse = 1;
 }
@@ -205,7 +205,7 @@ enum StorageProvider {
 
 message CreateWarehouseResponse {
   // The created warehouse as stored, read back after the write: field for
-  // field what GetWarehouse by id then answers (since workspace-api 0.86.0;
+  // field what GetWarehouse by id then answers (since workspace-api 0.87.0;
   // before, a failed read-back answered with what was sent).
   Warehouse warehouse = 1;
 }
@@ -227,7 +227,7 @@ message Warehouse {
   // No spaces or other whitespace at its start or end, and not whitespace
   // only: a create or update that sends such a name is refused with
   // INVALID_ARGUMENT and a ValidationErrors violation on "display_name"
-  // (since workspace-api 0.86.0; a name stored before still reads, and an
+  // (since workspace-api 0.87.0; a name stored before still reads, and an
   // update that sends none, a credential rotation included, keeps it as
   // stored).
   string display_name = 4;

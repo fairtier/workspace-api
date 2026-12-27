@@ -405,7 +405,7 @@ func (f *boxFixture) restart() {
 	}
 }
 
-// A display name waiting since before 0.86.0, from a file's padded
+// A display name waiting since before 0.87.0, from a file's padded
 // display_name, is not applied when the sweep gets to it: the
 // transformation keeps its name and stops waiting.
 func TestPaddedPendingDisplayNameIsDropped(t *testing.T) {

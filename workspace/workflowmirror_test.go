@@ -1176,7 +1176,7 @@ func TestWorkflowMirror_GuardAgentWorkflowWrite(t *testing.T) {
 	}
 }
 
-// A display name waiting since before 0.86.0 for its holder to go, from a
+// A display name waiting since before 0.87.0 for its holder to go, from a
 // file's padded display_name, is not applied: the workflow keeps its name.
 func TestWorkflowMirror_PaddedPendingDisplayNameIsDropped(t *testing.T) {
 	fx := newWorkflowMirrorFixture(t)

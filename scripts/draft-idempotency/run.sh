@@ -5,8 +5,10 @@
 #
 #   scripts/draft-idempotency/run.sh [drafts-dir] [slug ...]
 #
-# DLT_WORKER_IMAGE picks the worker; keep its default at the tag
-# workspace-gitops charts/dlt/values.yaml pins. Needs Docker and network
+# DLT_WORKER_IMAGE picks the worker; its default is the tag workspace-gitops
+# charts/dlt/values.yaml pins, and that repo's CI fails while they differ
+# (charts/dlt/tests/draft-check-image.sh reads the IMAGE= line below, so keep
+# its shape). Move it here first, then the pin there. Needs Docker and network
 # access (images, DuckDB extensions). Starts its own catalog and object store
 # and removes them, volumes included.
 set -euo pipefail

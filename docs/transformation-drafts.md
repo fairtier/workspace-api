@@ -42,15 +42,20 @@ tables dbt writes, partitioned or not. dlt-worker's `scripts/dbt-read-check`
 builds one model of each strategy and has every workspace reader check the
 result; a local run passed on dlt-worker 0.42.0 on 2026-12-27 (not in that
 script's results table). Before 0.23.0 only append worked,
-and the prompt said so. A table with delete files is not compacted by
-iceberg-maintenance, which is one more reason the prompt prefers `table`.
+and the prompt said so. Each delete+insert or merge run leaves position
+delete files that every reader plans over until iceberg-maintenance (0.15.0 and
+later) compacts the table, applying them and dropping the files; older images
+skip such tables. That is one more reason the prompt prefers `table`.
 
 ## The check that runs them
 
 `scripts/draft-idempotency/run.sh` (CI job "Drafts are safe to run twice")
 starts a local Lakekeeper, object store and token endpoint, and runs
 `check.py` inside the dlt-worker image (`DLT_WORKER_IMAGE`, by default the tag
-workspace-gitops `charts/dlt/values.yaml` pins; move them together). Every
+workspace-gitops `charts/dlt/values.yaml` pins). workspace-gitops CI holds the
+two equal (`charts/dlt/tests/draft-check-image.sh`, against this repo's
+`master`, also daily): when the worker moves, change the default here first,
+so this job builds the drafts on the new worker, then the pin there. Every
 build goes through the worker's own `build_project`, in the starter project a
 workspace seeds (`scripts/draft-idempotency/project/`). For each recorded
 draft it:

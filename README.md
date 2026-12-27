@@ -1342,17 +1342,29 @@ What is covered, and how:
   payload, whose `commits` list is cut to `[ui] FEED_MAX_COMMIT_NUM` (5 by
   default). A new branch or tag (`before` all zeros) brought what the
   default branch does not have (`not` the default branch), never the
-  history under it; the default branch made anew, or a new branch of a
-  repository whose default branch does not exist yet (Gitea makes the first
-  branch pushed to an empty repository its default), is walked from `after`
-  until a commit an earlier push brought (at most 1000 commits a push).
+  history under it (a failed lookup of the default branch is asked again
+  before a walk past it that failed is given up). The default branch made
+  anew brought what the ref's last tip did not have (`not` the tip its
+  last push recorded, kept past the retention sweep, so a recreated branch
+  is not credited with its pruned history); with no tip known, or the tip
+  gone from git, it is walked from `after` until a commit an earlier push
+  brought, and so is a new branch of a repository whose default branch
+  does not exist yet (Gitea makes the first branch pushed to an empty
+  repository its default). At most 1000 commits a push are listed.
   Each ref's last push is kept beside the rows (`git_push_heads`) and every
   delivery is compared with it: the same push again (Gitea's Resend) is
-  stored once; a push repeated after it was undone (A→B, B→A, A→B) adds no
-  row, since its commits already have one, but is the ref's last push; a
-  delivery whose `after` the last push already has (a late one, or an old
-  one sent again after its rows were pruned) only replaces feed rows of
-  the same push and moves nothing. Gitea does not retry a failed delivery,
+  stored once (the same range by another account, after an undo whose
+  delivery was missed, is no Resend: each head keeps who pushed it); a
+  push repeated after it was undone (A→B, B→A, A→B) adds no
+  row, since its commits already have one, but is a push of its own (below)
+  and the ref's last push; a delivery whose `after` the last push already
+  has (a late one, or an old one sent again after its rows were pruned)
+  only replaces feed rows of the same push and moves nothing. When Gitea
+  fails that comparison the delivery fails (taken as new, a late delivery
+  could move the ref's head back) and the push is filled in from the feed
+  at the next delivery to the ref, like any failed one (a failed first push
+  of a new ref is not: there is no head to compare with); only a head whose commit Gitea says is gone (a missed force-push,
+  then git's gc) lets the push be taken as new. Gitea does not retry a failed delivery,
   so a delivery whose `before` is not the last push's `after`, and which
   brings what that push did not have, shows pushes were missed. Their commits are listed too and attributed from the
   repository's activity feed (`GET /repos/{owner}/{repo}/activities/feeds`,
@@ -1365,16 +1377,36 @@ What is covered, and how:
   are not seen, and a gap whose listing fails (Gitea unreachable) is logged
   and lost: the delivery is still stored. A signed delivery that arrives
   after its push was filled in from the feed is preferred over the feed's
-  rows (and replaces them when they carry the same range). The pusher
-  records are kept as long as the change events (`AUDIT_RETENTION_DAYS`);
-  the last push of each ref is not pruned. `git_pushes` is append-only like
-  `audit_events` (below): a trigger refuses every delete outside the
-  retention sweep and every update but a signed delivery's replacement of a
-  feed row's pusher.
+  rows (and replaces them when they carry the same range). Pushes missed
+  between two deliveries that leave the ref where the first left it (B→A
+  and A→B both missed) are not seen.
 
-  Known limit: a push repeated after it was undone is not a row of its own,
-  so its commits keep the account that first pushed them, also when someone
-  else pushed them the second time.
+  **Every push.** `git_pushes` keeps one row per commit and range, so a
+  push repeated after it was undone has no row there, and its unique key
+  cannot change (its migrations are forward-only). Every push the workspace
+  takes in is also one row of `git_push_events`: each signed delivery
+  (not a Resend of the ref's last push), and each push a gap filled in from
+  the feed (one per feed entry, and one for the commits the feed did not
+  attribute), with its ref, range, pusher, source, delivery id and the time
+  it was received. A commit's pushes are the events whose range has a row
+  of the commit: A→B by alice, B→A by bob and A→B again by carol list both
+  alice and carol for B's commits. A late signed delivery is an event of
+  its own, never an update: it supersedes the newest feed event of its
+  range that names no account or the same one (which is then not read),
+  and replaces only such feed rows, so a feed entry of another account's
+  push of the same range keeps its account. A replay of a push the same
+  account's signed event already records, or of one whose range has no
+  stored rows (pruned, or a gap filled in over a wider range), adds none. The retention sweep keeps a row as long as an event
+  of its range is kept, so a later repeat still names its commits. The pushes 0.101.x to 0.103.x
+  recorded are events too (the migration makes one per push from
+  `git_pushes`); the repeats they did not record are not.
+
+  The pusher records are kept as long as the change events
+  (`AUDIT_RETENTION_DAYS`); the last push of each ref is not pruned.
+  `git_pushes` and `git_push_events` are append-only like `audit_events`
+  (below): a trigger refuses every delete outside the retention sweep, and
+  every update of `git_push_events`, and of `git_pushes` all but a signed
+  delivery's replacement of a feed row's pusher.
 
   The event row keeps a pusher only when it is final, a signed delivery of
   the push to the default branch; any other (a branch's push, a feed entry,
@@ -1383,7 +1415,11 @@ What is covered, and how:
   `list_changes`) fill it in from `git_pushes` as it is when they read. A
   pusher is the account that pushed the commit to the default branch when
   there is such a push (a merge pushed by someone else names them, not the
-  branch's author). Not used: a **server-side git hook**
+  branch's author), the earliest such. Beside it the readers list every
+  push of the commit (`pushes`: pusher, source, ref, time received; oldest
+  first, at most 20, the newest, `pushes_truncated` past that), read from
+  `git_push_events` whenever the trail is read, also for an event whose
+  pusher is final, since a later push of the commit may still come. Not used: a **server-side git hook**
   (`GITEA_PUSHER_NAME`), which needs site admin and `DISABLE_GIT_HOOKS=false`,
   which lets hook editors run code on the server. The ensure and the
   receiver assume one process serves the workspace (the chart runs one
@@ -1713,6 +1749,15 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.104.0 (every push is a row of its own, `git_push_events`, and the trail's
+readers list every pusher of a commit; § "The audit trail") adds
+`000036_git_push_events`: rolling back to 0.103.x is one down migration,
+then the older binary. The down keeps `git_push_events`, its rows and its
+append-only trigger (the trail's evidence, like `audit_events`); the older
+release never reads or prunes it, and lists only a commit's first pusher.
+Going up again makes an event for each push stored meanwhile, except the
+repeats 0.103.x did not record.
 
 0.103.0 (the push webhooks' hardening: one address per repository, checked
 before the body is read; repeated signature failures replace the hook;

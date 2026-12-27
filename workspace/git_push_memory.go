@@ -13,17 +13,40 @@ import (
 // row of the same push), each ref's head is kept beside the rows, and a
 // commit's pusher is its push to the default branch first, a signed
 // delivery before a feed entry, one that names the account before one that
-// does not, the earliest. Err, when set,
-// fails every call.
+// does not, the earliest. Every push is an event, read like the
+// database's (git_push_events: by range, a superseded feed event left out).
+// Err, when set, fails every call.
 type MemoryGitPushStore struct {
 	mu       sync.Mutex
 	rows     []GitPush
+	events   []memoryPushEvent
 	heads    map[string]GitPushHead
 	webhooks map[string]GitPushWebhook
 	Err      error
 }
 
 var _ GitPushStore = (*MemoryGitPushStore)(nil)
+
+// memoryPushEvent is a stored event; superseded, a feed event a late
+// signed delivery stands for.
+type memoryPushEvent struct {
+	GitPushEvent
+	superseded bool
+}
+
+// Events is a copy of every stored event that is read (not superseded),
+// oldest first.
+func (m *MemoryGitPushStore) Events() []GitPushEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []GitPushEvent
+	for _, e := range m.events {
+		if !e.superseded {
+			out = append(out, e.GitPushEvent)
+		}
+	}
+	return out
+}
 
 // Rows is a copy of every stored row, oldest first.
 func (m *MemoryGitPushStore) Rows() []GitPush {
@@ -57,7 +80,7 @@ func (m *MemoryGitPushStore) KnownGitPushCommits(_ context.Context, _, repo stri
 	return known, nil
 }
 
-func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows []GitPush, head GitPushHead) error {
+func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows []GitPush, events []GitPushEvent, head GitPushHead) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
@@ -70,6 +93,9 @@ func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows [
 			m.upgradeLocked(i, row)
 		}
 	}
+	for _, ev := range events {
+		m.events = append(m.events, memoryPushEvent{GitPushEvent: ev})
+	}
 	if head.Ref != "" {
 		if m.heads == nil {
 			m.heads = map[string]GitPushHead{}
@@ -79,26 +105,82 @@ func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows [
 	return nil
 }
 
-func (m *MemoryGitPushStore) UpgradeGitPushes(_ context.Context, _ string, rows []GitPush) error {
+func (m *MemoryGitPushStore) UpgradeGitPushes(_ context.Context, _ string, rows []GitPush, event GitPushEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
 		return m.Err
 	}
 	for _, row := range rows {
-		if i := m.indexLocked(row); i >= 0 {
+		if i := m.indexLocked(row); i >= 0 && samePusher(m.rows[i].PusherID, row.PusherID) {
 			m.upgradeLocked(i, row)
 		}
 	}
+	m.upgradeEventLocked(event)
 	return nil
 }
 
-// Prune deletes the rows received before t, as the retention sweep does;
-// the heads stay.
+// upgradeEventLocked adds a late signed delivery's event, as the database
+// does.
+func (m *MemoryGitPushStore) upgradeEventLocked(event GitPushEvent) {
+	if event.Source != GitPushFromWebhook {
+		return
+	}
+	feed, replay := m.openFeedLocked(event)
+	stored := slices.ContainsFunc(m.rows, func(r GitPush) bool {
+		return r.Repo == event.Repo && r.Ref == event.Ref && r.Before == event.Before && r.After == event.After
+	})
+	if replay || (feed < 0 && !stored) {
+		return // a replay, or one after the prune
+	}
+	if feed >= 0 {
+		m.events[feed].superseded = true
+	}
+	m.events = append(m.events, memoryPushEvent{GitPushEvent: event})
+}
+
+// openFeedLocked is the newest read feed event of event's range that names
+// no account or event's (-1 when none), and whether event's account has a
+// read signed event of the range already (a replay).
+func (m *MemoryGitPushStore) openFeedLocked(event GitPushEvent) (feed int, replay bool) {
+	feed = -1
+	for i, e := range m.events {
+		if e.superseded || !sameRange(e.GitPushEvent, event) {
+			continue
+		}
+		switch {
+		case e.Source == GitPushFromWebhook && e.PusherID == event.PusherID:
+			replay = true
+		case e.Source == GitPushFromFeed && samePusher(e.PusherID, event.PusherID):
+			feed = i
+		}
+	}
+	return feed, replay
+}
+
+// samePusher: a stored record that names no account (0), or the same one.
+func samePusher(stored, signed int64) bool {
+	return stored == 0 || stored == signed
+}
+
+// sameRange: both are pushes of one range of one ref.
+func sameRange(a, b GitPushEvent) bool {
+	return a.Repo == b.Repo && a.Ref == b.Ref && a.Before == b.Before && a.After == b.After
+}
+
+// Prune deletes the events received before t, and the rows received before
+// it that no remaining event of their range needs, as the retention sweep
+// does; the heads stay.
 func (m *MemoryGitPushStore) Prune(t time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.rows = slices.DeleteFunc(m.rows, func(r GitPush) bool { return r.ReceivedAt.Before(t) })
+	m.events = slices.DeleteFunc(m.events, func(e memoryPushEvent) bool { return e.ReceivedAt.Before(t) })
+	// A row an event of its range still needs (a later repeat) stays.
+	m.rows = slices.DeleteFunc(m.rows, func(r GitPush) bool {
+		return r.ReceivedAt.Before(t) && !slices.ContainsFunc(m.events, func(e memoryPushEvent) bool {
+			return e.Repo == r.Repo && e.Ref == r.Ref && e.Before == r.Before && e.After == r.After
+		})
+	})
 }
 
 // indexLocked is the stored row of row's push and commit, -1 when none.
@@ -134,7 +216,33 @@ func (m *MemoryGitPushStore) GitPushers(_ context.Context, _ string, commits []G
 			out[ref] = GitPusher{Login: r.PusherLogin, Source: r.Source, Final: r.DefaultBranch && r.Source == GitPushFromWebhook}
 		}
 	}
+	for ref, p := range out {
+		p.Pushes, p.PushesTruncated = m.pushesLocked(ref)
+		out[ref] = p
+	}
 	return out, nil
+}
+
+// pushesLocked are the events whose range has a row of ref's commit, oldest
+// first, at most GitPushesListed (the newest).
+func (m *MemoryGitPushStore) pushesLocked(ref GitCommitRef) ([]GitPushRecord, bool) {
+	var all []GitPushRecord
+	for _, e := range m.events {
+		if e.superseded || e.Repo != ref.Repo {
+			continue
+		}
+		if slices.ContainsFunc(m.rows, func(r GitPush) bool {
+			return r.Repo == e.Repo && r.SHA == ref.SHA && r.Ref == e.Ref && r.Before == e.Before && r.After == e.After
+		}) {
+			all = append(all, GitPushRecord{Login: e.PusherLogin, Source: e.Source, Ref: e.Ref, ReceivedAt: e.ReceivedAt})
+		}
+	}
+	// Stored in the order received; a stable sort keeps it among equals.
+	slices.SortStableFunc(all, func(a, b GitPushRecord) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+	if len(all) > GitPushesListed {
+		return all[len(all)-GitPushesListed:], true
+	}
+	return all, false
 }
 
 func (m *MemoryGitPushStore) GetGitPushWebhook(_ context.Context, _, repo string) (*GitPushWebhook, error) {

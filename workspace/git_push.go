@@ -82,6 +82,40 @@ type GitPush struct {
 	ReceivedAt time.Time
 }
 
+// GitPushEvent is one push the workspace took in (git_push_events): a
+// signed delivery, or a push a gap filled in from the activity feed. Unlike
+// the rows, which keep one per commit and range, a push repeated after it
+// was undone (A→B, B→A, A→B) is an event of its own, so every push is
+// attributable. A commit's pushes are the events whose range has a row of
+// the commit.
+type GitPushEvent struct {
+	Repo          string
+	Ref           string
+	Before        string
+	After         string
+	DefaultBranch bool
+	// PusherID and PusherLogin are 0 and "" when not known.
+	PusherID    int64
+	PusherLogin string
+	Source      string
+	// Delivery is the X-Gitea-Delivery id ("" for a feed event).
+	Delivery   string
+	ReceivedAt time.Time
+}
+
+// GitPushRecord is one push of a commit, as the trail's readers list it.
+type GitPushRecord struct {
+	// Login is "" when the record does not name the account.
+	Login      string
+	Source     string
+	Ref        string
+	ReceivedAt time.Time
+}
+
+// GitPushesListed is how many pushes of one commit the readers list at most:
+// the newest.
+const GitPushesListed = 20
+
 // GitPusher is who pushed one commit, as the record says.
 type GitPusher struct {
 	// Login is "" when the record does not name the account.
@@ -90,6 +124,11 @@ type GitPusher struct {
 	// Final: a signed delivery of the push to the default branch, which no
 	// later record replaces.
 	Final bool
+	// Pushes are every push of the commit (git_push_events), oldest first:
+	// at most GitPushesListed, the newest, and PushesTruncated when there
+	// were more.
+	Pushes          []GitPushRecord
+	PushesTruncated bool
 }
 
 // GitCommitRef names one commit of one repository.
@@ -119,6 +158,9 @@ type GitPushHead struct {
 	Before   string
 	After    string
 	Delivery string
+	// PusherID is the account that pushed it (0: not recorded): the same
+	// range again by another account is no redelivery.
+	PusherID int64
 }
 
 // GitPushStore keeps the pusher records and the webhooks' secrets.
@@ -130,13 +172,20 @@ type GitPushStore interface {
 	// KnownGitPushCommits returns which of shas a stored push of repo
 	// brought, on any ref.
 	KnownGitPushCommits(ctx context.Context, customerSlug, repo string, shas []string) (map[string]bool, error)
-	// RecordGitPushes stores the rows and sets the ref's head (a head with
-	// Ref "" leaves it) in one transaction; a row already stored is kept as
-	// it is, except that a signed row replaces a feed row of the same push.
-	RecordGitPushes(ctx context.Context, customerSlug string, rows []GitPush, head GitPushHead) error
+	// RecordGitPushes stores the rows and the events, and sets the ref's
+	// head (a head with Ref "" leaves it), in one transaction; a row
+	// already stored is kept as it is, except that a signed row replaces a
+	// feed row of the same push. Every event is added.
+	RecordGitPushes(ctx context.Context, customerSlug string, rows []GitPush, events []GitPushEvent, head GitPushHead) error
 	// UpgradeGitPushes replaces, with the signed rows, the feed rows of the
-	// same push, and adds none: a delivery older than the ref's head.
-	UpgradeGitPushes(ctx context.Context, customerSlug string, rows []GitPush) error
+	// same push that name no account or the same one, and adds none: a
+	// delivery older than the ref's head. The event is added unless the
+	// same account's signed event of its range is already read (a replay)
+	// or no row of its range is stored (pruned, or a gap filled in over a
+	// wider range); it
+	// supersedes the newest feed event of its range that names no account
+	// or the same one.
+	UpgradeGitPushes(ctx context.Context, customerSlug string, rows []GitPush, event GitPushEvent) error
 	GitPusherReader
 	// GetGitPushWebhook returns repo's webhook record, nil when none.
 	GetGitPushWebhook(ctx context.Context, customerSlug, repo string) (*GitPushWebhook, error)
@@ -147,7 +196,8 @@ type GitPushStore interface {
 // GitPusherReader says who pushed commits.
 type GitPusherReader interface {
 	// GitPushers returns, for each commit with a record, who pushed it:
-	// its push to the default branch first, the earliest such push.
+	// its push to the default branch first, the earliest such push; and
+	// every push of it, oldest first.
 	GitPushers(ctx context.Context, customerSlug string, commits []GitCommitRef) (map[GitCommitRef]GitPusher, error)
 }
 
@@ -177,6 +227,9 @@ type RepoPushHistoryClient interface {
 	ListRepoActivity(ctx context.Context, repo string, page, limit int) ([]RepoActivity, error)
 	// BranchExists reports whether repo has the branch.
 	BranchExists(ctx context.Context, repo, branch string) (bool, error)
+	// CommitExists reports whether repo has the commit; false, not an
+	// error, when Gitea answers that it does not.
+	CommitExists(ctx context.Context, repo, sha string) (bool, error)
 }
 
 // Delivery errors the handler answers by.
@@ -294,9 +347,12 @@ func (r *GitPushReceiver) receive(ctx context.Context, d GitPushDelivery) (strin
 	if err != nil {
 		return "", err
 	}
-	// The ref's last push again: a redelivery (Gitea's "Resend" gives it a
-	// new delivery id).
-	if known && head.Before == p.Before && head.After == p.After {
+	// The ref's last push again, by the same account: a redelivery
+	// (Gitea's "Resend" gives it a new delivery id). The same range pushed
+	// by another account, after an undo whose delivery was missed, is a
+	// push of its own. A head that names no account (none recorded) is
+	// taken for the same.
+	if known && head.Before == p.Before && head.After == p.After && (head.PusherID == 0 || head.PusherID == p.Pusher.ID) {
 		return gitPushDuplicate, nil
 	}
 	client, err := r.client(ctx)
@@ -317,8 +373,16 @@ func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClie
 	stale, err := r.olderThanHead(ctx, client, push, head, known)
 	if err != nil {
 		// The head's after may be gone (a missed force-push, then git's gc):
-		// failing here would leave the ref's record stuck. Taken as new.
-		r.warn(ctx, "push webhook: compare a push with the ref's last one; taken as new", push.Repo, err)
+		// failing then would leave the ref's record stuck, so the push is
+		// taken as new. Any other failure fails the delivery: taking it as
+		// new could move the head back to a late delivery's after; the
+		// next delivery to the ref fills the push in as a gap (unless
+		// this is a new ref's first push, which has no head to compare).
+		gone, gerr := r.commitGone(ctx, client, push.Repo, head.After)
+		if gerr != nil || !gone {
+			return "", fmt.Errorf("compare a push to %s with the ref's last one: %w", push.Repo, err)
+		}
+		r.warn(ctx, "push webhook: the ref's last push is gone from git; the push is taken as new", push.Repo, err)
 		stale = false
 	}
 	var rows []GitPush
@@ -327,11 +391,12 @@ func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClie
 			return "", err
 		}
 	}
-	shas, err := r.walk(ctx, client, push.Repo, push.After, push.Before, r.newRefBase(ctx, client, push, defaultBranch))
+	shas, err := r.walkPush(ctx, client, push, defaultBranch, head, known)
 	if err != nil {
 		return "", fmt.Errorf("list the commits of a push to %s: %w", push.Repo, err)
 	}
-	rows = append(rows, pushRows(push, shas)...)
+	own := pushRows(push, shas)
+	rows = append(rows, own...)
 	// What was gathered is stored even when the listing used up the
 	// delivery's time.
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPushStoreTimeout)
@@ -340,10 +405,39 @@ func (r *GitPushReceiver) record(ctx context.Context, client RepoPushHistoryClie
 		// A late delivery, or one replayed after its rows were pruned:
 		// it may replace what a gap filled in from the feed, and moves
 		// nothing (no gap is filled, the head stays).
-		return gitPushStale, r.Store.UpgradeGitPushes(storeCtx, r.Slug, rows)
+		return gitPushStale, r.Store.UpgradeGitPushes(storeCtx, r.Slug, rows, gitPushEvents(own)[0])
 	}
-	next := GitPushHead{Repo: push.Repo, Ref: push.Ref, Before: push.Before, After: push.After, Delivery: push.Delivery}
-	return gitPushStored, r.Store.RecordGitPushes(storeCtx, r.Slug, rows, next)
+	next := GitPushHead{Repo: push.Repo, Ref: push.Ref, Before: push.Before, After: push.After, Delivery: push.Delivery, PusherID: push.PusherID}
+	return gitPushStored, r.Store.RecordGitPushes(storeCtx, r.Slug, rows, gitPushEvents(rows), next)
+}
+
+// commitGone reports whether sha (a ref's last after or tip) is gone from
+// the repository.
+func (r *GitPushReceiver) commitGone(ctx context.Context, client RepoPushHistoryClient, repo, sha string) (bool, error) {
+	exists, err := client.CommitExists(ctx, repo, sha)
+	return !exists, err
+}
+
+// gitPushEvents are the pushes rows were gathered from, in the order they
+// first appear: the rows of one push share its range, its pusher and its
+// delivery (a gap's are one push per feed entry, and one for what the feed
+// did not attribute).
+func gitPushEvents(rows []GitPush) []GitPushEvent {
+	var out []GitPushEvent
+	seen := map[GitPushEvent]bool{}
+	for _, p := range rows {
+		ev := GitPushEvent{
+			Repo: p.Repo, Ref: p.Ref, Before: p.Before, After: p.After, DefaultBranch: p.DefaultBranch,
+			PusherID: p.PusherID, PusherLogin: p.PusherLogin, Source: p.Source, Delivery: p.Delivery,
+		}
+		if seen[ev] {
+			continue
+		}
+		seen[ev] = true
+		ev.ReceivedAt = p.ReceivedAt
+		out = append(out, ev)
+	}
+	return out
 }
 
 // olderThanHead reports whether push is older than the ref's head: its
@@ -365,24 +459,76 @@ func (r *GitPushReceiver) olderThanHead(ctx context.Context, client RepoPushHist
 	return len(shas) == 0, nil
 }
 
-// newRefBase is the commits API's not for a new ref other than the default
-// branch: the default branch, whose history it did not bring (others pushed
-// it, or it predates the webhook). "" for the default branch, which is
-// walked until a commit a stored push brought, and for a ref whose
-// repository has no default branch yet (a first push to an empty
-// repository): Gitea makes the first branch pushed the default, but a
-// payload may still name one that does not exist, and the commits API
-// fails on a not it cannot resolve.
-func (r *GitPushReceiver) newRefBase(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string) string {
-	if push.DefaultBranch || defaultBranch == "" || !isZeroSHA(push.Before) {
-		return ""
+// walkPush lists the commits push brought. A new ref other than the
+// default branch (before all zeros) brought what the default branch does
+// not have: its history others pushed, or it predates the webhook. The
+// default branch made anew brought what the ref's last known tip did not
+// have (git_push_heads, which the retention sweep keeps); with no tip, or
+// one gone from git, it is walked until a commit a stored push brought. So
+// is a new ref whose repository has no default branch yet (a first push to
+// an empty repository): Gitea makes the first branch pushed the default,
+// but a payload may still name one that does not exist, and the commits
+// API fails on a not it cannot resolve.
+func (r *GitPushReceiver) walkPush(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string, head GitPushHead, known bool) ([]string, error) {
+	switch {
+	case !isZeroSHA(push.Before):
+		return r.walk(ctx, client, push.Repo, push.After, push.Before, "")
+	case push.DefaultBranch || defaultBranch == "":
+		return r.walkFromTip(ctx, client, push, lastTip(head, known))
 	}
-	exists, err := client.BranchExists(ctx, push.Repo, defaultBranch)
-	if err == nil && !exists {
-		return ""
+	return r.walkPastDefault(ctx, client, push, defaultBranch)
+}
+
+// walkFromTip lists what a new ref brought past tip, its last known one;
+// with none, or one gone from git, until a known commit.
+func (r *GitPushReceiver) walkFromTip(ctx context.Context, client RepoPushHistoryClient, push GitPush, tip string) ([]string, error) {
+	if tip != "" {
+		shas, err := r.walk(ctx, client, push.Repo, push.After, tip, "")
+		if err == nil {
+			return shas, nil
+		}
+		// Walked until known only when the tip is gone from git: a
+		// failure of Gitea's would credit the ref's whole old history,
+		// pruned rows and all, to this pusher.
+		if gone, gerr := r.commitGone(ctx, client, push.Repo, tip); gerr != nil || !gone {
+			return nil, err
+		}
 	}
-	// Unknown (Gitea unreachable): the walk fails the same way.
-	return "refs/heads/" + defaultBranch
+	return r.walk(ctx, client, push.Repo, push.After, push.Before, "")
+}
+
+// walkPastDefault lists what a new branch brought that the default branch
+// does not have; until a known commit when the default branch does not
+// exist.
+func (r *GitPushReceiver) walkPastDefault(ctx context.Context, client RepoPushHistoryClient, push GitPush, defaultBranch string) ([]string, error) {
+	exists, lookupErr := client.BranchExists(ctx, push.Repo, defaultBranch)
+	if lookupErr == nil && !exists {
+		return r.walk(ctx, client, push.Repo, push.After, push.Before, "")
+	}
+	shas, err := r.walk(ctx, client, push.Repo, push.After, push.Before, "refs/heads/"+defaultBranch)
+	if err != nil && lookupErr != nil {
+		// The lookup failed, and so did the walk past the default branch:
+		// asked again, a default branch that does not exist is no reason
+		// to lose the push.
+		if exists, again := client.BranchExists(ctx, push.Repo, defaultBranch); again == nil && !exists {
+			return r.walk(ctx, client, push.Repo, push.After, push.Before, "")
+		}
+	}
+	return shas, err
+}
+
+// lastTip is the commit the ref last pointed at, as its head records it: a
+// deletion's before, else the head's after; "" when none is known.
+func lastTip(head GitPushHead, known bool) string {
+	switch {
+	case !known:
+		return ""
+	case isFullSHA(head.After) && !isZeroSHA(head.After):
+		return head.After
+	case isFullSHA(head.Before) && !isZeroSHA(head.Before):
+		return head.Before
+	}
+	return ""
 }
 
 // gitPushStoreTimeout bounds the write of a delivery's rows.
@@ -691,18 +837,29 @@ func FillGitPushers(ctx context.Context, store GitPusherReader, customerSlug str
 	for i := range events {
 		if ref, ok := pusherRef(&events[i]); ok {
 			if p, found := pushers[ref]; found {
-				events[i].Detail.Pusher, events[i].Detail.PusherSource = p.Login, p.Source
+				fillPusher(&events[i].Detail, p)
 			}
 		}
 	}
 }
 
-// pusherRef is the commit whose pusher a git event names: the newest it
+// fillPusher sets the record's pusher on d unless d's own is final
+// (foreignCommits stores only a signed push to the default branch), and
+// every push: a later one may have been added since.
+func fillPusher(d *AuditDetail, p GitPusher) {
+	if d.PusherSource == "" {
+		d.Pusher, d.PusherSource = p.Login, p.Source
+	}
+	d.Pushes, d.PushesTruncated = nil, p.PushesTruncated
+	for _, ps := range p.Pushes {
+		d.Pushes = append(d.Pushes, AuditPush{Pusher: ps.Login, Source: ps.Source, Ref: ps.Ref, ReceivedAt: ps.ReceivedAt})
+	}
+}
+
+// pusherRef is the commit whose pushers a git event names: the newest it
 // lists, in the repository of its file.
 func pusherRef(ev *AuditEvent) (GitCommitRef, bool) {
-	// A pusher stored with the event is final (foreignCommits stores only a
-	// signed push to the default branch); any other is read anew.
-	if ev.Actor.Kind != AuditActorGit || len(ev.Commits) == 0 || len(ev.Detail.Files) == 0 || ev.Detail.PusherSource != "" {
+	if ev.Actor.Kind != AuditActorGit || len(ev.Commits) == 0 || len(ev.Detail.Files) == 0 {
 		return GitCommitRef{}, false
 	}
 	return GitCommitRef{Repo: ev.Detail.Files[0].Repo, SHA: ev.Commits[0]}, true

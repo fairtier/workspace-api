@@ -707,9 +707,17 @@ type Detail struct {
 	// (a delivery that was missed, filled in from the repository's activity
 	// feed; with pusher empty, the feed hid the account, so the push is
 	// unverified). Empty: no push of the commit is known.
-	PusherSource  string `protobuf:"bytes,16,opt,name=pusher_source,json=pusherSource,proto3" json:"pusher_source,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PusherSource string `protobuf:"bytes,16,opt,name=pusher_source,json=pusherSource,proto3" json:"pusher_source,omitempty"`
+	// Every push known to have brought the newest listed commit, oldest
+	// first, pusher's among them: a push repeated after it was undone (A to
+	// B, B to A, A to B again, perhaps by another account) is one of its own,
+	// as is a push of the commit to another branch. At most 20, the newest;
+	// pushes_truncated when there were more. Empty when no push of the commit
+	// is known.
+	Pushes          []*Push `protobuf:"bytes,17,rep,name=pushes,proto3" json:"pushes,omitempty"`
+	PushesTruncated bool    `protobuf:"varint,18,opt,name=pushes_truncated,json=pushesTruncated,proto3" json:"pushes_truncated,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Detail) Reset() {
@@ -854,6 +862,96 @@ func (x *Detail) GetPusherSource() string {
 	return ""
 }
 
+func (x *Detail) GetPushes() []*Push {
+	if x != nil {
+		return x.Pushes
+	}
+	return nil
+}
+
+func (x *Detail) GetPushesTruncated() bool {
+	if x != nil {
+		return x.PushesTruncated
+	}
+	return false
+}
+
+// One push of a commit, as the workspace's Gitea reported it.
+type Push struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The Gitea account that pushed; empty when the record does not name it
+	// (a feed entry that hid the account: unverified).
+	Pusher string `protobuf:"bytes,1,opt,name=pusher,proto3" json:"pusher,omitempty"`
+	// "webhook" (a signed delivery) or "feed" (a missed delivery filled in
+	// from the repository's activity feed).
+	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	// The ref the push moved, for example refs/heads/main.
+	Ref string `protobuf:"bytes,3,opt,name=ref,proto3" json:"ref,omitempty"`
+	// When the workspace took the push in (RFC 3339): its delivery, or, for a
+	// push filled in from the feed, the next delivery to the ref.
+	ReceivedAt    string `protobuf:"bytes,4,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Push) Reset() {
+	*x = Push{}
+	mi := &file_audit_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Push) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Push) ProtoMessage() {}
+
+func (x *Push) ProtoReflect() protoreflect.Message {
+	mi := &file_audit_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Push.ProtoReflect.Descriptor instead.
+func (*Push) Descriptor() ([]byte, []int) {
+	return file_audit_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Push) GetPusher() string {
+	if x != nil {
+		return x.Pusher
+	}
+	return ""
+}
+
+func (x *Push) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Push) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *Push) GetReceivedAt() string {
+	if x != nil {
+		return x.ReceivedAt
+	}
+	return ""
+}
+
 type SecretField struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Field string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
@@ -866,7 +964,7 @@ type SecretField struct {
 
 func (x *SecretField) Reset() {
 	*x = SecretField{}
-	mi := &file_audit_proto_msgTypes[8]
+	mi := &file_audit_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +976,7 @@ func (x *SecretField) String() string {
 func (*SecretField) ProtoMessage() {}
 
 func (x *SecretField) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[8]
+	mi := &file_audit_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +989,7 @@ func (x *SecretField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretField.ProtoReflect.Descriptor instead.
 func (*SecretField) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{8}
+	return file_audit_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SecretField) GetField() string {
@@ -925,7 +1023,7 @@ type FileChange struct {
 
 func (x *FileChange) Reset() {
 	*x = FileChange{}
-	mi := &file_audit_proto_msgTypes[9]
+	mi := &file_audit_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -937,7 +1035,7 @@ func (x *FileChange) String() string {
 func (*FileChange) ProtoMessage() {}
 
 func (x *FileChange) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[9]
+	mi := &file_audit_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -950,7 +1048,7 @@ func (x *FileChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileChange.ProtoReflect.Descriptor instead.
 func (*FileChange) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{9}
+	return file_audit_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FileChange) GetRepo() string {
@@ -1013,7 +1111,7 @@ type SqlStatement struct {
 
 func (x *SqlStatement) Reset() {
 	*x = SqlStatement{}
-	mi := &file_audit_proto_msgTypes[10]
+	mi := &file_audit_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1025,7 +1123,7 @@ func (x *SqlStatement) String() string {
 func (*SqlStatement) ProtoMessage() {}
 
 func (x *SqlStatement) ProtoReflect() protoreflect.Message {
-	mi := &file_audit_proto_msgTypes[10]
+	mi := &file_audit_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1038,7 +1136,7 @@ func (x *SqlStatement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SqlStatement.ProtoReflect.Descriptor instead.
 func (*SqlStatement) Descriptor() ([]byte, []int) {
-	return file_audit_proto_rawDescGZIP(), []int{10}
+	return file_audit_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SqlStatement) GetKind() string {
@@ -1122,7 +1220,7 @@ const file_audit_proto_rawDesc = "" +
 	"\bResource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
-	"\x03uid\x18\x03 \x01(\tR\x03uid\"\x9b\x04\n" +
+	"\x03uid\x18\x03 \x01(\tR\x03uid\"\xee\x04\n" +
 	"\x06Detail\x12\x16\n" +
 	"\x06fields\x18\x01 \x03(\tR\x06fields\x12/\n" +
 	"\asecrets\x18\x02 \x03(\v2\x15.audit.v1.SecretFieldR\asecrets\x12*\n" +
@@ -1142,7 +1240,15 @@ const file_audit_proto_rawDesc = "" +
 	"\x04tool\x18\r \x01(\tR\x04tool\x12\x1c\n" +
 	"\ttruncated\x18\x0e \x01(\bR\ttruncated\x12\x16\n" +
 	"\x06pusher\x18\x0f \x01(\tR\x06pusher\x12#\n" +
-	"\rpusher_source\x18\x10 \x01(\tR\fpusherSource\"E\n" +
+	"\rpusher_source\x18\x10 \x01(\tR\fpusherSource\x12&\n" +
+	"\x06pushes\x18\x11 \x03(\v2\x0e.audit.v1.PushR\x06pushes\x12)\n" +
+	"\x10pushes_truncated\x18\x12 \x01(\bR\x0fpushesTruncated\"i\n" +
+	"\x04Push\x12\x16\n" +
+	"\x06pusher\x18\x01 \x01(\tR\x06pusher\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x10\n" +
+	"\x03ref\x18\x03 \x01(\tR\x03ref\x12\x1f\n" +
+	"\vreceived_at\x18\x04 \x01(\tR\n" +
+	"receivedAt\"E\n" +
 	"\vSecretField\x12\x14\n" +
 	"\x05field\x18\x01 \x01(\tR\x05field\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xbe\x01\n" +
@@ -1176,7 +1282,7 @@ func file_audit_proto_rawDescGZIP() []byte {
 	return file_audit_proto_rawDescData
 }
 
-var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_audit_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_audit_proto_goTypes = []any{
 	(*ListAuditEventsRequest)(nil),  // 0: audit.v1.ListAuditEventsRequest
 	(*ListAuditEventsResponse)(nil), // 1: audit.v1.ListAuditEventsResponse
@@ -1186,9 +1292,10 @@ var file_audit_proto_goTypes = []any{
 	(*Actor)(nil),                   // 5: audit.v1.Actor
 	(*Resource)(nil),                // 6: audit.v1.Resource
 	(*Detail)(nil),                  // 7: audit.v1.Detail
-	(*SecretField)(nil),             // 8: audit.v1.SecretField
-	(*FileChange)(nil),              // 9: audit.v1.FileChange
-	(*SqlStatement)(nil),            // 10: audit.v1.SqlStatement
+	(*Push)(nil),                    // 8: audit.v1.Push
+	(*SecretField)(nil),             // 9: audit.v1.SecretField
+	(*FileChange)(nil),              // 10: audit.v1.FileChange
+	(*SqlStatement)(nil),            // 11: audit.v1.SqlStatement
 }
 var file_audit_proto_depIdxs = []int32{
 	4,  // 0: audit.v1.ListAuditEventsResponse.events:type_name -> audit.v1.AuditEvent
@@ -1196,18 +1303,19 @@ var file_audit_proto_depIdxs = []int32{
 	5,  // 2: audit.v1.AuditEvent.actor:type_name -> audit.v1.Actor
 	6,  // 3: audit.v1.AuditEvent.resource:type_name -> audit.v1.Resource
 	7,  // 4: audit.v1.AuditEvent.detail:type_name -> audit.v1.Detail
-	8,  // 5: audit.v1.Detail.secrets:type_name -> audit.v1.SecretField
-	9,  // 6: audit.v1.Detail.files:type_name -> audit.v1.FileChange
-	10, // 7: audit.v1.Detail.sql:type_name -> audit.v1.SqlStatement
-	0,  // 8: audit.v1.AuditService.ListAuditEvents:input_type -> audit.v1.ListAuditEventsRequest
-	2,  // 9: audit.v1.AuditService.GetAuditEvent:input_type -> audit.v1.GetAuditEventRequest
-	1,  // 10: audit.v1.AuditService.ListAuditEvents:output_type -> audit.v1.ListAuditEventsResponse
-	3,  // 11: audit.v1.AuditService.GetAuditEvent:output_type -> audit.v1.GetAuditEventResponse
-	10, // [10:12] is the sub-list for method output_type
-	8,  // [8:10] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	9,  // 5: audit.v1.Detail.secrets:type_name -> audit.v1.SecretField
+	10, // 6: audit.v1.Detail.files:type_name -> audit.v1.FileChange
+	11, // 7: audit.v1.Detail.sql:type_name -> audit.v1.SqlStatement
+	8,  // 8: audit.v1.Detail.pushes:type_name -> audit.v1.Push
+	0,  // 9: audit.v1.AuditService.ListAuditEvents:input_type -> audit.v1.ListAuditEventsRequest
+	2,  // 10: audit.v1.AuditService.GetAuditEvent:input_type -> audit.v1.GetAuditEventRequest
+	1,  // 11: audit.v1.AuditService.ListAuditEvents:output_type -> audit.v1.ListAuditEventsResponse
+	3,  // 12: audit.v1.AuditService.GetAuditEvent:output_type -> audit.v1.GetAuditEventResponse
+	11, // [11:13] is the sub-list for method output_type
+	9,  // [9:11] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_audit_proto_init() }
@@ -1221,7 +1329,7 @@ func file_audit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_audit_proto_rawDesc), len(file_audit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

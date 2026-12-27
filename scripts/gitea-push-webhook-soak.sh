@@ -48,12 +48,15 @@ OWNER="$(user fairtier-admin all)"
 # charts/workspace-api/templates/gitea-user-job.yaml).
 API="$(user workspace-api write:repository)"
 PUSHER="$(user alice write:repository,write:user)"
+# A second writer, who repeats a push alice made and undid.
+SECOND="$(user bob write:repository)"
 api() { curl -fsS -o /dev/null -H "Authorization: token $1" -H 'Content-Type: application/json' -X "$2" -d "$4" "${URL}/api/v1$3"; }
 # workspace-api's own user is restricted on the box.
 api "$SITE" PATCH /admin/users/workspace-api '{"login_name":"workspace-api","source_id":0,"restricted":true}'
 api "$OWNER" POST /user/repos '{"name":"transformations","auto_init":true,"default_branch":"main"}'
 api "$OWNER" PUT /repos/fairtier-admin/transformations/collaborators/workspace-api '{"permission":"admin"}'
 api "$OWNER" PUT /repos/fairtier-admin/transformations/collaborators/alice '{"permission":"write"}'
+api "$OWNER" PUT /repos/fairtier-admin/transformations/collaborators/bob '{"permission":"write"}'
 # An empty repository, for the first push to a branch that is not the
 # default it was made with.
 api "$OWNER" POST /user/repos '{"name":"pipelines","auto_init":false,"default_branch":"main"}'
@@ -64,6 +67,7 @@ cd "$(dirname "$0")/.."
 # The owner stands for the customer's repository admin, who can change the
 # hook's secret on its settings page (signed in with the run's password).
 GITEA_PUSH_SOAK_URL="$URL" GITEA_PUSH_SOAK_TOKEN="$API" GITEA_PUSH_SOAK_PUSHER_TOKEN="$PUSHER" \
+GITEA_PUSH_SOAK_SECOND_TOKEN="$SECOND" \
 GITEA_PUSH_SOAK_ADMIN_PASSWORD="$PASSWORD" \
 GITEA_PUSH_SOAK_HOOK_URL="http://host.docker.internal:${HOOK_PORT}/webhooks/gitea/push" \
 GITEA_PUSH_SOAK_LISTEN="0.0.0.0:${HOOK_PORT}" \

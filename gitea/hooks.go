@@ -121,6 +121,24 @@ func (c *Client) DeleteHook(ctx context.Context, repo string, id int64) error {
 	return nil
 }
 
+// CommitExists reports whether repo has the commit: Gitea answers 404 for
+// one it does not (gone after a force-push and git's gc).
+func (c *Client) CommitExists(ctx context.Context, repo, sha string) (bool, error) {
+	path := fmt.Sprintf("/api/v1/repos/%s/%s/git/commits/%s?stat=false&verification=false&files=false",
+		Owner, url.PathEscape(repo), url.PathEscape(sha))
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &commit)
+	switch {
+	case isNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
+}
+
 // ListCommitRange lists one page of the commits reachable from head and not
 // from base (the commits API's sha and not), newest first.
 func (c *Client) ListCommitRange(ctx context.Context, repo, head, base string, page, limit int) ([]string, bool, error) {

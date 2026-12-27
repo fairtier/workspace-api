@@ -173,6 +173,29 @@ message Detail {
   // feed; with pusher empty, the feed hid the account, so the push is
   // unverified). Empty: no push of the commit is known.
   string pusher_source = 16;
+  // Every push known to have brought the newest listed commit, oldest
+  // first, pusher's among them: a push repeated after it was undone (A to
+  // B, B to A, A to B again, perhaps by another account) is one of its own,
+  // as is a push of the commit to another branch. At most 20, the newest;
+  // pushes_truncated when there were more. Empty when no push of the commit
+  // is known.
+  repeated Push pushes = 17;
+  bool pushes_truncated = 18;
+}
+
+// One push of a commit, as the workspace's Gitea reported it.
+message Push {
+  // The Gitea account that pushed; empty when the record does not name it
+  // (a feed entry that hid the account: unverified).
+  string pusher = 1;
+  // "webhook" (a signed delivery) or "feed" (a missed delivery filled in
+  // from the repository's activity feed).
+  string source = 2;
+  // The ref the push moved, for example refs/heads/main.
+  string ref = 3;
+  // When the workspace took the push in (RFC 3339): its delivery, or, for a
+  // push filled in from the feed, the next delivery to the ref.
+  string received_at = 4;
 }
 
 message SecretField {

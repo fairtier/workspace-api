@@ -280,6 +280,10 @@ func AuditEventToPB(ev *workspace.AuditEvent) *auditv1.AuditEvent {
 	if d.SQL != nil {
 		pd.Sql = &auditv1.SqlStatement{Kind: d.SQL.Kind, Bytes: int32(min(d.SQL.Bytes, 1<<30))}
 	}
+	for _, p := range d.Pushes {
+		pd.Pushes = append(pd.Pushes, &auditv1.Push{Pusher: p.Pusher, Source: p.Source, Ref: p.Ref, ReceivedAt: rfc3339(p.ReceivedAt)})
+	}
+	pd.PushesTruncated = d.PushesTruncated
 	pb.Detail = pd
 	return pb
 }

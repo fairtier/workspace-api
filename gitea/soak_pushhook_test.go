@@ -44,6 +44,7 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 		t.Skip("GITEA_PUSH_SOAK_URL not set (run scripts/gitea-push-webhook-soak.sh)")
 	}
 	token, pusherToken := os.Getenv("GITEA_PUSH_SOAK_TOKEN"), os.Getenv("GITEA_PUSH_SOAK_PUSHER_TOKEN")
+	secondToken := os.Getenv("GITEA_PUSH_SOAK_SECOND_TOKEN")
 	adminPassword := os.Getenv("GITEA_PUSH_SOAK_ADMIN_PASSWORD")
 	hookURL, listen := os.Getenv("GITEA_PUSH_SOAK_HOOK_URL"), os.Getenv("GITEA_PUSH_SOAK_LISTEN")
 	const repo = "transformations"
@@ -172,6 +173,9 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 		if r := by[s]; r.PusherLogin != "alice" || r.Source != workspace.GitPushFromFeed {
 			t.Errorf("missed commit %s: %+v", s[:8], r)
 		}
+		if got := pushLogins(t, store, repo, s); !slices.Equal(got, []string{"alice@feed"}) {
+			t.Errorf("missed commit %s: pushes %v, want the feed's one", s[:8], got)
+		}
 	}
 	if r := by[next]; r.PusherLogin != "alice" || r.Source != workspace.GitPushFromWebhook {
 		t.Errorf("delivered commit: %+v", r)
@@ -212,21 +216,40 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 		t.Errorf("after the hook was made again: %+v", r)
 	}
 
-	// A push repeated after it was undone (A→B, B→A by force, A→B again)
-	// is the ref's last push: the next one is no gap.
+	// A push repeated after it was undone (A→B by alice, B→A by force,
+	// A→B again by bob) is a push of its own, attributed to bob beside
+	// alice, and the ref's last push: the next one is no gap.
 	feedRows := countFeed(store)
 	a := git(t, wc, "rev-parse", "HEAD")
 	b := commit(t, wc, "rep1")
 	git(t, wc, "push", "-q", "origin", "main")
 	wait(http.StatusNoContent)
+	bc := clone(t, base, secondToken, repo)
 	git(t, wc, "reset", "-q", "--hard", a)
 	git(t, wc, "push", "-q", "-f", "origin", "main")
 	wait(http.StatusNoContent)
-	git(t, wc, "reset", "-q", "--hard", b)
-	git(t, wc, "push", "-q", "origin", "main")
+	git(t, bc, "push", "-q", "origin", b+":refs/heads/main")
 	wait(http.StatusNoContent)
+	git(t, wc, "pull", "-q", "--ff-only", "origin", "main")
 	if h, _, _ := store.GitPushHead(ctx, "soak", repo, "refs/heads/main"); h.Before != a || h.After != b {
 		t.Errorf("head after the repeat = %+v, want %s..%s", h, a[:8], b[:8])
+	}
+	if got := pushLogins(t, store, repo, b); !slices.Equal(got, []string{"alice@webhook", "bob@webhook"}) {
+		t.Errorf("the repeated push's commit: pushes %v, want alice's and bob's", got)
+	}
+	bRef := workspace.GitCommitRef{Repo: repo, SHA: b}
+	if p, _ := store.GitPushers(ctx, "soak", []workspace.GitCommitRef{bRef}); p[bRef].Login != "alice" || !p[bRef].Final {
+		t.Errorf("the repeated push's commit: pusher %+v, want alice's, final", p[bRef])
+	}
+
+	// The commit lookup the compare falls back on: Gitea answers a commit
+	// it does not have with a 404, which is no error.
+	history := gitea.NewPushHistoryClient(base, "workspace-api", token)
+	if ok, err := history.CommitExists(ctx, repo, b); !ok || err != nil {
+		t.Errorf("CommitExists(a commit it has) = %v, %v", ok, err)
+	}
+	if ok, err := history.CommitExists(ctx, repo, strings.Repeat("e", 40)); ok || err != nil {
+		t.Errorf("CommitExists(a commit it lacks) = %v, %v, want false and no error", ok, err)
 	}
 	commit(t, wc, "rep2")
 	git(t, wc, "push", "-q", "origin", "main")
@@ -250,6 +273,9 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 	if rows := store.Rows(); len(rows) != 0 {
 		t.Errorf("the resend after the prune stored %+v", rows)
 	}
+	if evs := store.Events(); len(evs) != 0 {
+		t.Errorf("the resend after the prune stored events %+v", evs)
+	}
 	if h, _, _ := store.GitPushHead(ctx, "soak", repo, "refs/heads/main"); h != headBefore {
 		t.Errorf("the resend moved the head: %+v, was %+v", h, headBefore)
 	}
@@ -258,6 +284,25 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 	wait(http.StatusNoContent)
 	if got := shas(store.Rows()); !slices.Equal(got, []string{fresh}) || countFeed(store) != 0 {
 		t.Errorf("after the resend: stored %v, want only the new push and no gap", got)
+	}
+
+	// The undo's delivery missed: alice A→B, B→A (missed), bob A→B. bob's
+	// is no Resend of the head, though its range is the head's.
+	a2 := git(t, wc, "rev-parse", "HEAD")
+	b2 := commit(t, wc, "undo-missed")
+	git(t, wc, "push", "-q", "origin", "main")
+	wait(http.StatusNoContent)
+	git(t, bc, "fetch", "-q", "origin")
+	down()
+	git(t, wc, "reset", "-q", "--hard", a2)
+	git(t, wc, "push", "-q", "-f", "origin", "main")
+	time.Sleep(3 * time.Second)
+	up()
+	git(t, bc, "push", "-q", "origin", b2+":refs/heads/main")
+	wait(http.StatusNoContent)
+	git(t, wc, "pull", "-q", "--ff-only", "origin", "main")
+	if got := pushLogins(t, store, repo, b2); !slices.Equal(got, []string{"alice@webhook", "bob@webhook"}) {
+		t.Errorf("a repeat after a missed undo: pushes %v, want alice's and bob's", got)
 	}
 
 	// The repository's admin changes the hook's secret in Gitea: every
@@ -329,6 +374,21 @@ type captured = struct {
 	path   string
 	header http.Header
 	body   []byte
+}
+
+// pushLogins is every push of one commit, as login@source.
+func pushLogins(t *testing.T, store *workspace.MemoryGitPushStore, repo, sha string) []string {
+	t.Helper()
+	ref := workspace.GitCommitRef{Repo: repo, SHA: sha}
+	p, err := store.GitPushers(context.Background(), "soak", []workspace.GitCommitRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, ps := range p[ref].Pushes {
+		out = append(out, ps.Login+"@"+ps.Source)
+	}
+	return out
 }
 
 // waitRecord waits for repo's webhook record to satisfy ok.

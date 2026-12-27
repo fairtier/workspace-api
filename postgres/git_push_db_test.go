@@ -38,7 +38,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 	}
 	mainHead := workspace.GitPushHead{Repo: "transformations", Ref: "refs/heads/main", Before: sha("1"), After: sha("a"), Delivery: "d2"}
 	for _, rows := range [][]workspace.GitPush{feature, main, main} {
-		if err := r.RecordGitPushes(ctx, slug, rows, workspace.GitPushHead{Repo: rows[0].Repo, Ref: rows[0].Ref, Before: rows[0].Before, After: rows[0].After, Delivery: rows[len(rows)-1].Delivery}); err != nil {
+		if err := r.RecordGitPushes(ctx, slug, rows, nil, workspace.GitPushHead{Repo: rows[0].Repo, Ref: rows[0].Ref, Before: rows[0].Before, After: rows[0].After, Delivery: rows[len(rows)-1].Delivery}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +53,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 		t.Error("a ref with no push has a head")
 	}
 	// Rows without a head leave it.
-	if err := r.RecordGitPushes(ctx, slug, nil, workspace.GitPushHead{}); err != nil {
+	if err := r.RecordGitPushes(ctx, slug, nil, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	known, err := r.KnownGitPushCommits(ctx, slug, "transformations", []string{sha("a"), sha("c")})
@@ -78,7 +78,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 	late.Source, late.PusherID, late.PusherLogin, late.Delivery = "webhook", 6, "carol", "d3"
 	extra := late
 	extra.SHA = sha("e")
-	if err := r.UpgradeGitPushes(ctx, slug, []workspace.GitPush{late, extra}); err != nil {
+	if err := r.UpgradeGitPushes(ctx, slug, []workspace.GitPush{late, extra}, workspace.GitPushEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	if known, _ := r.KnownGitPushCommits(ctx, slug, "transformations", []string{sha("e")}); known[sha("e")] {
@@ -94,7 +94,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 	// And a feed row never replaces a delivered one.
 	feed := late
 	feed.Source, feed.PusherLogin = "feed", "mallory"
-	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{feed}, workspace.GitPushHead{}); err != nil {
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{feed}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := r.GitPushers(ctx, slug, []workspace.GitCommitRef{ref}); p[ref].Login != "carol" {
@@ -107,7 +107,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 	// Append-only: no update but a feed row's upgrade, no delete or
 	// TRUNCATE but the sweep's.
 	gap := workspace.GitPush{Repo: "transformations", Ref: "refs/heads/main", Before: sha("1"), After: sha("a"), SHA: sha("c"), DefaultBranch: true, Source: "feed", ReceivedAt: old}
-	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{gap}, workspace.GitPushHead{}); err != nil {
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{gap}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
@@ -127,7 +127,7 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 
 	// Past retention the rows go; the heads stay.
 	fresh := workspace.GitPush{Repo: "transformations", Ref: "refs/heads/main", Before: sha("a"), After: sha("f"), SHA: sha("f"), DefaultBranch: true, PusherLogin: "alice", Source: "webhook", Delivery: "d4"}
-	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{fresh}, workspace.GitPushHead{}); err != nil {
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{fresh}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.PruneAuditEvents(ctx, workspace.AuditRetention{Days: 400}, time.Now()); err != nil {
@@ -166,6 +166,7 @@ func purgeGitPushes(t *testing.T, db *sql.DB, slug string) {
 	for _, q := range []string{
 		`SET LOCAL fairtier.audit_prune = 'on'`,
 		`DELETE FROM git_pushes WHERE customer_slug = '` + slug + `'`,
+		`DELETE FROM git_push_events WHERE customer_slug = '` + slug + `'`,
 		`DELETE FROM git_push_heads WHERE customer_slug = '` + slug + `'`,
 	} {
 		if _, err := tx.Exec(q); err != nil {
@@ -214,5 +215,217 @@ func TestGitPushWebhooks_SecretEncrypted(t *testing.T) {
 	}
 	if strings.Contains(stored, "second") {
 		t.Errorf("the secret is stored in the clear: %q", stored)
+	}
+}
+
+// Every push is an event (migration 000036): a push repeated by another
+// account is listed beside the first, a late signed delivery supersedes the
+// feed event of its range and a replay adds none, the table is append-only
+// but for the sweep, and the migration's backfill, run again, adds an event
+// only for a push that has none.
+func TestGitPushEvents_RecordReadPrune(t *testing.T) {
+	db := testDB(t)
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	r := &Repository{DB: db}
+	slug := fmt.Sprintf("ge-%d", time.Now().UnixNano())
+	t.Cleanup(func() { purgeGitPushes(t, db, slug) })
+	ctx := context.Background()
+	const repo, ref = "transformations", "refs/heads/main"
+	at := time.Now().AddDate(0, 0, -500)
+	push := func(before, after, login, source, delivery string, d time.Duration, shas ...string) ([]workspace.GitPush, workspace.GitPushEvent) {
+		ev := workspace.GitPushEvent{Repo: repo, Ref: ref, Before: before, After: after, DefaultBranch: true, PusherLogin: login, Source: source, Delivery: delivery, ReceivedAt: at.Add(d)}
+		if login != "" {
+			ev.PusherID = int64(len(login))
+		}
+		var rows []workspace.GitPush
+		for _, s := range shas {
+			rows = append(rows, workspace.GitPush{
+				Repo: repo, Ref: ref, Before: before, After: after, SHA: s, DefaultBranch: true,
+				PusherID: ev.PusherID, PusherLogin: login, Source: source, Delivery: delivery, ReceivedAt: ev.ReceivedAt,
+			})
+		}
+		return rows, ev
+	}
+	record := func(rows []workspace.GitPush, ev workspace.GitPushEvent) {
+		t.Helper()
+		if err := r.RecordGitPushes(ctx, slug, rows, []workspace.GitPushEvent{ev}, workspace.GitPushHead{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A→B by alice, B→A by bob, A→B by carol.
+	record(push(sha("a"), sha("b"), "alice", "webhook", "d1", 0, sha("b"), sha("c")))
+	record(push(sha("b"), sha("a"), "bob", "webhook", "d2", time.Second, ""))
+	record(push(sha("a"), sha("b"), "carol", "webhook", "d3", 2*time.Second, sha("b"), sha("c")))
+	// A gap's push, unverified, of D.
+	feedRows, feedEv := push(sha("b"), sha("d"), "", "feed", "", 3*time.Second, sha("d"))
+	record(feedRows, feedEv)
+
+	pushesOf := func(s string) ([]string, workspace.GitPusher) {
+		t.Helper()
+		c := workspace.GitCommitRef{Repo: repo, SHA: s}
+		p, err := r.GitPushers(ctx, slug, []workspace.GitCommitRef{c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, ps := range p[c].Pushes {
+			out = append(out, ps.Login+"@"+ps.Source+" "+ps.Ref)
+		}
+		return out, p[c]
+	}
+	if got, p := pushesOf(sha("c")); fmt.Sprint(got) != "[alice@webhook refs/heads/main carol@webhook refs/heads/main]" || p.Login != "alice" || p.PushesTruncated {
+		t.Errorf("c's pushes = %v (pusher %q), want alice's then carol's", got, p.Login)
+	}
+	// carol's delivery of B→D arrives late: it stands for the feed event,
+	// once; a replay of it, or of a push recorded signed, adds nothing.
+	lateRows, lateEv := push(sha("b"), sha("d"), "carol", "webhook", "d4", 4*time.Second, sha("d"))
+	for range 2 {
+		if err := r.UpgradeGitPushes(ctx, slug, lateRows, lateEv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replayRows, replayEv := push(sha("a"), sha("b"), "alice", "webhook", "d1", 5*time.Second, sha("b"), sha("c"))
+	if err := r.UpgradeGitPushes(ctx, slug, replayRows, replayEv); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pushesOf(sha("d")); fmt.Sprint(got) != "[carol@webhook refs/heads/main]" {
+		t.Errorf("d's pushes = %v, want only carol's signed one", got)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 5 {
+		t.Errorf("%d events (%v), want 5: four pushes and the late delivery", n, err)
+	}
+	// A feed entry of mallory's own push of a range: alice's late delivery
+	// of the same range keeps it, and its row.
+	malRows, malEv := push(sha("d"), sha("f"), "mallory", "feed", "", 6*time.Second, sha("f"))
+	record(malRows, malEv)
+	aliceRows, aliceEv := push(sha("d"), sha("f"), "alice", "webhook", "d6", 7*time.Second, sha("f"))
+	if err := r.UpgradeGitPushes(ctx, slug, aliceRows, aliceEv); err != nil {
+		t.Fatal(err)
+	}
+	if got, p := pushesOf(sha("f")); fmt.Sprint(got) != "[mallory@feed refs/heads/main alice@webhook refs/heads/main]" || p.Login != "mallory" {
+		t.Errorf("f's pushes = %v (pusher %q), want mallory's feed entry kept beside alice's", got, p.Login)
+	}
+	// Nor is a replay of a push whose rows are gone recorded.
+	goneRows, goneEv := push(sha("7"), sha("8"), "alice", "webhook", "d7", 8*time.Second, sha("8"))
+	if err := r.UpgradeGitPushes(ctx, slug, goneRows, goneEv); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 7 {
+		t.Errorf("%d events (%v), want 7", n, err)
+	}
+	// The head keeps who pushed it.
+	head := workspace.GitPushHead{Repo: repo, Ref: ref, Before: sha("a"), After: sha("b"), Delivery: "d3", PusherID: 5}
+	if err := r.RecordGitPushes(ctx, slug, nil, nil, head); err != nil {
+		t.Fatal(err)
+	}
+	if h, _, err := r.GitPushHead(ctx, slug, repo, ref); err != nil || h != head {
+		t.Errorf("head = %+v %v, want %+v", h, err, head)
+	}
+
+	// Append-only: no update, no delete or TRUNCATE but the sweep's.
+	for _, q := range []string{
+		`UPDATE git_push_events SET pusher_login = 'mallory' WHERE customer_slug = $1`,
+		`UPDATE git_push_events SET supersedes = id WHERE customer_slug = $1`,
+		`DELETE FROM git_push_events WHERE customer_slug = $1`,
+	} {
+		if _, err := db.ExecContext(ctx, q, slug); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Errorf("%s: err = %v, want refused as append-only", q, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `TRUNCATE git_push_events`); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Errorf("TRUNCATE: err = %v", err)
+	}
+
+	// The backfill: a push stored without an event (as 0.103 stored it, in
+	// a down period) gets one; the others none again.
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{{Repo: repo, Ref: "refs/heads/other", Before: sha("0"), After: sha("e"), SHA: sha("e"), PusherLogin: "dave", Source: "webhook", Delivery: "d5", ReceivedAt: at}}, nil, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	// And a feed push whose rows 0.103 upgraded to a signed delivery: the
+	// backfill's event supersedes the feed event.
+	upRows, upEv := push(sha("5"), sha("6"), "", "feed", "", 9*time.Second, sha("6"))
+	record(upRows, upEv)
+	if _, err := db.ExecContext(ctx, `UPDATE git_pushes SET source = 'webhook', pusher_id = 9, pusher_login = 'zed', delivery = 'd9'
+	    WHERE customer_slug = $1 AND sha = $2`, slug, sha("6")); err != nil {
+		t.Fatal(err)
+	}
+	up, err := migrations.ReadFile("migrations/000036_git_push_events.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, string(up)); err != nil {
+		t.Fatalf("the up migration again: %v", err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 10 {
+		t.Errorf("after the backfill: %d events (%v), want 10", n, err)
+	}
+	if got, _ := pushesOf(sha("6")); fmt.Sprint(got) != "[zed@webhook refs/heads/main]" {
+		t.Errorf("an upgraded feed push after the backfill: %v, want only the signed one", got)
+	}
+	c := workspace.GitCommitRef{Repo: repo, SHA: sha("e")}
+	if p, _ := r.GitPushers(ctx, slug, []workspace.GitCommitRef{c}); len(p[c].Pushes) != 1 || p[c].Pushes[0].Login != "dave" {
+		t.Errorf("e's pushes after the backfill = %+v", p[c].Pushes)
+	}
+
+	// The up again sets each head's pusher from its push's event.
+	if h, _, _ := r.GitPushHead(ctx, slug, repo, ref); h.PusherID != 5 {
+		t.Errorf("head after the up again = %+v, want carol's push (d3)", h)
+	}
+
+	// Past retention the events go with the rows, but a row an event of
+	// its range still needs (a repeat inside the retention) stays.
+	repeat := workspace.GitPushEvent{Repo: repo, Ref: ref, Before: sha("a"), After: sha("b"), PusherLogin: "erin", Source: "webhook", Delivery: "d8", ReceivedAt: time.Now()}
+	if err := r.RecordGitPushes(ctx, slug, nil, []workspace.GitPushEvent{repeat}, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PruneAuditEvents(ctx, workspace.AuditRetention{Days: 400}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pushesOf(sha("c")); fmt.Sprint(got) != "[erin@webhook refs/heads/main]" {
+		t.Errorf("after the prune: c's pushes = %v, want the repeat's, its rows kept", got)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_pushes WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 2 {
+		t.Errorf("after the prune: %d rows (%v), want the two of the repeat's range", n, err)
+	}
+	if _, err := r.PruneAuditEvents(ctx, workspace.AuditRetention{Days: 400}, time.Now().AddDate(0, 0, 401)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM git_push_events WHERE customer_slug = $1`, slug).Scan(&n); err != nil || n != 0 {
+		t.Errorf("after the prune: %d events (%v)", n, err)
+	}
+}
+
+// At most GitPushesListed pushes of a commit are read, the newest, and the
+// reader says there were more.
+func TestGitPushEvents_ListsTheNewest(t *testing.T) {
+	db := testDB(t)
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	r := &Repository{DB: db}
+	slug := fmt.Sprintf("gl-%d", time.Now().UnixNano())
+	t.Cleanup(func() { purgeGitPushes(t, db, slug) })
+	ctx := context.Background()
+	row := workspace.GitPush{Repo: "rill", Ref: "refs/heads/main", Before: sha("1"), After: sha("2"), SHA: sha("2"), DefaultBranch: true, PusherLogin: "p0", Source: "webhook"}
+	var events []workspace.GitPushEvent
+	at := time.Now()
+	for i := range workspace.GitPushesListed + 3 {
+		events = append(events, workspace.GitPushEvent{Repo: row.Repo, Ref: row.Ref, Before: row.Before, After: row.After, PusherLogin: fmt.Sprintf("p%d", i), Source: "webhook", ReceivedAt: at.Add(time.Duration(i) * time.Second)})
+	}
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{row}, events, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	c := workspace.GitCommitRef{Repo: row.Repo, SHA: row.SHA}
+	p, err := r.GitPushers(ctx, slug, []workspace.GitCommitRef{c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := p[c]
+	if len(got.Pushes) != workspace.GitPushesListed || !got.PushesTruncated || got.Pushes[0].Login != "p3" ||
+		got.Pushes[len(got.Pushes)-1].Login != fmt.Sprintf("p%d", workspace.GitPushesListed+2) {
+		t.Errorf("pushes = %d (truncated %v) from %q", len(got.Pushes), got.PushesTruncated, got.Pushes[0].Login)
 	}
 }

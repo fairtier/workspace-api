@@ -406,6 +406,9 @@ func run() error {
 		ClientSecret: ws.OIDCClientSecret,
 		Org:          ws.CasdoorOrg,
 	}
+	// Only an administrator adds, changes, removes or rotates a catalog
+	// service account: its credentials go to whoever does.
+	lakekeeperUserSvc.Members = pipelineSvc.Members
 	// Out-of-band failure alerts, beside the in-app notification: the
 	// workspace's own failure webhook (set in the Console by an
 	// administrator; nothing is sent while none is set) and, on a hosted
@@ -578,6 +581,9 @@ func run() error {
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
+	// Service accounts made before 0.97 issue week-long tokens: shorten
+	// them once, retrying while Casdoor is not up yet.
+	go lakekeeperUserSvc.ConvergeTokenLifetimesOnce(ctx, ws, time.Minute)
 	go workspace.SweepExpiredSourceTests(ctx, repo, loadDurationEnv("SOURCE_TEST_SWEEP_INTERVAL", 15*time.Minute), logger)
 	if googleOAuth != nil {
 		// This binary now mints grants, so it inherits the abandoned-grant

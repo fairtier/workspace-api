@@ -33,6 +33,7 @@ func usersFixture() (*workspace.LakekeeperUserService, *mockLakekeeperClient, ma
 	}
 	svc := &workspace.LakekeeperUserService{
 		Workspaces: &mockResolver{ws: ws},
+		Members:    adminCaller(),
 		CasdoorApps: &mockCasdoorAppManager{listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
 			return []core.CasdoorApp{{Name: "lk-acme-jane", ClientID: "jane-client"}, {Name: "acme-console", ClientID: "c"}}, nil
 		}},

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fairtier/workspace-api/core"
 )
@@ -29,6 +30,12 @@ import (
 // at the feature boundary too.
 var ErrLakekeeperUsersUnavailable = errors.New("service account management is not available for this workspace")
 
+// ErrServiceAccountNotAdmin refuses a change to a service account (add,
+// update, remove, rotate) to a caller who does not administer the
+// workspace: an account's credentials, an admin-role one's included, are
+// handed to whoever makes or rotates it.
+var ErrServiceAccountNotAdmin = errors.New("only a workspace administrator can add, change, remove or rotate a catalog service account")
+
 // LakekeeperUserService orchestrates user management across Casdoor and Lakekeeper.
 type LakekeeperUserService struct {
 	Workspaces  Resolver
@@ -41,7 +48,11 @@ type LakekeeperUserService struct {
 	Lakekeeper     LakekeeperClient
 	Tokens         TokenProvider
 	Audiences      AudienceUpdater
-	Logger         *slog.Logger
+	// Members says who administers the workspace (LookupRole): only an
+	// administrator adds, updates, removes or rotates a service account.
+	// Nil refuses every change as unavailable; reads need no role.
+	Members MemberDirectory
+	Logger  *slog.Logger
 
 	// writes serializes UpdateUser, RotateUserSecret and RemoveUser: their
 	// version is checked against a read of Casdoor and Lakekeeper, which no
@@ -185,12 +196,11 @@ func lakekeeperID(appName string) string {
 
 // AddUser creates a per-user Casdoor application and registers it in Lakekeeper with the given role on the specified warehouse.
 func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserID, name, role, warehouseName string) (*LakekeeperUserResult, error) {
-	if err := validateRole(role); err != nil {
+	ws, err := s.adminWorkspace(ctx, callerID)
+	if err != nil {
 		return nil, err
 	}
-
-	ws, err := s.usersWorkspace(ctx, callerID)
-	if err != nil {
+	if err := validateRole(role); err != nil {
 		return nil, err
 	}
 	if err := validateUserName(ws.Slug, name); err != nil {
@@ -412,10 +422,24 @@ func (s *LakekeeperUserService) usersWorkspace(ctx context.Context, callerID cor
 	return ws, nil
 }
 
-// userWorkspace is usersWorkspace for a change to userID, which must be one
+// adminWorkspace is usersWorkspace for a change, which only a workspace
+// administrator may make (ErrServiceAccountNotAdmin otherwise, or
+// ErrMembersUnavailable when the directory cannot say).
+func (s *LakekeeperUserService) adminWorkspace(ctx context.Context, callerID core.UserID) (*Workspace, error) {
+	ws, err := s.usersWorkspace(ctx, callerID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireAdminRole(ctx, s.Members, s.Logger, callerID, ErrServiceAccountNotAdmin); err != nil {
+		return nil, err
+	}
+	return ws, nil
+}
+
+// userWorkspace is adminWorkspace for a change to userID, which must be one
 // of the workspace's own service accounts (core.ErrUserNotFound otherwise).
 func (s *LakekeeperUserService) userWorkspace(ctx context.Context, callerID core.UserID, userID string) (*Workspace, error) {
-	ws, err := s.usersWorkspace(ctx, callerID)
+	ws, err := s.adminWorkspace(ctx, callerID)
 	if err != nil {
 		return nil, err
 	}
@@ -461,14 +485,14 @@ func (s *LakekeeperUserService) GetUser(ctx context.Context, callerID core.UserI
 // always assigned and every other warehouse's taken, also when the read
 // already shows the target, so a role left behind elsewhere goes.
 func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.UserID, userID, role, warehouseName string, pre Precondition) (*LakekeeperUserResult, error) {
+	ws, err := s.userWorkspace(ctx, callerID, userID)
+	if err != nil {
+		return nil, err
+	}
 	if role != "" {
 		if err := validateRole(role); err != nil {
 			return nil, err
 		}
-	}
-	ws, err := s.userWorkspace(ctx, callerID, userID)
-	if err != nil {
-		return nil, err
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -494,7 +518,8 @@ func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.Us
 // time the new secret is shown). Casdoor keeps one secret per application,
 // so the old one stops working the moment the new one is stored: there is
 // no overlap. Access tokens already issued with the old one stay valid
-// until they expire (Lakekeeper checks a token's signature, not Casdoor).
+// until they expire (core.ServiceAccountTokenHours; Lakekeeper checks a
+// token's signature, not Casdoor).
 // The id, client id, role and warehouse stay; the version moves. pre must
 // be its version (*ErrVersionConflict otherwise), so two people rotating at
 // once cannot both be shown a secret only one of them holds.
@@ -521,6 +546,62 @@ func (s *LakekeeperUserService) RotateUserSecret(ctx context.Context, callerID c
 	u.ClientSecret = secret
 	u.Version = lakekeeperUserVersion(*u, secretDigest(ws, secret))
 	return u, nil
+}
+
+// ConvergeTokenLifetimes gives every service account of ws whose tokens
+// live other than core.ServiceAccountTokenHours that lifetime, writing only
+// that column of its application, and returns how many it changed. Accounts
+// made before the lifetime was shortened issued week-long tokens; nothing
+// else about them changes (their client, secret, role and version stay).
+// Idempotent: a second pass changes nothing.
+func (s *LakekeeperUserService) ConvergeTokenLifetimes(ctx context.Context, ws *Workspace) (int, error) {
+	if err := s.checkAvailable(ws); err != nil {
+		return 0, err
+	}
+	apps, err := s.casdoorAppsFor(ws).ListApps(ctx, ws.CasdoorOrg)
+	if err != nil {
+		return 0, fmt.Errorf("list casdoor apps: %w", err)
+	}
+	changed := 0
+	for _, a := range apps {
+		if !isDataPlatformApp(ws.Slug, a.Name) || a.TokenLifetimeHours == core.ServiceAccountTokenHours {
+			continue
+		}
+		err := s.casdoorAppsFor(ws).SetAppTokenLifetime(ctx, ws.CasdoorOrg, a.Name, core.ServiceAccountTokenHours)
+		switch {
+		case errors.Is(err, core.ErrUserNotFound):
+			continue // removed meanwhile
+		case err != nil:
+			return changed, fmt.Errorf("set token lifetime of %s: %w", a.Name, err)
+		}
+		changed++
+		if s.Logger != nil {
+			s.Logger.InfoContext(ctx, "service account token lifetime shortened", "account", a.Name,
+				"from_hours", a.TokenLifetimeHours, "to_hours", core.ServiceAccountTokenHours)
+		}
+	}
+	return changed, nil
+}
+
+// ConvergeTokenLifetimesOnce runs ConvergeTokenLifetimes until one pass
+// succeeds, waiting retry after a failed one (Casdoor may start after this
+// process), or until ctx ends. A workspace that manages no service accounts
+// has nothing to converge.
+func (s *LakekeeperUserService) ConvergeTokenLifetimesOnce(ctx context.Context, ws *Workspace, retry time.Duration) {
+	for {
+		_, err := s.ConvergeTokenLifetimes(ctx, ws)
+		if err == nil || errors.Is(err, ErrCustomerNotProvisioned) || errors.Is(err, ErrLakekeeperUsersUnavailable) {
+			return
+		}
+		if s.Logger != nil {
+			s.Logger.WarnContext(ctx, "shorten service account token lifetimes; retrying", "error", err, "retry", retry)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+	}
 }
 
 // moveRole gives the principal role on the named warehouse and takes every

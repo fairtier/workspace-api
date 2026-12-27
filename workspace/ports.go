@@ -54,6 +54,10 @@ type CasdoorAppManager interface {
 	// provider stores the new one (the old one no longer works).
 	// core.ErrUserNotFound when there is no such application.
 	SetAppSecret(ctx context.Context, org, name, secret string) error
+	// SetAppTokenLifetime sets how many hours the access tokens the
+	// application issues live, keeping everything else about it.
+	// core.ErrUserNotFound when there is no such application.
+	SetAppTokenLifetime(ctx context.Context, org, name string, hours float64) error
 }
 
 // AudienceUpdater manages the Lakekeeper OIDC audience list in Kubernetes

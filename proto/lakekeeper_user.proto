@@ -6,7 +6,14 @@ option go_package = "github.com/fairtier/workspace-api/proto/lakekeeper_user/v1;
 
 // LakekeeperUserService manages data platform service accounts. Each service
 // account is backed by a Casdoor OIDC application and granted access to the
-// customer's Lakekeeper warehouse. All RPCs require JWT authentication.
+// customer's Lakekeeper warehouse. All RPCs require a person's sign-in (never
+// an access token). Any member may read (ListUsers, GetUser: never a
+// secret); since workspace-api 0.97.0 only a workspace administrator may add,
+// update, remove or rotate one (the role MemberService.WhoAmI reports), and
+// anyone else is refused with PERMISSION_DENIED (UNAVAILABLE when the
+// workspace cannot ask its member directory). A service account's access
+// tokens live one hour (since 0.97.0; seven days before): its holder uses the
+// client_credentials grant and fetches a new one when one expires.
 service LakekeeperUserService {
   // AddUser creates a new data platform service account with the specified role
   // and warehouse access. Returns OAuth2 client credentials (the client_secret
@@ -36,8 +43,8 @@ service LakekeeperUserService {
   // the old one stops working when the new one is stored (the identity
   // provider keeps one secret per client, so there is no overlap). The id,
   // the client id, the role and the warehouse stay. Access tokens already
-  // issued with the old secret stay valid until they expire. Moves the
-  // account's version.
+  // issued with the old secret stay valid until they expire (at most an
+  // hour). Moves the account's version.
   rpc RotateUserSecret(RotateUserSecretRequest) returns (RotateUserSecretResponse) {}
 }
 

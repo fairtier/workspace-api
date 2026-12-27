@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -33,6 +34,10 @@ type mockCasdoorAppManager struct {
 	// setSecretFn, when set, answers SetAppSecret; secrets records each call.
 	setSecretFn func(org, name, secret string) error
 	secrets     []string
+	// setLifetimeFn, when set, answers SetAppTokenLifetime; lifetimes
+	// records each call ("name=hours").
+	setLifetimeFn func(org, name string, hours float64) error
+	lifetimes     []string
 }
 
 func (m *mockCasdoorAppManager) SetAppSecret(_ context.Context, org, name, secret string) error {
@@ -41,6 +46,20 @@ func (m *mockCasdoorAppManager) SetAppSecret(_ context.Context, org, name, secre
 		return m.setSecretFn(org, name, secret)
 	}
 	return nil
+}
+
+func (m *mockCasdoorAppManager) SetAppTokenLifetime(_ context.Context, org, name string, hours float64) error {
+	m.lifetimes = append(m.lifetimes, fmt.Sprintf("%s=%g", name, hours))
+	if m.setLifetimeFn != nil {
+		return m.setLifetimeFn(org, name, hours)
+	}
+	return nil
+}
+
+// adminCaller is a member directory in which "caller" administers the
+// workspace.
+func adminCaller() *workspace.StaticMemberDirectory {
+	return &workspace.StaticMemberDirectory{Members: []workspace.Member{{Subject: "caller", Admin: true}}}
 }
 
 func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name string) (*core.CasdoorApp, error) {
@@ -153,6 +172,7 @@ func TestAddUser_NilAudienceUpdater(t *testing.T) {
 
 	svc := &workspace.LakekeeperUserService{
 		Workspaces:  &mockResolver{ws: ws},
+		Members:     adminCaller(),
 		CasdoorApps: &mockCasdoorAppManager{},
 		Tokens:      &mockTokenProvider{},
 		Lakekeeper:  &mockLakekeeperClient{},
@@ -187,6 +207,7 @@ func TestLakekeeperUsers_UnavailableWithoutOIDCCredentials(t *testing.T) {
 		lakekeeper := &mockLakekeeperClient{}
 		return &workspace.LakekeeperUserService{
 			Workspaces:  &mockResolver{ws: ws},
+			Members:     adminCaller(),
 			CasdoorApps: casdoor,
 			Tokens:      &mockTokenProvider{},
 			Lakekeeper:  lakekeeper,
@@ -230,6 +251,7 @@ func TestLakekeeperUsers_UnavailableWithoutOIDCCredentials(t *testing.T) {
 		ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "customer-acme"}
 		svc := &workspace.LakekeeperUserService{
 			Workspaces:  &mockResolver{ws: ws},
+			Members:     adminCaller(),
 			CasdoorApps: &mockCasdoorAppManager{},
 			Tokens:      &mockTokenProvider{},
 			Lakekeeper:  &mockLakekeeperClient{},
@@ -268,6 +290,7 @@ func TestRemoveUser_RejectsForeignAppNames(t *testing.T) {
 			}
 			svc := &workspace.LakekeeperUserService{
 				Workspaces:  &mockResolver{ws: ws},
+				Members:     adminCaller(),
 				CasdoorApps: casdoor,
 				Tokens:      &mockTokenProvider{},
 				Lakekeeper:  lakekeeper,
@@ -304,6 +327,7 @@ func TestRemoveUser_OwnNamespace(t *testing.T) {
 	}
 	svc := &workspace.LakekeeperUserService{
 		Workspaces:  &mockResolver{ws: ws},
+		Members:     adminCaller(),
 		CasdoorApps: casdoor,
 		Tokens:      &mockTokenProvider{},
 		Lakekeeper:  lakekeeper,
@@ -334,6 +358,7 @@ func TestListUsers_WarehousePerUser(t *testing.T) {
 
 	svc := &workspace.LakekeeperUserService{
 		Workspaces: &mockResolver{ws: ws},
+		Members:    adminCaller(),
 		CasdoorApps: &mockCasdoorAppManager{
 			listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
 				return []core.CasdoorApp{

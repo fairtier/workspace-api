@@ -1046,7 +1046,7 @@ either direction; an older worker ignores it and reads with `sqlalchemy`.
 
 A `sql_database` pipeline names its database one of two ways, never both:
 
-- **In the definition** (since 0.79.0): `host` and `username`
+- **In the definition** (since 0.80.0): `host` and `username`
   (required together; the others need `host`), `port` (5432 when absent),
   `database` (the user's default when absent) and `sslmode` (libpq's:
   `disable` … `verify-full`) in `source_config`, so they are in the pipeline

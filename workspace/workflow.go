@@ -285,6 +285,9 @@ type WorkflowRepository interface {
 	// is *ErrInvalidWorkflow, and nothing is written. A run not recorded yet
 	// is accepted (the worker reports the two in no fixed order); the reads
 	// join a step's pipeline run only when it is the step's pipeline's.
+	// A report of a pending or running run whose row is already finished
+	// (success, failed) is ErrRunFinished, and nothing is written: a late
+	// progress report never moves a run back.
 	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) error
 	// ClaimWorkflowRunFailure is PipelineRepository's
 	// ClaimPipelineRunFailure for workflow runs: true at most once per
@@ -297,6 +300,16 @@ type WorkflowRepository interface {
 	// ListRunningWorkflowRuns returns the workspace's runs whose status is
 	// "running", with their step runs, for the stuck-run sweep to judge.
 	ListRunningWorkflowRuns(ctx context.Context, customerSlug string) ([]WorkflowRun, error)
+	// FailStuckWorkflowRun is the stuck-run sweep's write, atomic like the
+	// pipeline and transformation sweeps' conditional UPDATEs: under the
+	// run's row lock it reads the run again with its step runs and, only if
+	// it is still "running", hands that state to fail. fail returns false
+	// when the run is no longer stuck; otherwise it has turned the run into
+	// its failed form, which is written in the same transaction. A report
+	// that landed after the sweep's list (a success, a step transition) is
+	// what fail judges, never overwritten. It returns the failed run, or nil
+	// when nothing was written.
+	FailStuckWorkflowRun(ctx context.Context, runID string, fail func(run *WorkflowRun) bool) (*WorkflowRun, error)
 }
 
 // TransformationReader is the narrow transformation lookup the workflow
@@ -890,27 +903,43 @@ const (
 // finds dead: the run and its running step become failed, steps that never
 // started become skipped, and the usual failure notification fires once. It
 // returns how many runs it failed.
+//
+// The list only picks the candidates. Each is judged again on the state
+// FailStuckWorkflowRun reads under the run's row lock, so a report that
+// lands between the list and the write (a success, the next step starting)
+// keeps the run, as the pipeline and transformation sweeps' conditional
+// UPDATEs do.
 func (s *WorkflowService) SweepStuckRuns(ctx context.Context, customerSlug string, policy WorkflowStuckPolicy) (int, error) {
 	runs, err := s.Workflows.ListRunningWorkflowRuns(ctx, customerSlug)
 	if err != nil {
 		return 0, fmt.Errorf("list running workflow runs: %w", err)
 	}
 	failed := 0
-	now := time.Now()
 	for i := range runs {
-		run := &runs[i]
-		msg, stuck := policy.stuck(run, now)
-		if !stuck {
+		if _, stuck := policy.stuck(&runs[i], time.Now()); !stuck {
 			continue
 		}
-		w, err := s.Workflows.GetWorkflow(ctx, run.WorkflowID)
+		w, err := s.Workflows.GetWorkflow(ctx, runs[i].WorkflowID)
 		if err != nil {
 			return failed, fmt.Errorf("get workflow: %w", err)
 		}
-		failStuckRun(run, w, msg, now)
-		if err := s.recordFailure(ctx, w, run); err != nil {
+		run, err := s.Workflows.FailStuckWorkflowRun(ctx, runs[i].ID, func(run *WorkflowRun) bool {
+			now := time.Now()
+			msg, stuck := policy.stuck(run, now)
+			if stuck {
+				failStuckRun(run, w, msg, now)
+			}
+			return stuck
+		})
+		if err != nil {
 			return failed, fmt.Errorf("fail stuck workflow run: %w", err)
 		}
+		if run == nil {
+			continue
+		}
+		// Committed: announced even if a shutdown cancels ctx now, as no
+		// later pass would find the run again.
+		s.announceFailure(context.WithoutCancel(ctx), w, run)
 		failed++
 	}
 	return failed, nil
@@ -1008,7 +1037,13 @@ func (s *WorkflowService) ReportWorkflowRun(ctx context.Context, callerSlug stri
 		return ErrWorkflowNotFound
 	}
 
-	if err := s.Workflows.UpsertWorkflowRun(ctx, run); err != nil {
+	err = s.Workflows.UpsertWorkflowRun(ctx, run)
+	if errors.Is(err, ErrRunFinished) {
+		// A progress report that arrived after the final one: the run keeps
+		// its outcome, and the final report's path announces it.
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("record workflow run: %w", err)
 	}
 	// Progress is reported after every step, and a report may be repeated

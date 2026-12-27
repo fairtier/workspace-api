@@ -35,6 +35,13 @@ var (
 	ErrPipelineNotFound      = errors.New("pipeline not found")
 	ErrPipelineAlreadyExists = errors.New("pipeline already exists")
 	ErrPipelineRunNotFound   = errors.New("pipeline run not found")
+	// ErrRunFinished is a store's answer to a report that would move a
+	// finished run (success, failed) of any kind back to pending or running:
+	// a late progress report, delivered after the run's final one. Nothing
+	// of it is written, and the report service drops it without an error,
+	// so the run keeps its outcome and the path that recorded the outcome
+	// still finds it to announce (Claim*RunFailure / Claim*RunSuccess).
+	ErrRunFinished = errors.New("the run already finished: a report of an earlier state is ignored")
 	// ErrPipelineNotArchived refuses to purge a live pipeline: purge removes
 	// an archived one for good, and a delete archives first.
 	ErrPipelineNotArchived = errors.New("pipeline is not archived; delete it first, then purge it")

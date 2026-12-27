@@ -665,6 +665,17 @@ its pass. A success is announced once per run the same way
 on its own: a run the sweep failed whose real success then arrives is still
 announced as a success.
 
+Reports arrive in no fixed order, so two rules keep the claim honest. A
+`pending` or `running` report of a run that is already `success` or `failed`
+(a progress report delivered after the final one) is dropped and answered
+`OK` (`workspace.ErrRunFinished`): the run never moves back, and the failed
+report's claim still finds it failed. And a sweep fails only a run that is
+still `running` and still stale when it writes: the pipeline and
+transformation sweeps in one conditional `UPDATE`, the workflow sweep by
+judging the run again under its row lock and writing it in the same
+transaction (`FailStuckWorkflowRun`), so a success reported between the
+sweep's read and its write is kept.
+
 The dlt-worker fails its own orphaned `running` rows in this database (all
 of them at its startup, and those older than 2 hours on an hourly pass) and
 then reports each through `ReportPipelineRun` / `ReportTransformationRun`,

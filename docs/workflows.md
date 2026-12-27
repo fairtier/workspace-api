@@ -294,6 +294,11 @@ workflows, then transformations:
 overwrites status, `completed_at` and `error_message`, keeps the stored
 `started_at` / `trigger` / step run ids when the report leaves them empty, and
 a run id that already belongs to another workflow is refused (`NotFound`).
+A `pending` or `running` report of a run already `success` or `failed` (a
+progress report delivered after the final one) is dropped and answered `OK`:
+nothing of it is written, so a finished run never moves back, and a final
+report always lands, also over the sweep's failure. Pipeline and
+transformation run reports follow the same rule.
 Send the full step list every time; positions not sent are left as they were.
 The in-app "workflow failed" notification fires once, on the transition into
 `failed`; its body names the failed step and the summary line of its error.
@@ -330,10 +335,14 @@ and again when it ends):
   15 minutes plus one sweep interval is dead.
 
 A swept run and its running step become `failed`, steps that never started
-`skipped`, and the failure notification fires once. A worker report arriving
-afterwards still upserts normally (status, completion time and error are
-overwritten), so a run swept by mistake that then finishes ends up with its
-real outcome.
+`skipped`, and the failure notification fires once. The list of `running`
+runs only picks candidates: each is judged again on the run and its steps as
+they are under the run's row lock, and written in that transaction, so a
+report that lands between the list and the write (a success, the next step
+starting) is kept, never overwritten. A final worker report arriving after
+the sweep still lands (status, completion time and error are overwritten),
+so a run swept by mistake that then finishes ends up with its real outcome;
+its progress reports in between are dropped (above).
 
 ## PoC shortcuts and known gaps
 
@@ -361,7 +370,7 @@ real outcome.
   so the usual notification fires once and the sweep, which only looks at
   `running` runs, does not fail it again. Conversely, a "step running" report that is lost
   and not retried within the idle grace makes a live run look idle and it
-  is swept, then corrected by the worker's next report.
+  is swept, then corrected by the worker's final report.
 - **No metrics** beyond the RPC-level ones; workflow runs are not counted in
   the `workspace.` metric family yet.
 - The step **name** in the definition is resolved live from the target; the

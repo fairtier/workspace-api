@@ -221,6 +221,9 @@ type PipelineRepository interface {
 	GetEnabledPipelines(ctx context.Context, customerSlug string) ([]Pipeline, error)
 
 	CreatePipelineRun(ctx context.Context, run *PipelineRun) error
+	// UpdatePipelineRun is ErrPipelineRunNotFound for a run the pipeline
+	// has no row of, and ErrRunFinished (nothing written) for a pending or
+	// running report of a run already finished.
 	UpdatePipelineRun(ctx context.Context, run *PipelineRun) error
 	ListRecentRuns(ctx context.Context, pipelineID PipelineID, limit int) ([]PipelineRun, error)
 	// ClaimPipelineRunFailure marks a failed run's failure as announced and
@@ -1557,7 +1560,13 @@ func (s *PipelineService) ReportPipelineRun(ctx context.Context, callerSlug stri
 		return err
 	}
 	run.Warnings = normalizeRunWarnings(run.Warnings)
-	if err := s.recordRun(ctx, run); err != nil {
+	err := s.recordRun(ctx, run)
+	if errors.Is(err, ErrRunFinished) {
+		// A progress report that arrived after the final one: the run keeps
+		// its outcome, and the final report's path announces it.
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	recordPipelineRun(ctx, run)

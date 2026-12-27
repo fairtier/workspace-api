@@ -419,7 +419,8 @@ func (r *Repository) UpdatePipelineRun(ctx context.Context, run *workspace.Pipel
 		 SET status = $1, started_at = COALESCE($2, started_at),
 		     completed_at = COALESCE($3, completed_at),
 		     rows_loaded = $4, error_message = $5, warnings = $8
-		 WHERE id = $6 AND pipeline_id = $7`,
+		 WHERE id = $6 AND pipeline_id = $7
+		   AND NOT (`+finishedRun+` AND $1 IN ('pending', 'running'))`,
 		run.Status, run.StartedAt, run.CompletedAt, run.RowsLoaded, run.ErrorMessage, run.ID, run.PipelineID, warnings,
 	)
 	if err != nil {
@@ -427,9 +428,33 @@ func (r *Repository) UpdatePipelineRun(ctx context.Context, run *workspace.Pipel
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return workspace.ErrPipelineRunNotFound
+		return r.unchangedRun(ctx, "pipeline_runs", "pipeline_id", run.ID, string(run.PipelineID), workspace.ErrPipelineRunNotFound)
 	}
 	return nil
+}
+
+// finishedRun is the condition, on a run row's own status, that the run has
+// finished. A report that would move such a row back to pending or running
+// is a late progress report and changes nothing (workspace.ErrRunFinished).
+// The condition sits in the UPDATE's own WHERE, so Postgres checks it again
+// on the row a concurrent report committed: a "running" report racing the
+// final one cannot land on top of it.
+const finishedRun = `status IN ('success', 'failed')`
+
+// unchangedRun says why a run report's UPDATE changed no row: the row is
+// there (so the report was a late one of a finished run) or it is not.
+func (r *Repository) unchangedRun(ctx context.Context, table, owner, runID, ownerID string, notFound error) error {
+	var exists bool
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM `+table+` WHERE id = $1 AND `+owner+` = $2)`, runID, ownerID,
+	).Scan(&exists)
+	if err != nil {
+		return fmt.Errorf("postgres: read %s row: %w", table, err)
+	}
+	if exists {
+		return workspace.ErrRunFinished
+	}
+	return notFound
 }
 
 // FailStuckRunningRuns marks pipeline runs orphaned in "running" past

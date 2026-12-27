@@ -25,12 +25,13 @@ type fakeGit struct {
 	seq     map[string]int
 	parents map[string][]string
 	feed    []workspace.RepoActivity
+	refs    map[string]string
 	calls   int
 	failAt  int
 }
 
 func newFakeGit() *fakeGit {
-	return &fakeGit{seq: map[string]int{}, parents: map[string][]string{}}
+	return &fakeGit{seq: map[string]int{}, parents: map[string][]string{}, refs: map[string]string{}}
 }
 
 // commit adds a commit on parents and returns its sha.
@@ -59,6 +60,9 @@ func (g *fakeGit) line(parent string, n int) []string {
 
 func (g *fakeGit) reach(head string) map[string]bool {
 	seen := map[string]bool{}
+	if s, ok := g.refs[head]; ok {
+		head = s
+	}
 	stack := []string{head}
 	for len(stack) > 0 {
 		s := stack[len(stack)-1]
@@ -225,16 +229,16 @@ func tamper(d workspace.GitPushDelivery) workspace.GitPushDelivery {
 	return d
 }
 
-// A new branch (before all zeros) walks from after until a commit a stored
-// push already brought; a deleted one stores the push alone.
+// A new branch (before all zeros) brought what the default branch does not
+// have, never the history under it: here main's history was pushed before
+// the webhook existed and is in no record. A deleted one stores the push
+// alone.
 func TestGitPush_NewBranchWalksFromAfter(t *testing.T) {
 	git := newFakeGit()
 	root := git.line("", 3)
+	git.refs["refs/heads/main"] = root[2]
 	r, store := receiverFor(t, git)
 	ctx := context.Background()
-	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", zeroSHA, root[2], "alice")); err != nil {
-		t.Fatal(err)
-	}
 	feature := git.line(root[2], 2)
 	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/feature", zeroSHA, feature[1], "bob")); err != nil {
 		t.Fatal(err)
@@ -372,4 +376,33 @@ func TestFillGitPushers(t *testing.T) {
 		t.Errorf("a person's commit: %+v", d)
 	}
 	workspace.FillGitPushers(ctx, nil, "acme", events)
+}
+
+// A signed delivery that arrives after a gap filled its push in from the
+// feed replaces the feed's rows, and is preferred over them.
+func TestGitPush_ALateDeliveryReplacesTheFeed(t *testing.T) {
+	git := newFakeGit()
+	base := git.line("", 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	first := git.line(base, 1)
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", base, first[0], "alice")); err != nil {
+		t.Fatal(err)
+	}
+	late := git.line(first[0], 2)
+	next := git.line(late[1], 1)
+	// The feed hides who pushed late; the next delivery fills it in unverified.
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", late[1], next[0], "alice")); err != nil {
+		t.Fatal(err)
+	}
+	ref := workspace.GitCommitRef{Repo: "transformations", SHA: late[0]}
+	if p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref}); p[ref].Source != "feed" || p[ref].Login != "" || p[ref].Final {
+		t.Fatalf("before the late delivery: %+v", p[ref])
+	}
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", first[0], late[1], "carol")); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref}); p[ref].Source != "webhook" || p[ref].Login != "carol" || !p[ref].Final {
+		t.Errorf("after the late delivery: %+v", p[ref])
+	}
 }

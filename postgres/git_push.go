@@ -70,7 +70,8 @@ func (r *Repository) KnownGitPushCommits(ctx context.Context, customerSlug, repo
 }
 
 // RecordGitPushes stores the rows in one transaction, keeping a row that is
-// already stored.
+// already stored, except that a signed delivery replaces what a gap filled
+// in from the feed for the same push.
 func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, rows []workspace.GitPush) error {
 	if len(rows) == 0 {
 		return nil
@@ -84,7 +85,10 @@ func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, r
 		`INSERT INTO git_pushes (customer_slug, repo, ref, before_sha, after_sha, sha, default_branch,
 		     pusher_id, pusher_login, source, delivery, received_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		 ON CONFLICT (customer_slug, repo, ref, before_sha, after_sha, sha) DO NOTHING`)
+		 ON CONFLICT (customer_slug, repo, ref, before_sha, after_sha, sha) DO UPDATE
+		     SET pusher_id = EXCLUDED.pusher_id, pusher_login = EXCLUDED.pusher_login,
+		         source = EXCLUDED.source, delivery = EXCLUDED.delivery
+		   WHERE git_pushes.source = 'feed' AND EXCLUDED.source = 'webhook'`)
 	if err != nil {
 		return fmt.Errorf("postgres: record git pushes: %w", err)
 	}
@@ -110,7 +114,8 @@ func (r *Repository) RecordGitPushes(ctx context.Context, customerSlug string, r
 }
 
 // GitPushers names who pushed each commit: its push to the default branch
-// first, one that names the account before one that does not, the earliest.
+// first, a signed delivery before a feed entry, one that names the account
+// before one that does not, the earliest.
 func (r *Repository) GitPushers(ctx context.Context, customerSlug string, commits []workspace.GitCommitRef) (map[workspace.GitCommitRef]workspace.GitPusher, error) {
 	out := map[workspace.GitCommitRef]workspace.GitPusher{}
 	if len(commits) == 0 {
@@ -130,14 +135,15 @@ func (r *Repository) GitPushers(ctx context.Context, customerSlug string, commit
 		return nil, err
 	}
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT DISTINCT ON (p.repo, p.sha) p.repo, p.sha, p.pusher_login, p.source
+		`SELECT DISTINCT ON (p.repo, p.sha) p.repo, p.sha, p.pusher_login, p.source,
+		        p.default_branch AND p.source = 'webhook'
 		   FROM git_pushes p
 		   JOIN (SELECT r.value AS repo, s.value AS sha
 		           FROM jsonb_array_elements_text($2::jsonb) WITH ORDINALITY r(value, n)
 		           JOIN jsonb_array_elements_text($3::jsonb) WITH ORDINALITY s(value, n) USING (n)) q
 		     ON q.repo = p.repo AND q.sha = p.sha
 		  WHERE p.customer_slug = $1 AND p.sha <> ''
-		  ORDER BY p.repo, p.sha, p.default_branch DESC, (p.pusher_login <> '') DESC, p.id`,
+		  ORDER BY p.repo, p.sha, p.default_branch DESC, (p.source = 'webhook') DESC, (p.pusher_login <> '') DESC, p.id`,
 		customerSlug, rawRepos, rawSHAs)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: git pushers: %w", err)
@@ -146,7 +152,7 @@ func (r *Repository) GitPushers(ctx context.Context, customerSlug string, commit
 	for rows.Next() {
 		var ref workspace.GitCommitRef
 		var p workspace.GitPusher
-		if err := rows.Scan(&ref.Repo, &ref.SHA, &p.Login, &p.Source); err != nil {
+		if err := rows.Scan(&ref.Repo, &ref.SHA, &p.Login, &p.Source, &p.Final); err != nil {
 			return nil, fmt.Errorf("postgres: scan git pusher: %w", err)
 		}
 		out[ref] = p

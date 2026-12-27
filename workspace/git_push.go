@@ -85,6 +85,9 @@ type GitPusher struct {
 	// Login is "" when the record does not name the account.
 	Login  string
 	Source string
+	// Final: a signed delivery of the push to the default branch, which no
+	// later record replaces.
+	Final bool
 }
 
 // GitCommitRef names one commit of one repository.
@@ -242,13 +245,27 @@ func (r *GitPushReceiver) Receive(ctx context.Context, d GitPushDelivery) error 
 	if err != nil {
 		return err
 	}
-	shas, err := r.walk(ctx, client, repo, p.After, p.Before)
+	// A new ref other than the default branch brought what the default
+	// branch does not have; never the history under it, which was pushed
+	// by others (or before the webhook existed).
+	newRefBase := ""
+	if !push.DefaultBranch && p.Repository.DefaultBranch != "" {
+		newRefBase = "refs/heads/" + p.Repository.DefaultBranch
+	}
+	shas, err := r.walk(ctx, client, repo, p.After, p.Before, newRefBase)
 	if err != nil {
 		return fmt.Errorf("list the commits of a push to %s: %w", repo, err)
 	}
 	rows = append(rows, pushRows(push, shas)...)
-	return r.Store.RecordGitPushes(ctx, r.Slug, rows)
+	// What was gathered is stored even when the listing used up the
+	// delivery's time.
+	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPushStoreTimeout)
+	defer cancel()
+	return r.Store.RecordGitPushes(storeCtx, r.Slug, rows)
 }
+
+// gitPushStoreTimeout bounds the write of a delivery's rows.
+const gitPushStoreTimeout = 30 * time.Second
 
 // authenticate reads the delivery's repository, checks the signature of
 // that repository's webhook, and only then reads the rest of the payload.
@@ -313,14 +330,15 @@ func (r *GitPushReceiver) client(ctx context.Context) (RepoPushHistoryClient, er
 }
 
 // walk lists the commits after brought and before did not have, newest
-// first. A new ref (before all zeros) walks after's history until it
-// reaches a commit a stored push already brought; a deleted one (after all
-// zeros) brought none.
-func (r *GitPushReceiver) walk(ctx context.Context, client RepoPushHistoryClient, repo, after, before string) ([]string, error) {
+// first. A new ref (before all zeros) lists what newRef (the default
+// branch) does not have, or, with newRef "" (the default branch itself
+// made anew), walks after's history until it reaches a commit a stored
+// push already brought; a deleted one (after all zeros) brought none.
+func (r *GitPushReceiver) walk(ctx context.Context, client RepoPushHistoryClient, repo, after, before, newRef string) ([]string, error) {
 	if isZeroSHA(after) {
 		return nil, nil
 	}
-	base := rangeBase(before)
+	base := rangeBase(before, newRef)
 	var out []string
 	for page := 1; len(out) < gitPushWalkMax; page++ {
 		shas, more, err := client.ListCommitRange(ctx, repo, after, base, page, gitPushPage)
@@ -344,11 +362,11 @@ func (r *GitPushReceiver) walk(ctx context.Context, client RepoPushHistoryClient
 	return out, nil
 }
 
-// rangeBase is the commits API's not for a push's before: none for a new
+// rangeBase is the commits API's not for a push's before: newRef for a new
 // ref.
-func rangeBase(before string) string {
+func rangeBase(before, newRef string) string {
 	if isZeroSHA(before) {
-		return ""
+		return newRef
 	}
 	return before
 }
@@ -381,7 +399,7 @@ func appendCapped(out, more []string) []string {
 // last stored after) and push.Before, and attributes each from the activity
 // feed. Best-effort: a failure leaves the gap unrecorded and is logged.
 func (r *GitPushReceiver) fillGap(ctx context.Context, client RepoPushHistoryClient, push GitPush, last string) []GitPush {
-	gap, err := r.walk(ctx, client, push.Repo, push.Before, last)
+	gap, err := r.walk(ctx, client, push.Repo, push.Before, last, "")
 	if err != nil {
 		r.warn(ctx, "push webhook: list the commits of missed pushes", push.Repo, err)
 		return nil
@@ -458,7 +476,7 @@ func (r *GitPushReceiver) fromActivity(ctx context.Context, client RepoPushHisto
 func (r *GitPushReceiver) activityCommits(ctx context.Context, client RepoPushHistoryClient, repo string, a RepoActivity, missing map[string]bool) []string {
 	listed := a.Commits
 	if isFullSHA(a.Before) && isFullSHA(a.After) && missing[a.After] {
-		if shas, err := r.walk(ctx, client, repo, a.After, a.Before); err == nil {
+		if shas, err := r.walk(ctx, client, repo, a.After, a.Before, ""); err == nil {
 			listed = shas
 		}
 	}
@@ -559,6 +577,8 @@ func FillGitPushers(ctx context.Context, store GitPusherReader, customerSlug str
 // pusherRef is the commit whose pusher a git event names: the newest it
 // lists, in the repository of its file.
 func pusherRef(ev *AuditEvent) (GitCommitRef, bool) {
+	// A pusher stored with the event is final (foreignCommits stores only a
+	// signed push to the default branch); any other is read anew.
 	if ev.Actor.Kind != AuditActorGit || len(ev.Commits) == 0 || len(ev.Detail.Files) == 0 || ev.Detail.PusherSource != "" {
 		return GitCommitRef{}, false
 	}

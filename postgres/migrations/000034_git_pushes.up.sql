@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS git_pushes_received ON git_pushes (received_at);
 -- with CREDENTIAL_ENCRYPTION_KEY (postgres.WorkspaceEncryptedColumns).
 -- Generated here, never in git or anywhere central; Gitea shows it to
 -- nobody again.
-CREATE TABLE git_push_webhooks (
+CREATE TABLE IF NOT EXISTS git_push_webhooks (
     customer_slug TEXT NOT NULL,
     repo          TEXT NOT NULL,
     hook_id       BIGINT NOT NULL,

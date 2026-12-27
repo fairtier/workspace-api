@@ -61,11 +61,30 @@ func TestGitPushes_RecordReadPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := pushers[workspace.GitCommitRef{Repo: "transformations", SHA: sha("a")}]; p.Login != "alice" || p.Source != "webhook" {
+	if p := pushers[workspace.GitCommitRef{Repo: "transformations", SHA: sha("a")}]; p.Login != "alice" || p.Source != "webhook" || !p.Final {
 		t.Errorf("a's pusher = %+v, want alice's push to main over bob's earlier one to a branch", p)
 	}
-	if p := pushers[workspace.GitCommitRef{Repo: "transformations", SHA: sha("b")}]; p.Login != "" || p.Source != "feed" {
+	if p := pushers[workspace.GitCommitRef{Repo: "transformations", SHA: sha("b")}]; p.Login != "" || p.Source != "feed" || p.Final {
 		t.Errorf("b's pusher = %+v, want the unverified feed row", p)
+	}
+	// A late signed delivery of the same push replaces the feed's row.
+	late := main[0]
+	late.Source, late.PusherID, late.PusherLogin, late.Delivery = "webhook", 6, "carol", "d3"
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{late}); err != nil {
+		t.Fatal(err)
+	}
+	ref := workspace.GitCommitRef{Repo: "transformations", SHA: sha("b")}
+	if p, err := r.GitPushers(ctx, slug, []workspace.GitCommitRef{ref}); err != nil || p[ref].Login != "carol" || !p[ref].Final {
+		t.Errorf("after the late delivery: %+v %v", p[ref], err)
+	}
+	// And a feed row never replaces a delivered one.
+	feed := late
+	feed.Source, feed.PusherLogin = "feed", "mallory"
+	if err := r.RecordGitPushes(ctx, slug, []workspace.GitPush{feed}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := r.GitPushers(ctx, slug, []workspace.GitCommitRef{ref}); p[ref].Login != "carol" {
+		t.Errorf("a feed row replaced a delivery: %+v", p[ref])
 	}
 	if _, ok := pushers[workspace.GitCommitRef{Repo: "pipelines", SHA: sha("a")}]; ok {
 		t.Error("another repository's commit has a pusher")

@@ -429,4 +429,23 @@ func TestAudit_AdoptionNamesThePusher(t *testing.T) {
 	if d := evs[0].Detail; d.ClaimedAuthor != "Mallory <m@example.test>" || d.Pusher != "alice" || d.PusherSource != "webhook" {
 		t.Errorf("detail = claimed %q, pusher %q from %q", d.ClaimedAuthor, d.Pusher, d.PusherSource)
 	}
+
+	// Pushed to a branch only so far: not kept in the event, since the push
+	// to the default branch, when it is stored, names who put it there.
+	sha2 := repo.push(path, strings.Replace(repo.files[path], `0 6 * * *`, `0 7 * * *`, 1), "Mallory", "m@example.test")
+	if err := pushers.RecordGitPushes(ctx, "acme", []workspace.GitPush{
+		{Repo: "pipelines", Ref: "refs/heads/feature", SHA: sha2, PusherLogin: "bob", Source: workspace.GitPushFromWebhook},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AdoptCustomer(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	evs = eventsWith(log, "git.adopt")
+	if len(evs) != 2 {
+		t.Fatalf("git.adopt events = %+v", evs)
+	}
+	if d := evs[1].Detail; d.Pusher != "" || d.PusherSource != "" {
+		t.Errorf("a provisional pusher was kept: %q from %q", d.Pusher, d.PusherSource)
+	}
 }

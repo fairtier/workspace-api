@@ -27,11 +27,12 @@ func NewPushHistoryClient(baseURL, username, token string) workspace.RepoPushHis
 }
 
 type hookResponse struct {
-	ID     int64             `json:"id"`
-	Type   string            `json:"type"`
-	Config map[string]string `json:"config"`
-	Events []string          `json:"events"`
-	Active bool              `json:"active"`
+	ID           int64             `json:"id"`
+	Type         string            `json:"type"`
+	Config       map[string]string `json:"config"`
+	Events       []string          `json:"events"`
+	Active       bool              `json:"active"`
+	BranchFilter string            `json:"branch_filter"`
 }
 
 // hookPagesMax bounds a hook listing (50 a page): a repository with more
@@ -53,7 +54,7 @@ func (c *Client) ListHooks(ctx context.Context, repo string) ([]workspace.RepoHo
 		}
 		for _, hk := range hooks {
 			out = append(out, workspace.RepoHook{
-				ID: hk.ID, URL: hk.Config["url"], Active: hk.Active, Events: hk.Events, ContentType: hk.Config["content_type"],
+				ID: hk.ID, URL: hk.Config["url"], Active: hk.Active, Events: hk.Events, ContentType: hk.Config["content_type"], BranchFilter: hk.BranchFilter,
 			})
 		}
 		if len(hooks) == 0 || !hasNextPage(h) {

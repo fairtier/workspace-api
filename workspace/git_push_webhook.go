@@ -27,6 +27,9 @@ type RepoHook struct {
 	Events []string
 	// ContentType is "json" or "form".
 	ContentType string
+	// BranchFilter is the glob of branches it delivers for ("" or "*":
+	// every one).
+	BranchFilter string
 }
 
 // RepoHookClient manages a repository's webhooks in the box's Gitea.
@@ -144,9 +147,10 @@ func (w *GitPushWebhooks) ensure(ctx context.Context, client RepoHookClient, rep
 	return nil
 }
 
-// delivering: active, JSON, for pushes alone.
+// delivering: active, JSON, for pushes alone, to every branch.
 func (h *RepoHook) delivering() bool {
-	return h.Active && slices.Equal(h.Events, []string{"push"}) && h.ContentType == "json"
+	return h.Active && slices.Equal(h.Events, []string{"push"}) && h.ContentType == "json" &&
+		(h.BranchFilter == "" || h.BranchFilter == "*")
 }
 
 // sortHooks finds the hook the record names at the address, and the strays:

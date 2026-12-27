@@ -8,9 +8,11 @@ import (
 
 // MemoryGitPushStore is an in-process GitPushStore for tests (in this module
 // and in embedders') and throwaway local runs. It keeps the postgres store's
-// rules: a row already stored is kept, the newest row of a ref is its last,
-// and a commit's pusher is its push to the default branch first, one that
-// names the account before one that does not, the earliest. Err, when set,
+// rules: a row already stored is kept (a signed delivery replaces a feed
+// row of the same push), the newest row of a ref is its last, and a
+// commit's pusher is its push to the default branch first, a signed
+// delivery before a feed entry, one that names the account before one that
+// does not, the earliest. Err, when set,
 // fails every call.
 type MemoryGitPushStore struct {
 	mu       sync.Mutex
@@ -75,10 +77,14 @@ func (m *MemoryGitPushStore) RecordGitPushes(_ context.Context, _ string, rows [
 		return m.Err
 	}
 	for _, row := range rows {
-		if !slices.ContainsFunc(m.rows, func(r GitPush) bool {
+		i := slices.IndexFunc(m.rows, func(r GitPush) bool {
 			return r.Repo == row.Repo && r.Ref == row.Ref && r.Before == row.Before && r.After == row.After && r.SHA == row.SHA
-		}) {
+		})
+		switch {
+		case i < 0:
 			m.rows = append(m.rows, row)
+		case m.rows[i].Source == GitPushFromFeed && row.Source == GitPushFromWebhook:
+			m.rows[i].PusherID, m.rows[i].PusherLogin, m.rows[i].Source, m.rows[i].Delivery = row.PusherID, row.PusherLogin, row.Source, row.Delivery
 		}
 	}
 	return nil
@@ -90,16 +96,6 @@ func (m *MemoryGitPushStore) GitPushers(_ context.Context, _ string, commits []G
 	if m.Err != nil {
 		return nil, m.Err
 	}
-	rank := func(r GitPush) int {
-		n := 0
-		if !r.DefaultBranch {
-			n += 2
-		}
-		if r.PusherLogin == "" {
-			n++
-		}
-		return n
-	}
 	out := map[GitCommitRef]GitPusher{}
 	best := map[GitCommitRef]int{}
 	for _, r := range m.rows {
@@ -107,9 +103,9 @@ func (m *MemoryGitPushStore) GitPushers(_ context.Context, _ string, commits []G
 		if r.SHA == "" || !slices.Contains(commits, ref) {
 			continue
 		}
-		if b, ok := best[ref]; !ok || rank(r) < b {
-			best[ref] = rank(r)
-			out[ref] = GitPusher{Login: r.PusherLogin, Source: r.Source}
+		if b, ok := best[ref]; !ok || pusherRank(r) < b {
+			best[ref] = pusherRank(r)
+			out[ref] = GitPusher{Login: r.PusherLogin, Source: r.Source, Final: r.DefaultBranch && r.Source == GitPushFromWebhook}
 		}
 	}
 	return out, nil
@@ -139,4 +135,19 @@ func (m *MemoryGitPushStore) SetGitPushWebhook(_ context.Context, _ string, w Gi
 	}
 	m.webhooks[w.Repo] = w
 	return nil
+}
+
+// pusherRank orders a commit's rows as GitPushers prefers them, lowest first.
+func pusherRank(r GitPush) int {
+	n := 0
+	if !r.DefaultBranch {
+		n += 4
+	}
+	if r.Source != GitPushFromWebhook {
+		n += 2
+	}
+	if r.PusherLogin == "" {
+		n++
+	}
+	return n
 }

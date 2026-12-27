@@ -11,8 +11,9 @@ import (
 // commits git made to the file since the workspace's last render. The
 // commit's author is recorded as claimed_author: what the commit says, which
 // anyone with push access can write. Beside it, pusher is the account the
-// box's Gitea says pushed the newest of them (git_push.go), when its push
-// webhook's delivery is stored by then; the trail's readers fill it in later
+// box's Gitea says pushed the newest of them to the default branch
+// (git_push.go), when that signed delivery is stored by then; otherwise the
+// trail's readers fill it in from the records as they stand
 // (FillGitPushers).
 //
 // An adoption is recorded in two phases like any change: the row is begun
@@ -151,7 +152,10 @@ func (a *Auditor) foreignCommits(ctx context.Context, client RepoFileClient, slu
 	if err != nil {
 		return
 	}
-	if p, ok := pushers[ref]; ok {
+	// Only a final record is kept in the event: a delivery to the default
+	// branch still missing (late, or lost and filled in at the next one)
+	// would replace any other, and the readers fill that in as it stands.
+	if p, ok := pushers[ref]; ok && p.Final {
 		ev.Detail.Pusher, ev.Detail.PusherSource = p.Login, p.Source
 	}
 }

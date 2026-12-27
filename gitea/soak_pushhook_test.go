@@ -109,6 +109,23 @@ func TestGiteaPushWebhookSoak(t *testing.T) {
 		}
 	}
 
+	// A new branch brought what main does not have, never main's history
+	// (here the repository's first commit, pushed before the webhook).
+	git(t, wc, "checkout", "-q", "-b", "feature")
+	own := commit(t, wc, "feature-1")
+	git(t, wc, "push", "-q", "origin", "feature")
+	wait(http.StatusNoContent)
+	var onFeature []string
+	for _, r := range store.Rows() {
+		if r.Ref == "refs/heads/feature" {
+			onFeature = append(onFeature, r.SHA)
+		}
+	}
+	if !slices.Equal(onFeature, []string{own}) {
+		t.Errorf("a new branch stored %v, want only its own commit", onFeature)
+	}
+	git(t, wc, "checkout", "-q", "main")
+
 	// Missed deliveries, filled from the feed at the next one.
 	down()
 	missed := []string{commit(t, wc, "m1"), commit(t, wc, "m2")}

@@ -15,8 +15,8 @@ import (
 // drafter returned for a fixed set of requests against the warehouse in
 // warehouse.txt. scripts/draft-idempotency builds each one twice with the
 // worker's dbt; this test keeps every recorded draft acceptable to the
-// drafter and to the domain's checks, so the corpus can never hold a draft a
-// workspace would refuse. docs/transformation-drafts.md says how to record a
+// drafter and to CheckIdempotentModels, and its files under models/ as .sql
+// or .yml. docs/transformation-drafts.md says how to record a
 // new one.
 const draftCorpus = "testdata/transformation_drafts"
 
@@ -80,6 +80,7 @@ func TestTransformationPromptAsksForModelsSafeToRunTwice(t *testing.T) {
 		"{% if is_incremental() %}",
 		"{{ this }}",
 		"no microbatch",
+		"under arguments:",
 	} {
 		if !strings.Contains(transformationDraftSystemPrompt, want) {
 			t.Errorf("transformation prompt lacks %q", want)

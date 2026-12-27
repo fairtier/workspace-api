@@ -282,7 +282,9 @@ The platform's COMPLETE dbt capabilities — there are no others:
 - Models in "lake" are materialized as table or incremental only — never view or ephemeral. The
   project already sets table and the catalog for every model; a model config that overrides
   materialized may only choose incremental.
-- SQL models and schema tests (declared under data_tests:). No python models (dbt v2 has none), no
+- SQL models and schema tests (declared under data_tests:). A test that takes arguments puts them
+  under arguments:, as dbt v2 requires, e.g. - relationships: {arguments: {to: ref('stg_orders'), field: order_id}}
+  or - accepted_values: {arguments: {values: ['paid', 'shipped']}}. No python models (dbt v2 has none), no
   snapshots (the Iceberg catalog takes only table and incremental models), and no microbatch.
   Incremental models use incremental_strategy delete+insert or merge (both with a unique_key), or
   append.
@@ -308,8 +310,8 @@ Rules:
     Carry that column into the model so the filter can read it from {{ this }};
   - uses delete+insert (or merge) with a unique_key whenever a source row can change or arrive
     again, and for every aggregate: the unique_key is the grain (e.g. ['event_hour', 'event_type']),
-    and the filter re-reads the newest bucket the table holds with >= so it is recomputed whole,
-    not added twice. A unique_key must be unique in what the model selects: when the source keeps
+    and the model recomputes, whole and from every source row in them, the buckets that rows of
+    newer loads fall in (late rows can land in an old bucket), so none is added twice. A unique_key must be unique in what the model selects: when the source keeps
     every version of a row, select the latest per key;
   - uses append only for a source whose rows never change, with a strict > filter on a column
     that only grows (>= would add the newest rows again);

@@ -27,8 +27,8 @@ shape of the SQL, not what the SQL computes. The prompt also asks for
 things the check can't see:
 
 - delete+insert or merge whenever a source row can change or arrive again,
-  and for every aggregate, keyed on its grain, re-reading the newest bucket
-  with `>=` so it is recomputed whole;
+  and for every aggregate, keyed on its grain, recomputing whole every bucket
+  that rows of newer loads fall in (a late row can land in an old bucket);
 - filtering on what changes when a row is new or changed (`_dlt_load_id`,
   `updated_at`), never on a creation date alone;
 - selecting the latest version per key when the source keeps every version
@@ -40,7 +40,7 @@ Why delete+insert and merge are allowed: DuckDB 2.0.1, the engine in the
 worker's dbt since dlt-worker 0.23.0, deletes correctly from the Iceberg
 tables dbt writes, partitioned or not. dlt-worker's `scripts/dbt-read-check`
 builds one model of each strategy and has every workspace reader check the
-result; it passed on dlt-worker 0.42.0. Before 0.23.0 only append worked,
+result; it passed on dlt-worker 0.42.0 on 2026-12-27. Before 0.23.0 only append worked,
 and the prompt said so. A table with delete files is not compacted by
 iceberg-maintenance, which is one more reason the prompt prefers `table`.
 
@@ -58,12 +58,15 @@ draft it:
    `shop.order_items`, `web.events`) and builds the draft twice: run 2 must
    leave every table's rows unchanged;
 2. loads batch 2 (new orders, a new version of every tenth order, later
-   events, and late events in the newest hour batch 1 held), builds again,
+   events, and late events in the newest hour batch 1 held and in an hour a
+   day older), builds again,
    then drops the models' tables and builds from scratch: the two must hold
    the same rows.
 
 Step 2 is stricter than "safe to run twice": it fails a guard that drops new
-or changed rows, which a second run alone does not show.
+or changed rows, which a second run alone does not show. A draft that makes
+no model table fails, and rows are compared whole, so a column that changes
+every run (a `current_timestamp`) fails run 2 too.
 
 ```bash
 scripts/draft-idempotency/run.sh                       # the corpus
@@ -85,7 +88,7 @@ new prompt: a corpus from an older prompt checks nothing about the new one.
 Six requests (`prompt` in each corpus file), drafted by an Opus model given
 only the system prompt, the output schema and the user message: no
 provider key was configured for tests, so this is not the production model.
-Each set was built as above with dlt-worker 0.42.0. The corpus holds the
+Both sets were built as above with dlt-worker 0.43.0. The corpus holds the
 "new prompt" drafts.
 
 | Request | Old prompt (append only) | New prompt |
@@ -93,12 +96,15 @@ Each set was built as above with dlt-worker 0.42.0. The corpus holds the
 | `daily_revenue` | table; passes | table; passes |
 | `customer_ltv` | table; passes | table; passes |
 | `events_incremental` | append, `_dlt_load_id >`; passes | append, `_dlt_load_id >`; passes |
-| `hourly_events` | append of closed hours: run 2 changes nothing, but late events in an hour it holds are lost (step 2 fails). `CheckIdempotentModels` accepts it: its `>=` is on `max(event_hour) + interval 1 hour` | delete+insert on `(event_hour, event_type)`, recomputing the hours a newer load touched; passes |
-| `order_lines` | append by order date: run 2 changes nothing, but a changed order's status never reaches the table, and every version of an order joins its lines (step 2 fails: 518 rows against 562) | delete+insert on `(order_id, product_id)`, latest version per order, filter on the newer `_dlt_load_id` of order and line; passes |
-| `orders_current` | refused: "only append-only incremental models" | delete+insert on `order_id`, latest version per id, `_dlt_load_id >`; passes |
+| `hourly_events` | append of closed hours: run 2 changes nothing, but late events in an hour it holds are lost (step 2 fails). `CheckIdempotentModels` accepts it: its `>=` is on `max(event_hour) + interval 1 hour` | delete+insert on `(event_hour, event_type)`, recomputing the buckets a newer load touched; passes |
+| `order_lines` | append by order date: run 2 changes nothing, but a changed order's status never reaches the table, and every version of an order joins its lines (step 2 fails: 518 rows against 562) | merge on a line key, a table `stg_orders` with the latest version per order, filter on the newer `_dlt_load_id` of order or line; passes |
+| `orders_current` | refused: "only append-only incremental models" | merge on `order_id`, latest version per id, `_dlt_load_id >`; passes |
 
 With the old prompt every draft already passed run 2: what it got wrong was
 new and changed rows, and it refused one request the platform can do. A
 first version of the new prompt, without the advice to filter on
 `_dlt_load_id` or `updated_at` rather than a creation date, gave an
-`order_lines` draft that filtered on the order date; step 2 caught it.
+`order_lines` draft that filtered on the order date; step 2 caught it. A
+later one gave an `order_lines` draft whose `relationships` test put its
+arguments at the top level, which dbt v2 refuses; the prompt now shows the
+`arguments:` form.

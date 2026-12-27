@@ -40,8 +40,12 @@ from dlt_worker.transformation_runner import build_project  # noqa: E402
 # The corpus's warehouse (llm/testdata/transformation_drafts/warehouse.txt),
 # as dlt would have loaded it. Batch 2 is what the next pipeline runs bring:
 # new orders, a new version of every tenth order (the pipeline appends each
-# version), lines for the new orders, later events, and a few late events in
-# the newest hour batch 1 holds.
+# version), lines for the new orders, later events, and late events in hours
+# batch 1 already holds.
+#
+# Rows are compared whole, so a column that differs per run (a
+# current_timestamp) fails run 2 even when no row was added: a drafted model
+# should not carry one, its value is a run's and not the data's.
 DDL = [
     "CREATE TABLE lake.shop.customers (id BIGINT, name VARCHAR, email VARCHAR, country VARCHAR,"
     " created_at TIMESTAMPTZ, _dlt_load_id VARCHAR, _dlt_id VARCHAR)",
@@ -98,10 +102,14 @@ BATCH_2 = [
     f" '{LOAD_2}', 'o2-' || i FROM range(10, 201, 10) t(i)",
     _items(201, 261, LOAD_2),
     _events(1001, 1301, LOAD_2),
-    # Late arrivals in the hour of event 1000, which batch 1 already held.
+    # Late arrivals in the hour of event 1000, the newest batch 1 held, and
+    # in an hour a day older.
     "INSERT INTO lake.web.events SELECT 'late-' || i, i, 'click', '/p/late',"
     f" {BASE} + 1000 * INTERVAL 5 MINUTE - i * INTERVAL 1 MINUTE, '{LOAD_2}', 'evl-' || i"
     " FROM range(1, 4) t(i)",
+    "INSERT INTO lake.web.events SELECT 'old-' || i, i, 'signup', '/p/late',"
+    f" {BASE} + 1000 * INTERVAL 5 MINUTE - INTERVAL 1 DAY - i * INTERVAL 1 MINUTE, '{LOAD_2}',"
+    " 'evo-' || i FROM range(1, 3) t(i)",
 ]
 
 
@@ -210,6 +218,9 @@ def check(slug: str, draft: dict) -> bool:
         return False
     first = contents()
     print(f"    run 1: {counts(first)}")
+    if not first:
+        print("    FAIL: run 1 made no model tables, so there is nothing to compare")
+        return False
     if not build(draft, "run 2"):
         return False
     second = contents()

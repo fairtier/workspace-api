@@ -105,6 +105,27 @@ func TestCheckIdempotentModels(t *testing.T) {
 			name:  "delete+insert may re-read the newest bucket with >=",
 			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='delete+insert', unique_key='h') }}\nselect 1\n{% if is_incremental() %}\nwhere h >= (select max(h) from {{ this }})\n{% endif %}"),
 		},
+		{
+			name:  "a commented-out config is not the config",
+			files: sqlOnly("{# {{ config(materialized='view') }} #}\n{{ config(materialized='table') }}\nselect 1"),
+		},
+		{
+			name:  "a commented-out guard is not the guard",
+			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{# {% if is_incremental() %} where 1 = 1 {% endif %} #}" + guardTime),
+		},
+		{
+			name:  "is_incremental() in a compound condition",
+			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if execute and is_incremental() %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
+		},
+		{
+			name:  "is_incremental() in parentheses",
+			files: sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if (is_incremental()) %}\nwhere t > (select max(t) from {{ this }})\n{% endif %}"),
+		},
+		{
+			name:    "append with >= on a max with an alias and a filter",
+			files:   sqlOnly("{{ config(materialized='incremental', incremental_strategy='append') }}\nselect 1\n{% if is_incremental() %}\nwhere t >= (select max(x.t) as m from {{ this }} x where x.t is not null)\n{% endif %}"),
+			wantErr: "not >=",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

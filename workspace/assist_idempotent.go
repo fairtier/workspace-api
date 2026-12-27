@@ -33,14 +33,15 @@ func CheckIdempotentModels(files []DraftFile) error {
 			continue
 		}
 		name := strings.TrimSuffix(path.Base(f.Path), ".sql")
+		sql := jinjaComment.ReplaceAllString(f.Content, "")
 		cfg := map[string]string{}
 		for k, v := range yamlCfg[name] {
 			cfg[k] = v
 		}
-		for k, v := range sqlModelConfig(f.Content) {
+		for k, v := range sqlModelConfig(sql) {
 			cfg[k] = v
 		}
-		if err := checkIdempotentModel(f.Content, cfg); err != nil {
+		if err := checkIdempotentModel(sql, cfg); err != nil {
 			return &ErrInvalidSourceConfig{Field: "files." + f.Path, Msg: fmt.Sprintf("drafted model %s is not safe to run twice: %v", f.Path, err)}
 		}
 	}
@@ -89,16 +90,19 @@ func checkStrategy(strategy, uniqueKey string) error {
 }
 
 var (
-	configCall = regexp.MustCompile(`\{\{-?\s*config\s*\(`)
-	jinjaTag   = regexp.MustCompile(`(?s)\{%-?\s*(.*?)\s*-?%\}`)
-	thisRef    = regexp.MustCompile(`\{\{-?\s*this\b`)
-	isIncr     = regexp.MustCompile(`^if\s+is_incremental\s*\(\s*\)`)
+	configCall   = regexp.MustCompile(`\{\{-?\s*config\s*\(`)
+	jinjaTag     = regexp.MustCompile(`(?s)\{%-?\s*(.*?)\s*-?%\}`)
+	thisRef      = regexp.MustCompile(`\{\{-?\s*this\b`)
+	jinjaComment = regexp.MustCompile(`(?s)\{#.*?#\}`)
+	// An if whose condition calls is_incremental() and does not negate it.
+	isIncr    = regexp.MustCompile(`^if\b.*\bis_incremental\s*\(\s*\)`)
+	notIsIncr = regexp.MustCompile(`\bnot\s+\(?\s*is_incremental\b`)
 	// geMax is ">= the largest value the table holds", bare or in a
 	// coalesce: (select max(c) from {{ this }}),
 	// (select coalesce(max(c), x) from {{ this }}) and
 	// coalesce((select max(c) from {{ this }}), x). Arithmetic on the max
 	// (max(hour) + interval 1 hour) is not it.
-	geMax = regexp.MustCompile(`(?i)>=\s*(coalesce\s*\(\s*)?\(\s*select\s+(coalesce\s*\(\s*)?max\s*\(\s*[\w."]+\s*\)\s*(,[^()]*\)\s*)?from\s+\{\{-?\s*this\s*-?\}\}\s*\)`)
+	geMax = regexp.MustCompile(`(?i)>=\s*(coalesce\s*\(\s*)?\(\s*select\s+(coalesce\s*\(\s*)?max\s*\(\s*[\w."]+\s*\)\s*(,[^()]*\)\s*)?(as\s+\w+\s+)?from\s+\{\{-?\s*this\s*-?\}\}[^()]*\)`)
 )
 
 // setValue reports whether a config value names something: not empty, an
@@ -118,7 +122,7 @@ func setValue(v string) bool {
 func incrementalGuard(sql string) (string, bool) {
 	tags := jinjaTag.FindAllStringSubmatchIndex(sql, -1)
 	for i, t := range tags {
-		if !isIncr.MatchString(sql[t[2]:t[3]]) {
+		if cond := sql[t[2]:t[3]]; !isIncr.MatchString(cond) || notIsIncr.MatchString(cond) {
 			continue
 		}
 		depth := 1

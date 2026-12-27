@@ -2,20 +2,20 @@
   "prompt": "Clean up the web events into a staging table. The events table is big and only ever grows, so each run should only process the new events instead of rebuilding everything.",
   "model_output": {
     "status": "ok",
-    "name": "Web events staging (incremental)",
+    "name": "Staged web events (incremental)",
     "schedule": "",
     "dbt_selector": "",
     "files": [
       {
         "path": "models/staging/stg_events.sql",
-        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='append'\n) }}\n\nselect\n    event_id,\n    user_id,\n    lower(trim(event_type)) as event_type,\n    nullif(trim(page), '') as page,\n    occurred_at,\n    _dlt_load_id\nfrom {{ source('web', 'events') }}\nwhere event_id is not null\n{% if is_incremental() %}\n  and _dlt_load_id > coalesce((select max(_dlt_load_id) from {{ this }}), '')\n{% endif %}\n"
+        "content": "{{ config(\n    materialized='incremental',\n    incremental_strategy='append'\n) }}\n\nselect\n    event_id,\n    user_id,\n    lower(trim(event_type)) as event_type,\n    nullif(trim(page), '') as page,\n    occurred_at,\n    cast(occurred_at as date) as event_date,\n    _dlt_load_id\nfrom {{ source('web', 'events') }}\nwhere event_id is not null\n{% if is_incremental() %}\n  and _dlt_load_id > coalesce((select max(_dlt_load_id) from {{ this }}), '')\n{% endif %}\n"
       },
       {
         "path": "models/staging/schema.yml",
-        "content": "version: 2\n\nmodels:\n  - name: stg_events\n    description: Cleaned web events from web.events, appended incrementally by dlt load.\n    columns:\n      - name: event_id\n        data_tests:\n          - not_null\n      - name: event_type\n        data_tests:\n          - not_null\n      - name: occurred_at\n        data_tests:\n          - not_null\n      - name: _dlt_load_id\n        data_tests:\n          - not_null\n"
+        "content": "version: 2\n\nmodels:\n  - name: stg_events\n    description: Cleaned web events from web.events, appended incrementally by dlt load.\n    columns:\n      - name: event_id\n        data_tests:\n          - unique\n          - not_null\n      - name: event_type\n        data_tests:\n          - not_null\n      - name: occurred_at\n        data_tests:\n          - not_null\n      - name: _dlt_load_id\n        data_tests:\n          - not_null\n"
       }
     ],
-    "notes": "Incremental with incremental_strategy append, because events never change once written: each run reads only rows whose _dlt_load_id is strictly greater than the newest load already in the table (coalesced to '' so the first run loads everything), so a rerun with no new load adds nothing. If the pipeline can deliver the same event_id twice, switch to delete+insert with unique_key 'event_id'.",
+    "notes": "Incremental with the append strategy, since you said web.events only ever grows and its rows never change: each run adds only rows whose _dlt_load_id is strictly greater than the newest load already in the table (coalesce to '' so the first run loads everything), so a rerun with no new load adds nothing. The unique test on event_id will flag it if the pipeline ever re-delivers an event; if that happens, switch to merge with unique_key event_id.",
     "unsupported_reason": ""
   }
 }

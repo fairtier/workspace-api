@@ -92,6 +92,11 @@ func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.Cas
 		return nil, fmt.Errorf("casdoor application %q not found after creation", name)
 	}
 	if created.Name != name || created.Organization != org || !slices.Contains(created.Tags, tag) {
+		// Not left behind: the delete matches exactly the name and
+		// organization just created.
+		if _, err := m.client(org).DeleteApplication(&casdoorsdk.Application{Owner: "admin", Name: name, Organization: org}); err != nil {
+			return nil, fmt.Errorf("casdoor application %q read back as another application after creation, and its delete failed: %w", name, err)
+		}
 		return nil, fmt.Errorf("casdoor application %q read back as another application after creation", name)
 	}
 

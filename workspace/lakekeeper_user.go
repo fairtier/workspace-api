@@ -141,6 +141,10 @@ func validateUserName(slug, name string) error {
 	if !userNameRE.MatchString(name) {
 		return &ErrInvalidName{Field: "name", Msg: "name must be a DNS label: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters"}
 	}
+	if strings.Contains("lk-"+slug+"-", casdoorSharedOrgMarker) {
+		// Every name of this workspace would contain it.
+		return &ErrInvalidName{Field: "name", Msg: `this workspace's slug has "org" as a hyphen-separated word, so the identity provider cannot hold its service accounts under their own names`}
+	}
 	if strings.Contains(appName(slug, name), casdoorSharedOrgMarker) {
 		return &ErrInvalidName{Field: "name", Msg: `name must not contain "-org-" (the identity provider reads such a name as another application's)`}
 	}

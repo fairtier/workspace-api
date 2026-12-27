@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -298,4 +299,17 @@ func TestRemoveUser_GuardReadWithoutVersionIsLenient(t *testing.T) {
 func isInvalidName(err error) bool {
 	var e *workspace.ErrInvalidName
 	return errors.As(err, &e)
+}
+
+// A slug with "org" as a word makes every name contain "-org-": refused,
+// with a message about the slug rather than the name.
+func TestAddUser_SlugWithOrgWord(t *testing.T) {
+	for _, slug := range []string{"org", "my-org", "a-org-b"} {
+		svc, apps, _ := sharedFixture(slug)
+		_, err := svc.AddUser(context.Background(), "caller", "jane", "reader", "default")
+		var e *workspace.ErrInvalidName
+		if !errors.As(err, &e) || !strings.Contains(e.Msg, "slug") || len(apps.addedApps) != 0 {
+			t.Errorf("%s: err = %v, added %v", slug, err, apps.addedApps)
+		}
+	}
 }

@@ -95,13 +95,20 @@ type Workspace struct {
 	// would otherwise dial for its OWN services. Empty = derive the public
 	// form from CustomerDomain, which is what central always does.
 	//
-	// Gitea and the Rill snapshot sidecar are advertised to nobody, so one
-	// field can be both the dial address and the only address. The catalog and
-	// the query engine cannot: publishing an in-cluster value would fix the
-	// dial and hand the customer's browser an unreachable address, which is
-	// why each of those carries a separate *DialURL above.
+	// They are only ever dialed, never advertised: the Rill snapshot sidecar
+	// is advertised to nobody, and Gitea's advertised address is a field of
+	// its own (GiteaWebURL), so an in-cluster value here never reaches a
+	// browser. The catalog and the query engine work the other way round:
+	// their main field is the advertised one, which is why each of those
+	// carries a separate *DialURL above.
 	GiteaURL    string
 	SnapshotURL string
+
+	// GiteaWebURL is the browser-facing address of the box's Gitea, the
+	// advertised twin of GiteaURL: the Console links a commit to its page
+	// there. Unlike GiteaURL it is never dialed, so an in-cluster value has
+	// no place here.
+	GiteaWebURL string
 }
 
 // BoxGiteaURL is the base URL for the box's own Gitea. Prefer an in-cluster

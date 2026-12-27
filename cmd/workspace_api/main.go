@@ -532,6 +532,9 @@ func run() error {
 	// The pre-authentication discovery document.
 	bootstrap := server.BootstrapFromWorkspace(ws, clientID, fileDropSvc != nil, googleOAuth != nil)
 	advertiseAccessTokens(bootstrap, accessTokenServer)
+	// The owner every repository of the box lives under, the adapter's own
+	// constant: the Console builds <gitea_web_url>/<owner>/<repo>/commit/<sha>.
+	bootstrap.AdvertiseGiteaOwner(gitea.Owner)
 	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
@@ -917,10 +920,14 @@ func loadStaticWorkspace() (*workspace.Workspace, error) {
 		// *_DIAL_URL overrides above — and unlike every other URL here —
 		// these are only ever dialed by this process and never advertised, so
 		// an in-cluster value is safe and would break the Console anywhere
-		// else. Gitea and the snapshot sidecar need no advertised twin
-		// because nothing advertises them at all; see Workspace.BoxGiteaURL.
+		// else. Gitea's advertised twin is GiteaWebURL below; the snapshot
+		// sidecar needs none, since nothing advertises it at all; see
+		// Workspace.BoxGiteaURL.
 		GiteaURL:    os.Getenv("WORKSPACE_GITEA_URL"),
 		SnapshotURL: os.Getenv("WORKSPACE_RILL_SNAPSHOT_URL"),
+		// The address the Console links commits to: the public hostname,
+		// like Rill's, never the dial override above.
+		GiteaWebURL: cmp.Or(os.Getenv("WORKSPACE_GITEA_WEB_URL"), "https://git."+customerDomain),
 
 		// Optional: agent (MCP) SQL runs with it when set; see docs/mcp.md.
 		DuckFlightReadOnlyAuthToken: os.Getenv("WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN"),

@@ -56,6 +56,16 @@ type WorkspaceBootstrap struct {
 	RillURL             string `json:"rill_url,omitempty"`
 	CubeURL             string `json:"cube_url,omitempty"`
 	DuckFlightURL       string `json:"duckflight_url"`
+	// GiteaWebURL is the browser-facing address of the box's Gitea
+	// (WORKSPACE_GITEA_WEB_URL, default https://git.<customer domain>), and
+	// GiteaOwner the user every repository there belongs to, so the Console
+	// can link a commit to <gitea_web_url>/<owner>/<repo>/commit/<sha>. Same
+	// class as the URLs above: a public DNS name, and a fixed account name
+	// that is in every clone URL. Never the dial address (WORKSPACE_GITEA_URL),
+	// which may be in-cluster. Both empty on a deployment that sets none; a
+	// Console then shows a commit as its sha.
+	GiteaWebURL string `json:"gitea_web_url,omitempty"`
+	GiteaOwner  string `json:"gitea_owner,omitempty"`
 	// MCPURL is the MCP endpoint (<API URL>/mcp) a person's own agent
 	// connects to; present only while capabilities.mcp is true. Same class as
 	// the other URLs: this API's own public address plus a fixed path.
@@ -150,6 +160,15 @@ func (d *WorkspaceBootstrap) AdvertiseAccessTokens() {
 	d.Capabilities.AccessTokens = true
 }
 
+// AdvertiseGiteaOwner names the Gitea user the box's repositories belong to.
+// It is advertised only beside a web address: an owner with nowhere to link
+// to says nothing.
+func (d *WorkspaceBootstrap) AdvertiseGiteaOwner(owner string) {
+	if d.GiteaWebURL != "" {
+		d.GiteaOwner = owner
+	}
+}
+
 // AdvertiseMCP marks the MCP endpoint as served at endpointURL.
 func (d *WorkspaceBootstrap) AdvertiseMCP(endpointURL string) {
 	d.Capabilities.MCP = true
@@ -187,6 +206,7 @@ func BootstrapFromWorkspace(ws *workspace.Workspace, consoleClientID string, fil
 		RillURL:             rillURL,
 		CubeURL:             cubeURL,
 		DuckFlightURL:       ws.DuckFlightURL,
+		GiteaWebURL:         ws.GiteaWebURL,
 		Capabilities: WorkspaceCapabilities{
 			ControlPlane: false,
 			Rill:         ws.RillEnabled,

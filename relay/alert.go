@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/fairtier/workspace-api/workspace"
 )
 
 // alertPath is the relay RPC, Connect JSON. Mirrored by hand from the FairTier
@@ -23,7 +25,7 @@ const alertPath = "/alertrelay.v1.AlertRelayService/ReportPipelineFailure"
 // sits well inside that.
 const alertTimeout = 10 * time.Second
 
-// AlertClient implements workspace.PipelineAlerter against the FairTier API's
+// AlertClient implements workspace.FailureAlerter against the FairTier API's
 // alert relay: this workspace has the event (its own worker reported a failed
 // run) and none of what an email needs — the owner's address, their
 // preference, a sender — which the FairTier API has. So the event goes up,
@@ -72,6 +74,17 @@ type alertResponse struct {
 type connectError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// AlertRunFailure reports a failed pipeline run (AlertPipelineFailure). The
+// relay's RPC knows pipelines only, so a transformation's or a workflow's
+// failure is not sent: it reaches the in-app notification and the failure
+// webhook, never the email.
+func (c *AlertClient) AlertRunFailure(ctx context.Context, f workspace.RunFailure) error {
+	if f.Kind != workspace.RunKindPipeline {
+		return nil
+	}
+	return c.AlertPipelineFailure(ctx, f.CustomerSlug, f.DisplayName, f.Error)
 }
 
 // AlertPipelineFailure reports one failed run. The slug argument is ignored on

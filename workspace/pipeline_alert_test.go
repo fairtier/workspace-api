@@ -8,19 +8,19 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-// mockAlerter records AlertPipelineFailure calls (workspace.PipelineAlerter).
+// mockAlerter records AlertRunFailure calls (workspace.FailureAlerter).
 type mockAlerter struct {
 	calls []string
 }
 
-func (m *mockAlerter) AlertPipelineFailure(_ context.Context, _, pipelineName, _ string) error {
-	m.calls = append(m.calls, pipelineName)
+func (m *mockAlerter) AlertRunFailure(_ context.Context, f workspace.RunFailure) error {
+	m.calls = append(m.calls, f.DisplayName)
 	return nil
 }
 
 // notifyRun (via ReportPipelineRun) must only reach the alerter on failures.
-// The email alerter implementation itself is control-plane
-// (domain.EmailAlertService) and covered by its own tests.
+// The senders are covered by their own tests: the relay client in package
+// relay, the failure webhook in alert_webhook_test.go and package webhook.
 func TestPipelineService_ReportPipelineRun_EmailAlerts(t *testing.T) {
 	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly", DisplayName: "nightly"}
 

@@ -21,6 +21,7 @@ import (
 	"github.com/fairtier/workspace-api/core"
 	accesstokenv1 "github.com/fairtier/workspace-api/proto/access_token/v1"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
+	alertwebhookv1 "github.com/fairtier/workspace-api/proto/alertwebhook/v1"
 	assistv1 "github.com/fairtier/workspace-api/proto/assist/v1"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
 	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
@@ -318,6 +319,15 @@ func TestRefusingHandlersRefuseTokensThemselves(t *testing.T) {
 	wantCode(t, "OAuthClientServer.SetOAuthClient", err, connect.CodePermissionDenied)
 	_, err = (&AssistServer{}).DraftSql(ctx, connect.NewRequest(&assistv1.DraftSqlRequest{}))
 	wantCode(t, "AssistServer.DraftSql", err, connect.CodePermissionDenied)
+	hooks := &AlertWebhookServer{}
+	_, err = hooks.GetAlertWebhook(ctx, connect.NewRequest(&alertwebhookv1.GetAlertWebhookRequest{}))
+	wantCode(t, "AlertWebhookServer.GetAlertWebhook", err, connect.CodePermissionDenied)
+	_, err = hooks.SetAlertWebhook(ctx, connect.NewRequest(&alertwebhookv1.SetAlertWebhookRequest{Url: "https://hooks.example.com/x", ExpectedVersion: "0"}))
+	wantCode(t, "AlertWebhookServer.SetAlertWebhook", err, connect.CodePermissionDenied)
+	_, err = hooks.DeleteAlertWebhook(ctx, connect.NewRequest(&alertwebhookv1.DeleteAlertWebhookRequest{ExpectedVersion: "0"}))
+	wantCode(t, "AlertWebhookServer.DeleteAlertWebhook", err, connect.CodePermissionDenied)
+	_, err = hooks.TestAlertWebhook(ctx, connect.NewRequest(&alertwebhookv1.TestAlertWebhookRequest{}))
+	wantCode(t, "AlertWebhookServer.TestAlertWebhook", err, connect.CodePermissionDenied)
 	_, err = (&PipelineAssistServer{}).DraftPipeline(ctx, connect.NewRequest(&pipelineassistv1.DraftPipelineRequest{}))
 	wantCode(t, "PipelineAssistServer.DraftPipeline", err, connect.CodePermissionDenied)
 

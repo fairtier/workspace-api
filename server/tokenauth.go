@@ -11,6 +11,7 @@ import (
 
 	"github.com/fairtier/workspace-api/core"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
+	"github.com/fairtier/workspace-api/proto/alertwebhook/v1/alertwebhookv1connect"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
 	"github.com/fairtier/workspace-api/proto/boxrepo/v1/boxrepov1connect"
 	"github.com/fairtier/workspace-api/proto/lakekeeper_user/v1/lakekeeperuserv1connect"
@@ -39,7 +40,9 @@ import (
 //     secrets), SetPushMirror (forwards a whole repository, and everything
 //     later committed to it, to an address of the caller's choosing, with no
 //     further write) and SetOAuthClient (replaces the OAuth application
-//     every Google pipeline signs in through), and PurgePipeline (destroys the
+//     every Google pipeline signs in through), AlertWebhookService (sends
+//     every failed run's error to an address of the caller's choosing, and
+//     is an administrator's act), and PurgePipeline (destroys the
 //     run history a delete keeps, and is a person's administrator act). The
 //     assist services are off it
 //     too: they spend inference the workspace's host may be paying for, and
@@ -141,6 +144,9 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 // anything off accessTokenRPCs is refused whether or not it is listed here.
 var accessTokenRefused = []string{
 	"/" + accesstokenv1connect.AccessTokenServiceName + "/",
+	// The failure webhook sends what fails, and why, to an address of the
+	// setter's choosing: an administrator's act, like SetPushMirror.
+	"/" + alertwebhookv1connect.AlertWebhookServiceName + "/",
 	"/" + lakekeeperuserv1connect.LakekeeperUserServiceName + "/",
 	"/" + assistv1connect.AssistServiceName + "/",
 	"/" + pipelineassistv1connect.PipelineAssistServiceName + "/",

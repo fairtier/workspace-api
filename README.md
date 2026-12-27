@@ -21,6 +21,9 @@ services that run against a single data workspace:
   [Lakekeeper](https://lakekeeper.io) principals.
 - **Snapshots**, **notifications**, **file drop**, a loadable starter project,
   and an editor for the workspace's own git repositories.
+- **Failure alerts** — in the app, and to a failure webhook (Slack-compatible
+  JSON) an administrator sets, sent from the workspace itself; see
+  § "Failure alerts: in the app, by email, to a webhook".
 - **MCP** — an optional [Model Context Protocol](https://modelcontextprotocol.io)
   endpoint so a person's own agent (Claude Code, Cursor, …) can operate the
   workspace — including creating and changing pipelines, whose credentials
@@ -64,7 +67,7 @@ Iceberg catalog, and it keeps working with no vendor service behind it.
 | `postgres/` | The stores and the schema migrations. |
 | `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md), [pipeline sources](./docs/pipeline-sources.md)). |
 | `telemetry/` | OpenTelemetry providers and the helpers adapters use to instrument outbound calls. |
-| `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/`, `kube/`, `hoststat/` | Adapters implementing the ports (`kube/` and `hoststat/` read the machine for its status: [docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). |
+| `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/`, `kube/`, `hoststat/`, `relay/`, `webhook/` | Adapters implementing the ports (`kube/` and `hoststat/` read the machine for its status: [docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). |
 
 ## Running it
 
@@ -143,7 +146,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` (plus `ANTHROPIC_MODEL` / `DEEPSEEK_MODEL`) | | Enables the optional AI drafting assists with your own provider key. Without any AI backend those endpoints stay unavailable. |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | | AI drafting against any OpenAI-compatible chat-completions endpoint (OpenAI, Groq, a local Ollama/vLLM). All three are required; set `LLM_API_KEY=none` for endpoints without auth. An explicit `DEEPSEEK_API_KEY`/`ANTHROPIC_API_KEY` takes precedence. |
 | `FAIRTIER_ASSIST_URL`, `FAIRTIER_ASSIST_TOKEN_URL`, `FAIRTIER_ASSIST_OIDC_CLIENT_ID`, `FAIRTIER_ASSIST_OIDC_CLIENT_SECRET` | | AI drafting through the FairTier API's assist relay (hosted deployments; set by the platform, not by hand). Any of the provider keys above takes precedence, so a self-hoster's own key always wins. |
-| `FAIRTIER_ALERT_RELAY_URL` | | Pipeline failure emails through the FairTier API's alert relay (hosted deployments; set by the platform, not by hand). Unset: a failed run raises the in-app notification only. |
+| `FAIRTIER_ALERT_RELAY_URL` | | Pipeline failure emails through the FairTier API's alert relay (hosted deployments; set by the platform, not by hand). Unset: no email; a failed run raises the in-app notification and, when an administrator has set one, the failure webhook, which needs no variable and runs beside the relay when both are there (§ "Failure alerts: in the app, by email, to a webhook"). |
 | `FAIRTIER_RELAY_TOKEN_URL`, `FAIRTIER_RELAY_OIDC_CLIENT_ID`, `FAIRTIER_RELAY_OIDC_CLIENT_SECRET` | | The one identity every FairTier API relay authenticates with — this workspace's own Casdoor token endpoint and OAuth client pair. The `FAIRTIER_ASSIST_TOKEN_URL` / `_OIDC_CLIENT_*` names are still read as a fallback. |
 | `DEMO_R2_*` | | Object storage holding the sample dataset for the starter project. |
 | `AUDIT_CLIENT_IP_HEADER` | | The header your reverse proxy writes the client's address into (for example `X-Forwarded-For`); the audit trail records its last value. Unset (the default) records no address: a header the client sets itself is not evidence. |
@@ -614,12 +617,100 @@ a late report by `dlt_name` then reaches.
   edited; an edited one may point at the user's own source by now, and is
   archived like any other.
 
+### Failure alerts: in the app, by email, to a webhook
+
+A failed pipeline, transformation or workflow run is announced in up to three
+ways, independently of each other:
+
+| Channel | Where it is configured | Kinds | Needs anything outside the workspace |
+|---|---|---|---|
+| In-app notification | always on | all three | no |
+| Failure webhook | Console → Integrations → Failure webhook, or `alertwebhook.v1.AlertWebhookService` | all three | only the receiver you choose |
+| Email through the FairTier API's alert relay | `FAIRTIER_ALERT_RELAY_URL`, set by the hosted chart | pipelines | yes: the FairTier API |
+
+The webhook and the relay are two senders behind one port
+(`workspace.FailureAlerter`, fanned out by `workspace.FanOutAlerts` in
+`cmd/workspace_api`): each failed run goes to both at once, a failure of one
+does not stop the other, and the worker's run report waits for the slower one
+(at most about 10 seconds each). A hosted workspace with a webhook set
+therefore gets the email and the webhook; a self-hosted one, without the
+relay, gets the webhook alone. Neither replaces the in-app notification.
+
+**Setting it.** A workspace administrator (§ "Workspace administrators")
+saves the address with `SetAlertWebhook` (`expected_version` required, "0"
+for the first save) and removes it with `DeleteAlertWebhook`; any member may
+read it with `GetAlertWebhook`. The address is treated as a secret, because a
+chat webhook's path is its credential: it is encrypted at rest like the other
+stored credentials (`alert_webhooks.url`, rewrapped with them), and a read
+returns only its origin (`https://hooks.example.com`) and a keyed fingerprint.
+No access token may call the service, and no MCP tool reaches it: where the
+workspace's failures go is a person's decision. `TestAlertWebhook` (the
+Console's **Send test**) sends one `"event": "test"` message to the stored
+address and reports what the receiver answered.
+
+**Where it may point.** Only an absolute `http`/`https` URL whose host is a
+public name or address, at most 2048 characters, without a fragment: a save
+refuses `localhost`, single-label names, `.local`/`.internal`/`.svc` names,
+and loopback, private, shared (100.64/10), link-local (including the cloud
+metadata address) and unspecified addresses. Each connection is checked again
+against the address actually dialled, after name resolution, so a public name
+that resolves to a private address is refused at send time too. Ports 22, 2379-2380 and 10249-10260 (the machine's own
+services, reachable through its public address) and the 0.0.0.0/8 and NAT64
+(64:ff9b::/96) ranges are refused at send time as well. Proxy
+variables (`HTTPS_PROXY`) are not used for the webhook, and a redirect is not
+followed: point it at the final address.
+
+**Delivery.** One `POST` with `Content-Type: application/json`; each attempt
+has 4 seconds, the delivery 10. A failure is retried once, after a second,
+only when the receiver may recover (no answer, HTTP 429 or 5xx); a 4xx is not
+retried. Nothing is queued: a receiver that is down costs that alert. An
+error never quotes the address.
+
+**The body** is Slack-compatible: Slack, Mattermost, Rocket.Chat and other
+incoming webhooks show `text`; the other fields are for a receiver of your
+own. Fields are added, never renamed or removed.
+
+```json
+{
+  "text": "Pipeline \"Orders\" failed in workspace acme: OperationalError: could not connect to postgres://[redacted]@db.example.com/shop\nhttps://console.example.com/pipelines?pipeline=6f1c…",
+  "event": "run.failed",
+  "workspace": "acme",
+  "kind": "pipeline",
+  "id": "6f1c…",
+  "name": "orders",
+  "display_name": "Orders",
+  "run_id": "…",
+  "error": "OperationalError: could not connect to postgres://[redacted]@db.example.com/shop",
+  "url": "https://console.example.com/pipelines?pipeline=6f1c…",
+  "occurred_at": "2026-12-27T08:00:00Z"
+}
+```
+
+- `event`: `run.failed`, or `test` for a Send test (which carries only
+  `text`, `event`, `workspace` and `occurred_at`).
+- `kind`: `pipeline`, `transformation` or `workflow`; `id`, `name` (the
+  immutable slug) and `display_name` name the resource, `run_id` the run.
+- `error`: the run's error with the credentials of any URL in it redacted
+  (`scheme://[redacted]@host`), cut to the one line that names the cause and
+  at most 1000 characters — the full message stays in the run history. For a
+  transformation without a message it is the failed counts; for a workflow,
+  the failed step's error.
+- `failed_step` (workflows only): `step 2 (pipeline "orders")`.
+- `url`: the run history in the Console, from the first `CORS_ALLOWED_ORIGINS`
+  entry; absent when that is unset.
+- In `text`, `&`, `<` and `>` are escaped as `&amp;`, `&lt;`, `&gt;`, as
+  Slack's message format requires.
+
+A workflow alerts once, on its transition into failed; its failed step's own
+pipeline or transformation run alerts too, as in the app.
+
 ### Workspace administrators: who sees an administrator action
 
 A workspace defines one administrative role, its Casdoor's
 organization-administrator flag (docs/mcp.md § "Administering access tokens"
 says who has it). Every administrator-only RPC (`PurgePipeline`, the
-workspace-wide access-token RPCs) asks the workspace's Casdoor through one
+workspace-wide access-token RPCs, the failure webhook's `SetAlertWebhook`,
+`DeleteAlertWebhook` and `TestAlertWebhook`) asks the workspace's Casdoor through one
 lookup, `workspace.LookupRole`, before it acts, and `member.v1.MemberService/WhoAmI`
 returns that same lookup's answer, so a client that offers an action only to
 `ROLE_ADMIN` offers it exactly to the people the server lets do it:
@@ -1204,6 +1295,15 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.80.0 (the failure webhook: `AlertWebhookService`, and
+failed runs of all three kinds POSTed to it) adds migration 000028, which
+creates `alert_webhooks` and nothing else. Its down migration drops that
+table: the stored address is lost, nothing refers to it, and an
+administrator can set it again after going up. Rolling back is that one down
+migration, then the older binary, which sends no webhook and, on a hosted
+workspace, keeps the relay's email exactly as before. A Console that asks an
+older binary gets `unimplemented` and hides the card.
 
 0.75.0 (rate limits on access tokens and OAuth grants, in memory; the
 worker's maintenance report logged as deprecated) adds no migration: rolling

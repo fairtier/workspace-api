@@ -53,6 +53,7 @@ func TestAuditRPCs_EveryRouteClassified(t *testing.T) {
 		Demo: &server.DemoServer{}, Notifications: &server.NotificationServer{}, Query: &server.QueryServer{},
 		OAuthClients: &server.OAuthClientServer{}, Connections: &server.ConnectionServer{}, Workflows: &server.WorkflowServer{},
 		AccessTokens: &server.AccessTokenServer{}, Dashboards: &server.DashboardServer{}, Audit: &server.AuditServer{},
+		AlertWebhooks: &server.AlertWebhookServer{},
 	}, connect.WithInterceptors())
 	server.RegisterWorkspacePlainHTTP(mux, nil, core.UserAuth{}, nil, nil, nil, nil, nil, nil, "", nil)
 	server.RegisterWorkspaceBootstrap(mux, nil, &server.WorkspaceBootstrap{})

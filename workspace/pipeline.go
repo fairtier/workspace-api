@@ -267,7 +267,7 @@ type PipelineService struct {
 	// run reported by the worker. Optional (nil = no notifications).
 	Notifications Notifier
 	// Alerts, when set, sends an email on a failed run. Optional (nil = disabled).
-	Alerts PipelineAlerter
+	Alerts FailureAlerter
 	// Mirror, when set, writes definitions to the box's pipelines repo on the
 	// request path: create/update/delete converge the repo synchronously, and
 	// a failed commit hard-fails the save with the row compensated back. The
@@ -1646,14 +1646,40 @@ func (s *PipelineService) shouldNotifyRun(run *PipelineRun) bool {
 	return run.Status == "success" || run.Status == "failed"
 }
 
-// alertRunFailure sends the best-effort out-of-band email alert for a failed run.
+// alertRunFailure sends the best-effort out-of-band alerts (the relay's
+// email, the failure webhook) for a failed run.
 func (s *PipelineService) alertRunFailure(ctx context.Context, pipeline *Pipeline, run *PipelineRun) {
 	if s.Alerts == nil || run.Status != "failed" {
 		return
 	}
-	if err := s.Alerts.AlertPipelineFailure(ctx, pipeline.CustomerSlug, pipeline.DisplayName, run.ErrorMessage); err != nil && s.Logger != nil {
-		s.Logger.WarnContext(ctx, "notify run: email alert", "pipeline_id", run.PipelineID, "err", err)
+	f := RunFailure{
+		CustomerSlug: pipeline.CustomerSlug,
+		Kind:         RunKindPipeline,
+		ID:           string(pipeline.ID),
+		Name:         pipeline.Name,
+		DisplayName:  pipeline.DisplayName,
+		RunID:        run.ID,
+		Error:        run.ErrorMessage,
+		Link:         pipelineLink(pipeline.ID),
+		FailedAt:     runEnd(run.CompletedAt),
 	}
+	if err := s.Alerts.AlertRunFailure(ctx, f); err != nil && s.Logger != nil {
+		s.Logger.WarnContext(ctx, "notify run: failure alert", "pipeline_id", run.PipelineID, "err", err)
+	}
+}
+
+// pipelineLink is the Console path of one pipeline's run history.
+func pipelineLink(id PipelineID) string {
+	return "/pipelines?pipeline=" + string(id)
+}
+
+// runEnd is a run's end time, zero when the report has none (the sender then
+// stamps the time it sends).
+func runEnd(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 // publishRunNotification raises the in-app notification for a completed run.
@@ -1674,7 +1700,7 @@ func (s *PipelineService) publishRunNotification(ctx context.Context, pipeline *
 		Type:         "pipeline_run",
 		Title:        title,
 		Body:         body,
-		Link:         "/pipelines?pipeline=" + string(run.PipelineID),
+		Link:         pipelineLink(run.PipelineID),
 	}
 	if err := s.Notifications.Notify(ctx, n); err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "notify run: publish", "pipeline_id", run.PipelineID, "err", err)

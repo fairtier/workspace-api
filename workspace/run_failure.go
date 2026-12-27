@@ -47,7 +47,10 @@ type RunFailure struct {
 // WorkflowService, sends an out-of-band alert for a failed run. Optional (nil
 // = no alerts). Best-effort: an error is logged by the caller, never
 // propagated to the worker's run report, and the in-app notification is
-// raised regardless.
+// raised regardless. The services call it once per failed run, on its
+// transition into failed; cmd/workspace_api puts an AlertQueue in front of
+// the senders, so the call returns at once and the alert goes out off the
+// request path.
 //
 // Two implementations exist and run side by side (FanOutAlerts): the FairTier
 // API's alert relay on a hosted workspace (relay.AlertClient, which emails the
@@ -59,8 +62,8 @@ type FailureAlerter interface {
 
 // FanOutAlerts returns one FailureAlerter that hands every failure to each of
 // alerters at once and waits for all of them, so the slowest sender, not their
-// sum, bounds the worker's report call. Nil entries are skipped; with none
-// left it returns nil (no alerts).
+// sum, bounds one alert. Nil entries are skipped; with none left it returns
+// nil (no alerts).
 func FanOutAlerts(alerters ...FailureAlerter) FailureAlerter {
 	var out fanOutAlerts
 	for _, a := range alerters {

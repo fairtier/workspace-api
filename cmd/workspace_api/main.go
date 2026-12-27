@@ -418,7 +418,14 @@ func run() error {
 		ConsoleURL: firstCORSOrigin(),
 		Logger:     logger,
 	}
-	alerts := workspace.FanOutAlerts(buildAlertRelay(os.Getenv, logger), alertWebhookSvc)
+	// Sent off the request path (workspace.AlertQueue): a worker's report
+	// or config poll records the failure and returns; a receiver that hangs
+	// delays only its own alerts. Drained on shutdown.
+	alertQueue := workspace.NewAlertQueue(
+		workspace.FanOutAlerts(buildAlertRelay(os.Getenv, logger), alertWebhookSvc),
+		workspace.AlertQueueOptions{Logger: logger})
+	defer drainAlerts(logger, alertQueue)
+	alerts := alertQueue.Alerter()
 	pipelineSvc.Alerts = alerts
 	transformationSvc.Alerts = alerts
 	workflowSvc.Alerts = alerts
@@ -543,6 +550,7 @@ func run() error {
 		PipelineMirror:       pipelineMirror,
 		TransformationMirror: transformationMirror,
 		WorkflowMirror:       workflowMirror,
+		Pipelines:            pipelineSvc,
 		Workflows:            workflowSvc,
 		Transformations:      transformationSvc,
 		Audit:                auditor,
@@ -570,6 +578,23 @@ func run() error {
 	internalServer := newHTTPServer(":"+internalPort, tracedInternalMux, h2cProtocols)
 
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
+}
+
+// alertDrainTimeout bounds how long a shutdown waits for queued failure
+// alerts, after the servers' own 10s: together inside the 30s a pod gets.
+const alertDrainTimeout = 15 * time.Second
+
+// drainAlerts sends the failure alerts still queued when run returns: the
+// servers have stopped taking reports by then, so nothing more is queued.
+func drainAlerts(logger *slog.Logger, q *workspace.AlertQueue) {
+	if q == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), alertDrainTimeout)
+	defer cancel()
+	if err := q.Close(ctx); err != nil {
+		logger.Warn("failure alerts", "err", err)
+	}
 }
 
 // apiTokens is what verifies access tokens on the ConnectRPC services: the
@@ -632,6 +657,7 @@ type backgroundSweeps struct {
 	PipelineMirror       *workspace.PipelineMirror
 	TransformationMirror *workspace.TransformationMirror
 	WorkflowMirror       *workspace.WorkflowMirror
+	Pipelines            *workspace.PipelineService
 	Workflows            *workspace.WorkflowService
 	Transformations      *workspace.TransformationService
 	Audit                *workspace.Auditor
@@ -688,6 +714,7 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 	}
 	stuckSweeper := &workspace.StuckRunSweeper{
 		Store:   s.Repo,
+		Service: s.Pipelines,
 		Slug:    s.Slug,
 		Timeout: timeout,
 		Logger:  logger,

@@ -14,11 +14,11 @@ type fakeStuckRunStore struct {
 	gotSlug      string
 	gotOlderThan time.Duration
 	calls        int
-	swept        int64
+	swept        []workspace.PipelineRun
 	err          error
 }
 
-func (s *fakeStuckRunStore) FailStuckRunningRuns(_ context.Context, customerSlug string, olderThan time.Duration) (int64, error) {
+func (s *fakeStuckRunStore) FailStuckRunningRuns(_ context.Context, customerSlug string, olderThan time.Duration) ([]workspace.PipelineRun, error) {
 	s.calls++
 	s.gotSlug = customerSlug
 	s.gotOlderThan = olderThan
@@ -26,7 +26,7 @@ func (s *fakeStuckRunStore) FailStuckRunningRuns(_ context.Context, customerSlug
 }
 
 func TestStuckRunSweepPassesTimeout(t *testing.T) {
-	store := &fakeStuckRunStore{swept: 2}
+	store := &fakeStuckRunStore{swept: []workspace.PipelineRun{{ID: "r1"}, {ID: "r2"}}}
 	s := &workspace.StuckRunSweeper{
 		Store:   store,
 		Slug:    "acme",
@@ -45,6 +45,42 @@ func TestStuckRunSweepPassesTimeout(t *testing.T) {
 	}
 	if store.gotOlderThan != 30*time.Minute {
 		t.Errorf("olderThan = %s, want 30m", store.gotOlderThan)
+	}
+}
+
+// A run the sweep fails is announced as a failed report would announce it:
+// the in-app notification and the out-of-band alert, once per run, so a late
+// worker report of the same failure announces nothing more.
+func TestStuckRunSweepAnnouncesEachRunOnce(t *testing.T) {
+	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly", DisplayName: "Nightly"}
+	repo := &mockPipelineRepo{
+		getPipelineFn:       func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) { return pipe, nil },
+		updatePipelineRunFn: func(context.Context, *workspace.PipelineRun) error { return nil },
+	}
+	notes := &recordingNotifier{}
+	alerter := &mockAlerter{}
+	svc := &workspace.PipelineService{Pipelines: repo, Notifications: notes, Alerts: alerter, Logger: slog.New(slog.DiscardHandler)}
+	store := &fakeStuckRunStore{swept: []workspace.PipelineRun{
+		{ID: "run-1", PipelineID: "pipe-1", Status: "failed", ErrorMessage: "failed by stuck-run sweep"},
+	}}
+	s := &workspace.StuckRunSweeper{Store: store, Service: svc, Slug: "acme", Logger: slog.New(slog.DiscardHandler)}
+
+	if err := s.SweepOnce(context.Background()); err != nil {
+		t.Fatalf("SweepOnce: %v", err)
+	}
+	if len(alerter.calls) != 1 || len(notes.notes) != 1 {
+		t.Fatalf("after the sweep: alerts = %d, notifications = %d, want 1 and 1", len(alerter.calls), len(notes.notes))
+	}
+	if notes.notes[0].Type != "pipeline_run" || notes.notes[0].Link != "/pipelines?pipeline=pipe-1" {
+		t.Errorf("notification = %+v, want the pipeline_run notification linking the pipeline", notes.notes[0])
+	}
+
+	late := &workspace.PipelineRun{ID: "run-1", PipelineID: "pipe-1", Status: "failed", ErrorMessage: "worker: killed"}
+	if err := svc.ReportPipelineRun(context.Background(), "", late); err != nil {
+		t.Fatalf("late ReportPipelineRun: %v", err)
+	}
+	if len(alerter.calls) != 1 || len(notes.notes) != 1 {
+		t.Errorf("after the late report: alerts = %d, notifications = %d, want still 1 and 1", len(alerter.calls), len(notes.notes))
 	}
 }
 

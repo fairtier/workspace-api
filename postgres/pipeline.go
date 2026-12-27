@@ -447,10 +447,10 @@ func (r *Repository) UpdatePipelineRun(ctx context.Context, run *workspace.Pipel
 // A non-empty customerSlug scopes the sweep to that workspace's pipelines
 // (pipeline_runs carries no slug of its own, so the scope goes through the
 // pipelines join); empty sweeps all workspaces.
-// Returns the number of rows swept. See workspace.StuckRunSweeper.
-func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) (int64, error) {
+// Returns the runs it failed. See workspace.StuckRunSweeper.
+func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) ([]workspace.PipelineRun, error) {
 	cutoff := time.Now().Add(-olderThan)
-	res, err := r.DB.ExecContext(ctx,
+	rows, err := r.DB.QueryContext(ctx,
 		`UPDATE pipeline_runs r
 		    SET status = 'failed',
 		        completed_at = now(),
@@ -459,14 +459,53 @@ func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug stri
 		  WHERE p.id = r.pipeline_id
 		    AND r.status = 'running'
 		    AND GREATEST(r.started_at, r.created_at) < $1
-		    AND ($2 = '' OR p.customer_slug = $2)`,
+		    AND ($2 = '' OR p.customer_slug = $2)
+		RETURNING r.id, r.pipeline_id, r.status, r.started_at, r.completed_at, r.rows_loaded, r.error_message, r.created_at`,
 		cutoff, customerSlug,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("postgres: fail stuck running runs: %w", err)
+		return nil, fmt.Errorf("postgres: fail stuck running runs: %w", err)
+	}
+	defer rows.Close()
+
+	var runs []workspace.PipelineRun
+	for rows.Next() {
+		var run workspace.PipelineRun
+		var startedAt, completedAt sql.NullTime
+		if err := rows.Scan(&run.ID, &run.PipelineID, &run.Status, &startedAt, &completedAt,
+			&run.RowsLoaded, &run.ErrorMessage, &run.CreatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: scan stuck pipeline run: %w", err)
+		}
+		if startedAt.Valid {
+			run.StartedAt = &startedAt.Time
+		}
+		if completedAt.Valid {
+			run.CompletedAt = &completedAt.Time
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: fail stuck running runs: %w", err)
+	}
+	return runs, nil
+}
+
+// ClaimPipelineRunFailure stamps a failed run's failure_announced_at
+// (migration 000029) if nothing has yet, and reports whether this call did:
+// the one caller that gets true announces the failure. The row lock the
+// UPDATE takes orders concurrent claims, so exactly one wins. A run that is
+// not (or no longer) failed is not claimed.
+func (r *Repository) ClaimPipelineRunFailure(ctx context.Context, runID string) (bool, error) {
+	res, err := r.DB.ExecContext(ctx,
+		`UPDATE pipeline_runs SET failure_announced_at = now()
+		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
+		runID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("postgres: claim pipeline run failure: %w", err)
 	}
 	n, _ := res.RowsAffected()
-	return n, nil
+	return n == 1, nil
 }
 
 func (r *Repository) ListRecentRuns(ctx context.Context, pipelineID workspace.PipelineID, limit int) ([]workspace.PipelineRun, error) {

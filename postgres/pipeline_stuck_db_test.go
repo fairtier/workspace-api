@@ -63,12 +63,13 @@ func TestFailStuckRunningRunsSweepsOldRun(t *testing.T) {
 	dead := insertRunning(t, r, pipelineID, 3*time.Hour, 3*time.Hour)
 	live := insertRunning(t, r, pipelineID, 10*time.Minute, 10*time.Minute)
 
-	n, err := r.FailStuckRunningRuns(context.Background(), "stuck-old", time.Hour)
+	runs, err := r.FailStuckRunningRuns(context.Background(), "stuck-old", time.Hour)
 	if err != nil {
 		t.Fatalf("FailStuckRunningRuns: %v", err)
 	}
-	if n != 1 {
-		t.Errorf("swept = %d, want 1", n)
+	if len(runs) != 1 || runs[0].ID != dead || string(runs[0].PipelineID) != pipelineID ||
+		runs[0].Status != "failed" || runs[0].CompletedAt == nil || runs[0].ErrorMessage == "" {
+		t.Errorf("swept = %+v, want the one old run, failed, with its end and error", runs)
 	}
 	if got := runStatus(t, r, dead); got != "failed" {
 		t.Errorf("old run status = %q, want failed", got)
@@ -87,12 +88,12 @@ func TestFailStuckRunningRunsMeasuresFromNewerOfStartedAndCreated(t *testing.T) 
 	r, pipelineID := stuckFixture(t, "stuck-tick")
 	queued := insertRunning(t, r, pipelineID, 3*time.Hour, 5*time.Minute)
 
-	n, err := r.FailStuckRunningRuns(context.Background(), "stuck-tick", time.Hour)
+	runs, err := r.FailStuckRunningRuns(context.Background(), "stuck-tick", time.Hour)
 	if err != nil {
 		t.Fatalf("FailStuckRunningRuns: %v", err)
 	}
-	if n != 0 {
-		t.Errorf("swept = %d, want 0", n)
+	if len(runs) != 0 {
+		t.Errorf("swept = %d, want 0", len(runs))
 	}
 	if got := runStatus(t, r, queued); got != "running" {
 		t.Errorf("run inserted 5m ago (started_at stamped 3h ago) = %q, want running", got)

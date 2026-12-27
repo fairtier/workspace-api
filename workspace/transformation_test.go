@@ -27,6 +27,11 @@ type mockTransformationRepo struct {
 	listRecentTransformationRunsFn  func(ctx context.Context, id workspace.TransformationID, limit int) ([]workspace.TransformationRun, error)
 	getPendingTransformationRunFn   func(ctx context.Context, id workspace.TransformationID) (*workspace.TransformationRun, error)
 	failStuckTransformationRunsFn   func(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error)
+	claimed                         claimedRuns
+}
+
+func (m *mockTransformationRepo) ClaimTransformationRunFailure(_ context.Context, runID string) (bool, error) {
+	return m.claimed.claim(runID), nil
 }
 
 func (m *mockTransformationRepo) FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error) {

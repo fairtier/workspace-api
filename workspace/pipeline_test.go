@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type mockPipelineRepo struct {
 	unarchivePipelineFn       func(ctx context.Context, p *workspace.Pipeline) error
 	movePipelineFn            func(ctx context.Context, p *workspace.Pipeline) error
 	purgePipelineFn           func(ctx context.Context, id workspace.PipelineID) error
+	claimed                   claimedRuns
 }
 
 // GetPipelineIncludingArchived is getPipelineFn: a mock row is archived
@@ -163,6 +165,34 @@ func (m *mockPipelineRepo) CreatePipelineRun(ctx context.Context, run *workspace
 
 func (m *mockPipelineRepo) UpdatePipelineRun(ctx context.Context, run *workspace.PipelineRun) error {
 	return m.updatePipelineRunFn(ctx, run)
+}
+
+func (m *mockPipelineRepo) ClaimPipelineRunFailure(_ context.Context, runID string) (bool, error) {
+	return m.claimed.claim(runID), nil
+}
+
+// claimedRuns is the repositories' Claim*RunFailure as Postgres answers
+// it: true the first time a run id is claimed, false after; an empty id (a
+// mock that mints none) is always true.
+type claimedRuns struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+func (c *claimedRuns) claim(runID string) bool {
+	if runID == "" {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen[runID] {
+		return false
+	}
+	if c.seen == nil {
+		c.seen = map[string]bool{}
+	}
+	c.seen[runID] = true
+	return true
 }
 
 func (m *mockPipelineRepo) GetActiveRun(ctx context.Context, pipelineID workspace.PipelineID) (*workspace.PipelineRun, error) {

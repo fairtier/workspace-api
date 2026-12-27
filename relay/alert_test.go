@@ -55,7 +55,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&gotBody)
 			_, _ = w.Write([]byte(`{"suppressed":false}`))
 		}
-		if err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom"); err != nil {
+		if err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom"); err != nil {
 			t.Fatal(err)
 		}
 		if gotAuth != "Bearer tok-1" {
@@ -69,7 +69,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 	t.Run("suppressed is a success", func(t *testing.T) {
 		f := newAlertFixture(t)
 		f.handler = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"suppressed":true}`)) }
-		if err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom"); err != nil {
+		if err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom"); err != nil {
 			t.Fatalf("suppressed must not be an error: %v", err)
 		}
 	})
@@ -80,7 +80,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			w.WriteHeader(http.StatusNotImplemented)
 			_, _ = w.Write([]byte(`{"code":"unimplemented","message":"no email sender is configured"}`))
 		}
-		if err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom"); err != nil {
+		if err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom"); err != nil {
 			t.Fatalf("unimplemented must not be an error: %v", err)
 		}
 	})
@@ -95,7 +95,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"suppressed":false}`))
 		}
-		if err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom"); err != nil {
+		if err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom"); err != nil {
 			t.Fatal(err)
 		}
 		if f.alertCalls.Load() != 2 || f.tokenMints.Load() != 2 {
@@ -109,7 +109,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"code":"unauthenticated"}`))
 		}
-		err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom")
+		err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom")
 		if err == nil || f.alertCalls.Load() != 2 {
 			t.Fatalf("err=%v calls=%d; want error after exactly 2 calls", err, f.alertCalls.Load())
 		}
@@ -121,7 +121,7 @@ func TestAlertClient_AlertPipelineFailure(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"code":"unavailable","message":"could not send the failure alert"}`))
 		}
-		err := f.client().AlertPipelineFailure(context.Background(), "fokume", "nightly", "boom")
+		err := f.client().AlertPipelineFailure(context.Background(), "acme-analytics", "nightly", "boom")
 		if err == nil || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), "unavailable") {
 			t.Fatalf("err = %v", err)
 		}

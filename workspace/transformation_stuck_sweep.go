@@ -52,9 +52,9 @@ func readableDuration(d time.Duration) string {
 // mid-run, or cut off from this API and its database while it tried. The
 // pipeline sweep's twin (StuckRunSweeper): time-based, because the run
 // executes in a separate process this one cannot watch, and periodic, so a
-// run that goes zombie mid-uptime still heals. Unlike it, the sweep goes
-// through TransformationService, so each failed run raises the
-// notification a failed report would.
+// run that goes zombie mid-uptime still heals. Like it, the sweep goes
+// through its service, so each failed run raises the notification and the
+// alerts a failed report would, once per run.
 //
 // It is the backstop, not the only path. A worker that restarts fails its
 // orphans at startup and reports them (notifying through

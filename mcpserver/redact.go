@@ -6,6 +6,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/fairtier/workspace-api/workspace"
 )
 
 // Secret hygiene for what an agent is shown. An agent's context window is not
@@ -160,18 +162,15 @@ func isEmptyValue(v any) bool {
 	}
 }
 
-// urlUserinfoRE matches the userinfo of a URL (scheme://user:pass@host).
-var urlUserinfoRE = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
-
 // redactString strips URL credentials from free text (an error message, a
-// repository URL, a config value).
+// repository URL, a config value), by the rule the failure alerts use.
 func redactString(s string) string {
-	return urlUserinfoRE.ReplaceAllString(s, "${1}"+redacted+"@")
+	return workspace.RedactURLCredentials(s)
 }
 
 // cutURLRE matches a URL that was cut before its host — at the end of a
-// server-shortened string ("…"), where the "@" that urlUserinfoRE needs may
-// have been cut off with the rest.
+// server-shortened string ("…"), where the "@" that
+// workspace.RedactURLCredentials needs may have been cut off with the rest.
 var cutURLRE = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]*…$`)
 
 // redactCutURL redacts what may be a credential at the cut end of a string

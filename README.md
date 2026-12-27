@@ -630,11 +630,28 @@ ways, independently of each other:
 
 The webhook and the relay are two senders behind one port
 (`workspace.FailureAlerter`, fanned out by `workspace.FanOutAlerts` in
-`cmd/workspace_api`): each failed run goes to both at once, a failure of one
-does not stop the other, and the worker's run report waits for the slower one
-(at most about 10 seconds each). A hosted workspace with a webhook set
-therefore gets the email and the webhook; a self-hosted one, without the
-relay, gets the webhook alone. Neither replaces the in-app notification.
+`cmd/workspace_api`): each failed run goes to both at once, and a failure of
+one does not stop the other. A hosted workspace with a webhook set therefore
+gets the email and the webhook; a self-hosted one, without the relay, gets
+the webhook alone. Neither replaces the in-app notification.
+
+**Off the request path.** The alerts are sent from a queue
+(`workspace.AlertQueue`), not by the request that recorded the failure: a
+worker's run report or config poll, and a stuck-run sweep, return as soon as
+the failure is recorded, and a receiver that hangs delays only its own
+alerts. Four alerts are sent at once, each under a 30-second backstop on top
+of its sender's own bound (about 10 seconds). The queue holds 256 alerts;
+one past that is dropped and logged. On shutdown the queue is drained for up
+to 15 seconds after the servers stop.
+
+**Once per run.** A failed run is announced (notification and alerts) once,
+on its transition into failed, by whichever path records the failure first:
+the worker's report, a repeated or late report of the same run, or a
+stuck-run sweep (pipelines, transformations, workflows alike). For pipelines
+and transformations the first path claims the run in the database
+(`failure_announced_at`, migration 000029), so a sweep followed by the
+worker's late report alerts once; a later success of the same run is still
+announced as a success.
 
 **Setting it.** A workspace administrator (§ "Workspace administrators")
 saves the address with `SetAlertWebhook` (`expected_version` required, "0"
@@ -663,7 +680,7 @@ followed: point it at the final address.
 **Delivery.** One `POST` with `Content-Type: application/json`; each attempt
 has 4 seconds, the delivery 10. A failure is retried once, after a second,
 only when the receiver may recover (no answer, HTTP 429 or 5xx); a 4xx is not
-retried. Nothing is queued: a receiver that is down costs that alert. An
+retried. Nothing is stored for later: a receiver that is down costs that alert. An
 error never quotes the address.
 
 **The body** is Slack-compatible: Slack, Mattermost, Rocket.Chat and other

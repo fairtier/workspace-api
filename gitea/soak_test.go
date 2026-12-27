@@ -226,6 +226,10 @@ func (s *soakStore) GetEnabledPipelines(context.Context, string) ([]workspace.Pi
 }
 func (s *soakStore) CreatePipelineRun(context.Context, *workspace.PipelineRun) error { return nil }
 func (s *soakStore) UpdatePipelineRun(context.Context, *workspace.PipelineRun) error { return nil }
+func (s *soakStore) ClaimPipelineRunFailure(context.Context, string) (bool, error) {
+	return true, nil
+}
+
 func (s *soakStore) ListRecentRuns(context.Context, workspace.PipelineID, int) ([]workspace.PipelineRun, error) {
 	return nil, nil
 }

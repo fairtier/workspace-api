@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -41,6 +43,31 @@ func Migrate(db *sql.DB) error {
 	}
 
 	return nil
+}
+
+// SchemaVersion reads the version Migrate recorded: the number of the newest
+// migration applied to db (golang-migrate's schema_migrations row). It reports
+// what the database holds, not what this binary embeds; the two differ only
+// while someone migrates the database by hand, which is exactly when a caller
+// comparing schemas needs the database's answer. 0 means no migration has run.
+//
+// A dirty row (a migration that failed part-way) is an error: its version is
+// neither the old schema nor the new one, and Migrate refuses to start on it.
+func SchemaVersion(ctx context.Context, db *sql.DB) (int64, error) {
+	var (
+		version int64
+		dirty   bool
+	)
+	err := db.QueryRowContext(ctx, `SELECT version, dirty FROM schema_migrations LIMIT 1`).Scan(&version, &dirty)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, nil
+	case err != nil:
+		return 0, fmt.Errorf("postgres: read schema version: %w", err)
+	case dirty:
+		return 0, fmt.Errorf("postgres: schema version %d is dirty: a migration failed part-way", version)
+	}
+	return version, nil
 }
 
 // MigrateEncryptCredentials encrypts any plaintext source_credentials rows.

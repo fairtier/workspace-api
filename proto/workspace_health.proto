@@ -30,4 +30,19 @@ message CheckResponse {
   // Build version of the running workspace plane, for confirming which
   // revision answered. Empty in development builds.
   string version = 3;
+  // The schema version of the workspace plane's database: the newest
+  // migration applied (golang-migrate's schema_migrations.version, the number
+  // in postgres/migrations/NNNNNN_*.up.sql).
+  //
+  // Absent when it is not known: the database did not answer, a migration
+  // failed part-way (a dirty version is neither schema), or this deployment
+  // does not report it. Absent is never "safe to roll back": a caller that
+  // compares schemas treats it as unknown.
+  //
+  // A binary refuses to start on a database migrated past its own newest
+  // migration, so whoever moves a workspace to an older release compares this
+  // with the schema that release migrates to before moving it (a release
+  // plane reads it on the machine and reports it; it is never asked here
+  // for permission). Public: it says no more than version does.
+  optional int64 schema_version = 4;
 }

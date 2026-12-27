@@ -496,7 +496,10 @@ func run() error {
 
 	mux := http.NewServeMux()
 	server.RegisterWorkspacePlane(mux, server.WorkspacePlaneServers{
-		Health:          &server.HealthServer{DB: db, Logger: logger},
+		Health: &server.HealthServer{
+			DB: db, Logger: logger,
+			Schema: func(ctx context.Context) (int64, error) { return postgres.SchemaVersion(ctx, db) },
+		},
 		LakekeeperUsers: &server.LakekeeperUserServer{Service: lakekeeperUserSvc},
 		Warehouses:      warehouseServer,
 		Snapshots:       &server.SnapshotServer{Workspaces: resolver, Snapshots: boxCreds, HTTPClient: http.DefaultClient},

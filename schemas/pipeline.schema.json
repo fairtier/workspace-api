@@ -2328,9 +2328,59 @@
           ],
           "description": "At most this many rows per chunk; dlt's default when absent.",
           "minimum": 1
+        },
+        "host": {
+          "type": "string",
+          "description": "The database server's host name or address. Set it, and the credentials are the password alone; leave it out, and they are a whole connection_string.",
+          "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\\.([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*$"
+        },
+        "port": {
+          "type": "integer",
+          "description": "The server's port; 5432 when absent.",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "database": {
+          "type": "string",
+          "description": "The database to read; the server's default for the user when absent.",
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "The user to sign in as; required with host.",
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "sslmode": {
+          "type": "string",
+          "description": "libpq's sslmode; the driver's default (prefer) when absent.",
+          "enum": [
+            "disable",
+            "allow",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ]
         }
       },
-      "description": "A PostgreSQL database (dlt's sql_database source); the connection string is a credential.",
+      "description": "A PostgreSQL database (dlt's sql_database source). The connection is host, port, database, username and sslmode here with the password as the credential, or, without host, a whole connection_string credential.",
+      "dependentRequired": {
+        "database": [
+          "host"
+        ],
+        "host": [
+          "username"
+        ],
+        "port": [
+          "host"
+        ],
+        "sslmode": [
+          "host"
+        ],
+        "username": [
+          "host"
+        ]
+      },
       "additionalProperties": false
     }
   },

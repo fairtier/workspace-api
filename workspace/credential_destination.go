@@ -19,8 +19,10 @@ import (
 // whatever the repo file says: bindCredentials records the destination in the
 // credentials it is served. rest_api is not here: its secrets are bound to
 // the origins they were entered for (resolveRestAPICredentials), which the
-// worker enforces too. Source types whose credentials carry their own destination
-// (sql_database: the host is in the connection string) or only ever go to one
+// worker enforces too. sql_database's credentials carry their own destination
+// while they are a whole connection string; a config that names its host
+// (sqlDatabaseConnection) binds the password to host, port, database,
+// username and sslmode. Source types whose credentials only ever go to one
 // place (google_sheets, file_upload) name nothing.
 
 // checkStoredCredentialReuse refuses to keep stored's credentials for a source
@@ -69,6 +71,7 @@ func credentialDestination(sourceType string, config json.RawMessage) (fields, v
 var destinationFields = map[string]string{
 	"filesystem":     "bucket_url",
 	SourceTypeDuckDB: "attach, the extensions and the tables' queries",
+	"sql_database":   "host, port, database, username and sslmode",
 }
 
 // destinationBinding is the destination a source sends its credentials to,
@@ -104,6 +107,8 @@ func destinationBinding(sourceType string, config json.RawMessage) (map[string]a
 			queries = append(queries, t.Query)
 		}
 		return map[string]any{"source_type": sourceType, "attach": c.Attach, "extensions": load, "queries": queries}, nil
+	case "sql_database":
+		return sqlDatabaseDestination(config), nil
 	default:
 		return nil, nil
 	}
@@ -127,7 +132,7 @@ const credentialBindingKey = "destination"
 // destination cannot be read is served with no binding, which the worker
 // refuses for polled credentials.
 func bindCredentials(sourceType string, config, creds json.RawMessage) json.RawMessage {
-	if _, bound := destinationFields[sourceType]; !bound || isEmptyJSON(creds) {
+	if _, bound := destinationFields[sourceType]; !bound || isEmptyJSON(creds) || !recordsBinding(sourceType, config) {
 		return creds
 	}
 	var m map[string]json.RawMessage
@@ -139,6 +144,38 @@ func bindCredentials(sourceType string, config, creds json.RawMessage) json.RawM
 		m[credentialBindingKey] = binding
 	}
 	return marshalOr(m, creds)
+}
+
+// sqlDatabaseDestination is a sql_database source's binding: its connection
+// fields when the config names its host, the source type alone when the
+// destination is inside a connection_string credential (as the poll served
+// it before the split; a config that cannot be read is refused by its
+// validator).
+func sqlDatabaseDestination(config json.RawMessage) map[string]any {
+	var c sqlDatabaseConfig
+	if unmarshalConfig(config, &c) != nil || !c.split() {
+		return map[string]any{"source_type": "sql_database"}
+	}
+	var port int64
+	if c.Port != nil {
+		port = *c.Port
+	}
+	return map[string]any{
+		"source_type": "sql_database", "host": c.Host, "port": port,
+		"database": c.Database, "username": c.Username, "sslmode": c.SSLMode,
+	}
+}
+
+// recordsBinding reports whether credentials of this source are served with
+// their destination inside: every bound type's but a sql_database
+// connection_string's, whose destination is the string itself (the poll
+// still serves its source type).
+func recordsBinding(sourceType string, config json.RawMessage) bool {
+	if sourceType != "sql_database" {
+		return true
+	}
+	var c sqlDatabaseConfig
+	return unmarshalConfig(config, &c) == nil && c.split()
 }
 
 // pollDestination is what the poll serves as a pipeline's

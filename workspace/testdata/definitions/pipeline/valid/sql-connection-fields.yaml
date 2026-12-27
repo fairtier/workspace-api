@@ -1,0 +1,12 @@
+display_name: Shop
+source_type: sql_database
+source_config:
+    host: db.example.com
+    port: 5432
+    database: shop
+    username: reader
+    sslmode: verify-full
+    tables:
+        - orders
+dataset_name: shop
+enabled: true

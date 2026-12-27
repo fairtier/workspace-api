@@ -984,7 +984,12 @@ func (s *WorkflowService) failStrandedRun(ctx context.Context, w *Workflow) {
 		ID: w.PendingRunID, WorkflowID: w.ID, Status: RunStatusFailed, Trigger: WorkflowTriggerManual,
 		StartedAt: &now, CompletedAt: &now, ErrorMessage: errNoStepsLeft,
 	}
-	if err := s.recordFailure(ctx, w, run); err != nil && s.Logger != nil {
+	err := s.recordFailure(ctx, w, run)
+	if errors.Is(err, ErrRunFinished) {
+		// Cancelled meanwhile: nothing left to fail.
+		return
+	}
+	if err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "fail stranded workflow run", "workflow_id", w.ID, "run_id", run.ID, "err", err)
 	}
 }
@@ -1062,7 +1067,7 @@ const (
 	errStuckIdle = "no report from the worker for %s since its last step transition, with no step running: the run was marked failed (the worker probably restarted or was killed mid-run)"
 	// errCancelUnheeded is recorded on a run being cancelled that the
 	// worker did not stop.
-	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); a step it still finishes reports its own outcome"
+	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the step's own pipeline or transformation run still records its outcome"
 )
 
 // SweepStuckRuns ends the workspace's "running" workflow runs that policy

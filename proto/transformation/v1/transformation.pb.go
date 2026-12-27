@@ -621,7 +621,7 @@ func (x *CreateTransformationRequest) GetEnabled() bool {
 type CreateTransformationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The transformation as stored, read back after the write: field for field what
-	// GetTransformation by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Transformation *Transformation `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -1078,7 +1078,7 @@ func (x *SchemaList) GetNames() []string {
 type UpdateTransformationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The transformation as stored, read back after the write: field for field what
-	// GetTransformation by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Transformation *Transformation `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
 	unknownFields  protoimpl.UnknownFields

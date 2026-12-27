@@ -80,6 +80,8 @@ func (m *mockTransformationRepo) remember(t *workspace.Transformation) {
 // GetTransformation defaults to a scan of listTransformationsByCustomerFn
 // (whose slug argument the mocks ignore); a row neither has is what a write
 // stored.
+// A getTransformationFn that answers a fixed row hides a save's read-back:
+// give it the rows its update function writes (memTransformations).
 func (m *mockTransformationRepo) GetTransformation(ctx context.Context, id workspace.TransformationID) (*workspace.Transformation, error) {
 	if m.getTransformationFn != nil {
 		t, err := m.getTransformationFn(ctx, id)

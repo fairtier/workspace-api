@@ -153,7 +153,7 @@ message Workflow {
   string last_failed_step_name = 14;
   // What the Console shows and renames. Mutable, unique per workspace. Kept
   // exactly as written, surrounding spaces included, as a pipeline's and a
-  // transformation's are (since workspace-api 0.84.0; before, a workflow's
+  // transformation's are (since workspace-api 0.85.0; before, a workflow's
   // was trimmed).
   string display_name = 15;
   // The workflow's name: a lowercase DNS label
@@ -269,7 +269,7 @@ message CreateWorkflowRequest {
 
 message CreateWorkflowResponse {
   // The workflow as stored, read back after the write: field for field what
-  // GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
   Workflow workflow = 1;
 }
@@ -320,7 +320,7 @@ message UpdateWorkflowRequest {
 
 message UpdateWorkflowResponse {
   // The workflow as stored, read back after the write: field for field what
-  // GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
   Workflow workflow = 1;
 }
@@ -339,7 +339,7 @@ message SetWorkflowEnabledRequest {
 
 message SetWorkflowEnabledResponse {
   // The workflow as stored, read back after the write: field for field what
-  // GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
   Workflow workflow = 1;
 }

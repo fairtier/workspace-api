@@ -1002,7 +1002,7 @@ func (x *CreatePipelineRequest) GetEnabled() bool {
 type CreatePipelineResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The pipeline as stored, read back after the write: field for field what
-	// GetPipeline by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Pipeline      *Pipeline `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1285,7 +1285,7 @@ type UpdatePipelineRequest struct {
 	// as "@daily" are rejected, as for a workflow.
 	Schedule string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// "append", "replace", or "merge"; empty stores "append", as on a create
-	// (since workspace-api 0.84.0; before, an update stored it empty).
+	// (since workspace-api 0.85.0; before, an update stored it empty).
 	WriteDisposition string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
 	Enabled          bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// "upsert" or "" (empty = delete-insert default).
@@ -1456,7 +1456,7 @@ func (x *UpdatePipelineRequest) GetConnectionSlug() string {
 type UpdatePipelineResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The pipeline as stored, read back after the write: field for field what
-	// GetPipeline by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Pipeline      *Pipeline `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
 	unknownFields protoimpl.UnknownFields

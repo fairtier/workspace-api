@@ -388,7 +388,7 @@ message CreatePipelineRequest {
 
 message CreatePipelineResponse {
   // The pipeline as stored, read back after the write: field for field what
-  // GetPipeline by id then answers (since workspace-api 0.84.0; before, parts of it
+  // GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
   Pipeline pipeline = 1;
 }
@@ -443,7 +443,7 @@ message UpdatePipelineRequest {
   // as "@daily" are rejected, as for a workflow.
   string schedule = 7;
   // "append", "replace", or "merge"; empty stores "append", as on a create
-  // (since workspace-api 0.84.0; before, an update stored it empty).
+  // (since workspace-api 0.85.0; before, an update stored it empty).
   string write_disposition = 8;
   bool enabled = 9;
   // "upsert" or "" (empty = delete-insert default).
@@ -476,7 +476,7 @@ message UpdatePipelineRequest {
 
 message UpdatePipelineResponse {
   // The pipeline as stored, read back after the write: field for field what
-  // GetPipeline by id then answers (since workspace-api 0.84.0; before, parts of it
+  // GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
   Pipeline pipeline = 1;
 }

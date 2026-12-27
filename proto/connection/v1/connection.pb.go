@@ -46,7 +46,7 @@ type Connection struct {
 	Scopes []string `protobuf:"bytes,7,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	// What the Console shows and renames. Mutable, unique per workspace;
 	// defaults to the granting account's email. Kept exactly as written,
-	// surrounding spaces included (since workspace-api 0.84.0; before, it was
+	// surrounding spaces included (since workspace-api 0.85.0; before, it was
 	// trimmed).
 	DisplayName string `protobuf:"bytes,8,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The connection's name: a lowercase DNS label
@@ -459,7 +459,7 @@ func (*CreateConnectionRequest_GoogleGrantId) isCreateConnectionRequest_Source()
 type CreateConnectionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The connection as stored, read back after the write: field for field what
-	// GetConnection by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetConnection by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Connection    *Connection `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -618,7 +618,7 @@ func (*UpdateConnectionRequest_GoogleGrantId) isUpdateConnectionRequest_Source()
 type UpdateConnectionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The connection as stored, read back after the write: field for field what
-	// GetConnection by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetConnection by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Connection    *Connection `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
 	unknownFields protoimpl.UnknownFields

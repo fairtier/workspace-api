@@ -1037,7 +1037,7 @@ type Warehouse struct {
 	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
 	// What the Console shows and renames. Mutable; the slug until one is set.
 	// Kept exactly as written, surrounding spaces included (since
-	// workspace-api 0.84.0; before, it was trimmed).
+	// workspace-api 0.85.0; before, it was trimmed).
 	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The warehouse's version, as the workspace API keeps it: it changes on
 	// every change made through this API, a display name or a storage

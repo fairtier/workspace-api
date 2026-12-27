@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/crypto"
 	connectionv1 "github.com/fairtier/workspace-api/proto/connection/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
@@ -49,6 +50,10 @@ func show(m protoreflect.Message, fd protoreflect.FieldDescriptor) any {
 	return m.Get(fd).Interface()
 }
 
+// fingerprints is a keyed fingerprinter, so the answers' secret
+// fingerprints are compared too, not "" with "".
+var fingerprints = &workspace.SecretFingerprints{FP: crypto.NewHMACFingerprinter([]byte("0123456789abcdef0123456789abcdef")), Keyed: true}
+
 func callerCtx() context.Context {
 	return core.ContextWithUserID(context.Background(), "u-save-answer")
 }
@@ -56,7 +61,9 @@ func callerCtx() context.Context {
 func TestSaveAnswer_Pipeline(t *testing.T) {
 	ctx := callerCtx()
 	f := newBoxFixture(t, "sa-pipe")
-	srv := &server.PipelineServer{Service: f.pipelineService()}
+	svc := f.pipelineService()
+	svc.RepoFiles = f.r // the file's state in git, as a box serves it
+	srv := &server.PipelineServer{Service: svc, Fingerprints: fingerprints}
 	get := func(id string) *pipelinev1.Pipeline {
 		t.Helper()
 		out, err := srv.GetPipeline(ctx, connect.NewRequest(&pipelinev1.GetPipelineRequest{Id: id}))
@@ -79,6 +86,9 @@ func TestSaveAnswer_Pipeline(t *testing.T) {
 	}
 	c := created.Msg.GetPipeline()
 	sameAsRead(t, "create", c, get(c.GetId()))
+	if c.GetSourceCredentialsFingerprint() == "" {
+		t.Error("create: no credentials fingerprint")
+	}
 	if c.GetWriteDisposition() != workspace.DefaultWriteDisposition || c.GetDisplayName() != " Orders " {
 		t.Errorf("create: write_disposition %q, display_name %q", c.GetWriteDisposition(), c.GetDisplayName())
 	}
@@ -116,9 +126,9 @@ func TestSaveAnswer_Transformation(t *testing.T) {
 	p := f.pipeline(t, "orders")
 	svc := &workspace.TransformationService{
 		Workspaces: f.pipes.Workspaces, Transformations: f.r, Pipelines: f.r,
-		Mirror: f.trans, Schemas: f.schemas,
+		Mirror: f.trans, Schemas: f.schemas, RepoFiles: f.r,
 	}
-	srv := &server.TransformationServer{Service: svc}
+	srv := &server.TransformationServer{Service: svc, Fingerprints: fingerprints}
 	get := func(id string) *transformationv1.Transformation {
 		t.Helper()
 		out, err := srv.GetTransformation(ctx, connect.NewRequest(&transformationv1.GetTransformationRequest{Id: id}))
@@ -166,7 +176,7 @@ func TestSaveAnswer_Workflow(t *testing.T) {
 	tr := f.transformation(t, "marts", "")
 	svc := &workspace.WorkflowService{
 		Workspaces: f.pipes.Workspaces, Workflows: f.r, Pipelines: f.r, Transformations: f.r,
-		Mirror: f.flows, Schemas: f.schemas,
+		Mirror: f.flows, Schemas: f.schemas, RepoFiles: f.r,
 	}
 	srv := &server.WorkflowServer{Service: svc}
 	get := func(id string) *workflowv1.Workflow {
@@ -224,8 +234,9 @@ func TestSaveAnswer_Connection(t *testing.T) {
 		_, _ = f.r.DB.Exec(`DELETE FROM connections WHERE customer_slug = $1`, f.slug)
 	})
 	srv := &server.ConnectionServer{
-		Workspaces: f.pipes.Workspaces,
-		Service:    &workspace.ConnectionService{Connections: f.r, GoogleOAuth: f.r},
+		Workspaces:   f.pipes.Workspaces,
+		Service:      &workspace.ConnectionService{Connections: f.r, GoogleOAuth: f.r},
+		Fingerprints: fingerprints,
 	}
 	grant := func(email string) string {
 		t.Helper()

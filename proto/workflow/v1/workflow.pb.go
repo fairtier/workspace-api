@@ -150,7 +150,7 @@ type Workflow struct {
 	LastFailedStepName     string `protobuf:"bytes,14,opt,name=last_failed_step_name,json=lastFailedStepName,proto3" json:"last_failed_step_name,omitempty"`
 	// What the Console shows and renames. Mutable, unique per workspace. Kept
 	// exactly as written, surrounding spaces included, as a pipeline's and a
-	// transformation's are (since workspace-api 0.84.0; before, a workflow's
+	// transformation's are (since workspace-api 0.85.0; before, a workflow's
 	// was trimmed).
 	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The workflow's name: a lowercase DNS label
@@ -732,7 +732,7 @@ func (x *CreateWorkflowRequest) GetSlug() string {
 type CreateWorkflowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The workflow as stored, read back after the write: field for field what
-	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1087,7 +1087,7 @@ func (x *UpdateWorkflowRequest) GetExpectedVersion() string {
 type UpdateWorkflowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The workflow as stored, read back after the write: field for field what
-	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1200,7 +1200,7 @@ func (x *SetWorkflowEnabledRequest) GetExpectedVersion() string {
 type SetWorkflowEnabledResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The workflow as stored, read back after the write: field for field what
-	// GetWorkflow by id then answers (since workspace-api 0.84.0; before, parts of it
+	// GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
 	// echoed the request or were unset).
 	Workflow      *Workflow `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	unknownFields protoimpl.UnknownFields

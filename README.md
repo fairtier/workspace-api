@@ -1071,8 +1071,8 @@ worker's, Rill's, ...). Only the `lk-<workspace slug>-<name>` ones, with a
 non-empty name, are service accounts: `ListUsers` and `GetUser` show those
 alone (since 0.99.0; before, `ListUsers` showed every client-credentials
 application with its client id), and every change refuses any other name
-with `NOT_FOUND` before Casdoor is touched. One predicate
-(`isDataPlatformApp`) decides both.
+with `NOT_FOUND`, after the administrator check and before any application
+is read or changed. One predicate (`isDataPlatformApp`) decides both.
 
 **Names.** `AddUser` takes a DNS-1123 label: lowercase letters, digits and
 hyphens, starting and ending with a letter or digit, at most 63 characters,

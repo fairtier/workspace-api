@@ -108,20 +108,20 @@ func (m *AppManager) SetAppTokenLifetime(_ context.Context, org, name string, ho
 		func(a *casdoorsdk.Application) bool { return a.ExpireInHours == hours })
 }
 
-// updateColumn sets one column of an application of org to value: it is
-// read to check it is org's, and the update names only that column and
-// posts the application's key (owner, name, organization) and the column,
-// nothing else. Casdoor 4.29's update writes the column named and every
-// other non-empty field of the body, so the application as read would
-// write back fields another writer changed meanwhile (another replica's
-// rotation or lifetime converge, an edit in the Casdoor UI) and undo it,
-// such as restoring a secret a rotation had just replaced; a field the body leaves out is left alone
-// (checked against Casdoor 4.29.0; the SDK's own UpdateApplication writes
-// all columns, zeroing those it does not know). An application of another
-// organization is core.ErrUserNotFound, never written. Once Casdoor
-// answers "Affected" the change is made; a read-back that fails is not an
-// error, one that shows another value (held reports whether it shows the
-// new one) is.
+// updateColumn sets one column of an application of org to value: it is read
+// to check it is org's, and the update names only that column and posts the
+// application's key (owner, name, organization) and the column, nothing
+// else. Casdoor 4.29's update writes the column named and every other
+// non-empty field of the body, so the application as read would write back
+// fields another writer changed meanwhile (another replica's rotation or
+// lifetime converge, an edit in the Casdoor UI) and undo it, such as
+// restoring a secret a rotation had just replaced; a field the body leaves
+// out is left alone (checked against Casdoor 4.29.0; the SDK's own
+// UpdateApplication writes all columns, zeroing those it does not know). An
+// application of another organization is core.ErrUserNotFound, never
+// written. Once Casdoor answers "Affected" the change is made; a read-back
+// that fails is not an error, one that shows another value (held reports
+// whether it shows the new one) is.
 func (m *AppManager) updateColumn(org, name, column string, value any, held func(*casdoorsdk.Application) bool) error {
 	c := m.client(org)
 	app, err := c.GetApplication(name)

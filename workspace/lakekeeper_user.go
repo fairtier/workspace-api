@@ -180,10 +180,10 @@ func displayName(slug, casdoorAppName string) string {
 // app that AddUser could have created for the given workspace — i.e. it lies
 // in the workspace's own "lk-<slug>-" namespace and has a non-empty user
 // name. It is what ListUsers and GetUser show, and the authorization
-// boundary for every change (userWorkspace) and above all RemoveUser: Casdoor deletes an
-// application by owner-qualified name alone, so any other name (the
-// workspace's OIDC app, the dlt-worker's service account, another tenant's
-// namespace on a shared Casdoor) must never reach the delete call.
+// boundary for every change (userWorkspace) and above all RemoveUser:
+// Casdoor deletes an application by owner-qualified name alone, so any other
+// name (the workspace's OIDC app, the dlt-worker's service account, another
+// tenant's namespace on a shared Casdoor) must never reach the delete call.
 func isDataPlatformApp(slug, casdoorAppName string) bool {
 	name, ok := strings.CutPrefix(casdoorAppName, "lk-"+slug+"-")
 	return ok && name != ""

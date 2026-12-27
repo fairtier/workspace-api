@@ -514,8 +514,9 @@ different bucket or prefix is a new warehouse (a provider marks it
 replace-on-change). What may change in place is the display name and the
 **storage credential**: `UpdateWarehouse` with `storage_credential` (the key
 pair, and for R2 with vended credentials the Cloudflare account and token;
-a warehouse whose `sts-endpoint` is the [R2 signer](./docs/r2-temporary-keys.md)
-takes the pair alone)
+an R2 warehouse whose `sts-endpoint` is the [R2 signer](./docs/r2-temporary-keys.md)
+takes the pair alone; that endpoint is set from the Go library only and is not
+in the read)
 hands it to the catalog and records its fingerprint beside the display name
 (migration `000026`), which moves the version. A request whose `slug`
 differs is refused. `DeleteWarehouse` removes an empty warehouse, and

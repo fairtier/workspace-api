@@ -200,18 +200,26 @@ func (c *Client) UpdateWarehouseCredential(ctx context.Context, lakekeeperURL, t
 	return nil
 }
 
-// errRoleWithSTSEndpoint: such an endpoint stands in for R2, which has no roles,
-// and refuses a request that names one. Said here, where the setting is, and not
-// as a failed key at the first table.
-var errRoleWithSTSEndpoint = errors.New("an STS endpoint and an assume-role ARN cannot be used together")
+// errRoleWithSTSEndpoint: on S3-compatible storage such an endpoint stands in
+// for R2's missing STS, which has no roles, and refuses a request that names
+// one. Said here, where the setting is, and not as a failed key at the first
+// table. AWS with an STS endpoint of its own and a role is left alone.
+var errRoleWithSTSEndpoint = errors.New("an STS endpoint and an assume-role ARN cannot be used together on S3-compatible storage")
+
+// errSTSEndpointWithoutVending: the endpoint is only asked when the catalog
+// vends credentials; with any other mode it would be dropped without a word.
+var errSTSEndpointWithoutVending = errors.New("an STS endpoint needs credential delegation mode \"vended\"")
 
 // buildStorageConfig creates the SDK storage profile and credential based on
 // the credential delegation mode.
 func buildStorageConfig(s3 core.S3Config) (managementv1.StorageProfile, managementv1.StorageCredential, error) {
-	if s3.STSEndpoint != "" && s3.AssumeRoleARN != "" {
+	if s3.STSEndpoint != "" && s3.AssumeRoleARN != "" && s3.StorageProvider != "aws" {
 		return managementv1.StorageProfile{}, managementv1.StorageCredential{}, errRoleWithSTSEndpoint
 	}
 	stsEnabled, remoteSigningEnabled := resolveDelegationFlags(s3)
+	if s3.STSEndpoint != "" && !stsEnabled {
+		return managementv1.StorageProfile{}, managementv1.StorageCredential{}, errSTSEndpointWithoutVending
+	}
 
 	opts := s3ProfileOptions(s3, stsEnabled, remoteSigningEnabled)
 	profile := profilev1.NewS3Profile(s3.Bucket, s3.Region, opts...)

@@ -934,11 +934,27 @@ func TestCreateWarehouse_StorageProfile_STSEndpoint(t *testing.T) {
 func TestSTSEndpointRefusesRole(t *testing.T) {
 	fs := newFakeServer(t) // answers nothing: the refusal comes before any request
 	c := &Client{}
-	s3 := core.S3Config{Bucket: "b", STSEndpoint: "http://127.0.0.1:8085/r2-sts", AssumeRoleARN: "arn:aws:iam::1:role/r"}
+	s3 := core.S3Config{Bucket: "b", STSEndpoint: "http://127.0.0.1:8085/r2-sts", AssumeRoleARN: "arn:aws:iam::1:role/r", CredentialDelegationMode: "vended"}
 	if _, err := c.CreateWarehouse(t.Context(), fs.URL(), "t", "default", s3); !errors.Is(err, errRoleWithSTSEndpoint) {
 		t.Errorf("CreateWarehouse: %v", err)
 	}
 	if err := c.UpdateWarehouseStorage(t.Context(), fs.URL(), "t", "id", s3); !errors.Is(err, errRoleWithSTSEndpoint) {
 		t.Errorf("UpdateWarehouseStorage: %v", err)
+	}
+}
+
+// AWS may have an STS endpoint of its own together with a role; an endpoint
+// without vending would be dropped, so it is refused.
+func TestSTSEndpointRules(t *testing.T) {
+	aws := core.S3Config{Bucket: "b", StorageProvider: "aws", CredentialDelegationMode: "vended",
+		STSEndpoint: "https://sts.eu-central-1.amazonaws.com", AssumeRoleARN: "arn:aws:iam::1:role/r"}
+	if _, _, err := buildStorageConfig(aws); err != nil {
+		t.Errorf("aws with endpoint and role: %v", err)
+	}
+	for _, mode := range []string{"remote-signing", "none"} {
+		s3 := core.S3Config{Bucket: "b", CredentialDelegationMode: mode, STSEndpoint: "http://127.0.0.1:8085/r2-sts"}
+		if _, _, err := buildStorageConfig(s3); !errors.Is(err, errSTSEndpointWithoutVending) {
+			t.Errorf("%s: %v", mode, err)
+		}
 	}
 }

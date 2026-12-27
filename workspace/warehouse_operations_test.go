@@ -201,10 +201,27 @@ func TestWarehouse_RotateR2WithSigner(t *testing.T) {
 	if len(lk.updatedCredentials) != 2 {
 		t.Fatalf("catalog got %d credentials, want 2", len(lk.updatedCredentials))
 	}
-	for _, got := range lk.updatedCredentials {
+	for _, got := range lk.updatedCredentials[:2] {
 		if got.STSEndpoint != signer || got.CloudflareAPIToken != "" || got.CloudflareAccountID != "" || got.AccessKeyID != "AK" {
 			t.Errorf("catalog got %+v", got)
 		}
+	}
+}
+
+// Only an R2 warehouse is on the signer: another warehouse with an STS
+// endpoint of its own keeps its credential as sent, role included.
+func TestWarehouse_RotateOtherSTSEndpointUnchanged(t *testing.T) {
+	ctx := context.Background()
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-aws", Name: "aws", Storage: &core.WarehouseStorage{
+		StorageProvider: "aws", CredentialDelegationMode: "vended", STSEndpoint: "https://sts.example.com",
+	}}}}
+	svc := rotationService(lk, labelStore{})
+	if _, err := svc.UpdateWarehouse(ctx, "u", "id-aws", "", "", workspace.Precondition{},
+		workspace.WithStorageCredential(core.S3Config{AccessKeyID: "AK", SecretAccessKey: "SK", AssumeRoleARN: "arn:aws:iam::1:role/r"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := lk.updatedCredentials; len(got) != 1 || got[0].STSEndpoint != "" || got[0].AssumeRoleARN == "" {
+		t.Errorf("catalog got %+v", got)
 	}
 }
 

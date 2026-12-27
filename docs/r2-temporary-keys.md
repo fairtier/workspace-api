@@ -68,11 +68,13 @@ Lakekeeper in front; Lakekeeper checks that itself before it stores the warehous
    ```
 
    Lakekeeper tries the keys on the bucket before it stores this. If it refuses,
-   the warehouse stays as it was. From Go, set `STSEndpoint` in `core.S3Config`.
+   the warehouse stays as it was. From Go, set `STSEndpoint` in `core.S3Config`
+   (with delegation `vended`; any other mode is refused). The RPC API cannot set
+   or show it: `WarehouseService` has no such field.
 
 When the key pair changes, change it in both places: until both have the same
 one, the catalog gets no temporary keys. `UpdateWarehouse` with a
-`storage_credential` keeps the warehouse on the signer: it reads the
+`storage_credential` keeps an R2 warehouse on the signer: it reads the
 `sts-endpoint` back from the catalog and hands over the key pair alone, so a
 Cloudflare account and token sent with it are dropped, and none is needed.
 
@@ -89,13 +91,23 @@ of memory, 13 MB after a burst of requests.
 - **The caller proves that it holds the key pair.** It signs the request with it
   (AWS Signature Version 4), and the signer checks that, with its own hash of the
   body and a clock difference of at most five minutes. Being able to reach the
-  port is not enough. Whoever has the pair can already open the bucket, so the
+  port is not enough. The same signed request may be sent again within those
+  five minutes and gets a fresh key; whoever can see the request on localhost
+  can see the answer too. Whoever has the pair can already open the bucket, so the
   answer gives nobody more than they had.
 - **One table location.** The bucket must be the workspace's. The location must be
   below a warehouse's prefix, never a whole warehouse, and never in `uploads/`,
   `backups/` or one of the `_dlt_*` directories that dlt keeps next to its tables.
   So a dataset called `uploads` or `backups` gets no temporary keys: choose another
   name.
+- **What is below the location is the catalog's business.** The signer checks
+  the location it is asked for, not what lies under it: it cannot tell a table's
+  directory from a namespace's. Lakekeeper refuses a table whose location
+  contains another table, but dlt's `_dlt_*` directories are not tables. So a
+  catalog user who may create tables can place one at a dlt dataset's directory
+  that holds no table yet (a first load that failed after writing its state, or
+  a dataset whose tables were all dropped) and get a key that also opens that
+  dataset's `_dlt_*` state.
 - **Only policies known completely.** The signer compares the session policy with
   the ones Lakekeeper 0.12 and 0.15 send and refuses any difference: another
   statement, a missing condition, a wildcard, an unknown action. A later
@@ -120,6 +132,7 @@ nothing like them and a key that ignores them would mislead:
 | `external-id` of the credential | Leave out. |
 | `aws-kms-key-arn` | Leave out. |
 | `sts-token-validity-seconds` | 900 to 3600. The default, 3600, is fine. |
+| `sts-session-policy-principal` (Lakekeeper 0.15) | Leave off. It adds `"Principal": "*"` to every statement, and the signer refuses that policy. |
 | `allow-object-tagging` (Lakekeeper 0.15.3 and later) | Leave off, the default. R2 has no object tags, and the signer refuses a policy with `s3:GetObjectTagging` or `s3:PutObjectTagging`. |
 
 ## Upgrading Lakekeeper

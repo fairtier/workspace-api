@@ -486,8 +486,11 @@ func (x *UpdateWarehouseRequest) GetStorageCredential() *StorageCredential {
 }
 
 type UpdateWarehouseResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Warehouse     *Warehouse             `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The warehouse as stored, read back after the write: field for field what
+	// GetWarehouse by id then answers (since workspace-api 0.87.0; before, it
+	// was the warehouse read before the write with the change applied).
+	Warehouse     *Warehouse `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -980,7 +983,9 @@ func (x *S3Config) GetStorageMode() string {
 
 type CreateWarehouseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The created warehouse.
+	// The created warehouse as stored, read back after the write: field for
+	// field what GetWarehouse by id then answers (since workspace-api 0.87.0;
+	// before, a failed read-back answered with what was sent).
 	Warehouse     *Warehouse `protobuf:"bytes,1,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1036,8 +1041,14 @@ type Warehouse struct {
 	// under. A different slug is a different warehouse.
 	Slug string `protobuf:"bytes,3,opt,name=slug,proto3" json:"slug,omitempty"`
 	// What the Console shows and renames. Mutable; the slug until one is set.
-	// Kept exactly as written, surrounding spaces included (since
-	// workspace-api 0.85.0; before, it was trimmed).
+	// Kept exactly as written (since workspace-api 0.85.0; before, it was
+	// trimmed).
+	// No spaces or other whitespace at its start or end, and not whitespace
+	// only: a create or update that sends such a name is refused with
+	// INVALID_ARGUMENT and a ValidationErrors violation on "display_name"
+	// (since workspace-api 0.87.0; a name stored before still reads, and an
+	// update that sends none, a credential rotation included, keeps it as
+	// stored).
 	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The warehouse's version, as the workspace API keeps it: it changes on
 	// every change made through this API, a display name or a storage

@@ -1,0 +1,3 @@
+display_name: "Orders\t"
+steps:
+  - pipeline: orders

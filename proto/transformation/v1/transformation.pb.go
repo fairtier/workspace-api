@@ -66,7 +66,12 @@ type Transformation struct {
 	// letters, digits and underscores; "main" can't be used (DuckDB reads it as
 	// the catalog's default schema).
 	Schemas []string `protobuf:"bytes,14,rep,name=schemas,proto3" json:"schemas,omitempty"`
-	// What the Console shows and renames. Mutable, unique per workspace.
+	// What the Console shows and renames. Mutable, unique per workspace. Kept
+	// exactly as written.
+	// No spaces or other whitespace at its start or end, and not whitespace
+	// only: a save that sends such a name is refused with INVALID_ARGUMENT and a
+	// ValidationErrors violation on "display_name" (since workspace-api 0.87.0;
+	// a name stored before still reads, and the next save must fix it).
 	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The transformation's name: a lowercase DNS label
 	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at

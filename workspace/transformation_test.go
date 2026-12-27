@@ -553,3 +553,44 @@ func TestTransformationService_TriggerTransformation(t *testing.T) {
 		}
 	})
 }
+
+// A display name with whitespace at either end, or only whitespace, is
+// refused on display_name; an update that sends none keeps the stored one,
+// which a save must then fix.
+func TestTransformationService_DisplayNameWhitespace(t *testing.T) {
+	stored := &workspace.Transformation{ID: "tf-1", CustomerSlug: "acme", Name: "nightly", DisplayName: " Nightly"}
+	written := false
+	svc := &workspace.TransformationService{
+		Workspaces: acmeCustomerReader(),
+		Transformations: &mockTransformationRepo{
+			getTransformationFn: func(context.Context, workspace.TransformationID) (*workspace.Transformation, error) {
+				cp := *stored
+				return &cp, nil
+			},
+			updateTransformationFn: func(context.Context, *workspace.Transformation) error { written = true; return nil },
+		},
+		Logger: slog.Default(),
+	}
+	for _, tr := range []*workspace.Transformation{
+		{ID: "tf-1", DisplayName: "Nightly "},
+		{ID: "tf-1", DisplayName: "   "},
+		{ID: "tf-1"}, // keeps " Nightly", stored before the rule
+	} {
+		_, err := svc.UpdateTransformation(context.Background(), "user-1", tr)
+		var invalid *workspace.ErrInvalidTransformation
+		if !errors.As(err, &invalid) || invalid.Field != "display_name" {
+			t.Errorf("update %q: err = %v, want a display_name refusal", tr.DisplayName, err)
+		}
+	}
+	if written {
+		t.Fatal("a refused update was written")
+	}
+	if _, err := svc.UpdateTransformation(context.Background(), "user-1", &workspace.Transformation{ID: "tf-1", DisplayName: "Nightly"}); err != nil || !written {
+		t.Fatalf("update fixing the name: %v (written %v)", err, written)
+	}
+	_, err := svc.CreateTransformation(context.Background(), "user-1", &workspace.Transformation{Name: "other", DisplayName: "Other "})
+	var invalid *workspace.ErrInvalidTransformation
+	if !errors.As(err, &invalid) || invalid.Field != "display_name" {
+		t.Errorf("create: err = %v, want a display_name refusal", err)
+	}
+}

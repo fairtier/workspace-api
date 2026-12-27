@@ -925,15 +925,37 @@ each answer with the Get that follows, field by field. A read that fails
 after a successful write is an error that says the save was made. Before
 0.85.0, pipeline answers echoed the request's `source_config`, and update
 answers lacked `dlt_name` (pipelines), `created_at` and the last-run fields.
+Warehouses do the same since 0.87.0 (`WarehouseService.savedWarehouse`:
+the catalog's storage, the stored label and its version); before, an update
+answered with the warehouse read before the write, the change applied in
+memory. `RestorePipelineVersion` is an update and answers as one.
 
 **No silent normalisation.** A save stores what it is sent, except where
 the field's documentation (proto comment and published schema) says
 otherwise:
 
-- **Display names** of every resource are kept exactly as written,
-  surrounding spaces included; empty means the default on a create (the
-  slug, a connection's email) and keeps the current one on an update.
-  Workflows, connections and warehouses trimmed theirs before 0.85.0.
+- **Display names** of every resource are kept exactly as written; empty
+  means the default on a create (the slug, a connection's email) and keeps
+  the current one on an update. Workflows, connections and warehouses
+  trimmed theirs before 0.85.0. Since 0.87.0 a display name cannot start or
+  end with whitespace (what Go's `strings.TrimSpace` removes) or be
+  whitespace only: kept as written, "Finance" and "Finance " would be two
+  names that look like one (and pass the uniqueness check), and "   " one
+  that looks empty. The save is refused, never trimmed: `INVALID_ARGUMENT`
+  with a `ValidationErrors` violation on `display_name`, for all five kinds
+  (`workspace/display_name.go`). The definition files' schemas carry it as a
+  `pattern` on `display_name`, and an adopted edit, import or restore of a
+  file is held to it, also on the name it keeps from the row when it has no
+  `display_name:` line. A name stored before 0.87.0 keeps reading and
+  running; the next save that writes it must fix it: any update of a
+  pipeline, transformation or workflow (they replace the whole state, so an
+  update that sends no display name keeps, and so writes, the stored one), a
+  rename of a connection or warehouse (their updates check the name only
+  when they send one, so a re-authorization or a credential rotation alone
+  keeps it as stored). `SetWorkflowEnabled` changes nothing else and is not
+  held to it. A display name an import is waiting to give a transformation
+  or workflow once its holder is gone, recorded before 0.87.0 from a padded
+  `display_name:`, is dropped instead of applied.
 - **`write_disposition`** empty is stored as `append` on every write path:
   an API create or update, a file's adopt, import or restore
   (`defaultWriteDisposition`). Before 0.85.0 an update stored it empty, and
@@ -1393,7 +1415,9 @@ drops the three columns and nothing else. Rolling back to 0.82.x or 0.83.x is
 that one down migration, then the older binary, which again announces a
 workflow failure by the run's previous status (two failed reports arriving
 together may both alert) and a success on every success report. 0.83.0 adds
-no migration. 0.85.0 (saves answer with the stored resource) adds none either.
+no migration. 0.85.0 (saves answer with the stored resource) adds none either,
+nor does 0.87.0 (display names without surrounding whitespace; warehouse
+writes answer with the stored warehouse).
 
 0.82.0 (failure alerts once per run, sent off the request path; the
 pipeline stuck-run sweep announces) adds migration 000029, which adds the

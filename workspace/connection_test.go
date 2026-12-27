@@ -495,3 +495,45 @@ func TestConnectionService_UpdateWithGrant(t *testing.T) {
 		t.Errorf("account = %q", store.conns["c1"].GoogleEmail())
 	}
 }
+
+// A display name with whitespace at either end, or only whitespace, is
+// refused on display_name before a grant is spent or anything is written;
+// a stored one from before the rule still reads, and an update that sends no
+// name leaves it.
+func TestConnectionService_DisplayNameWhitespace(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeConnectionStore{conns: map[string]*Connection{
+		"c1": {ID: "c1", CustomerSlug: "acme", Type: ConnectionTypeGoogle, Name: "finance", DisplayName: "Finance ", Version: 5},
+	}}
+	grants := &fakeGrantStore{grant: &GoogleOAuthGrant{
+		GrantID: "g1", CustomerSlug: "acme", RefreshToken: "rt-1", Email: "alice@corp.com", ClientID: "client-1",
+	}}
+	svc := &ConnectionService{Connections: store, GoogleOAuth: grants}
+	refused := func(what string, err error) {
+		t.Helper()
+		var invalid *ErrInvalidName
+		if !errors.As(err, &invalid) || invalid.Field != "display_name" {
+			t.Errorf("%s: err = %v, want a display_name refusal", what, err)
+		}
+	}
+	for _, name := range []string{" Sales", "Sales ", "  "} {
+		_, err := svc.CreateGoogleConnection(ctx, "acme", "g1", ConnectionNames{DisplayName: name})
+		refused("create "+name, err)
+		_, err = svc.UpdateConnection(ctx, "acme", "c1", name, "", Precondition{})
+		refused("update "+name, err)
+		_, err = svc.UpdateConnection(ctx, "acme", "c1", name, "", Precondition{}, WithGoogleGrant("g1"))
+		refused("re-authorizing update "+name, err)
+	}
+	if grants.grant == nil {
+		t.Fatal("a refused create or update spent the grant")
+	}
+	if c, err := svc.GetConnection(ctx, "acme", "c1", ""); err != nil || c.DisplayName != "Finance " || c.Version != 5 {
+		t.Fatalf("after refusals: %+v, %v; want the stored connection unchanged", c, err)
+	}
+	if c, err := svc.UpdateConnection(ctx, "acme", "c1", "", "", Precondition{}); err != nil || c.DisplayName != "Finance " {
+		t.Fatalf("update sending no name: %+v, %v", c, err)
+	}
+	if c, err := svc.UpdateConnection(ctx, "acme", "c1", "Finance", "", Precondition{}); err != nil || c.DisplayName != "Finance" {
+		t.Fatalf("update fixing the name: %+v, %v", c, err)
+	}
+}

@@ -268,6 +268,9 @@ func (s *ConnectionService) checkGoogleCreate(grantID string, names ConnectionNa
 	if names.Name != "" && !ValidResourceName(names.Name) {
 		return &ErrInvalidName{Field: "slug", Msg: invalidNameMsg("connection", names.Name)}
 	}
+	if msg := displayNameProblem(names.DisplayName); msg != "" {
+		return &ErrInvalidName{Field: displayNameField, Msg: msg}
+	}
 	return nil
 }
 
@@ -409,7 +412,7 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 	for _, o := range opts {
 		o(&u)
 	}
-	c, err := s.connectionToUpdate(ctx, customerSlug, id, expectedName, pre)
+	c, err := s.connectionToUpdate(ctx, customerSlug, id, displayName, expectedName, pre)
 	if err != nil {
 		return nil, err
 	}
@@ -433,12 +436,15 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 	return s.savedConnection(ctx, customerSlug, id)
 }
 
-// reauthorize is UpdateConnection's new authorization: the checks that need
-// no grant, then the grant redeemed and stored against pre. It leaves c as
-// stored and returns the precondition a rename that follows writes against.
 // connectionToUpdate reads the connection an update changes, refusing a
-// slug change and a stale version.
-func (s *ConnectionService) connectionToUpdate(ctx context.Context, customerSlug, id, expectedName string, pre Precondition) (*Connection, error) {
+// display name with whitespace around it, a slug change and a stale version,
+// before a grant is spent. Only a display name the update sends is checked:
+// an update writes the name only when it renames, so a re-authorization
+// leaves one saved before the rule as it is.
+func (s *ConnectionService) connectionToUpdate(ctx context.Context, customerSlug, id, displayName, expectedName string, pre Precondition) (*Connection, error) {
+	if msg := displayNameProblem(displayName); msg != "" {
+		return nil, &ErrInvalidName{Field: displayNameField, Msg: msg}
+	}
 	c, err := s.Connections.GetConnection(ctx, customerSlug, id)
 	if err != nil {
 		return nil, err
@@ -452,6 +458,9 @@ func (s *ConnectionService) connectionToUpdate(ctx context.Context, customerSlug
 	return c, nil
 }
 
+// reauthorize is UpdateConnection's new authorization: the checks that need
+// no grant, then the grant redeemed and stored against pre. It leaves c as
+// stored and returns the precondition a rename that follows writes against.
 func (s *ConnectionService) reauthorize(ctx context.Context, c *Connection, grantID, displayName string, rename bool, pre Precondition) (Precondition, error) {
 	if c.Type != ConnectionTypeGoogle {
 		return pre, &ErrInvalidName{Field: "google_grant_id", Msg: "a Google sign-in can only re-authorize a google connection"}

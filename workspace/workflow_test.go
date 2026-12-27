@@ -411,7 +411,7 @@ func invalidField(t *testing.T, err error) string {
 
 func TestWorkflowService_Create(t *testing.T) {
 	fx := newWorkflowFixture()
-	w := fx.create(t, "  nightly  ", pipeStep(pipeAcme), trStep(trAcme))
+	w := fx.create(t, "nightly", pipeStep(pipeAcme), trStep(trAcme))
 
 	if w.CustomerSlug != "acme" || w.Name != "nightly" || !w.Enabled {
 		t.Fatalf("created = %+v, want acme/nightly/enabled", w)
@@ -1162,5 +1162,38 @@ func TestWorkflowService_AgentStartsNoDataFlow(t *testing.T) {
 	// A person may still run a disabled workflow once.
 	if _, err := fx.svc.TriggerWorkflow(context.Background(), "user-acme", w.ID); err != nil {
 		t.Errorf("person runs disabled: %v", err)
+	}
+}
+
+// A display name with whitespace at either end, or only whitespace, is
+// refused on display_name; a stored one from before the rule still reads and
+// may be switched on and off, and the next save must fix it.
+func TestWorkflowService_DisplayNameWhitespace(t *testing.T) {
+	fx := newWorkflowFixture()
+	ctx := context.Background()
+	for _, name := range []string{" nightly", "nightly ", "   ", "nightly\t"} {
+		_, err := fx.svc.CreateWorkflow(ctx, "user-acme", &workspace.Workflow{DisplayName: name, Enabled: true, Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}})
+		if f := invalidField(t, err); f != "display_name" {
+			t.Errorf("create %q: field %q, want display_name", name, f)
+		}
+	}
+
+	w := fx.create(t, "nightly", pipeStep(pipeAcme))
+	fx.store.workflows[w.ID].DisplayName = "Nightly " // saved before the rule
+	if got, _, err := fx.svc.GetWorkflow(ctx, "user-acme", w.ID); err != nil || got.DisplayName != "Nightly " {
+		t.Fatalf("read of a padded stored name = %+v, %v; want it as stored", got, err)
+	}
+	if _, err := fx.svc.SetWorkflowEnabled(ctx, "user-acme", w.ID, false, workspace.Precondition{}); err != nil {
+		t.Fatalf("SetWorkflowEnabled on a padded stored name: %v", err)
+	}
+	// An update that sends no display name keeps the stored one, which it
+	// must fix first.
+	_, err := fx.svc.UpdateWorkflow(ctx, "user-acme", &workspace.Workflow{ID: w.ID, Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}})
+	if f := invalidField(t, err); f != "display_name" {
+		t.Errorf("update keeping the padded name: field %q, want display_name", f)
+	}
+	got, err := fx.svc.UpdateWorkflow(ctx, "user-acme", &workspace.Workflow{ID: w.ID, DisplayName: "Nightly", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}})
+	if err != nil || got.DisplayName != "Nightly" {
+		t.Fatalf("update fixing the name = %+v, %v", got, err)
 	}
 }

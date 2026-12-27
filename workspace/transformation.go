@@ -389,8 +389,13 @@ func repoOrigin(repoURL string) string {
 	return o
 }
 
-// validateRepoAndTrigger runs a save's schedule, repo_url and trigger checks.
+// validateRepoAndTrigger runs a save's display name, schedule, repo_url and
+// trigger checks. The display name is the one the save stores: an update that
+// keeps a name saved before the rule (displayNameProblem) must fix it.
 func (s *TransformationService) validateRepoAndTrigger(ctx context.Context, customerSlug string, t *Transformation) error {
+	if msg := displayNameProblem(t.DisplayName); msg != "" {
+		return &ErrInvalidTransformation{Field: displayNameField, Msg: msg}
+	}
 	t.Schedule = trimSchedule(t.Schedule)
 	if err := validateTransformationSchedule(t.Schedule); err != nil {
 		return err

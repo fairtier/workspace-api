@@ -45,9 +45,14 @@ type Connection struct {
 	// letting a scheduled run on the box discover it in a 403.
 	Scopes []string `protobuf:"bytes,7,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	// What the Console shows and renames. Mutable, unique per workspace;
-	// defaults to the granting account's email. Kept exactly as written,
-	// surrounding spaces included (since workspace-api 0.85.0; before, it was
-	// trimmed).
+	// defaults to the granting account's email. Kept exactly as written (since
+	// workspace-api 0.85.0; before, it was trimmed).
+	// No spaces or other whitespace at its start or end, and not whitespace
+	// only: a create or update that sends such a name is refused with
+	// INVALID_ARGUMENT and a ValidationErrors violation on "display_name"
+	// (since workspace-api 0.87.0; a name stored before still reads, and an
+	// update that sends none, a re-authorization included, keeps it as
+	// stored).
 	DisplayName string `protobuf:"bytes,8,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The connection's name: a lowercase DNS label
 	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at

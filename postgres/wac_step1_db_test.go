@@ -404,3 +404,23 @@ func (f *boxFixture) restart() {
 		TransformationRenders: w.TransformationRenders, NewClient: w.NewClient, Logger: w.Logger,
 	}
 }
+
+// A display name waiting since before 0.87.0, from a file's padded
+// display_name, is not applied when the sweep gets to it: the
+// transformation keeps its name and stops waiting.
+func TestPaddedPendingDisplayNameIsDropped(t *testing.T) {
+	ctx := context.Background()
+	f := newBoxFixture(t, "paddedpend")
+	tr := f.transformation(t, "marts-v2", "")
+	f.render(t)
+	if err := f.r.SetTransformationPendingDisplayName(ctx, tr.ID, "Marts "); err != nil {
+		t.Fatal(err)
+	}
+	f.sweep(t)
+	if got, _ := f.r.GetTransformation(ctx, tr.ID); got.DisplayName != "marts-v2" {
+		t.Errorf("display name = %q, want the name kept", got.DisplayName)
+	}
+	if rows, _ := f.r.GetTransformationDefinitionRenders(ctx, f.slug); rows[tr.ID].PendingDisplayName != "" {
+		t.Errorf("still waiting for %q", rows[tr.ID].PendingDisplayName)
+	}
+}

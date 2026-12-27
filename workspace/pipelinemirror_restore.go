@@ -263,6 +263,10 @@ func (m *PipelineMirror) restorablePipeline(ctx context.Context, t restoreTarget
 	p.DestinationUnverified = current.DestinationUnverified
 	p.UnresolvedConnection = current.UnresolvedConnection
 	p.DisplayName = restoredDisplayName(p.DisplayName, t.name, current, taken)
+	// As for an adopted edit: one kept from the row may predate the rule.
+	if msg := displayNameProblem(p.DisplayName); msg != "" {
+		return nil, "its display name is not valid: " + msg + " (write it in a display_name: line)", nil
+	}
 	return p, "", nil
 }
 

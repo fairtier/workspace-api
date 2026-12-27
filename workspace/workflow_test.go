@@ -409,7 +409,7 @@ func TestWorkflowService_CreateValidation(t *testing.T) {
 		w         workspace.Workflow
 		wantField string
 	}{
-		{"name required", workspace.Workflow{DisplayName: " ", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "name"},
+		{"name required", workspace.Workflow{DisplayName: "", Steps: []workspace.WorkflowStep{pipeStep(pipeAcme)}}, "name"},
 		{"no steps", workspace.Workflow{DisplayName: "x"}, "steps"},
 		{"too many steps", workspace.Workflow{DisplayName: "x", Steps: tooMany}, "steps"},
 		{"bad kind", workspace.Workflow{DisplayName: "x", Steps: []workspace.WorkflowStep{{Kind: "sql"}}}, "steps[0].kind"},

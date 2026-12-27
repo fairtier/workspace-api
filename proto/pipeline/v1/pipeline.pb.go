@@ -37,9 +37,11 @@ type Pipeline struct {
 	SourceConfig string `protobuf:"bytes,5,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
 	DatasetName  string `protobuf:"bytes,6,opt,name=dataset_name,json=datasetName,proto3" json:"dataset_name,omitempty"`
 	// Five-field cron expression (UTC), or empty for no schedule. @macros such
-	// as "@daily" are rejected, as for a workflow.
+	// as "@daily" are rejected, as for a workflow. A save drops the spaces and
+	// tabs around it.
 	Schedule string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	// "append", "replace", or "merge".
+	// "append", "replace", or "merge". Never empty: a save that sends none
+	// stores "append".
 	WriteDisposition string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
 	Enabled          bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// RFC 3339 timestamps.
@@ -855,7 +857,8 @@ type CreatePipelineRequest struct {
 	SourceCredentials string `protobuf:"bytes,4,opt,name=source_credentials,json=sourceCredentials,proto3" json:"source_credentials,omitempty"`
 	DatasetName       string `protobuf:"bytes,5,opt,name=dataset_name,json=datasetName,proto3" json:"dataset_name,omitempty"`
 	Schedule          string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	WriteDisposition  string `protobuf:"bytes,7,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
+	// "append", "replace", or "merge"; empty stores "append".
+	WriteDisposition string `protobuf:"bytes,7,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
 	// "upsert" or "" (empty = delete-insert default).
 	MergeStrategy string `protobuf:"bytes,8,opt,name=merge_strategy,json=mergeStrategy,proto3" json:"merge_strategy,omitempty"`
 	// What the Console shows (see Pipeline.display_name). Empty: name, and
@@ -997,8 +1000,11 @@ func (x *CreatePipelineRequest) GetEnabled() bool {
 }
 
 type CreatePipelineResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pipeline      *Pipeline              `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pipeline as stored, read back after the write: field for field what
+	// GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
+	// echoed the request or were unset).
+	Pipeline      *Pipeline `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1277,7 +1283,9 @@ type UpdatePipelineRequest struct {
 	DatasetName       string `protobuf:"bytes,6,opt,name=dataset_name,json=datasetName,proto3" json:"dataset_name,omitempty"`
 	// Five-field cron expression (UTC), or empty for no schedule. @macros such
 	// as "@daily" are rejected, as for a workflow.
-	Schedule         string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	Schedule string `protobuf:"bytes,7,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	// "append", "replace", or "merge"; empty stores "append", as on a create
+	// (since workspace-api 0.85.0; before, an update stored it empty).
 	WriteDisposition string `protobuf:"bytes,8,opt,name=write_disposition,json=writeDisposition,proto3" json:"write_disposition,omitempty"`
 	Enabled          bool   `protobuf:"varint,9,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// "upsert" or "" (empty = delete-insert default).
@@ -1446,8 +1454,11 @@ func (x *UpdatePipelineRequest) GetConnectionSlug() string {
 }
 
 type UpdatePipelineResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pipeline      *Pipeline              `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The pipeline as stored, read back after the write: field for field what
+	// GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
+	// echoed the request or were unset).
+	Pipeline      *Pipeline `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

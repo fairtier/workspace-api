@@ -150,9 +150,11 @@ message Pipeline {
   string source_config = 5;
   string dataset_name = 6;
   // Five-field cron expression (UTC), or empty for no schedule. @macros such
-  // as "@daily" are rejected, as for a workflow.
+  // as "@daily" are rejected, as for a workflow. A save drops the spaces and
+  // tabs around it.
   string schedule = 7;
-  // "append", "replace", or "merge".
+  // "append", "replace", or "merge". Never empty: a save that sends none
+  // stores "append".
   string write_disposition = 8;
   bool enabled = 9;
   // RFC 3339 timestamps.
@@ -358,6 +360,7 @@ message CreatePipelineRequest {
   string source_credentials = 4 [debug_redact = true];
   string dataset_name = 5;
   string schedule = 6;
+  // "append", "replace", or "merge"; empty stores "append".
   string write_disposition = 7;
   // "upsert" or "" (empty = delete-insert default).
   string merge_strategy = 8;
@@ -384,6 +387,9 @@ message CreatePipelineRequest {
 }
 
 message CreatePipelineResponse {
+  // The pipeline as stored, read back after the write: field for field what
+  // GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Pipeline pipeline = 1;
 }
 
@@ -436,6 +442,8 @@ message UpdatePipelineRequest {
   // Five-field cron expression (UTC), or empty for no schedule. @macros such
   // as "@daily" are rejected, as for a workflow.
   string schedule = 7;
+  // "append", "replace", or "merge"; empty stores "append", as on a create
+  // (since workspace-api 0.85.0; before, an update stored it empty).
   string write_disposition = 8;
   bool enabled = 9;
   // "upsert" or "" (empty = delete-insert default).
@@ -467,6 +475,9 @@ message UpdatePipelineRequest {
 }
 
 message UpdatePipelineResponse {
+  // The pipeline as stored, read back after the write: field for field what
+  // GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Pipeline pipeline = 1;
 }
 

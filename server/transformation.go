@@ -130,18 +130,6 @@ func (s *TransformationServer) GetTransformation(ctx context.Context, req *conne
 		runsPB = append(runsPB, transformationRunToPB(&r))
 	}
 
-	// Mirror the list view's last-run fields from the most recent run so the
-	// detail page is consistent with the list.
-	if len(runs) > 0 {
-		latest := runs[0]
-		t.LastRunStatus = latest.Status
-		if latest.StartedAt != nil {
-			t.LastRunTime = latest.StartedAt
-		} else {
-			t.LastRunTime = &latest.CreatedAt
-		}
-	}
-
 	return connect.NewResponse(&transformationv1.GetTransformationResponse{
 		Transformation: s.detailToPB(t),
 		RecentRuns:     runsPB,

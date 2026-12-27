@@ -231,17 +231,28 @@ func (s *ConnectionService) CreateGoogleConnection(ctx context.Context, customer
 	// left alone — the customer re-authorized an account, they did not rename
 	// it.
 	if prior := findGoogleConnectionByEmail(existing, grant.Email); prior != nil {
-		version, err := s.Connections.ReauthorizeConnection(ctx, customerSlug, prior.ID, creds, Precondition{})
-		if err != nil {
+		if _, err := s.Connections.ReauthorizeConnection(ctx, customerSlug, prior.ID, creds, Precondition{}); err != nil {
 			return nil, err
 		}
-		prior.Status = "active"
-		prior.Credentials = creds
-		prior.Version = version // the new credentials moved it
-		return prior, nil
+		return s.savedConnection(ctx, customerSlug, prior.ID)
 	}
 
-	return s.createGoogleConnection(ctx, customerSlug, names, grant.Email, creds, existing)
+	c, err := s.createGoogleConnection(ctx, customerSlug, names, grant.Email, creds, existing)
+	if err != nil {
+		return nil, err
+	}
+	return s.savedConnection(ctx, customerSlug, c.ID)
+}
+
+// savedConnection is a write's answer: the connection as stored, read back
+// as GetConnection reads it, so that every write answers with what a read
+// then shows. The write is done when it is called; a failed read says so.
+func (s *ConnectionService) savedConnection(ctx context.Context, customerSlug, id string) (*Connection, error) {
+	c, err := s.Connections.GetConnection(ctx, customerSlug, id)
+	if err != nil {
+		return nil, fmt.Errorf("connection saved, but reading it back failed: %w", err)
+	}
+	return c, nil
 }
 
 // checkGoogleCreate refuses what can be refused before the grant is spent: a
@@ -319,7 +330,7 @@ func (s *ConnectionService) redeemGoogleGrant(ctx context.Context, customerSlug,
 // explicit name, else the granting email, else a literal fallback for the
 // rare consent that yields no identity.
 func googleConnectionName(name, email string) string {
-	name = strings.TrimSpace(name)
+	// Kept as given, as every resource's display name is.
 	if name == "" {
 		name = email
 	}
@@ -402,7 +413,8 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 	if err != nil {
 		return nil, err
 	}
-	displayName = strings.TrimSpace(displayName)
+	// The display name is kept as given, as every resource's is; empty keeps
+	// the current one.
 	rename := displayName != "" && displayName != c.DisplayName
 	if u.googleGrantID != "" {
 		if pre, err = s.reauthorize(ctx, c, u.googleGrantID, displayName, rename, pre); err != nil {
@@ -410,14 +422,15 @@ func (s *ConnectionService) UpdateConnection(ctx context.Context, customerSlug, 
 		}
 	}
 	if !rename {
-		return c, nil
+		if u.googleGrantID == "" {
+			return c, nil // nothing written: c is the stored connection
+		}
+		return s.savedConnection(ctx, customerSlug, id)
 	}
-	version, err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName, pre)
-	if err != nil {
+	if _, err := s.Connections.UpdateConnectionDisplayName(ctx, customerSlug, id, displayName, pre); err != nil {
 		return nil, err
 	}
-	c.DisplayName, c.Version = displayName, version
-	return c, nil
+	return s.savedConnection(ctx, customerSlug, id)
 }
 
 // reauthorize is UpdateConnection's new authorization: the checks that need

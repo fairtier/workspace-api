@@ -93,7 +93,8 @@ message Transformation {
   string repo_url = 4;
   // Branch or tag to run; resolved to a commit SHA at run time. Default "main".
   string repo_ref = 5;
-  // Five-field cron expression (UTC), or empty for no schedule.
+  // Five-field cron expression (UTC), or empty for no schedule. A save drops
+  // the spaces and tabs around it.
   string schedule = 6;
   // Run after this pipeline reports a successful run (UUID), or empty. The
   // chaining happens inside the dlt-worker, which executes both.
@@ -241,6 +242,9 @@ message CreateTransformationRequest {
 }
 
 message CreateTransformationResponse {
+  // The transformation as stored, read back after the write: field for field what
+  // GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Transformation transformation = 1;
 }
 
@@ -309,6 +313,9 @@ message SchemaList {
 }
 
 message UpdateTransformationResponse {
+  // The transformation as stored, read back after the write: field for field what
+  // GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Transformation transformation = 1;
 }
 

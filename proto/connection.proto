@@ -82,7 +82,9 @@ message Connection {
   // letting a scheduled run on the box discover it in a 403.
   repeated string scopes = 7;
   // What the Console shows and renames. Mutable, unique per workspace;
-  // defaults to the granting account's email.
+  // defaults to the granting account's email. Kept exactly as written,
+  // surrounding spaces included (since workspace-api 0.85.0; before, it was
+  // trimmed).
   string display_name = 8;
   // The connection's name: a lowercase DNS label
   // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
@@ -140,6 +142,9 @@ message CreateConnectionRequest {
 }
 
 message CreateConnectionResponse {
+  // The connection as stored, read back after the write: field for field what
+  // GetConnection by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Connection connection = 1;
 }
 
@@ -167,6 +172,9 @@ message UpdateConnectionRequest {
 }
 
 message UpdateConnectionResponse {
+  // The connection as stored, read back after the write: field for field what
+  // GetConnection by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Connection connection = 1;
 }
 

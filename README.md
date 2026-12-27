@@ -901,6 +901,40 @@ The MCP update tools do the same on the agent's behalf: they read the
 resource, merge the agent's fields in, and write with the version they
 read.
 
+**A save answers with what a read shows** (since 0.85.0). Every create and
+update of a pipeline, transformation, workflow or connection (and
+`SetWorkflowEnabled`) answers with the resource read back after the write,
+still under the saves hold, through the same path a Get takes
+(`PipelineService.savedPipeline`, `savedTransformation`, the workflow's
+`reload`, `ConnectionService.savedConnection`): the stored `source_config`
+as Postgres keeps it, `dlt_name`, `created_at`, the last-run fields and the
+file's state in git included. A client may take the answer as the state it
+now holds; the round-trip tests (`postgres/save_answer_db_test.go`) compare
+each answer with the Get that follows, field by field. A read that fails
+after a successful write is an error that says the save was made. Before
+0.85.0, pipeline answers echoed the request's `source_config`, and update
+answers lacked `dlt_name` (pipelines), `created_at` and the last-run fields.
+
+**No silent normalisation.** A save stores what it is sent, except where
+the field's documentation (proto comment and published schema) says
+otherwise:
+
+- **Display names** of every resource are kept exactly as written,
+  surrounding spaces included; empty means the default on a create (the
+  slug, a connection's email) and keeps the current one on an update.
+  Workflows, connections and warehouses trimmed theirs before 0.85.0.
+- **`write_disposition`** empty is stored as `append` on every write path:
+  an API create or update, a file's adopt, import or restore
+  (`defaultWriteDisposition`). Before 0.85.0 an update stored it empty, and
+  so did a file without the line; such rows read empty until their next
+  save, and a file adopted without the line is rendered with it.
+- **Schedules** lose the spaces and tabs around them (the schema's pattern
+  accepts them).
+- A pipeline's `source_config` is JSON as Postgres stores it (`jsonb`: key
+  order and spacing are its own), and a `sql_database` one gets
+  `"backend": "pyarrow"` when new and keeps the stored backend on an update
+  that names none.
+
 **Secrets in reads.** A read shows, for each stored secret, a
 **fingerprint** in its place: `source_credentials_fingerprint` (pipeline),
 `git_credentials_fingerprint` (transformation), `credentials_fingerprint`
@@ -1348,7 +1382,7 @@ drops the three columns and nothing else. Rolling back to 0.82.x or 0.83.x is
 that one down migration, then the older binary, which again announces a
 workflow failure by the run's previous status (two failed reports arriving
 together may both alert) and a success on every success report. 0.83.0 adds
-no migration.
+no migration. 0.85.0 (saves answer with the stored resource) adds none either.
 
 0.82.0 (failure alerts once per run, sent off the request path; the
 pipeline stuck-run sweep announces) adds migration 000029, which adds the

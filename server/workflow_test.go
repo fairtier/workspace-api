@@ -147,6 +147,11 @@ type createStore struct {
 	stored *workspace.Workflow
 }
 
+// ListWorkflowRuns: none yet (a save's answer reads them as a Get does).
+func (c *createStore) ListWorkflowRuns(context.Context, workspace.WorkflowID, int, *workspace.WorkflowRunCursor) ([]workspace.WorkflowRun, error) {
+	return nil, nil
+}
+
 func (c *createStore) CreateWorkflow(_ context.Context, w *workspace.Workflow) error {
 	w.ID = "00000000-0000-4000-8000-000000000001"
 	cp := *w

@@ -31,7 +31,8 @@ func (s *WorkflowService) validateWorkflow(ctx context.Context, customerSlug str
 // one validator behind both write paths — the API and a workflow file adopted
 // from the repo — so a definition one accepts the other accepts too.
 func ValidateWorkflowDefinition(ctx context.Context, pipelines PipelineReader, transformations TransformationReader, customerSlug string, w *Workflow) error {
-	w.DisplayName = strings.TrimSpace(w.DisplayName)
+	// The display name is kept as given, as a pipeline's and a
+	// transformation's are: a read shows what was written.
 	// Spaces and tabs only, also around the expression (ValidateCronSchedule
 	// refuses any other): the published schema's pattern means the same in
 	// every regex engine that way.

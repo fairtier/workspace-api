@@ -38,7 +38,8 @@ type Transformation struct {
 	RepoUrl string `protobuf:"bytes,4,opt,name=repo_url,json=repoUrl,proto3" json:"repo_url,omitempty"`
 	// Branch or tag to run; resolved to a commit SHA at run time. Default "main".
 	RepoRef string `protobuf:"bytes,5,opt,name=repo_ref,json=repoRef,proto3" json:"repo_ref,omitempty"`
-	// Five-field cron expression (UTC), or empty for no schedule.
+	// Five-field cron expression (UTC), or empty for no schedule. A save drops
+	// the spaces and tabs around it.
 	Schedule string `protobuf:"bytes,6,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// Run after this pipeline reports a successful run (UUID), or empty. The
 	// chaining happens inside the dlt-worker, which executes both.
@@ -618,8 +619,11 @@ func (x *CreateTransformationRequest) GetEnabled() bool {
 }
 
 type CreateTransformationResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Transformation *Transformation        `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The transformation as stored, read back after the write: field for field what
+	// GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
+	// echoed the request or were unset).
+	Transformation *Transformation `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1072,8 +1076,11 @@ func (x *SchemaList) GetNames() []string {
 }
 
 type UpdateTransformationResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Transformation *Transformation        `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The transformation as stored, read back after the write: field for field what
+	// GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
+	// echoed the request or were unset).
+	Transformation *Transformation `protobuf:"bytes,1,opt,name=transformation,proto3" json:"transformation,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }

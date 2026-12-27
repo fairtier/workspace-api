@@ -126,7 +126,8 @@ message Workflow {
   string name = 3;
   string description = 4;
   // Five-field cron expression (UTC), or empty for manual runs only. @macros
-  // such as "@daily" are rejected, as the Console rejects them.
+  // such as "@daily" are rejected, as the Console rejects them. A save drops
+  // the spaces and tabs around it.
   string schedule = 5;
   bool enabled = 6;
   // Steps in run order.
@@ -150,7 +151,10 @@ message Workflow {
   // is a real step, hence the presence.
   optional int32 last_failed_step_position = 13;
   string last_failed_step_name = 14;
-  // What the Console shows and renames. Mutable, unique per workspace.
+  // What the Console shows and renames. Mutable, unique per workspace. Kept
+  // exactly as written, surrounding spaces included, as a pipeline's and a
+  // transformation's are (since workspace-api 0.85.0; before, a workflow's
+  // was trimmed).
   string display_name = 15;
   // The workflow's name: a lowercase DNS label
   // (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
@@ -264,6 +268,9 @@ message CreateWorkflowRequest {
 }
 
 message CreateWorkflowResponse {
+  // The workflow as stored, read back after the write: field for field what
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Workflow workflow = 1;
 }
 
@@ -312,6 +319,9 @@ message UpdateWorkflowRequest {
 }
 
 message UpdateWorkflowResponse {
+  // The workflow as stored, read back after the write: field for field what
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Workflow workflow = 1;
 }
 
@@ -328,6 +338,9 @@ message SetWorkflowEnabledRequest {
 }
 
 message SetWorkflowEnabledResponse {
+  // The workflow as stored, read back after the write: field for field what
+  // GetWorkflow by id then answers (since workspace-api 0.85.0; before, parts of it
+  // echoed the request or were unset).
   Workflow workflow = 1;
 }
 

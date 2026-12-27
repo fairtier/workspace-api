@@ -655,3 +655,8 @@ func (r *reportStore) CreatePipelineRun(_ context.Context, run *workspace.Pipeli
 	*r.created = append(*r.created, *run)
 	return nil
 }
+
+// ListRecentRuns: no runs (a save's answer reads them as a Get does).
+func (s *archiveStore) ListRecentRuns(context.Context, workspace.PipelineID, int) ([]workspace.PipelineRun, error) {
+	return nil, nil
+}

@@ -493,7 +493,7 @@ func (s *TransformationService) CreateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
-	return t, nil
+	return s.savedTransformation(ctx, t.ID)
 }
 
 // ListTransformations returns all transformations for the caller's ws.
@@ -527,15 +527,10 @@ func (s *TransformationService) GetTransformation(ctx context.Context, callerID 
 	if t.CustomerSlug != ws.Slug {
 		return nil, nil, ErrTransformationNotFound
 	}
-	if err := s.withRepoFile(ctx, t); err != nil {
+	runs, err := s.transformationDetail(ctx, t)
+	if err != nil {
 		return nil, nil, err
 	}
-
-	runs, err := s.Transformations.ListRecentTransformationRuns(ctx, id, 10)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list recent runs: %w", err)
-	}
-
 	return t, runs, nil
 }
 
@@ -553,14 +548,51 @@ func (s *TransformationService) GetTransformationByName(ctx context.Context, cal
 	if err != nil {
 		return nil, nil, fmt.Errorf("get transformation: %w", err)
 	}
-	if err := s.withRepoFile(ctx, t); err != nil {
+	runs, err := s.transformationDetail(ctx, t)
+	if err != nil {
 		return nil, nil, err
+	}
+	return t, runs, nil
+}
+
+// transformationDetail completes a transformation read from the store into
+// what every single-transformation read answers (GetTransformation,
+// GetTransformationByName, a save's answer): its file's state in git, and the
+// last-run fields the list view shows, from its most recent run. It returns
+// the recent runs.
+func (s *TransformationService) transformationDetail(ctx context.Context, t *Transformation) ([]TransformationRun, error) {
+	if err := s.withRepoFile(ctx, t); err != nil {
+		return nil, err
 	}
 	runs, err := s.Transformations.ListRecentTransformationRuns(ctx, t.ID, 10)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list recent runs: %w", err)
+		return nil, fmt.Errorf("list recent runs: %w", err)
 	}
-	return t, runs, nil
+	if len(runs) > 0 {
+		latest := runs[0]
+		t.LastRunStatus = latest.Status
+		if latest.StartedAt != nil {
+			t.LastRunTime = latest.StartedAt
+		} else {
+			t.LastRunTime = &latest.CreatedAt
+		}
+	}
+	return runs, nil
+}
+
+// savedTransformation is a save's answer: the transformation as stored, read
+// back the way GetTransformation reads it (transformationDetail), still under
+// the saves hold, so that every write answers with what a read then shows.
+// The save is done when it is called; a failed read says so.
+func (s *TransformationService) savedTransformation(ctx context.Context, id TransformationID) (*Transformation, error) {
+	t, err := s.Transformations.GetTransformation(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("transformation saved, but reading it back failed: %w", err)
+	}
+	if _, err := s.transformationDetail(ctx, t); err != nil {
+		return nil, fmt.Errorf("transformation saved, but reading it back failed: %w", err)
+	}
+	return t, nil
 }
 
 // withRepoFile fills t.RepoFile (RepoFiles).
@@ -625,7 +657,7 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 		return nil, err
 	}
 	s.Schemas.reconcileAfterSave(ctx, ws.Slug)
-	return t, nil
+	return s.savedTransformation(ctx, t.ID)
 }
 
 // newTransformationDefaults sets a new transformation's ref (main) and

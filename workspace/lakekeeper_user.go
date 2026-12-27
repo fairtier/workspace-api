@@ -141,8 +141,7 @@ func validateUserName(slug, name string) error {
 	if !userNameRE.MatchString(name) {
 		return &ErrInvalidName{Field: "name", Msg: "name must be a DNS label: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters"}
 	}
-	if strings.Contains("lk-"+slug+"-", casdoorSharedOrgMarker) {
-		// Every name of this workspace would contain it.
+	if !SlugHoldsServiceAccounts(slug) {
 		return &ErrInvalidName{Field: "name", Msg: `this workspace's slug has "org" as a hyphen-separated word, so the identity provider cannot hold its service accounts under their own names`}
 	}
 	if strings.Contains(appName(slug, name), casdoorSharedOrgMarker) {
@@ -157,6 +156,21 @@ func validateUserName(slug, name string) error {
 	}
 	return nil
 }
+
+// SlugHoldsServiceAccounts reports whether a workspace with this slug can
+// have catalog service accounts at all: not when the slug has "org" as a
+// hyphen-separated word ("org", "my-org", "a-org-b"), since every
+// application name "lk-<slug>-<name>" then contains "-org-", which Casdoor
+// 4.29 reads as another application's (inAccountNamespace).
+func SlugHoldsServiceAccounts(slug string) bool {
+	return !strings.Contains("lk-"+slug+"-", casdoorSharedOrgMarker)
+}
+
+// ErrServiceAccountNameTaken refuses AddUser of a name the identity
+// provider already holds: application names are global there, so the
+// holder may be this workspace or another one sharing it, and the error
+// does not say which.
+var ErrServiceAccountNameTaken = fmt.Errorf("%w: this name is taken, choose another", core.ErrUserAlreadyExists)
 
 // newClientSecret is a fresh client secret: 32 random bytes, hex (64
 // characters, within Casdoor's 100).
@@ -268,9 +282,9 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 	org := ws.CasdoorOrg
 	an := appName(ws.Slug, name)
 
-	app, err := s.casdoorAppsFor(ws).AddApp(ctx, org, an, serviceAccountTag(ws.Slug))
+	app, err := s.addApp(ctx, ws, an)
 	if err != nil {
-		return nil, fmt.Errorf("casdoor add app: %w", err)
+		return nil, err
 	}
 
 	// Compensate: delete the Casdoor app if any Lakekeeper step fails.
@@ -312,6 +326,20 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 	}
 	res.Version = lakekeeperUserVersion(*res, secretDigest(ws, app.ClientSecret))
 	return res, nil
+}
+
+// addApp creates the account's application. A name the identity provider
+// holds is ErrServiceAccountNameTaken, with nothing of the holder in it: it
+// may be another workspace's.
+func (s *LakekeeperUserService) addApp(ctx context.Context, ws *Workspace, an string) (*core.CasdoorApp, error) {
+	app, err := s.casdoorAppsFor(ws).AddApp(ctx, ws.CasdoorOrg, an, serviceAccountTag(ws.Slug))
+	switch {
+	case errors.Is(err, core.ErrUserAlreadyExists):
+		return nil, ErrServiceAccountNameTaken
+	case err != nil:
+		return nil, fmt.Errorf("casdoor add app: %w", err)
+	}
+	return app, nil
 }
 
 // registerLakekeeperUser creates the Lakekeeper user and assigns it the given
@@ -714,14 +742,58 @@ func (s *LakekeeperUserService) ConvergeWorkspaceTags(ctx context.Context, ws *W
 	return changed, errors.Join(errs...)
 }
 
-// ConvergeServiceAccounts runs the startup converges in order: the tags
-// first, since the lifetime converge, like every other path, sees only
-// tagged accounts. Both always run: one account the tag pass cannot write
-// does not keep the others' lifetimes long.
+// ConvergeConfinement confines every service account of ws whose client
+// pair is not confined to the token endpoints (core.CasdoorApp.Confined:
+// accounts made before 0.11.0 carry no "dcr" tag, so on Casdoor 4.29 their
+// pair is an administrator of the workspace's organization), writing only
+// its tags, and returns how many it changed. Only accounts isDataPlatformApp
+// accepts, and the adapter judges the owner tag again on its own read just
+// before the write. Idempotent: a second pass changes nothing.
+func (s *LakekeeperUserService) ConvergeConfinement(ctx context.Context, ws *Workspace) (int, error) {
+	if err := s.checkAvailable(ws); err != nil {
+		return 0, err
+	}
+	apps, err := s.casdoorAppsFor(ws).ListApps(ctx, ws.CasdoorOrg)
+	if err != nil {
+		return 0, fmt.Errorf("list casdoor apps: %w", err)
+	}
+	changed := 0
+	var errs []error
+	for _, a := range apps {
+		if !isDataPlatformApp(ws, a) || a.Confined {
+			continue
+		}
+		// Under the lock of the account writes, as the other converges.
+		s.writes.Lock()
+		wrote, err := s.casdoorAppsFor(ws).ConfineApp(ctx, ws.CasdoorOrg, a.Name, serviceAccountTag(ws.Slug), serviceAccountTagPrefix)
+		s.writes.Unlock()
+		switch {
+		case errors.Is(err, core.ErrUserNotFound):
+			continue // removed, or no longer this workspace's, meanwhile
+		case err != nil:
+			errs = append(errs, fmt.Errorf("confine %s: %w", a.Name, err))
+			continue
+		case !wrote:
+			continue
+		}
+		changed++
+		if s.Logger != nil {
+			s.Logger.InfoContext(ctx, "service account confined to the token endpoints; its client pair no longer administers the organization", "account", a.Name)
+		}
+	}
+	return changed, errors.Join(errs...)
+}
+
+// ConvergeServiceAccounts runs the startup converges in order: the
+// workspace tags first, since the other two, like every other path, see
+// only tagged accounts; then the confinement and the lifetimes. All always
+// run: one account a pass cannot write keeps no other account unconfined
+// or its lifetime long.
 func (s *LakekeeperUserService) ConvergeServiceAccounts(ctx context.Context, ws *Workspace) error {
 	_, tagErr := s.ConvergeWorkspaceTags(ctx, ws)
+	_, confineErr := s.ConvergeConfinement(ctx, ws)
 	_, lifeErr := s.ConvergeTokenLifetimes(ctx, ws)
-	return errors.Join(tagErr, lifeErr)
+	return errors.Join(tagErr, confineErr, lifeErr)
 }
 
 // ConvergeServiceAccountsOnce runs ConvergeServiceAccounts until one pass
@@ -735,7 +807,7 @@ func (s *LakekeeperUserService) ConvergeServiceAccountsOnce(ctx context.Context,
 			return
 		}
 		if s.Logger != nil {
-			s.Logger.WarnContext(ctx, "converge service accounts (workspace tags, token lifetimes); retrying", "error", err, "retry", retry)
+			s.Logger.WarnContext(ctx, "converge service accounts (workspace tags, confinement, token lifetimes); retrying", "error", err, "retry", retry)
 		}
 		select {
 		case <-ctx.Done():

@@ -132,8 +132,19 @@ func tagFixture(slug string, apps []core.CasdoorApp) (*workspace.LakekeeperUserS
 		out := slices.Clone(apps)
 		for i := range out {
 			out[i].Tags = slices.Clone(out[i].Tags)
+			out[i].Confined = slices.Contains(out[i].Tags, "dcr") // as the adapter reads it
 		}
 		return out, nil
+	}
+	m.confineFn = func(_, name, _ string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range apps {
+			if apps[i].Name == name {
+				apps[i].Tags = append(apps[i].Tags, "dcr")
+			}
+		}
+		return nil
 	}
 	m.addTagFn = func(_, name, tag string) error {
 		mu.Lock()
@@ -310,6 +321,117 @@ func TestAddUser_SlugWithOrgWord(t *testing.T) {
 		var e *workspace.ErrInvalidName
 		if !errors.As(err, &e) || !strings.Contains(e.Msg, "slug") || len(apps.addedApps) != 0 {
 			t.Errorf("%s: err = %v, added %v", slug, err, apps.addedApps)
+		}
+	}
+}
+
+// Accounts made before 0.11.0 carry no "dcr", so their client pair
+// administers the organization: the converge confines the workspace's own
+// accounts, and only those: not another workspace's, not one in another
+// organization or tagged for two, never the box's own applications (whose
+// pairs drive the admin API on purpose). A second pass changes nothing.
+func TestConvergeConfinement(t *testing.T) {
+	ctx := context.Background()
+	svc, ws, m := tagFixture("acme", []core.CasdoorApp{
+		{Name: "lk-acme-old", Organization: "shared", Tags: []string{"workspace:acme"}},
+		{Name: "lk-acme-jane", Organization: "shared", Tags: []string{"dcr", "workspace:acme"}},
+		{Name: "lk-acme-x-bob", Organization: "shared", Tags: []string{"workspace:acme-x"}},
+		{Name: "lk-acme-elsewhere", Organization: "other", Tags: []string{"workspace:acme"}},
+		{Name: "lk-acme-both", Organization: "shared", Tags: []string{"workspace:acme", "workspace:acme-x"}},
+		{Name: "lk-acme-untagged", Organization: "shared"}, // the tag pass's, not this one's
+		{Name: "lakekeeper", Organization: "shared"},
+		{Name: "dlt-worker", Organization: "shared"},
+	})
+	n, err := svc.ConvergeConfinement(ctx, ws)
+	if err != nil || n != 1 {
+		t.Fatalf("first pass = %d, %v; want 1", n, err)
+	}
+	if want := []string{"lk-acme-old<workspace:acme"}; !slices.Equal(m.confined, want) {
+		t.Errorf("confined = %v, want %v", m.confined, want)
+	}
+	if len(m.tagged)+len(m.secrets)+len(m.lifetimes)+len(m.addedApps)+len(m.deletedApps) != 0 {
+		t.Errorf("the converge changed more than the confinement")
+	}
+	if n, err := svc.ConvergeConfinement(ctx, ws); err != nil || n != 0 {
+		t.Errorf("second pass = %d, %v; want 0", n, err)
+	}
+	if _, err := svc.ConvergeConfinement(ctx, &workspace.Workspace{Slug: "acme", LakekeeperURL: "https://lk.example.com"}); !errors.Is(err, workspace.ErrLakekeeperUsersUnavailable) {
+		t.Errorf("unconfigured: err = %v", err)
+	}
+}
+
+// An account made before 0.11.0 has no tag at all and week-long tokens:
+// one startup pass gives it its workspace tag, the confinement and the
+// short lifetime.
+func TestConvergeServiceAccounts_AccountFromBeforeDCR(t *testing.T) {
+	svc, ws, m := tagFixture("acme", []core.CasdoorApp{
+		{Name: "lk-acme-ancient", Organization: "shared", TokenLifetimeHours: 168},
+	})
+	if err := svc.ConvergeServiceAccounts(context.Background(), ws); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.tagged, []string{"lk-acme-ancient+workspace:acme"}) ||
+		!slices.Equal(m.confined, []string{"lk-acme-ancient<workspace:acme"}) ||
+		!slices.Equal(m.lifetimes, []string{"lk-acme-ancient=1"}) {
+		t.Errorf("tagged %v, confined %v, lifetimes %v", m.tagged, m.confined, m.lifetimes)
+	}
+	if err := svc.ConvergeServiceAccounts(context.Background(), ws); err != nil || len(m.tagged)+len(m.confined)+len(m.lifetimes) != 3 {
+		t.Errorf("second pass: %v, tagged %v, confined %v, lifetimes %v", err, m.tagged, m.confined, m.lifetimes)
+	}
+}
+
+// One account the confinement cannot write is reported and keeps neither
+// the others unconfined nor their lifetimes long; one gone (or claimed)
+// meanwhile is no error.
+func TestConvergeServiceAccounts_ConfinementFailures(t *testing.T) {
+	svc, ws, m := tagFixture("acme", []core.CasdoorApp{
+		{Name: "lk-acme-gone", Organization: "shared", Tags: []string{"workspace:acme"}, TokenLifetimeHours: 1},
+		{Name: "lk-acme-stuck", Organization: "shared", Tags: []string{"workspace:acme"}, TokenLifetimeHours: 1},
+		{Name: "lk-acme-old", Organization: "shared", Tags: []string{"workspace:acme"}, TokenLifetimeHours: 168},
+	})
+	confine := m.confineFn
+	m.confineFn = func(org, name, owner string) error {
+		switch name {
+		case "lk-acme-gone":
+			return core.ErrUserNotFound
+		case "lk-acme-stuck":
+			return errors.New("casdoor refused")
+		}
+		return confine(org, name, owner)
+	}
+	err := svc.ConvergeServiceAccounts(context.Background(), ws)
+	if err == nil || !strings.Contains(err.Error(), "lk-acme-stuck") || strings.Contains(err.Error(), "lk-acme-gone") {
+		t.Errorf("err = %v, want lk-acme-stuck's failure alone", err)
+	}
+	if !slices.Contains(m.confined, "lk-acme-old<workspace:acme") || !slices.Equal(m.lifetimes, []string{"lk-acme-old=1"}) {
+		t.Errorf("confined %v, lifetimes %v", m.confined, m.lifetimes)
+	}
+}
+
+// A name the identity provider already holds, this workspace's or
+// another's, is ALREADY_EXISTS, and the error names nothing of the holder.
+func TestAddUser_NameTaken(t *testing.T) {
+	svc, apps, lk := sharedFixture("acme")
+	apps.addErr = core.ErrUserAlreadyExists
+	_, err := svc.AddUser(context.Background(), "caller", "x-bob", "reader", "default")
+	if !errors.Is(err, workspace.ErrServiceAccountNameTaken) || !errors.Is(err, core.ErrUserAlreadyExists) {
+		t.Fatalf("err = %v, want ErrServiceAccountNameTaken", err)
+	}
+	if strings.Contains(err.Error(), "acme-x") || strings.Contains(err.Error(), "shared") || strings.Contains(err.Error(), "casdoor") {
+		t.Errorf("err = %q tells of the holder", err)
+	}
+	if len(apps.deletedApps)+len(lk.assigned)+len(lk.deletedUsers) != 0 {
+		t.Errorf("a refused add touched Casdoor or Lakekeeper: deleted %v assigned %v", apps.deletedApps, lk.assigned)
+	}
+}
+
+func TestSlugHoldsServiceAccounts(t *testing.T) {
+	for slug, want := range map[string]bool{
+		"org": false, "my-org": false, "org-x": false, "a-org-b": false,
+		"acme": true, "orga": true, "my-orgs": true, "borg": true, "xorg-y": true, "or-g": true,
+	} {
+		if got := workspace.SlugHoldsServiceAccounts(slug); got != want {
+			t.Errorf("SlugHoldsServiceAccounts(%q) = %v, want %v", slug, got, want)
 		}
 	}
 }

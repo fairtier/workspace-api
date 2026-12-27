@@ -27,8 +27,11 @@ type fakeCasdoorApps struct {
 	// <name>, as Casdoor 4.29 does (util.GetSharedOrgFromApp).
 	lenientGet bool
 	gets       int
-	query      []string
-	body       map[string]any
+	// addErr, when set, is the error status add-application answers (as
+	// Casdoor 4.29 does for a name its unique key already holds).
+	addErr string
+	query  []string
+	body   map[string]any
 }
 
 func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +56,10 @@ func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(f.app)
 	case "/api/add-application", "/api/delete-application":
 		f.query = append(f.query, r.URL.Path)
+		if r.URL.Path == "/api/add-application" && f.addErr != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "error", "msg": f.addErr})
+			return
+		}
 		answer("Affected")
 	case "/api/update-application":
 		f.query = append(f.query, r.URL.RawQuery)
@@ -237,7 +244,8 @@ func TestAddApp_ReadBackOfAnotherApplication(t *testing.T) {
 	}
 }
 
-// ListApps reports each application's token lifetime, organization and tags.
+// ListApps reports each application's token lifetime, organization, tags
+// and whether its pair is confined ("dcr").
 func TestListApps_TokenLifetime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "data": []map[string]any{
@@ -246,13 +254,76 @@ func TestListApps_TokenLifetime(t *testing.T) {
 				"organization": "customer-acme", "tags": []string{"dcr", "workspace:acme"},
 			},
 			{"name": "acme-console", "clientId": "c", "grantTypes": []string{"authorization_code"}, "expireInHours": 168},
+			{"name": "lk-acme-ancient", "clientId": "a", "grantTypes": []string{"client_credentials"}, "organization": "customer-acme"},
 		}})
 	}))
 	t.Cleanup(srv.Close)
 	m := &AppManager{Endpoint: srv.URL, ClientID: "admin-id", ClientSecret: "admin-secret"}
 	apps, err := m.ListApps(t.Context(), "customer-acme")
-	if err != nil || len(apps) != 1 || apps[0].Name != "lk-acme-jane" || apps[0].TokenLifetimeHours != 168 ||
-		apps[0].Organization != "customer-acme" || !slices.Equal(apps[0].Tags, []string{"dcr", "workspace:acme"}) {
+	if err != nil || len(apps) != 2 || apps[1].Confined || apps[0].Name != "lk-acme-jane" || apps[0].TokenLifetimeHours != 168 ||
+		apps[0].Organization != "customer-acme" || !slices.Equal(apps[0].Tags, []string{"dcr", "workspace:acme"}) || !apps[0].Confined {
 		t.Errorf("ListApps = %+v, %v", apps, err)
+	}
+}
+
+// A name Casdoor already holds, in this organization or another, is
+// core.ErrUserAlreadyExists, whose text names nothing of the holder (the
+// database's own error does); a failed add of a free name stays an error.
+func TestAddApp_NameTaken(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.addErr = `pq: duplicate key value violates unique constraint "application_pkey"`
+	_, err := m.AddApp(t.Context(), "customer-other", "lk-acme-jane", "workspace:other")
+	if !errors.Is(err, core.ErrUserAlreadyExists) || err.Error() != core.ErrUserAlreadyExists.Error() {
+		t.Errorf("taken by another organization: err = %v", err)
+	}
+	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-free", "workspace:acme"); err == nil || errors.Is(err, core.ErrUserAlreadyExists) {
+		t.Errorf("a failed add of a free name: err = %v", err)
+	}
+}
+
+// The confinement is written as the tag is: the key and the tags as read
+// with "dcr" after them, only for an application whose one workspace tag is
+// the owner's; already confined, nothing is written.
+func TestConfineApp(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.app["tags"] = []string{"workspace:acme"}
+	if wrote, err := m.ConfineApp(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err != nil || !wrote {
+		t.Fatal(wrote, err)
+	}
+	if len(f.query) != 1 || f.query[0] != "columns=tags&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=tags" {
+		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=tags", f.query)
+	}
+	tags, _ := f.body["tags"].([]any)
+	if len(f.body) != 4 || len(tags) != 2 || tags[0] != "workspace:acme" || tags[1] != "dcr" || f.body["owner"] != "admin" ||
+		f.body["name"] != "lk-acme-jane" || f.body["organization"] != "customer-acme" {
+		t.Errorf("update body = %v, want owner, name, organization and tags [workspace:acme dcr] only", f.body)
+	}
+	if wrote, err := m.ConfineApp(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err != nil || wrote || len(f.query) != 1 {
+		t.Errorf("second call: wrote %v, err = %v, updates %v", wrote, err, f.query)
+	}
+	for _, tt := range []struct {
+		name string
+		tags []string
+		org  string
+		app  string
+	}{
+		{"another workspace's", []string{"workspace:acme-x"}, "customer-acme", "lk-acme-jane"},
+		{"tagged for two", []string{"workspace:acme", "workspace:acme-x"}, "customer-acme", "lk-acme-jane"},
+		{"no workspace's", nil, "customer-acme", "lk-acme-jane"},
+		{"another organization's", []string{"workspace:acme"}, "customer-other", "lk-acme-jane"},
+		{"read as another application", []string{"workspace:acme"}, "customer-acme", "lk-acme-jane-org-x"},
+	} {
+		f, m := newFakeApps(t)
+		f.lenientGet = true
+		f.app["tags"] = tt.tags
+		if wrote, err := m.ConfineApp(t.Context(), tt.org, tt.app, "workspace:acme", "workspace:"); !errors.Is(err, core.ErrUserNotFound) || wrote || len(f.query) != 0 {
+			t.Errorf("%s: wrote %v, err = %v, updates %v", tt.name, wrote, err, f.query)
+		}
+	}
+	f, m = newFakeApps(t)
+	f.app["tags"] = []string{"workspace:acme"}
+	f.updateAns = "Affected" // without storing it
+	if _, err := m.ConfineApp(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err == nil {
+		t.Error("tags Casdoor does not hold were reported stored")
 	}
 }

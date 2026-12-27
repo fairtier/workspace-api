@@ -66,6 +66,13 @@ type CasdoorAppManager interface {
 	// carries any tag starting with exclusive, and one whose such tag is not
 	// tag is core.ErrUserNotFound, as is an application org does not have.
 	AddAppTag(ctx context.Context, org, name, tag, exclusive string) (bool, error)
+	// ConfineApp confines the application's client pair to the token
+	// endpoints (core.CasdoorApp.Confined), keeping everything else about
+	// it, and reports whether it wrote. Judged on the application as read
+	// just before the write: one whose only tag starting with ownerPrefix is
+	// not owner is core.ErrUserNotFound, as is an application org does not
+	// have; one already confined is not written.
+	ConfineApp(ctx context.Context, org, name, owner, ownerPrefix string) (bool, error)
 }
 
 // AudienceUpdater manages the Lakekeeper OIDC audience list in Kubernetes

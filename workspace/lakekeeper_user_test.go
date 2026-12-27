@@ -35,11 +35,16 @@ type mockCasdoorAppManager struct {
 	listAppsFn  func(ctx context.Context, org string) ([]core.CasdoorApp, error)
 	addedApps   []string
 	addedTags   []string // the tag each AddApp was given
+	addErr      error    // when set, AddApp fails with it
 	deletedApps []string
 	// addTagFn, when set, answers AddAppTag; tagged records each call
 	// ("name+tag").
 	addTagFn func(org, name, tag string) error
 	tagged   []string
+	// confineFn, when set, answers ConfineApp; confined records each call
+	// ("name<owner").
+	confineFn func(org, name, owner string) error
+	confined  []string
 	// setSecretFn, when set, answers SetAppSecret; secrets records each call.
 	setSecretFn func(org, name, secret string) error
 	secrets     []string
@@ -81,7 +86,20 @@ func (m *mockCasdoorAppManager) AddAppTag(_ context.Context, org, name, tag, _ s
 	return true, nil
 }
 
+func (m *mockCasdoorAppManager) ConfineApp(_ context.Context, org, name, owner, _ string) (bool, error) {
+	m.confined = append(m.confined, name+"<"+owner)
+	if m.confineFn != nil {
+		if err := m.confineFn(org, name, owner); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name, tag string) (*core.CasdoorApp, error) {
+	if m.addErr != nil {
+		return nil, m.addErr
+	}
 	m.addedApps = append(m.addedApps, name)
 	m.addedTags = append(m.addedTags, tag)
 	return &core.CasdoorApp{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", ClientID: "app-cid", ClientSecret: "app-secret"}, nil
@@ -214,8 +232,6 @@ func TestAddUser_NilAudienceUpdater(t *testing.T) {
 	}
 }
 
-// TestRemoveUser_RejectsForeignAppNames pins the RemoveUser authorization
-// boundary: the Casdoor app deletion is keyed on the name alone, so any
 // A box whose WORKSPACE_OIDC_CLIENT_ID/_SECRET Secret exists but is empty can
 // reach neither Casdoor's admin API nor Lakekeeper. Before the guard, every
 // call failed as an opaque CodeInternal carrying whatever the Casdoor SDK

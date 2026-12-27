@@ -995,6 +995,9 @@ func warnMissingOptionalConfig(logger *slog.Logger, ws *workspace.Workspace) {
 	if ws.OIDCClientID == "" || ws.OIDCClientSecret == "" {
 		logger.Warn("WORKSPACE_OIDC_CLIENT_ID/_SECRET not set; Lakekeeper user management will fail")
 	}
+	if !workspace.SlugHoldsServiceAccounts(ws.Slug) {
+		logger.Warn(`WORKSPACE_SLUG has "org" as a hyphen-separated word; Casdoor cannot hold this workspace's catalog service accounts, so none can be added`, "slug", ws.Slug)
+	}
 	if s3 := ws.EffectiveS3; s3.Bucket == "" || s3.AccessKeyID == "" || s3.SecretAccessKey == "" {
 		logger.Warn("WORKSPACE_S3_* incomplete; file-upload pipelines are unavailable")
 	}

@@ -180,6 +180,34 @@ func TestWarehouse_RotateR2NeedsToken(t *testing.T) {
 	}
 }
 
+// An R2 warehouse whose temporary keys come from the signer beside the
+// catalog takes the key pair alone on a rotation: no token is needed, one sent
+// does not reach the catalog, and the endpoint stays with the credential.
+func TestWarehouse_RotateR2WithSigner(t *testing.T) {
+	ctx := context.Background()
+	const signer = "http://127.0.0.1:8085/r2-sts"
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-r2", Name: "r2", Storage: &core.WarehouseStorage{
+		StorageProvider: "cloudflare-r2", CredentialDelegationMode: "vended", STSEndpoint: signer,
+	}}}}
+	svc := rotationService(lk, labelStore{})
+	for _, cred := range []core.S3Config{
+		{AccessKeyID: "AK", SecretAccessKey: "SK"},
+		{AccessKeyID: "AK", SecretAccessKey: "SK", CloudflareAccountID: "acct", CloudflareAPIToken: "tok"},
+	} {
+		if _, err := svc.UpdateWarehouse(ctx, "u", "id-r2", "", "", workspace.Precondition{}, workspace.WithStorageCredential(cred)); err != nil {
+			t.Fatalf("token %q: %v", cred.CloudflareAPIToken, err)
+		}
+	}
+	if len(lk.updatedCredentials) != 2 {
+		t.Fatalf("catalog got %d credentials, want 2", len(lk.updatedCredentials))
+	}
+	for _, got := range lk.updatedCredentials {
+		if got.STSEndpoint != signer || got.CloudflareAPIToken != "" || got.CloudflareAccountID != "" || got.AccessKeyID != "AK" {
+			t.Errorf("catalog got %+v", got)
+		}
+	}
+}
+
 // A delete the catalog refuses keeps the label.
 func TestWarehouse_DeleteRefusedByCatalogKeepsLabel(t *testing.T) {
 	ctx := context.Background()

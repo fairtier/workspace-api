@@ -67,13 +67,14 @@ Iceberg catalog, and it keeps working with no vendor service behind it.
 | Path | What it holds |
 | --- | --- |
 | `cmd/workspace_api/` | The binary: one workspace configured from `WORKSPACE_*` env, authenticated against a local OIDC issuer. |
+| `cmd/r2_sts/`, `r2sts/` | A second, small binary in the same image: signs temporary keys for Cloudflare R2 beside the catalog, so it needs no Cloudflare API token ([docs/r2-temporary-keys.md](./docs/r2-temporary-keys.md)). Nothing starts it unless the deployment does. |
 | `server/` | ConnectRPC handlers and the plain-HTTP endpoints (file upload, OAuth callback, probes). |
 | `workspace/` | The services, and the ports through which infrastructure reaches them. |
 | `mcpserver/` | The MCP endpoint: tools over the user-facing handlers, its bearer verification, and the read-only SQL guard. |
 | `core/` | Shared plain types, error sentinels, and the caller-identity/auth-interceptor primitives both planes authenticate with. |
 | `proto/` | Service definitions plus their generated Go stubs. |
 | `postgres/` | The stores and the schema migrations. |
-| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md), [pipeline sources](./docs/pipeline-sources.md)). |
+| `docs/` | Feature notes that do not fit this README ([workflows](./docs/workflows.md), [MCP](./docs/mcp.md), [transformation schemas](./docs/transformation-schemas.md), [pipeline sources](./docs/pipeline-sources.md), [temporary keys for R2](./docs/r2-temporary-keys.md)). |
 | `telemetry/` | OpenTelemetry providers and the helpers adapters use to instrument outbound calls. |
 | `casdoor/`, `gitea/`, `lakekeeper/`, `duckflight/`, `objstore/`, `llm/`, `oauthgoogle/`, `crypto/`, `demo/`, `kube/`, `hoststat/`, `relay/`, `webhook/` | Adapters implementing the ports (`kube/` and `hoststat/` read the machine for its status: [docs/mcp.md](./docs/mcp.md#machine-status-read-never-act)). |
 
@@ -512,7 +513,9 @@ The storage is fixed: table metadata points at those locations, so a
 different bucket or prefix is a new warehouse (a provider marks it
 replace-on-change). What may change in place is the display name and the
 **storage credential**: `UpdateWarehouse` with `storage_credential` (the key
-pair, and for R2 with vended credentials the Cloudflare account and token)
+pair, and for R2 with vended credentials the Cloudflare account and token;
+a warehouse whose `sts-endpoint` is the [R2 signer](./docs/r2-temporary-keys.md)
+takes the pair alone)
 hands it to the catalog and records its fingerprint beside the display name
 (migration `000026`), which moves the version. A request whose `slug`
 differs is refused. `DeleteWarehouse` removes an empty warehouse, and

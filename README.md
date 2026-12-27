@@ -1102,8 +1102,8 @@ application, and `AddUser`'s read-back of its new client would have handed
 out that other application's pair. `AddUser` refuses such a name with
 `INVALID_ARGUMENT`, an application named so is no account, and the adapter
 neither reads, updates nor creates one; every read-back must show the name
-asked for (an `AddApp` whose read-back shows another application deletes
-what it made and fails). A workspace whose slug has `org` as a
+asked for (an `AddApp` whose read-back shows another application fails and
+deletes nothing, since what answers under the name may be anyone's). A workspace whose slug has `org` as a
 hyphen-separated word (`org`, `my-org`, `a-org-b`) therefore cannot have
 service accounts at all: every one of its names contains `-org-`, and
 `AddUser` says so. A name another workspace holds is refused by Casdoor's

@@ -51,6 +51,9 @@ func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(f.app)
+	case "/api/add-application", "/api/delete-application":
+		f.query = append(f.query, r.URL.Path)
+		answer("Affected")
 	case "/api/update-application":
 		f.query = append(f.query, r.URL.RawQuery)
 		b, _ := io.ReadAll(r.Body)
@@ -218,6 +221,19 @@ func TestAppNames_SharedOrgMarker(t *testing.T) {
 	}
 	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-jane-org-x", "workspace:acme"); !errors.Is(err, ErrUnreadableAppName) {
 		t.Errorf("AddApp: err = %v", err)
+	}
+}
+
+// A read-back after creation that shows another application (here one
+// without the new tag: someone replaced it meanwhile) is an error, and
+// nothing is deleted, since it may be anyone's.
+func TestAddApp_ReadBackOfAnotherApplication(t *testing.T) {
+	f, m := newFakeApps(t)
+	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err == nil {
+		t.Fatal("another application's pair was returned")
+	}
+	if !slices.Equal(f.query, []string{"/api/add-application"}) {
+		t.Errorf("requests = %v, want the add alone", f.query)
 	}
 }
 

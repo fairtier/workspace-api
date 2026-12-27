@@ -550,9 +550,13 @@ func (r *Repository) WorkflowRunCancelRequested(ctx context.Context, runID strin
 }
 
 // upsertWorkflowRunRow writes the run row. The conflict WHERE refuses to
-// move a run id to another workflow (ErrWorkflowRunNotFound) and to move a
+// move a run id to another workflow (ErrWorkflowRunNotFound), to move a
 // finished run back to pending or running (workspace.ErrRunFinished: a late
-// progress report). Both are checked on the row as the conflict finds it, so
+// progress report), and to move a cancelled run to any other status
+// (ErrRunFinished too): a person stopped it, and the final report of a
+// worker that did not hear of it (one that predates cancel, a run cancelled
+// while it was being picked up) or the server's own failure of a stranded
+// run must not turn it into a failure that is then announced. Both are checked on the row as the conflict finds it, so
 // a final report that inserts the row first, concurrently, is not undone.
 func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun) error {
 	var id string
@@ -567,6 +571,7 @@ func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.Workfl
 		     error_message = EXCLUDED.error_message
 		 WHERE workflow_runs.workflow_id = EXCLUDED.workflow_id
 		   AND NOT (workflow_runs.`+finishedRun+` AND EXCLUDED.status IN ('pending', 'running'))
+		   AND NOT (workflow_runs.status = 'cancelled' AND EXCLUDED.status <> 'cancelled')
 		 RETURNING id`,
 		run.ID, run.WorkflowID, run.Status, run.Trigger, run.StartedAt, run.CompletedAt, run.ErrorMessage,
 	).Scan(&id)

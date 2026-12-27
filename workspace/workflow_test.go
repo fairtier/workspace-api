@@ -273,6 +273,9 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 	if finished(existing.Status) && !finished(run.Status) {
 		return workspace.ErrRunFinished
 	}
+	if existing.Status == workspace.RunStatusCancelled && run.Status != workspace.RunStatusCancelled {
+		return workspace.ErrRunFinished
+	}
 	existing.Status = run.Status
 	existing.CompletedAt = run.CompletedAt
 	existing.ErrorMessage = run.ErrorMessage
@@ -292,7 +295,7 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 // true once per run that reads failed.
 func (f *fakeWorkflowStore) ClaimWorkflowRunFailure(_ context.Context, runID string) (bool, error) {
 	run, ok := f.runs[runID]
-	if !ok || run.Status != workspace.RunStatusFailed || f.announced[runID] {
+	if !ok || run.Status != workspace.RunStatusFailed || run.CancelRequestedAt != nil || f.announced[runID] {
 		return false, nil
 	}
 	f.announced[runID] = true

@@ -287,3 +287,58 @@ func TestWorkflowService_ReportValidationPhase2(t *testing.T) {
 		t.Fatal("a report set the run's cancel")
 	}
 }
+
+// A cancel is final: a worker that did not hear of it (it predates cancel,
+// or picked the run up as it was cancelled) and runs it to the end, or the
+// server failing the run as stranded, never turns it into an announced
+// failure.
+func TestWorkflowService_CancelledRunStaysCancelled(t *testing.T) {
+	fx := newWorkflowFixture()
+	ctx := context.Background()
+	w := fx.create(t, "nightly", pipeStep(pipeAcme))
+	run, err := fx.svc.TriggerWorkflow(ctx, "user-acme", w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.CancelWorkflowRun(ctx, "user-acme", w.ID, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := time.Now()
+	for _, status := range []string{"failed", "success"} {
+		cancel, err := fx.svc.ReportWorkflowRunCancel(ctx, "acme", &workspace.WorkflowRun{ID: run.ID, WorkflowID: w.ID, Status: status, CompletedAt: &done, ErrorMessage: "boom"})
+		if err != nil || !cancel {
+			t.Fatalf("%s report of a cancelled run = %v, %v; want dropped with cancel", status, cancel, err)
+		}
+		if r := fx.store.runs[run.ID]; r.Status != workspace.RunStatusCancelled {
+			t.Fatalf("run = %s after a %s report, want cancelled", r.Status, status)
+		}
+	}
+	if len(fx.notes.notes) != 0 {
+		t.Fatalf("notifications = %+v, want none", fx.notes.notes)
+	}
+}
+
+// A run being cancelled that its worker reports failed before it heard of
+// the cancel keeps the outcome, and nobody is told.
+func TestWorkflowService_FailureOfARunBeingCancelledIsNotAnnounced(t *testing.T) {
+	fx := newWorkflowFixture()
+	ctx := context.Background()
+	w := fx.create(t, "nightly", pipeStep(pipeAcme))
+	started := time.Now()
+	if err := fx.svc.ReportWorkflowRun(ctx, "acme", &workspace.WorkflowRun{ID: runA, WorkflowID: w.ID, Status: "running", StartedAt: &started}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.CancelWorkflowRun(ctx, "user-acme", w.ID, runA); err != nil {
+		t.Fatal(err)
+	}
+	done := time.Now()
+	if err := fx.svc.ReportWorkflowRun(ctx, "acme", &workspace.WorkflowRun{ID: runA, WorkflowID: w.ID, Status: "failed", CompletedAt: &done, ErrorMessage: "boom"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := fx.store.runs[runA]; r.Status != workspace.RunStatusFailed {
+		t.Fatalf("run = %s, want failed", r.Status)
+	}
+	if len(fx.notes.notes) != 0 {
+		t.Fatalf("notifications = %+v, want none", fx.notes.notes)
+	}
+}

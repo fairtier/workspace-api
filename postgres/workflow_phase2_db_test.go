@@ -88,6 +88,12 @@ func TestWorkflowStore_CancelWorkflowRun(t *testing.T) {
 	if err := fx.repo.UpsertWorkflowRun(ctx, late); !errors.Is(err, workspace.ErrRunFinished) {
 		t.Fatalf("running report over a cancelled run = %v, want ErrRunFinished", err)
 	}
+	// So is any outcome but cancelled: a cancel is final.
+	for _, status := range []string{workspace.RunStatusFailed, workspace.RunStatusSuccess} {
+		if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: pending.ID, WorkflowID: w.ID, Status: status, CompletedAt: &at}); !errors.Is(err, workspace.ErrRunFinished) {
+			t.Fatalf("%s report over a cancelled run = %v, want ErrRunFinished", status, err)
+		}
+	}
 	if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, pending.ID, time.Now(), "x"); !errors.Is(err, workspace.ErrRunFinished) {
 		t.Fatalf("second cancel = %v, want ErrRunFinished", err)
 	}
@@ -142,6 +148,20 @@ func TestWorkflowStore_CancelWorkflowRun(t *testing.T) {
 	}
 	if c, err := fx.repo.WorkflowRunCancelRequested(ctx, uuid.NewString()); err != nil || c {
 		t.Fatalf("cancel requested of no run = %v, %v; want false", c, err)
+	}
+	// A run being cancelled that ends failed is never claimed either.
+	failing := uuid.NewString()
+	if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: failing, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &started}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.CancelWorkflowRun(ctx, w.ID, failing, at, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: failing, WorkflowID: w.ID, Status: workspace.RunStatusFailed, CompletedAt: &done}); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := fx.repo.ClaimWorkflowRunFailure(ctx, failing); err != nil || first {
+		t.Fatalf("failure claim of a run being cancelled = %v, %v; want false", first, err)
 	}
 	// Nothing claims a cancelled run's failure.
 	if first, err := fx.repo.ClaimWorkflowRunFailure(ctx, runID); err != nil || first {

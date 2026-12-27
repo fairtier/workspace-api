@@ -575,7 +575,8 @@ var (
 	}
 	claimWorkflowFailure = runOutcomeClaim{
 		`UPDATE workflow_runs SET failure_announced_at = now()
-		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
+		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL
+		    AND cancel_requested_at IS NULL`,
 		"workflow run failure",
 	}
 )

@@ -75,8 +75,9 @@ the later steps' outcomes are their own. A pipeline's own retries
 
 ### Cancelling a run
 
-`CancelWorkflowRun{workflow_id, run_id}` (a person or an agent token with
-write scope) stops a run that has not finished:
+`CancelWorkflowRun{workflow_id, run_id}` (a person in the Console, or a
+`workspace:manage` access token; no MCP tool offers it yet) stops a run that
+has not finished:
 
 - **`pending`** (queued, not started): it becomes `cancelled` at once with
   "cancelled before it started", and is neither served nor a cron baseline.
@@ -88,9 +89,14 @@ write scope) stops a run that has not finished:
   A second cancel changes nothing.
 - **Finished** (`success`, `failed`, `cancelled`): `FailedPrecondition`.
 
-`cancelled` is a finished status everywhere a finished status counts: a late
-`pending`/`running` report never reopens it, the stuck-run sweep leaves it,
-and nobody is notified (a person asked for it). A pipeline or transformation
+`cancelled` is a finished status everywhere a finished status counts, and a
+final one: no report but a `cancelled` one moves it (a worker that predates
+cancel, or picked the run up as it was cancelled, may still run it and
+report `success` or `failed`; that report is dropped and answered with
+`cancel_requested`, and its pipeline and transformation runs stay recorded
+on their own), the stuck-run sweep leaves it, and nobody is notified (a
+person asked for it). A run being cancelled that the worker reports
+`failed` before it heard of the cancel keeps that outcome, unannounced. A pipeline or transformation
 run the cancelled step stopped is recorded as `cancelled` too. The audit
 trail records each cancel (`workflow.cancel_run`).
 
@@ -99,8 +105,8 @@ trail records each cancel (`workflow.cancel_run`).
 `pipeline.v1.GetPipelineRun{id}` and `transformation.v1.GetTransformationRun{id}`
 read one run by its id, so a step run's `pipeline_run_id` /
 `transformation_run_id` opens that exact run (a run of an archived pipeline
-included). Another workspace's run, or no run, is `NotFound`. Both are open to
-read-scope agent tokens.
+included). Another workspace's run, or no run, is `NotFound`. Over an access
+token they are served to `workspace:manage` tokens, like the other run reads.
 
 `CreateWorkflow` creates the workflow enabled unless the request sets the
 optional `enabled` to false. `SetWorkflowEnabled{id, enabled}` flips the flag
@@ -196,7 +202,9 @@ the key a person can read off the repositories; ids stay in the API and the
 database. An id is refused (since 0.65.0); the mirror writes names only:
 each step's `ref_slug`, and a failure policy key only where it differs from
 the default, so the file of a workflow that sets none reads in a release
-before 000031 (whose strict reader refuses the keys). The file's JSON Schema is
+before 000031 (whose strict reader refuses the keys). After a rollback
+below 000031, a file that does carry one is refused, with a notification,
+until the key is removed from it. The file's JSON Schema is
 `schemas/workflow.schema.json` (README § "Definition file schemas"), and a
 rendered file names it in its second line.
 

@@ -395,7 +395,8 @@ type WorkflowRepository interface {
 	// join a step's pipeline run only when it is the step's pipeline's.
 	// A report of a pending or running run whose row is already finished
 	// (success, failed, cancelled) is ErrRunFinished, and nothing is
-	// written: a late progress report never moves a run back.
+	// written: a late progress report never moves a run back. So is any
+	// report but a cancelled one of a cancelled run: a cancel is final.
 	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) error
 	// CancelWorkflowRun cancels a run of workflow id, atomically under the
 	// run's row lock: a pending run becomes cancelled (completed at at, with
@@ -411,7 +412,9 @@ type WorkflowRepository interface {
 	// ClaimWorkflowRunFailure is PipelineRepository's
 	// ClaimPipelineRunFailure for workflow runs: true at most once per
 	// failed run, so concurrent failed reports, a repeated report, or the
-	// stuck-run sweep and a late report announce the failure once.
+	// stuck-run sweep and a late report announce the failure once. A run
+	// a person asked to cancel is never claimed: it may still end failed
+	// (its worker failed before it heard), but nobody is told.
 	ClaimWorkflowRunFailure(ctx context.Context, runID string) (bool, error)
 	// ListWorkflowRuns returns up to limit runs newest first, strictly older
 	// than after when it is non-nil, with their step runs.
@@ -1261,9 +1264,10 @@ func (s *WorkflowService) ReportWorkflowRunCancel(ctx context.Context, callerSlu
 
 	err = s.Workflows.UpsertWorkflowRun(ctx, run)
 	if errors.Is(err, ErrRunFinished) {
-		// A progress report that arrived after the final one: the run keeps
-		// its outcome, and the final report's path announces it. The worker
-		// still hears of a cancel: a run cancelled while pending is finished.
+		// A progress report that arrived after the final one, or any report
+		// of a cancelled run: the run keeps its outcome, and the final
+		// report's path announces it. The worker still hears of a cancel: a
+		// run cancelled while pending is finished.
 		return s.cancelRequested(ctx, run.ID)
 	}
 	if err != nil {

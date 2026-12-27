@@ -276,25 +276,29 @@ func TestWorkflowStuckPolicy_TimesAStepByItsRunsAllowance(t *testing.T) {
 	ctx := context.Background()
 	w := fx.create(t, "nightly", policyStep(pipeAcme, 2, 0, ""))
 	policy := workspace.WorkflowStuckPolicy{StepTimeout: time.Hour, IdleGrace: time.Minute}
-	report := func(started time.Time, maxAttempts int) {
+	report := func(id string, started time.Time, maxAttempts int) {
 		t.Helper()
-		if err := fx.svc.ReportWorkflowRun(ctx, "acme", &workspace.WorkflowRun{ID: runA, WorkflowID: w.ID, Status: "running", StartedAt: &started, StepRuns: []workspace.WorkflowStepRun{
+		if err := fx.svc.ReportWorkflowRun(ctx, "acme", &workspace.WorkflowRun{ID: id, WorkflowID: w.ID, Status: "running", StartedAt: &started, StepRuns: []workspace.WorkflowStepRun{
 			{Position: 0, Kind: workspace.StepKindPipeline, RefID: pipeAcme, Status: "running", StartedAt: &started, Attempt: 1, MaxAttempts: maxAttempts},
 		}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Allowed three attempts (3h); the step's retries are cut to none since.
-	report(time.Now().Add(-150*time.Minute), 3)
+	report(runA, time.Now().Add(-150*time.Minute), 3)
 	fx.store.workflows[w.ID].Steps[0].Retries = 0
 	if n, err := fx.svc.SweepStuckRuns(ctx, "acme", policy); err != nil || n != 0 {
 		t.Fatalf("sweep of a step 2h30 into a 3-attempt allowance = %d, %v; want kept", n, err)
 	}
 	// Allowed one attempt (1h); the step's retries are raised to two since.
 	fx.store.workflows[w.ID].Steps[0].Retries = 2
-	report(time.Now().Add(-90*time.Minute), 1)
+	runB := "44444444-4444-4444-8444-bbbbbbbbbbbb"
+	report(runB, time.Now().Add(-90*time.Minute), 1)
 	if n, err := fx.svc.SweepStuckRuns(ctx, "acme", policy); err != nil || n != 1 {
 		t.Fatalf("sweep of a step 1h30 into a 1-attempt allowance = %d, %v; want failed", n, err)
+	}
+	if fx.store.runs[runA].Status != "running" || fx.store.runs[runB].Status != workspace.RunStatusFailed {
+		t.Fatalf("runs = %s, %s; want the 3-attempt one kept and the 1-attempt one failed", fx.store.runs[runA].Status, fx.store.runs[runB].Status)
 	}
 }
 

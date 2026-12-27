@@ -305,6 +305,10 @@ func (f *fakeWorkflowStore) ClaimWorkflowRunFailure(_ context.Context, runID str
 func upsertStepRun(steps []workspace.WorkflowStepRun, sr workspace.WorkflowStepRun) []workspace.WorkflowStepRun {
 	for i := range steps {
 		if steps[i].Position == sr.Position {
+			// As Postgres: the first non-zero allowance is the run's snapshot.
+			if steps[i].MaxAttempts != 0 {
+				sr.MaxAttempts = steps[i].MaxAttempts
+			}
 			steps[i] = sr
 			return steps
 		}

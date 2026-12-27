@@ -75,7 +75,10 @@ fingerprint (`workspace.SecretFingerprints`, never an unkeyed hash) — README
 § "Complete operations". A save answers with the resource read back the way
 a Get reads it (`savedPipeline` and its siblings), never with the request,
 and stores what it is sent unless the field's proto comment and schema say
-otherwise (display names are kept as written). Transformations and workflows have the same
+otherwise (display names are kept as written, and refused, never trimmed,
+when they start or end with whitespace: one rule, `displayNameProblem`,
+on every write path of all five kinds and as the files' schema pattern).
+Transformations and workflows have the same
 `Name`/`DisplayName` split (README § "Transformation and workflow names",
 `workspace/resource_name.go`). It is designed to be
 self-hostable — see [README.md](./README.md) for the layout and configuration.

@@ -85,7 +85,7 @@ func (o jsonObject) MarshalJSON() ([]byte, error) {
 }
 
 type createPipelineIn struct {
-	Name             string     `json:"name" jsonschema:"a short name, unique within the workspace"`
+	Name             string     `json:"name" jsonschema:"a short name, unique within the workspace, no spaces at its start or end"`
 	SourceType       string     `json:"source_type" jsonschema:"rest_api, sql_database, filesystem, google_sheets, duckdb or file_upload"`
 	SourceConfig     jsonObject `json:"source_config,omitempty" jsonschema:"the source's non-secret configuration as a JSON object, its shape set by source_type; credentials only as {\"$secret\": \"<name>\"} references (rest_api)"`
 	DatasetName      string     `json:"dataset_name" jsonschema:"the namespace the tables are loaded into, e.g. stripe; a new one unless you mean to load into an existing pipeline's tables"`
@@ -97,7 +97,7 @@ type createPipelineIn struct {
 
 type updatePipelineIn struct {
 	ID               string     `json:"id" jsonschema:"the pipeline's id, as list_pipelines reports it"`
-	Name             *string    `json:"name,omitempty" jsonschema:"new name; omit to keep"`
+	Name             *string    `json:"name,omitempty" jsonschema:"new name, no spaces at its start or end; omit to keep"`
 	SourceConfig     jsonObject `json:"source_config,omitempty" jsonschema:"the complete new configuration as a JSON object (no [redacted] values); omit to keep"`
 	DatasetName      *string    `json:"dataset_name,omitempty" jsonschema:"new namespace; omit to keep"`
 	Schedule         *string    `json:"schedule,omitempty" jsonschema:"new five-field cron expression, UTC (no @daily shortcuts, no seconds); \"\" for manual runs only; omit to keep"`

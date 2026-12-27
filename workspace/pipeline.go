@@ -743,6 +743,9 @@ func newUpdateOptions(opts []UpdateOption) updateOptions {
 // validateDefinition checks the non-secret half of a pipeline being saved.
 // currentDataset is the dataset name it already has, "" for a new pipeline.
 func validateDefinition(p *Pipeline, currentDataset string) error {
+	if err := validatePipelineDisplayName(p.DisplayName); err != nil {
+		return err
+	}
 	if err := validateNewDatasetName(p.DatasetName, currentDataset); err != nil {
 		return err
 	}
@@ -769,6 +772,16 @@ func trimSchedule(s string) string { return strings.Trim(s, " \t") }
 func validatePipelineSchedule(schedule string) error {
 	if err := ValidateCronSchedule(trimSchedule(schedule)); err != nil {
 		return &ErrInvalidSourceConfig{Field: "schedule", Msg: err.Error()}
+	}
+	return nil
+}
+
+// validatePipelineDisplayName holds the display name a save stores to the
+// rule every resource's has (displayNameProblem): an update that keeps a name
+// saved before the rule must fix it.
+func validatePipelineDisplayName(name string) error {
+	if msg := displayNameProblem(name); msg != "" {
+		return &ErrInvalidSourceConfig{Field: displayNameField, Msg: msg}
 	}
 	return nil
 }

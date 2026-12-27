@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -76,7 +77,7 @@ func TestSaveAnswer_Pipeline(t *testing.T) {
 	// A source_config the database stores in another form (key order,
 	// spacing), and no write_disposition.
 	created, err := srv.CreatePipeline(ctx, connect.NewRequest(&pipelinev1.CreatePipelineRequest{
-		Slug: "orders", DisplayName: " Orders ", SourceType: "sql_database",
+		Slug: "orders", DisplayName: "Orders  (raw)", SourceType: "sql_database",
 		SourceConfig:      `{ "tables" : ["t"],   "backend": "pyarrow", "chunk_size":50000 }`,
 		SourceCredentials: `{"connection_string":"postgres://u:p@db.example.com/app"}`,
 		DatasetName:       "raw_orders", Schedule: "0 6 * * *",
@@ -89,7 +90,7 @@ func TestSaveAnswer_Pipeline(t *testing.T) {
 	if c.GetSourceCredentialsFingerprint() == "" {
 		t.Error("create: no credentials fingerprint")
 	}
-	if c.GetWriteDisposition() != workspace.DefaultWriteDisposition || c.GetDisplayName() != " Orders " {
+	if c.GetWriteDisposition() != workspace.DefaultWriteDisposition || c.GetDisplayName() != "Orders  (raw)" {
 		t.Errorf("create: write_disposition %q, display_name %q", c.GetWriteDisposition(), c.GetDisplayName())
 	}
 
@@ -139,7 +140,7 @@ func TestSaveAnswer_Transformation(t *testing.T) {
 	}
 
 	created, err := srv.CreateTransformation(ctx, connect.NewRequest(&transformationv1.CreateTransformationRequest{
-		Slug: "marts", DisplayName: " Marts ", TriggerAfterPipelineSlug: p.Name, DbtSelector: "tag:daily",
+		Slug: "marts", DisplayName: "Marts  (daily)", TriggerAfterPipelineSlug: p.Name, DbtSelector: "tag:daily",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +194,7 @@ func TestSaveAnswer_Workflow(t *testing.T) {
 	}
 
 	created, err := srv.CreateWorkflow(ctx, connect.NewRequest(&workflowv1.CreateWorkflowRequest{
-		Slug: "nightly", DisplayName: " Nightly ", Schedule: "0 2 * * *", Steps: steps,
+		Slug: "nightly", DisplayName: "Nightly  run", Schedule: "0 2 * * *", Steps: steps,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -201,8 +202,15 @@ func TestSaveAnswer_Workflow(t *testing.T) {
 	c := created.Msg.GetWorkflow()
 	sameAsRead(t, "create", c, get(c.GetId()))
 	// Kept as given, as a pipeline's and a transformation's are.
-	if c.GetDisplayName() != " Nightly " {
+	if c.GetDisplayName() != "Nightly  run" {
 		t.Errorf("create: display_name %q, want it as given", c.GetDisplayName())
+	}
+	// Not with whitespace around it: INVALID_ARGUMENT, on display_name.
+	_, err = srv.CreateWorkflow(ctx, connect.NewRequest(&workflowv1.CreateWorkflowRequest{
+		Slug: "nightly-2", DisplayName: "Nightly ", Steps: steps,
+	}))
+	if field := violationField(err); connect.CodeOf(err) != connect.CodeInvalidArgument || field != "display_name" {
+		t.Errorf("padded create: %v (field %q), want INVALID_ARGUMENT on display_name", err, field)
 	}
 
 	updated, err := srv.UpdateWorkflow(ctx, connect.NewRequest(&workflowv1.UpdateWorkflowRequest{
@@ -260,7 +268,7 @@ func TestSaveAnswer_Connection(t *testing.T) {
 	}
 
 	created, err := srv.CreateConnection(ctx, connect.NewRequest(&connectionv1.CreateConnectionRequest{
-		Slug: "finance", DisplayName: " Finance ",
+		Slug: "finance", DisplayName: "Finance  team",
 		Source: &connectionv1.CreateConnectionRequest_GoogleGrantId{GoogleGrantId: grant("finance@example.com")},
 	}))
 	if err != nil {
@@ -268,7 +276,7 @@ func TestSaveAnswer_Connection(t *testing.T) {
 	}
 	c := created.Msg.GetConnection()
 	sameAsRead(t, "create", c, get(c.GetId()))
-	if c.GetDisplayName() != " Finance " || c.GetCreatedAt() == "" {
+	if c.GetDisplayName() != "Finance  team" || c.GetCreatedAt() == "" {
 		t.Errorf("create: display_name %q, created_at %q", c.GetDisplayName(), c.GetCreatedAt())
 	}
 
@@ -303,4 +311,19 @@ func TestSaveAnswer_Connection(t *testing.T) {
 		t.Fatalf("reconnect made connection %q, want %q", again.Msg.GetConnection().GetId(), c.GetId())
 	}
 	sameAsRead(t, "reconnect", again.Msg.GetConnection(), get(c.GetId()))
+}
+
+// violationField is the field of err's ValidationErrors detail, or "".
+func violationField(err error) string {
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) {
+		return ""
+	}
+	for _, d := range cerr.Details() {
+		v, derr := d.Value()
+		if ve, ok := v.(*pipelinev1.ValidationErrors); derr == nil && ok && len(ve.GetViolations()) > 0 {
+			return ve.GetViolations()[0].GetField()
+		}
+	}
+	return ""
 }

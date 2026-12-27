@@ -307,6 +307,11 @@ func (m *TransformationMirror) parseAdoptableTransformation(ctx context.Context,
 	if adopted.RepoRef == "" {
 		adopted.RepoRef = "main"
 	}
+	// The file's own display_name the schema checked; one kept from the row
+	// may predate the rule, and this edit is the save that must fix it.
+	if msg := displayNameProblem(adopted.DisplayName); msg != "" {
+		return nil, "its display name is not valid: " + msg + " (write it in a display_name: line)", nil
+	}
 	return adopted, "", nil
 }
 

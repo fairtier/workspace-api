@@ -3,7 +3,8 @@
   "properties": {
     "display_name": {
       "type": "string",
-      "description": "What the Console shows; the one name a rename changes."
+      "description": "What the Console shows; the one name a rename changes. No spaces or other whitespace at its start or end.",
+      "pattern": "^([^\\x09-\\x0d\\x20\\x85\\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]([\\s\\S]*[^\\x09-\\x0d\\x20\\x85\\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000])?)?$"
     },
     "repo_url": {
       "type": "string",

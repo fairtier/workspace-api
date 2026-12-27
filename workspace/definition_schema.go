@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -124,10 +125,27 @@ var definitionSchemaDocs = sync.OnceValues(func() (map[DefinitionKind][]byte, er
 			return nil, err
 		}
 		buf.WriteByte('\n')
-		out[k] = buf.Bytes()
+		out[k] = escapeInvisibleSpace(buf.Bytes())
 	}
 	return out, nil
 })
+
+// escapeInvisibleSpace writes the non-ASCII whitespace in a schema document
+// (displayNamePattern's character class) as \uXXXX escapes, which a JSON
+// reader decodes to the same runes, so the published file shows what it
+// holds. Such runes only occur inside JSON strings, where the escape means the
+// same.
+func escapeInvisibleSpace(doc []byte) []byte {
+	var out bytes.Buffer
+	for _, r := range string(doc) {
+		if r > unicode.MaxASCII && unicode.IsSpace(r) {
+			fmt.Fprintf(&out, `\u%04x`, r)
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.Bytes()
+}
 
 // --- From the Go types ---
 
@@ -214,6 +232,13 @@ func prop(s *jsonschema.Schema, path string) *jsonschema.Schema {
 func describe(s *jsonschema.Schema, d string) *jsonschema.Schema {
 	s.Description = d
 	return s
+}
+
+// displayNameSchema is a display_name property: displayNamePattern, the
+// rule every write path holds a display name to (display_name.go).
+func displayNameSchema(s *jsonschema.Schema) {
+	s.Description = "What the Console shows; the one name a rename changes. " + displayNameRule
+	s.Pattern = displayNamePattern
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -322,7 +347,7 @@ func pipelineFileSchema() *jsonschema.Schema {
 		"where <name> is a lowercase DNS label, fixed when the pipeline is created; credentials are never in it " +
 		"(they are in pipelines/<name>.credentials.age, or the connection it names)."
 	s.Required = []string{"source_type", "dataset_name", "enabled"}
-	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
+	displayNameSchema(prop(s, "display_name"))
 	s.Properties["dlt_name"] = dltNameSchema()
 	s.Properties["connection"] = labelSchema("The name of the workspace connection whose Google sign-in the pipeline uses.")
 	s.Properties["source_type"] = &jsonschema.Schema{
@@ -561,7 +586,7 @@ func transformationFileSchema() *jsonschema.Schema {
 	s.Description = "How one dbt transformation of a FairTier workspace runs. The file's path names it: " +
 		"transformations/<name>.yaml, where <name> is a lowercase DNS label fixed when it is created; git credentials are never in it."
 	s.Required = []string{"enabled"}
-	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
+	displayNameSchema(prop(s, "display_name"))
 	s.Properties["repo_url"] = &jsonschema.Schema{
 		Type: "string", Pattern: `^$|^` + caseless("https") + `://([^/?#@]*@)?[^/?#@]+([/?#]|$)`,
 		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
@@ -594,7 +619,7 @@ func workflowFileSchema() *jsonschema.Schema {
 	s.Description = "A linear run of a FairTier workspace's pipelines and transformations, stopping at the first failed step. " +
 		"The file's path names it: workflows/<name>.yaml, where <name> is a lowercase DNS label fixed when it is created."
 	s.Required = []string{"steps"}
-	describe(prop(s, "display_name"), "What the Console shows; the one name a rename changes.")
+	displayNameSchema(prop(s, "display_name"))
 	prop(s, "description").MaxLength = ptr(maxWorkflowDescription)
 	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: manual only.")
 	describe(prop(s, "enabled"), "Whether the schedule runs; true when absent.")

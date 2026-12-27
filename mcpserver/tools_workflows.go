@@ -127,7 +127,7 @@ type workflowRunOut struct {
 }
 
 type createWorkflowIn struct {
-	Name        string           `json:"name" jsonschema:"unique within the workspace"`
+	Name        string           `json:"name" jsonschema:"unique within the workspace; no spaces at its start or end"`
 	Description string           `json:"description,omitempty" jsonschema:"what the workflow is for"`
 	Schedule    string           `json:"schedule,omitempty" jsonschema:"five-field cron expression in UTC (e.g. 0 2 * * *); omit for manual runs only"`
 	Steps       []workflowStepIn `json:"steps" jsonschema:"the steps in run order"`
@@ -136,7 +136,7 @@ type createWorkflowIn struct {
 
 type updateWorkflowIn struct {
 	ID              string            `json:"id" jsonschema:"the workflow's id, as list_workflows reports it"`
-	Name            *string           `json:"name,omitempty" jsonschema:"new name; omit to keep"`
+	Name            *string           `json:"name,omitempty" jsonschema:"new name, no spaces at its start or end; omit to keep"`
 	Description     *string           `json:"description,omitempty" jsonschema:"new description; omit to keep"`
 	Schedule        *string           `json:"schedule,omitempty" jsonschema:"new five-field cron expression (UTC); \"\" for manual runs only; omit to keep"`
 	Enabled         *bool             `json:"enabled,omitempty" jsonschema:"false stops scheduled runs; true (or omitted, on an enabled one) is refused on a workflow that counts as disabled: its row, or a disable pushed to its file and not yet taken in (a person enables it); omit to keep"`

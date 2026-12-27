@@ -187,7 +187,7 @@ func WithStorageCredential(cred core.S3Config) WarehouseUpdateOption {
 // fingerprint is put back over that write only. A rotation made while the
 // catalog is unreachable is refused, and nothing changes.
 func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.UserID, id, displayName, expectedName string, pre Precondition, opts ...WarehouseUpdateOption) (*core.Warehouse, error) {
-	u, err := warehouseUpdateOf(opts)
+	u, err := warehouseUpdateOf(displayName, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -203,10 +203,13 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 	// the current one.
 	rename := displayName != "" && displayName != w.DisplayName
 	if u.credential != nil {
-		return w, s.rotateCredential(ctx, c, w, cmp.Or(displayName, w.DisplayName), *u.credential, pre)
+		if err := s.rotateCredential(ctx, c, w, cmp.Or(displayName, w.DisplayName), *u.credential, pre); err != nil {
+			return nil, err
+		}
+		return s.savedWarehouse(ctx, c, w.ID)
 	}
 	if !rename {
-		return w, nil
+		return w, nil // nothing written: w is the stored warehouse
 	}
 	if s.Labels == nil {
 		return nil, errors.New("warehouse display names are not stored on this server")
@@ -215,12 +218,30 @@ func (s *WarehouseService) UpdateWarehouse(ctx context.Context, callerID core.Us
 	if err := s.relabel(ctx, c.ws.Slug, w, pre); err != nil {
 		return nil, err
 	}
+	return s.savedWarehouse(ctx, c, w.ID)
+}
+
+// savedWarehouse is a write's answer: the warehouse as stored, read back the
+// way GetWarehouse reads it (the catalog's storage, the stored label and its
+// version), so that every write answers with what a read then shows. The
+// write is done when it is called; a failed read says so.
+func (s *WarehouseService) savedWarehouse(ctx context.Context, c *warehouseCatalog, id string) (*core.Warehouse, error) {
+	w, err := s.get(ctx, c, id, "")
+	if err != nil {
+		return nil, fmt.Errorf("warehouse saved, but reading it back failed: %w", err)
+	}
 	return w, nil
 }
 
-// warehouseUpdateOf applies the options, refusing half a key pair.
-func warehouseUpdateOf(opts []WarehouseUpdateOption) (warehouseUpdate, error) {
+// warehouseUpdateOf applies the options, refusing half a key pair and a
+// display name with whitespace around it. Only a display name the update
+// sends is checked: an update writes the name only when it renames (a
+// rotation alone keeps the stored one, also one saved before the rule).
+func warehouseUpdateOf(displayName string, opts []WarehouseUpdateOption) (warehouseUpdate, error) {
 	var u warehouseUpdate
+	if msg := displayNameProblem(displayName); msg != "" {
+		return u, &ErrInvalidName{Field: displayNameField, Msg: msg}
+	}
 	for _, o := range opts {
 		o(&u)
 	}
@@ -450,10 +471,7 @@ func (s *WarehouseService) CreateWarehouse(ctx context.Context, callerID core.Us
 		CredentialFingerprint: storageCredentialFingerprint(s.Fingerprints, s3),
 	}
 	s.labelNew(ctx, c.ws.Slug, w)
-	if fresh, err := s.get(ctx, c, w.ID, ""); err == nil {
-		w = fresh // the storage as the catalog keeps it
-	}
-	return w, nil
+	return s.savedWarehouse(ctx, c, w.ID)
 }
 
 // labelNew stores a new warehouse's display name and credential
@@ -479,6 +497,9 @@ func (s *WarehouseService) labelNew(ctx context.Context, customerSlug string, w 
 func validateCreateWarehouse(names WarehouseNames, keyPrefix string, customS3 *core.S3Config) error {
 	if names.Name == "" && names.DisplayName == "" {
 		return ErrInvalidWarehouseName
+	}
+	if msg := displayNameProblem(names.DisplayName); msg != "" {
+		return &ErrInvalidName{Field: displayNameField, Msg: msg}
 	}
 	if names.Name != "" {
 		if err := validateWarehouseName(names.Name); err != nil {

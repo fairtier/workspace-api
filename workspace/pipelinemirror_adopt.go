@@ -292,6 +292,22 @@ func (m *PipelineMirror) datasetTaken(ctx context.Context, customerSlug, dataset
 	return m.Schemas.DatasetReserved(ctx, customerSlug, dataset)
 }
 
+// keepAdoptedNames gives an adopted edit the row's name, which is the path
+// this edit did not move, and the row's display name when the file has none.
+// The file's own display_name the schema checked; one kept from the row may
+// predate the rule (displayNameProblem), and this edit is the save that must
+// fix it: the reason says why not.
+func keepAdoptedNames(adopted, current *Pipeline) string {
+	adopted.Name = current.Name
+	if adopted.DisplayName == "" {
+		adopted.DisplayName = current.DisplayName
+	}
+	if msg := displayNameProblem(adopted.DisplayName); msg != "" {
+		return "its display name is not valid: " + msg + " (write it in a display_name: line)"
+	}
+	return ""
+}
+
 // parseAdoptablePipeline strictly parses a foreign definition edit against
 // the current row. It returns the pipeline to store, or nil with a
 // user-facing reason the edit cannot be adopted.
@@ -333,11 +349,8 @@ func parseAdoptablePipeline(content string, current *Pipeline) (*Pipeline, strin
 		return nil, "its credentials do not fit the new source_config: " + refusalReason(adopted.SourceType, err)
 	}
 	adopted.CustomerSlug = current.CustomerSlug
-	// The name is the path, which this edit did not move; a file with no
-	// display name keeps the current one.
-	adopted.Name = current.Name
-	if adopted.DisplayName == "" {
-		adopted.DisplayName = current.DisplayName
+	if reason := keepAdoptedNames(adopted, current); reason != "" {
+		return nil, reason
 	}
 	adopted.SourceCredentials = creds
 	adopted.CreatedAt = current.CreatedAt

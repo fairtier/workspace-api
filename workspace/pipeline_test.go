@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -1744,5 +1745,58 @@ func TestPipelineService_AgentStartsNoDataFlow(t *testing.T) {
 	on.Enabled = true
 	if _, err := svc.UpdatePipeline(agent, "user-1", &on); !errors.As(err, &refused) {
 		t.Errorf("agent enables: err = %v", err)
+	}
+}
+
+// A display name with whitespace at either end, or only whitespace, is
+// refused on display_name, on a create and on an update; an update that
+// sends none keeps the stored one, so one saved before the rule must be fixed
+// by the next save.
+func TestPipelineService_DisplayNameWhitespace(t *testing.T) {
+	customers := &mockCustomerReader{
+		getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+			return &workspace.Workspace{Slug: "acme"}, nil
+		},
+	}
+	stored := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "orders", DisplayName: "Orders ", SourceType: "sql_database", DatasetName: "d"}
+	var written *workspace.Pipeline
+	svc := &workspace.PipelineService{
+		Workspaces: customers,
+		Pipelines: &mockPipelineRepo{
+			getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) {
+				cp := *stored
+				return &cp, nil
+			},
+			createPipelineFn: func(_ context.Context, p *workspace.Pipeline) error { written = p; return nil },
+			updatePipelineFn: func(_ context.Context, p *workspace.Pipeline) error { written = p; return nil },
+		},
+		Logger: slog.Default(),
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		var invalid *workspace.ErrInvalidSourceConfig
+		if !errors.As(err, &invalid) || invalid.Field != "display_name" {
+			t.Errorf("%s: err = %v, want a display_name refusal", what, err)
+		}
+	}
+	for _, name := range []string{" Orders", "Orders ", "  ", "Orders "} {
+		_, err := svc.CreatePipeline(context.Background(), "user-1", &workspace.Pipeline{
+			Name: "orders-2", DisplayName: name, SourceType: "sql_database", DatasetName: "d2",
+			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+		})
+		refused(fmt.Sprintf("create %q", name), err)
+		_, err = svc.UpdatePipeline(context.Background(), "user-1", &workspace.Pipeline{ID: "pipe-1", DisplayName: name, DatasetName: "d"})
+		refused(fmt.Sprintf("update %q", name), err)
+	}
+	if written != nil {
+		t.Fatalf("a refused save was written: %+v", written)
+	}
+	_, err := svc.UpdatePipeline(context.Background(), "user-1", &workspace.Pipeline{ID: "pipe-1", DatasetName: "d"})
+	refused("update keeping a padded stored name", err)
+	if _, err := svc.UpdatePipeline(context.Background(), "user-1", &workspace.Pipeline{ID: "pipe-1", DisplayName: "Orders", DatasetName: "d"}); err != nil {
+		t.Fatalf("update fixing the name: %v", err)
+	}
+	if written == nil || written.DisplayName != "Orders" {
+		t.Fatalf("written = %+v, want the fixed name", written)
 	}
 }

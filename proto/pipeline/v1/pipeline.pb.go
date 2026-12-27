@@ -55,7 +55,12 @@ type Pipeline struct {
 	// Status of the most recent run ("pending", "running", "success", "failed"),
 	// empty if never run.
 	LastRunStatus string `protobuf:"bytes,14,opt,name=last_run_status,json=lastRunStatus,proto3" json:"last_run_status,omitempty"`
-	// What the Console shows and renames. Mutable, unique per workspace.
+	// What the Console shows and renames. Mutable, unique per workspace. Kept
+	// exactly as written.
+	// No spaces or other whitespace at its start or end, and not whitespace
+	// only: a save that sends such a name is refused with INVALID_ARGUMENT and a
+	// ValidationErrors violation on "display_name" (since workspace-api 0.86.0;
+	// a name stored before still reads, and the next save must fix it).
 	DisplayName string `protobuf:"bytes,15,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The pipeline's name: a lowercase DNS label
 	// (^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$), unique per workspace and fixed at
@@ -2103,7 +2108,9 @@ func (x *RestorePipelineVersionRequest) GetExpectedVersion() string {
 
 type RestorePipelineVersionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The pipeline after the restore.
+	// The pipeline after the restore, as stored, read back after the write:
+	// field for field what GetPipeline by id then answers (the restore is an
+	// update, and answers as UpdatePipeline does).
 	Pipeline      *Pipeline `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

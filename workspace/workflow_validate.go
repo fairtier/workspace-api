@@ -22,6 +22,25 @@ func (s *WorkflowService) validateWorkflow(ctx context.Context, customerSlug str
 	return ValidateWorkflowDefinition(ctx, s.Pipelines, s.Transformations, customerSlug, w)
 }
 
+// validateWorkflowNames checks a workflow's name and display name. The
+// display name is kept as given, as a pipeline's and a transformation's are:
+// a read shows what was written, so it cannot be padded (displayNameProblem).
+// On an update it is the one the save stores, kept from the row when none is
+// given.
+func validateWorkflowNames(w *Workflow) error {
+	if w.Name != "" && !ValidResourceName(w.Name) {
+		return &ErrInvalidWorkflow{Field: "slug", Msg: invalidNameMsg("workflow", w.Name)}
+	}
+	if msg := displayNameProblem(w.DisplayName); msg != "" {
+		return &ErrInvalidWorkflow{Field: displayNameField, Msg: msg}
+	}
+	// Field "name": the Console maps the violation to its name input.
+	if w.DisplayName == "" && w.Name == "" {
+		return &ErrInvalidWorkflow{Field: "name", Msg: "name is required"}
+	}
+	return nil
+}
+
 // ValidateWorkflowDefinition normalizes and checks a workflow definition
 // before it is stored: name (when set: a file's stem, or the caller's;
 // CreateWorkflow derives a missing one afterwards), display name,
@@ -31,18 +50,12 @@ func (s *WorkflowService) validateWorkflow(ctx context.Context, customerSlug str
 // one validator behind both write paths — the API and a workflow file adopted
 // from the repo — so a definition one accepts the other accepts too.
 func ValidateWorkflowDefinition(ctx context.Context, pipelines PipelineReader, transformations TransformationReader, customerSlug string, w *Workflow) error {
-	// The display name is kept as given, as a pipeline's and a
-	// transformation's are: a read shows what was written.
 	// Spaces and tabs only, also around the expression (ValidateCronSchedule
 	// refuses any other): the published schema's pattern means the same in
 	// every regex engine that way.
 	w.Schedule = strings.Trim(w.Schedule, " \t")
-	if w.Name != "" && !ValidResourceName(w.Name) {
-		return &ErrInvalidWorkflow{Field: "slug", Msg: invalidNameMsg("workflow", w.Name)}
-	}
-	// Field "name": the Console maps the violation to its name input.
-	if w.DisplayName == "" && w.Name == "" {
-		return &ErrInvalidWorkflow{Field: "name", Msg: "name is required"}
+	if err := validateWorkflowNames(w); err != nil {
+		return err
 	}
 	if len(w.Description) > maxWorkflowDescription {
 		return &ErrInvalidWorkflow{Field: "description", Msg: fmt.Sprintf("description is longer than %d characters", maxWorkflowDescription)}

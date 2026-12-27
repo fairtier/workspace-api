@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/fairtier/workspace-api/core"
@@ -122,4 +123,50 @@ func TestWarehouseVersions(t *testing.T) {
 	if _, err := svc.UpdateWarehouse(ctx, "u", "id-default", "Other", "", workspace.IfVersion(w.Version)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A display name with whitespace at either end, or only whitespace, is
+// refused on display_name before the catalog is asked; every write answers
+// with what a read then shows.
+func TestWarehouseDisplayNames(t *testing.T) {
+	ctx := context.Background()
+	lk := &catalogLakekeeper{warehouses: []core.Warehouse{{ID: "id-default", Name: "default"}}}
+	labels := labelStore{"id-default": {DisplayName: "Main ", Version: 3}} // saved before the rule
+	svc := rotationService(lk, labels)
+	refused := func(what string, err error) {
+		t.Helper()
+		var inv *workspace.ErrInvalidName
+		if !errors.As(err, &inv) || inv.Field != "display_name" {
+			t.Errorf("%s: err = %v, want a display_name refusal", what, err)
+		}
+	}
+	for _, name := range []string{" Sales", "Sales ", "  "} {
+		_, err := svc.CreateWarehouse(ctx, "u", workspace.WarehouseNames{DisplayName: name}, "", nil)
+		refused("create "+name, err)
+		_, err = svc.UpdateWarehouse(ctx, "u", "id-default", name, "", workspace.Precondition{})
+		refused("update "+name, err)
+	}
+	if len(lk.warehouses) != 1 || labels["id-default"].Version != 3 {
+		t.Fatalf("a refused write changed something: %+v, %+v", lk.warehouses, labels)
+	}
+
+	sameAsRead := func(what string, w *core.Warehouse, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		got, err := svc.GetWarehouse(ctx, "u", w.ID, "")
+		if err != nil || !reflect.DeepEqual(got, w) {
+			t.Errorf("%s: answered %+v, a read shows %+v (%v)", what, w, got, err)
+		}
+	}
+	w, err := svc.CreateWarehouse(ctx, "u", workspace.WarehouseNames{DisplayName: "Sales"}, "", nil)
+	sameAsRead("create", w, err)
+	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "", workspace.IfVersion(3))
+	sameAsRead("rename", w, err)
+	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "", "", workspace.IfVersion(w.Version),
+		workspace.WithStorageCredential(core.S3Config{AccessKeyID: "AK", SecretAccessKey: "SK"}))
+	sameAsRead("rotation", w, err)
+	w, err = svc.UpdateWarehouse(ctx, "u", "id-default", "Main", "", workspace.Precondition{})
+	sameAsRead("no change", w, err)
 }

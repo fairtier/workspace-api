@@ -36,6 +36,7 @@ func TestBootstrapLeaksNoSecret(t *testing.T) {
 		"RillURL":             true,
 		"CubeURL":             true,
 		"DuckFlightURL":       true,
+		"GiteaWebURL":         true,
 	}
 
 	var ws workspace.Workspace
@@ -272,5 +273,36 @@ func TestBootstrapAdvertisesAccessTokens(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), `"access_tokens":true`) || !strings.Contains(string(encoded), `"mcp":false`) {
 		t.Errorf("tokens without MCP not advertised as such: %s", encoded)
+	}
+}
+
+// A commit links to the box's Gitea only with both halves of the address, and
+// the owner travels only beside the web address it completes.
+func TestBootstrapGiteaWebAddress(t *testing.T) {
+	doc := BootstrapFromWorkspace(&workspace.Workspace{Slug: "acme", GiteaWebURL: "https://git.example.com", GiteaURL: "http://gitea:3000"}, "console", false, false)
+	doc.AdvertiseGiteaOwner("owner")
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["gitea_web_url"] != "https://git.example.com" || got["gitea_owner"] != "owner" {
+		t.Errorf("gitea_web_url, gitea_owner = %v, %v; want the web address and the owner", got["gitea_web_url"], got["gitea_owner"])
+	}
+	if strings.Contains(string(body), "gitea:3000") {
+		t.Errorf("the dial address must never be advertised: %s", body)
+	}
+
+	bare := BootstrapFromWorkspace(&workspace.Workspace{Slug: "acme"}, "console", false, false)
+	bare.AdvertiseGiteaOwner("owner")
+	body, err = json.Marshal(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "gitea_") {
+		t.Errorf("without a web address neither field travels: %s", body)
 	}
 }

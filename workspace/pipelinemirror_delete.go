@@ -27,40 +27,53 @@ func (m *PipelineMirror) adoptDeletions(ctx context.Context, customerSlug string
 	if err != nil || st == nil {
 		return err
 	}
-	missing := m.sortMissing(ctx, st)
+	missing, err := m.holdRefusedMoves(ctx, st, m.sortMissing(ctx, st))
+	if err != nil {
+		return err
+	}
 	held, err := m.guardMassDeletion(ctx, customerSlug, st, missing)
 	if err != nil {
 		return err
 	}
-	var movedTo map[string]string // read once a deletion is about to go through
 	for _, f := range missing {
 		if held[f.id] {
 			continue
 		}
-		if movedTo == nil {
-			if movedTo, err = m.untrackedDltNames(ctx, st); err != nil {
-				return err
-			}
-		}
-		if err := m.adoptDeletionOrMove(ctx, customerSlug, st, f, movedTo); err != nil {
+		if err := m.adoptDeletion(ctx, st.client, customerSlug, PipelineID(f.id), f.path, st.renders[PipelineID(f.id)]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// adoptDeletionOrMove archives f's pipeline, unless an untracked file carries
-// its dlt_name (movedTo): then its file was moved there and the move refused,
-// and the deletion is held instead (holdRefusedMove).
-func (m *PipelineMirror) adoptDeletionOrMove(ctx context.Context, customerSlug string, st *pipelineAdoptState, f missingFile, movedTo map[string]string) error {
-	id := PipelineID(f.id)
-	if p := st.pipeline(id); p != nil {
-		if to, ok := movedTo[p.DltName]; ok {
-			m.holdRefusedMove(ctx, p, f.path, to, st.renders[id])
-			return nil
-		}
+// holdRefusedMoves takes the refused moves out of missing and keeps their
+// pipelines (holdRefusedMove), and returns the files that are gone. A file
+// whose pipeline's dlt_name an untracked file carries was moved there, by a
+// move the restore pass refused. That is no missing file: it is sorted out
+// before the mass-deletion guard, which neither counts it nor holds it — a
+// hold would be written back by the next converge, beside the moved file,
+// and the refusal that keeps the old path empty would be lost. A row held
+// before (by a guard that did count it) becomes a refused move too.
+func (m *PipelineMirror) holdRefusedMoves(ctx context.Context, st *pipelineAdoptState, missing []missingFile) ([]missingFile, error) {
+	if len(missing) == 0 {
+		return nil, nil
 	}
-	return m.adoptDeletion(ctx, st.client, customerSlug, id, f.path, st.renders[id])
+	movedTo, err := m.untrackedDltNames(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	gone := missing[:0:0]
+	for _, f := range missing {
+		id := PipelineID(f.id)
+		if p := st.pipeline(id); p != nil {
+			if to, ok := movedTo[p.DltName]; ok {
+				m.holdRefusedMove(ctx, p, f.path, to, st.renders[id])
+				continue
+			}
+		}
+		gone = append(gone, f)
+	}
+	return gone, nil
 }
 
 // pipeline is the listed live row with id, or nil.
@@ -163,9 +176,10 @@ func fileDltName(content, filePath string) string {
 // (pipelinemirror_restore.go); removing the moved file as well lets the
 // deletion through on the next pass. The deletion is marked refused, as one
 // a reference holds is, so that no converge writes the old file back over
-// the commit that moved it; the user is told once per target.
+// the commit that moved it; the user is told once per target. A hold the row
+// had is dropped with it: a held file is written back.
 func (m *PipelineMirror) holdRefusedMove(ctx context.Context, p *Pipeline, from, to string, row PipelineDefinitionRender) {
-	if !row.DeletionRefused {
+	if !row.DeletionRefused || row.DeletionHeld {
 		if err := m.DefinitionRenders.MarkPipelineDefinitionDeletion(ctx, p.ID, false, true); err != nil && m.Logger != nil {
 			m.Logger.WarnContext(ctx, "mark pipeline deletion refused", "pipeline", p.ID, "err", err)
 		}

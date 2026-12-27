@@ -545,3 +545,95 @@ func TestGitDeletion_RefusedMoveKeepsThePipeline(t *testing.T) {
 		}
 	})
 }
+
+// A refused move is no missing file: the mass-deletion guard neither counts
+// nor holds it, so it stays refused, its old file is not written back, and
+// another file removed in the same commit is judged on its own.
+func TestGitDeletion_RefusedMoveIsNotHeld(t *testing.T) {
+	refusedRow := func(t *testing.T, f *boxFixture, id workspace.PipelineID, path string) {
+		t.Helper()
+		row, _ := f.pipelineRender(t, id)
+		if !row.DeletionRefused || row.DeletionHeld || row.Path != path {
+			t.Errorf("render row = %+v, want the deletion refused, not held, at %s", row, path)
+		}
+	}
+	converge := func(t *testing.T, f *boxFixture) {
+		t.Helper()
+		if err := f.pipes.SyncCustomer(context.Background(), f.slug, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("with another file removed", func(t *testing.T) {
+		f := newBoxFixture(t, "gitmvrm")
+		orders, beta := f.pipeline(t, "orders"), f.pipeline(t, "beta")
+		f.render(t)
+		repo := f.git.repo("pipelines")
+		f.remove(t, "pipelines", "pipelines/orders.yaml")
+		f.remove(t, "pipelines", "pipelines/beta.yaml")
+		repo["pipelines/sales.yaml"] = renderedOf(t, f, orders) + "primary_key: id\n"
+		f.sweep(t)
+		f.sweep(t)
+		if !f.live(t, orders.ID) {
+			t.Fatal("a move to a refused file archived the pipeline")
+		}
+		refusedRow(t, f, orders.ID, "pipelines/orders.yaml")
+		if f.live(t, beta.ID) {
+			t.Error("the one file removed beside a refused move was held, not deleted")
+		}
+		if n := f.notes.titled("Pipeline files removed: nothing deleted"); n != 0 {
+			t.Errorf("mass deletion notified %d times, want none", n)
+		}
+		converge(t, f)
+		if _, back := repo["pipelines/orders.yaml"]; back {
+			t.Fatal("a converge wrote the moved file back to its old path")
+		}
+	})
+
+	t.Run("two refused moves", func(t *testing.T) {
+		f := newBoxFixture(t, "gitmv2")
+		orders, beta := f.pipeline(t, "orders"), f.pipeline(t, "beta")
+		f.render(t)
+		repo := f.git.repo("pipelines")
+		for _, mv := range []struct {
+			p  *workspace.Pipeline
+			to string
+		}{{orders, "sales"}, {beta, "gamma"}} {
+			f.remove(t, "pipelines", "pipelines/"+mv.p.Name+".yaml")
+			repo["pipelines/"+mv.to+".yaml"] = renderedOf(t, f, mv.p) + "primary_key: id\n"
+		}
+		f.sweep(t)
+		f.sweep(t)
+		for _, p := range []*workspace.Pipeline{orders, beta} {
+			if !f.live(t, p.ID) {
+				t.Fatalf("a refused move archived %s", p.Name)
+			}
+			refusedRow(t, f, p.ID, "pipelines/"+p.Name+".yaml")
+		}
+		converge(t, f)
+		for _, old := range []string{"pipelines/orders.yaml", "pipelines/beta.yaml"} {
+			if _, back := repo[old]; back {
+				t.Errorf("a converge wrote %s back beside its moved file", old)
+			}
+		}
+	})
+
+	t.Run("a row held before", func(t *testing.T) {
+		f := newBoxFixture(t, "gitmvheld")
+		orders := f.pipeline(t, "orders")
+		f.render(t)
+		repo := f.git.repo("pipelines")
+		f.remove(t, "pipelines", "pipelines/orders.yaml")
+		repo["pipelines/sales.yaml"] = renderedOf(t, f, orders) + "primary_key: id\n"
+		// As a guard that counted the move left it.
+		if err := f.r.MarkPipelineDefinitionDeletion(context.Background(), orders.ID, true, false); err != nil {
+			t.Fatal(err)
+		}
+		f.sweep(t)
+		refusedRow(t, f, orders.ID, "pipelines/orders.yaml")
+		converge(t, f)
+		if _, back := repo["pipelines/orders.yaml"]; back {
+			t.Fatal("a converge wrote the moved file back to its old path")
+		}
+	})
+}

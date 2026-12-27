@@ -1438,6 +1438,16 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.93.0 (workflow Phase 2: cancel a run, a step's retries and
+`on_failure`, `GetPipelineRun` / `GetTransformationRun`; docs/workflows.md)
+adds `000031_workflow_cancel_retries`: rolling back to 0.92.x is one down
+migration, then the older binary. The down keeps a cancelled workflow,
+step, pipeline or transformation run as `failed` (marked announced, so
+nothing notifies) and drops every step's retries and `on_failure`; a
+`workflows/*.yaml` that carries one of those keys is then refused by the
+older reader until the key is removed. The console and dlt-worker that use
+it can roll back on their own.
+
 0.92.0 (a schedule refused with the validator's reason; a refused move
 counted by the mass-deletion guard but never held) adds no migration:
 rolling back to 0.91.x is the older binary alone. A row a 0.92.0 guard left refused for a move stays

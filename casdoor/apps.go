@@ -3,8 +3,10 @@ package casdoor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 
@@ -21,6 +23,16 @@ type AppManager struct {
 	// ClientSecret is the built-in admin app client secret.
 	ClientSecret string
 }
+
+// sharedOrgMarker is what Casdoor 4.29 reads an application name as
+// "<application>-org-<organization>" by (util.GetSharedOrgFromApp): a get by
+// a name containing it returns the application named by its first part, so
+// such a name cannot be read back as itself. No name here may contain it.
+const sharedOrgMarker = "-org-"
+
+// ErrUnreadableAppName refuses an application name Casdoor would read as
+// another application's (sharedOrgMarker).
+var ErrUnreadableAppName = errors.New(`casdoor reads an application name containing "-org-" as another application's`)
 
 func (m *AppManager) client(org string) *casdoorsdk.Client {
 	return casdoorsdk.NewClient(m.Endpoint, m.ClientID, m.ClientSecret, "", org, "")
@@ -43,7 +55,14 @@ func (m *AppManager) client(org string) *casdoorsdk.Client {
 // nothing that administers anything. Casdoor 4.29 also reads an
 // application's other tags as a sign-in allowlist for people; a
 // client-credentials application signs nobody in, so tag limits nothing.
+//
+// The read-back that collects the generated client must show the
+// application just made (its name, organization and tag): anything else is
+// an error, never another application's client pair.
 func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.CasdoorApp, error) {
+	if strings.Contains(name, sharedOrgMarker) {
+		return nil, ErrUnreadableAppName
+	}
 	app := &casdoorsdk.Application{
 		Owner:                "admin",
 		Name:                 name,
@@ -71,6 +90,9 @@ func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.Cas
 	}
 	if created == nil {
 		return nil, fmt.Errorf("casdoor application %q not found after creation", name)
+	}
+	if created.Name != name || created.Organization != org || !slices.Contains(created.Tags, tag) {
+		return nil, fmt.Errorf("casdoor application %q read back as another application after creation", name)
 	}
 
 	return &core.CasdoorApp{
@@ -122,18 +144,33 @@ func (m *AppManager) SetAppTokenLifetime(_ context.Context, org, name string, ho
 
 // AddAppTag adds tag to an application's tags, keeping its other tags ("dcr"
 // above all, which confines what its client pair may call) and the rest of
-// it (updateColumn). An application that already has tag is not written.
-func (m *AppManager) AddAppTag(_ context.Context, org, name, tag string) error {
+// it (updateColumn), and reports whether it wrote. The tags are judged on
+// the application as read just before the write: one that already carries
+// any tag starting with exclusive (tag itself or another owner's) is not
+// written, and one carrying another such tag is core.ErrUserNotFound (not
+// the caller's).
+func (m *AppManager) AddAppTag(_ context.Context, org, name, tag, exclusive string) (bool, error) {
 	var want []string
-	return m.updateColumn(org, name, "tags",
+	var other bool
+	err := m.updateColumn(org, name, "tags",
 		func(a *casdoorsdk.Application) (any, bool) {
-			if slices.Contains(a.Tags, tag) {
-				return nil, false
+			for _, t := range a.Tags {
+				if strings.HasPrefix(t, exclusive) {
+					other = t != tag
+					return nil, false
+				}
 			}
 			want = append(slices.Clone(a.Tags), tag)
 			return want, true
 		},
 		func(a *casdoorsdk.Application) bool { return slices.Equal(a.Tags, want) })
+	switch {
+	case err != nil:
+		return false, err
+	case other:
+		return false, core.ErrUserNotFound
+	}
+	return want != nil, nil
 }
 
 // updateColumn sets one column of an application of org to the value value
@@ -148,17 +185,15 @@ func (m *AppManager) AddAppTag(_ context.Context, org, name, tag string) error {
 // out is left alone (checked against Casdoor 4.29.0; the SDK's own
 // UpdateApplication writes all columns, zeroing those it does not know). An
 // application of another organization is core.ErrUserNotFound, never
-// written. Once Casdoor answers "Affected" the change is made; a read-back
+// written, and so is one that reads back under another name (sharedOrgMarker).
+// Once Casdoor answers "Affected" the change is made; a read-back
 // that fails is not an error, one that shows another value (held reports
 // whether it shows the new one) is.
 func (m *AppManager) updateColumn(org, name, column string, value func(*casdoorsdk.Application) (any, bool), held func(*casdoorsdk.Application) bool) error {
 	c := m.client(org)
-	app, err := c.GetApplication(name)
+	app, err := readOwn(c, org, name)
 	if err != nil {
-		return fmt.Errorf("casdoor get application: %w", err)
-	}
-	if app == nil || app.Organization != org {
-		return core.ErrUserNotFound
+		return err
 	}
 	v, write := value(app)
 	if !write {
@@ -171,6 +206,23 @@ func (m *AppManager) updateColumn(org, name, column string, value func(*casdoors
 		return fmt.Errorf("casdoor application %q does not hold the new %s after update", name, column)
 	}
 	return nil
+}
+
+// readOwn is org's application name, read as itself: core.ErrUserNotFound
+// when there is none, it is another organization's, or the name is one
+// Casdoor reads as another application's (sharedOrgMarker).
+func readOwn(c *casdoorsdk.Client, org, name string) (*casdoorsdk.Application, error) {
+	if strings.Contains(name, sharedOrgMarker) {
+		return nil, core.ErrUserNotFound
+	}
+	app, err := c.GetApplication(name)
+	if err != nil {
+		return nil, fmt.Errorf("casdoor get application: %w", err)
+	}
+	if app == nil || app.Name != name || app.Organization != org {
+		return nil, core.ErrUserNotFound
+	}
+	return app, nil
 }
 
 // postColumn is updateColumn's write: the update naming column, with a body

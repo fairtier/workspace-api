@@ -141,6 +141,9 @@ func validateUserName(slug, name string) error {
 	if !userNameRE.MatchString(name) {
 		return &ErrInvalidName{Field: "name", Msg: "name must be a DNS label: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters"}
 	}
+	if strings.Contains(appName(slug, name), casdoorSharedOrgMarker) {
+		return &ErrInvalidName{Field: "name", Msg: `name must not contain "-org-" (the identity provider reads such a name as another application's)`}
+	}
 	if n := len(appName(slug, name)); n > maxAppNameLen {
 		msg := "name is too long for this workspace"
 		if room := len(name) - (n - maxAppNameLen); room > 0 {
@@ -189,10 +192,19 @@ func serviceAccountTag(slug string) string { return serviceAccountTagPrefix + sl
 // AddUser makes. It is a cheap first refusal, never the boundary on its own:
 // slugs may contain "-", so for workspace "acme" the namespace also holds
 // "lk-acme-x-bob", workspace "acme-x"'s account for Bob.
+//
+// A name containing "-org-" is never in it: Casdoor 4.29 reads such a name
+// as "<application>-org-<organization>" and answers a get with the
+// application named by the first part, so it cannot be read, rotated or
+// tagged as itself.
 func inAccountNamespace(slug, casdoorAppName string) bool {
 	name, ok := strings.CutPrefix(casdoorAppName, "lk-"+slug+"-")
-	return ok && name != ""
+	return ok && name != "" && !strings.Contains(casdoorAppName, casdoorSharedOrgMarker)
 }
+
+// casdoorSharedOrgMarker is what Casdoor splits an application name on
+// (inAccountNamespace).
+const casdoorSharedOrgMarker = "-org-"
 
 // workspaceTags is the service-account tags app carries: its own workspace's
 // and any other's.
@@ -333,7 +345,14 @@ func (s *LakekeeperUserService) RemoveUser(ctx context.Context, callerID core.Us
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
+	// The guard read is strict (a role that cannot be read fails it) only
+	// when pre is checked against the version: the guard itself needs only
+	// the application.
+	if pre.Set() {
+		if _, err := s.userAt(ctx, ws, userID, pre); err != nil {
+			return err
+		}
+	} else if _, err := s.find(ctx, ws, userID, "", false); err != nil {
 		return err
 	}
 
@@ -445,7 +464,12 @@ const lakekeeperUserKind = "lakekeeper_user"
 
 // user is one service account of ws, by id or with id empty by name.
 func (s *LakekeeperUserService) user(ctx context.Context, ws *Workspace, id, name string) (*LakekeeperUserResult, error) {
-	users, err := s.list(ctx, ws, true)
+	return s.find(ctx, ws, id, name, true)
+}
+
+// find is user, with list's strict.
+func (s *LakekeeperUserService) find(ctx context.Context, ws *Workspace, id, name string, strict bool) (*LakekeeperUserResult, error) {
+	users, err := s.list(ctx, ws, strict)
 	if err != nil {
 		return nil, err
 	}
@@ -663,14 +687,19 @@ func (s *LakekeeperUserService) ConvergeWorkspaceTags(ctx context.Context, ws *W
 			continue
 		}
 		// Under the lock of the account writes, as the lifetime converge.
+		// The adapter judges the tags again on its own read just before the
+		// write, so an application another workspace's process tagged since
+		// the list is left to it (ErrUserNotFound), never given two tags.
 		s.writes.Lock()
-		err := s.casdoorAppsFor(ws).AddAppTag(ctx, ws.CasdoorOrg, a.Name, tag)
+		wrote, err := s.casdoorAppsFor(ws).AddAppTag(ctx, ws.CasdoorOrg, a.Name, tag, serviceAccountTagPrefix)
 		s.writes.Unlock()
 		switch {
 		case errors.Is(err, core.ErrUserNotFound):
-			continue // removed meanwhile
+			continue // removed, or claimed by another workspace, meanwhile
 		case err != nil:
 			errs = append(errs, fmt.Errorf("tag %s: %w", a.Name, err))
+			continue
+		case !wrote:
 			continue
 		}
 		changed++
@@ -683,13 +712,12 @@ func (s *LakekeeperUserService) ConvergeWorkspaceTags(ctx context.Context, ws *W
 
 // ConvergeServiceAccounts runs the startup converges in order: the tags
 // first, since the lifetime converge, like every other path, sees only
-// tagged accounts.
+// tagged accounts. Both always run: one account the tag pass cannot write
+// does not keep the others' lifetimes long.
 func (s *LakekeeperUserService) ConvergeServiceAccounts(ctx context.Context, ws *Workspace) error {
-	if _, err := s.ConvergeWorkspaceTags(ctx, ws); err != nil {
-		return err
-	}
-	_, err := s.ConvergeTokenLifetimes(ctx, ws)
-	return err
+	_, tagErr := s.ConvergeWorkspaceTags(ctx, ws)
+	_, lifeErr := s.ConvergeTokenLifetimes(ctx, ws)
+	return errors.Join(tagErr, lifeErr)
 }
 
 // ConvergeServiceAccountsOnce runs ConvergeServiceAccounts until one pass

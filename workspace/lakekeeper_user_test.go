@@ -71,12 +71,14 @@ func adminCaller() *workspace.StaticMemberDirectory {
 	return &workspace.StaticMemberDirectory{Members: []workspace.Member{{Subject: "caller", Admin: true}}}
 }
 
-func (m *mockCasdoorAppManager) AddAppTag(_ context.Context, org, name, tag string) error {
+func (m *mockCasdoorAppManager) AddAppTag(_ context.Context, org, name, tag, _ string) (bool, error) {
 	m.tagged = append(m.tagged, name+"+"+tag)
 	if m.addTagFn != nil {
-		return m.addTagFn(org, name, tag)
+		if err := m.addTagFn(org, name, tag); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	return true, nil
 }
 
 func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name, tag string) (*core.CasdoorApp, error) {

@@ -23,9 +23,12 @@ type fakeCasdoorApps struct {
 	app       map[string]any
 	updateAns string // "Affected" by default
 	failGet   bool   // every get after the first fails
-	gets      int
-	query     []string
-	body      map[string]any
+	// lenientGet answers a get for "<name>-org-<x>" with the application
+	// <name>, as Casdoor 4.29 does (util.GetSharedOrgFromApp).
+	lenientGet bool
+	gets       int
+	query      []string
+	body       map[string]any
 }
 
 func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +42,11 @@ func (f *fakeCasdoorApps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
-		if r.URL.Query().Get("id") != "admin/"+f.app["name"].(string) {
+		id := r.URL.Query().Get("id")
+		if f.lenientGet {
+			id, _, _ = strings.Cut(id, "-org-")
+		}
+		if id != "admin/"+f.app["name"].(string) {
 			answer(nil)
 			return
 		}
@@ -161,8 +168,8 @@ func TestSetAppTokenLifetime_WritesOnlyThatColumn(t *testing.T) {
 // application's tags as read with the new one after them ("dcr" kept).
 func TestAddAppTag_WritesOnlyTheTags(t *testing.T) {
 	f, m := newFakeApps(t)
-	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err != nil {
-		t.Fatal(err)
+	if wrote, err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err != nil || !wrote {
+		t.Fatal(wrote, err)
 	}
 	if len(f.query) != 1 || f.query[0] != "columns=tags&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=tags" {
 		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=tags", f.query)
@@ -173,17 +180,44 @@ func TestAddAppTag_WritesOnlyTheTags(t *testing.T) {
 		t.Errorf("update body = %v, want owner, name, organization and tags [dcr workspace:acme] only", f.body)
 	}
 	// Already tagged: nothing is written.
-	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err != nil || len(f.query) != 1 {
-		t.Errorf("second call: err = %v, updates %v", err, f.query)
+	if wrote, err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err != nil || wrote || len(f.query) != 1 {
+		t.Errorf("second call: wrote %v, err = %v, updates %v", wrote, err, f.query)
 	}
 	f, m = newFakeApps(t)
-	if err := m.AddAppTag(t.Context(), "customer-other", "lk-acme-jane", "workspace:acme"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+	if _, err := m.AddAppTag(t.Context(), "customer-other", "lk-acme-jane", "workspace:acme", "workspace:"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
 		t.Errorf("another organization's app: err = %v, updates %v", err, f.query)
 	}
 	f, m = newFakeApps(t)
 	f.updateAns = "Affected" // without storing it
-	if err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme"); err == nil {
+	if _, err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); err == nil {
 		t.Error("tags Casdoor does not hold were reported stored")
+	}
+}
+
+// Tagged by another workspace between the caller's list and this read: not
+// the caller's, and never given a second workspace tag.
+func TestAddAppTag_ClaimedMeanwhile(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.app["tags"] = []string{"dcr", "workspace:acme-x"}
+	if wrote, err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane", "workspace:acme", "workspace:"); !errors.Is(err, core.ErrUserNotFound) || wrote || len(f.query) != 0 {
+		t.Errorf("wrote %v, err = %v, updates %v", wrote, err, f.query)
+	}
+}
+
+// Casdoor 4.29 reads "<a>-org-<b>" as application a: such a name is never
+// read, written or created, and a read that answers another application's
+// name is not taken for the one asked.
+func TestAppNames_SharedOrgMarker(t *testing.T) {
+	f, m := newFakeApps(t)
+	f.lenientGet = true // answers lk-acme-jane for lk-acme-jane-org-x, as Casdoor does
+	if err := m.SetAppSecret(t.Context(), "customer-acme", "lk-acme-jane-org-x", "new"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+		t.Errorf("SetAppSecret: err = %v, updates %v", err, f.query)
+	}
+	if _, err := m.AddAppTag(t.Context(), "customer-acme", "lk-acme-jane-org-x", "workspace:acme", "workspace:"); !errors.Is(err, core.ErrUserNotFound) || len(f.query) != 0 {
+		t.Errorf("AddAppTag: err = %v, updates %v", err, f.query)
+	}
+	if _, err := m.AddApp(t.Context(), "customer-acme", "lk-acme-jane-org-x", "workspace:acme"); !errors.Is(err, ErrUnreadableAppName) {
+		t.Errorf("AddApp: err = %v", err)
 	}
 }
 

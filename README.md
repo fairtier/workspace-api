@@ -1089,12 +1089,20 @@ then it was):
   The tag says whose an application is; the name only has to be unique.
 - **Casdoor deletes an application by its owner, name and organization,
   and looks at nothing else** (checked against 4.29.0): no tag, so within
-  one organization the delete takes whatever has that name. Only an
-  application `isDataPlatformApp` accepted may reach `DeleteApp`.
+  one organization the delete takes whatever has that name. `RemoveUser`
+  deletes only an application `isDataPlatformApp` accepted (the only other
+  delete is `AddUser`'s cleanup of the application it has just created).
 
 Names are still global in Casdoor (owner `admin`), so `acme`'s `AddUser`
 of `x-bob` is refused while `acme-x` has a `bob`: a name is taken, never
-overwritten. Accounts made before 0.100.0 carry only `dcr`: on start,
+overwritten. No name may contain `-org-`: Casdoor 4.29 reads
+`<a>-org-<b>` as application `a` shared into organization `b`
+(`util.GetSharedOrgFromApp`), so a get by such a name answers another
+application, and `AddUser`'s read-back of its new client would have handed
+out that other application's pair. `AddUser` refuses such a name with
+`INVALID_ARGUMENT`, an application named so is no account, and the adapter
+neither reads, writes nor creates one; every read-back must show the name
+asked for. Accounts made before 0.100.0 carry only `dcr`: on start,
 workspace-api tags each application in its own organization and namespace
 that carries no `workspace:` tag yet, writing only the `tags` column (the
 key and the tags, `dcr` kept, under the account-writes lock, idempotent),
@@ -1102,8 +1110,13 @@ and retries each minute until one pass succeeds; an application tagged for
 another workspace is never claimed. That converge is for a Casdoor that
 serves one workspace, which is every box today: on a Casdoor that several
 workspaces share, an untagged `lk-acme-x-…` is claimed by whichever of
-`acme` and `acme-x` starts first, so a shared Casdoor must hold only
-accounts made by 0.100.0 or later. Casdoor 4.29 also reads an application's
+`acme` and `acme-x` tags it first (the tags are judged again on the read
+just before the write, so it never gets both), so a shared Casdoor must hold
+only accounts made by 0.100.0 or later. Until a pass has tagged them, an
+older box's accounts are not listed and refuse changes with `NOT_FOUND`;
+their credentials keep working throughout (the audience list and the
+catalog grants do not go through the tag). The lifetime pass runs after the
+tag pass on every attempt, also when one account cannot be tagged. Casdoor 4.29 also reads an application's
 other tags as a sign-in allowlist for people; a client-credentials
 application signs nobody in, so the tag limits nothing.
 

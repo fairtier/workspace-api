@@ -241,3 +241,61 @@ func TestConvergeServiceAccounts_TagsBeforeLifetimes(t *testing.T) {
 		t.Errorf("tagged %v, lifetimes %v", m.tagged, m.lifetimes)
 	}
 }
+
+// One account the tag pass cannot write keeps no other account's lifetime
+// long: both passes run, and the error is still reported.
+func TestConvergeServiceAccounts_LifetimesDespiteATagFailure(t *testing.T) {
+	svc, ws, m := tagFixture("acme", []core.CasdoorApp{
+		{Name: "lk-acme-stuck", Organization: "shared", Tags: []string{"dcr"}},
+		{Name: "lk-acme-jane", Organization: "shared", Tags: []string{"dcr", "workspace:acme"}, TokenLifetimeHours: 168},
+	})
+	m.addTagFn = func(string, string, string) error { return errors.New("casdoor refused") }
+	if err := svc.ConvergeServiceAccounts(context.Background(), ws); err == nil {
+		t.Error("the tag failure is not reported")
+	}
+	if !slices.Equal(m.lifetimes, []string{"lk-acme-jane=1"}) {
+		t.Errorf("lifetimes = %v, want lk-acme-jane=1", m.lifetimes)
+	}
+}
+
+// Casdoor 4.29 reads "<a>-org-<b>" as application a, so no such name is
+// made, and none is an account (it could not be read as itself).
+func TestLakekeeperUser_SharedOrgMarkerNames(t *testing.T) {
+	ctx := context.Background()
+	svc, apps, _ := sharedFixture("acme")
+	if _, err := svc.AddUser(ctx, "caller", "x-bob-org-z", "reader", "default"); !isInvalidName(err) {
+		t.Errorf("AddUser x-bob-org-z: err = %v, want invalid name", err)
+	}
+	if len(apps.addedApps) != 0 {
+		t.Errorf("added %v", apps.addedApps)
+	}
+	apps.listAppsFn = func(context.Context, string) ([]core.CasdoorApp, error) {
+		return []core.CasdoorApp{{Name: "lk-acme-a-org-b", Organization: "shared", Tags: []string{"dcr", "workspace:acme"}}}, nil
+	}
+	if users, err := svc.ListUsers(ctx, "caller"); err != nil || len(users) != 0 {
+		t.Errorf("ListUsers = %v, %v; want none", users, err)
+	}
+	if err := svc.RemoveUser(ctx, "caller", "lk-acme-a-org-b", workspace.Precondition{}); !errors.Is(err, core.ErrUserNotFound) || len(apps.deletedApps) != 0 {
+		t.Errorf("RemoveUser: err = %v, deleted %v", err, apps.deletedApps)
+	}
+}
+
+// Without an expected_version the removal's guard needs only the
+// application: a role that cannot be read does not refuse it.
+func TestRemoveUser_GuardReadWithoutVersionIsLenient(t *testing.T) {
+	svc, apps, lk := sharedFixture("acme")
+	lk.getWarehouseAssignmentsFn = func(context.Context, string, string, string) ([]core.WarehouseAssignment, error) {
+		return nil, errors.New("lakekeeper: assignments unavailable")
+	}
+	if err := svc.RemoveUser(context.Background(), "caller", "lk-acme-jane", workspace.Precondition{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(apps.deletedApps, []string{"lk-acme-jane"}) {
+		t.Errorf("deleted = %v", apps.deletedApps)
+	}
+}
+
+func isInvalidName(err error) bool {
+	var e *workspace.ErrInvalidName
+	return errors.As(err, &e)
+}

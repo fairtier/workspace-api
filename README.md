@@ -1714,13 +1714,13 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-0.102.0 (the push webhooks' hardening: one address per repository, checked
+0.103.0 (the push webhooks' hardening: one address per repository, checked
 before the body is read; repeated signature failures replace the hook;
 `git_pushes` append-only; each ref's last push kept; § "The audit trail")
-adds `000035_git_pushes_append_only`: rolling back to 0.101.x is one down
+adds `000035_git_pushes_append_only`: rolling back to 0.102.x is one down
 migration, then the older binary. The down drops the trigger that keeps
-`git_pushes` append-only (0.101.x prunes it without the setting the trigger
-asks for) and `git_push_heads`, and keeps every row and the webhook records. 0.101.x's
+`git_pushes` append-only (0.101.x and 0.102.x prune it without the setting the trigger
+asks for) and `git_push_heads`, and keeps every row and the webhook records. The older
 ensure, at its start, finds the recorded hooks at an address that is not
 its own, deletes them and makes its own at the base; going up again does
 the same the other way and fills `git_push_heads` from each ref's newest

@@ -136,6 +136,28 @@ func (f *fakeWorkflowStore) ListRunningWorkflowRuns(_ context.Context, slug stri
 	return out, nil
 }
 
+// FailStuckWorkflowRun is the fake's atomic sweep write: the store is not
+// shared between goroutines, so the run read here is the one written.
+func (f *fakeWorkflowStore) FailStuckWorkflowRun(ctx context.Context, runID string, fail func(*workspace.WorkflowRun) bool) (*workspace.WorkflowRun, error) {
+	r, ok := f.runs[runID]
+	if !ok || r.Status != workspace.RunStatusRunning {
+		return nil, nil
+	}
+	cp := *r
+	cp.StepRuns = append([]workspace.WorkflowStepRun(nil), r.StepRuns...)
+	if !fail(&cp) {
+		return nil, nil
+	}
+	if err := f.UpsertWorkflowRun(ctx, &cp); err != nil {
+		return nil, err
+	}
+	return &cp, nil
+}
+
+func finished(status string) bool {
+	return status == workspace.RunStatusSuccess || status == workspace.RunStatusFailed
+}
+
 func (f *fakeWorkflowStore) DeleteWorkflow(_ context.Context, id workspace.WorkflowID, _ workspace.Precondition) error {
 	if _, ok := f.workflows[id]; !ok {
 		return workspace.ErrWorkflowNotFound
@@ -223,6 +245,9 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 	}
 	if existing.WorkflowID != run.WorkflowID {
 		return workspace.ErrWorkflowRunNotFound
+	}
+	if finished(existing.Status) && !finished(run.Status) {
+		return workspace.ErrRunFinished
 	}
 	existing.Status = run.Status
 	existing.CompletedAt = run.CompletedAt

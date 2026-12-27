@@ -294,7 +294,8 @@ func (r *Repository) UpdateTransformationRun(ctx context.Context, run *workspace
 		     commit_sha = $4, models_total = $5, models_failed = $6,
 		     tests_total = $7, tests_failed = $8, model_results = $9,
 		     error_message = $10
-		 WHERE id = $11 AND transformation_id = $12`,
+		 WHERE id = $11 AND transformation_id = $12
+		   AND NOT (`+finishedRun+` AND $1 IN ('pending', 'running'))`,
 		run.Status, run.StartedAt, run.CompletedAt, run.CommitSHA,
 		run.ModelsTotal, run.ModelsFailed, run.TestsTotal, run.TestsFailed,
 		jsonArrayOrEmpty(run.ModelResults), run.ErrorMessage, run.ID, run.TransformationID,
@@ -304,7 +305,7 @@ func (r *Repository) UpdateTransformationRun(ctx context.Context, run *workspace
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return workspace.ErrTransformationRunNotFound
+		return r.unchangedRun(ctx, "transformation_runs", "transformation_id", run.ID, string(run.TransformationID), workspace.ErrTransformationRunNotFound)
 	}
 	return nil
 }

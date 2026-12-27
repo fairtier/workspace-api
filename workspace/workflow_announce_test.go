@@ -57,6 +57,14 @@ func (c *cancellingWorkflowStore) UpsertWorkflowRun(ctx context.Context, run *wo
 	return err
 }
 
+func (c *cancellingWorkflowStore) FailStuckWorkflowRun(ctx context.Context, runID string, fail func(*workspace.WorkflowRun) bool) (*workspace.WorkflowRun, error) {
+	run, err := c.fakeWorkflowStore.FailStuckWorkflowRun(ctx, runID, fail)
+	if run != nil {
+		c.cancel()
+	}
+	return run, err
+}
+
 // ctxNotifier refuses a cancelled context, as the database insert behind a
 // notification would.
 type ctxNotifier struct{ recordingNotifier }

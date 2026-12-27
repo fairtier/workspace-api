@@ -134,6 +134,9 @@ type TransformationRepository interface {
 	GetEnabledTransformations(ctx context.Context, customerSlug string) ([]Transformation, error)
 
 	CreateTransformationRun(ctx context.Context, run *TransformationRun) error
+	// UpdateTransformationRun is ErrTransformationRunNotFound for a run the
+	// transformation has no row of, and ErrRunFinished (nothing written) for
+	// a pending or running report of a run already finished.
 	UpdateTransformationRun(ctx context.Context, run *TransformationRun) error
 	ListRecentTransformationRuns(ctx context.Context, id TransformationID, limit int) ([]TransformationRun, error)
 	// GetPendingTransformationRun returns the oldest queued run, or (nil,
@@ -843,6 +846,11 @@ func (s *TransformationService) ReportTransformationRun(ctx context.Context, cal
 		err := s.Transformations.UpdateTransformationRun(ctx, run)
 		if errors.Is(err, ErrTransformationRunNotFound) {
 			err = s.Transformations.CreateTransformationRun(ctx, run)
+		}
+		if errors.Is(err, ErrRunFinished) {
+			// A progress report that arrived after the final one, as for
+			// pipelines (ReportPipelineRun).
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("record transformation run: %w", err)

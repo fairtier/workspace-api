@@ -136,11 +136,14 @@ func (s *TransformationService) SweepStuckRuns(ctx context.Context, customerSlug
 	if err != nil {
 		return 0, fmt.Errorf("fail stuck transformation runs: %w", err)
 	}
+	// The runs are failed and committed: announce them even if a shutdown
+	// cancels ctx now, or no later pass would find them.
+	actx := context.WithoutCancel(ctx)
 	for i := range runs {
 		run := &runs[i]
-		transformationRunsStuck.Add(ctx, 1)
-		recordTransformationRun(ctx, run)
-		s.notifyRun(ctx, run)
+		transformationRunsStuck.Add(actx, 1)
+		recordTransformationRun(actx, run)
+		s.notifyRun(actx, run)
 	}
 	return len(runs), nil
 }

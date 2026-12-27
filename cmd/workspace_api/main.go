@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -543,7 +544,9 @@ func run() error {
 	internalMux.Handle(grpchealth.NewHandler(grpchealth.NewStaticChecker(serviceNames...), capped))
 	internalMux.Handle(grpcreflect.NewHandlerV1(grpcreflect.NewStaticReflector(serviceNames...), capped))
 
-	startBackgroundSweeps(ctx, logger, backgroundSweeps{
+	// Waited for before the alert queue drains (defers run last first):
+	// a sweep finishing its pass at shutdown still gets its alerts out.
+	sweeps := startBackgroundSweeps(ctx, logger, backgroundSweeps{
 		Slug:                 ws.Slug,
 		Repo:                 repo,
 		Resolver:             resolver,
@@ -555,6 +558,7 @@ func run() error {
 		Transformations:      transformationSvc,
 		Audit:                auditor,
 	})
+	defer sweeps.Wait()
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
@@ -667,8 +671,10 @@ type backgroundSweeps struct {
 // platform-worker today; this binary is single-replica on the box, so it
 // hosts them itself. The stuck-run sweeps are scoped to the box's own slug: every other box write
 // path is slug-gated in depth, and this keeps a mispointed PG_DSN from
-// failing another tenant's in-flight runs.
-func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroundSweeps) {
+// failing another tenant's in-flight runs. The returned WaitGroup is done
+// once the stuck-run sweeps, which raise failure alerts, have stopped.
+func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroundSweeps) *sync.WaitGroup {
+	var alerting sync.WaitGroup
 	// Both planes are git-primary unconditionally since the Phase 2.5
 	// cleanup, so the adopt sweep — the read-only half that pulls
 	// out-of-band repo edits back into the cache — always runs.
@@ -696,7 +702,7 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Policy:  workflowStuckPolicy(logger, workflowInterval),
 		Logger:  logger,
 	}
-	go workflowSweeper.Run(ctx, workflowInterval)
+	alerting.Go(func() { workflowSweeper.Run(ctx, workflowInterval) })
 
 	if timeout := transformationStuckRunTimeout(logger); timeout > 0 {
 		transformationSweeper := &workspace.TransformationStuckRunSweeper{
@@ -705,12 +711,13 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 			Timeout: timeout,
 			Logger:  logger,
 		}
-		go transformationSweeper.Run(ctx, loadDurationEnv("TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+		interval := loadDurationEnv("TRANSFORMATION_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute)
+		alerting.Go(func() { transformationSweeper.Run(ctx, interval) })
 	}
 
 	timeout := stuckRunTimeout(logger)
 	if timeout == 0 {
-		return
+		return &alerting
 	}
 	stuckSweeper := &workspace.StuckRunSweeper{
 		Store:   s.Repo,
@@ -719,7 +726,9 @@ func startBackgroundSweeps(ctx context.Context, logger *slog.Logger, s backgroun
 		Timeout: timeout,
 		Logger:  logger,
 	}
-	go stuckSweeper.Run(ctx, loadDurationEnv("PIPELINE_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute))
+	interval := loadDurationEnv("PIPELINE_RUN_STUCK_SWEEP_INTERVAL", 5*time.Minute)
+	alerting.Go(func() { stuckSweeper.Run(ctx, interval) })
+	return &alerting
 }
 
 // transformationStuckRunTimeout resolves the transformation stuck-run sweep's

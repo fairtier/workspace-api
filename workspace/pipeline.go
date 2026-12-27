@@ -1630,14 +1630,16 @@ func (s *PipelineService) notifyRun(ctx context.Context, run *PipelineRun) {
 	if !s.shouldNotifyRun(run) {
 		return
 	}
-	if run.Status == "failed" && !s.claimFailure(ctx, run) {
-		return
-	}
 	pipeline, err := s.Pipelines.GetPipelineIncludingArchived(ctx, run.PipelineID)
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.WarnContext(ctx, "notify run: get pipeline", "pipeline_id", run.PipelineID, "err", err)
 		}
+		return
+	}
+	// Claimed last, once nothing but the sends is left: a claim taken before
+	// a failed read would mark announced a failure nobody heard of.
+	if run.Status == "failed" && !s.claimFailure(ctx, run) {
 		return
 	}
 

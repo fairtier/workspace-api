@@ -209,9 +209,12 @@ func (s *StuckRunSweeper) SweepOnce(ctx context.Context) (err error) {
 	s.Logger.WarnContext(ctx, "failed pipeline runs orphaned in 'running' past timeout",
 		"count", n, "timeout", s.timeout())
 	if s.Service != nil {
+		// The runs are failed and committed: announce them even if a
+		// shutdown cancels ctx now, or no later pass would find them.
+		actx := context.WithoutCancel(ctx)
 		for i := range runs {
-			recordPipelineRun(ctx, &runs[i])
-			s.Service.notifyRun(ctx, &runs[i])
+			recordPipelineRun(actx, &runs[i])
+			s.Service.notifyRun(actx, &runs[i])
 		}
 	}
 	return nil

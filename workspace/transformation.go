@@ -849,14 +849,15 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 	if run.Status != "success" && run.Status != "failed" {
 		return
 	}
-	if run.Status == "failed" && !s.claimFailure(ctx, run) {
-		return
-	}
 	t, err := s.Transformations.GetTransformation(ctx, run.TransformationID)
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.WarnContext(ctx, "notify run: get transformation", "transformation_id", run.TransformationID, "err", err)
 		}
+		return
+	}
+	// Claimed after the read, as for pipelines.
+	if run.Status == "failed" && !s.claimFailure(ctx, run) {
 		return
 	}
 

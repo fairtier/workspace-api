@@ -358,6 +358,8 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 		LastFailedStepPosition: optionalInt32(w.LastFailedStepPosition),
 		LastFailedStepName:     w.LastFailedStepName,
 		Version:                versionToPB(w.Version),
+		LastRunWarnedSteps:     int32(w.LastRunWarnedSteps), //nolint:gosec // at most MaxWorkflowSteps
+		LastRunWarningCodes:    w.LastRunWarningCodes,
 	}
 }
 

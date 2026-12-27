@@ -171,9 +171,19 @@ type Workflow struct {
 	// through any client, an adopted edit to its file in the
 	// repository or the API, its steps included; not by a run. Opaque: compare it for equality only, and send
 	// it back as expected_version to update or delete only what was read.
-	Version       string `protobuf:"bytes,19,opt,name=version,proto3" json:"version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Version string `protobuf:"bytes,19,opt,name=version,proto3" json:"version,omitempty"`
+	// How many steps of the most recent run (the one last_run_status
+	// describes) produced a pipeline run that reported warnings
+	// (WorkflowStepRun.warnings): such a step may have loaded less than the
+	// source holds, even when the run succeeded. While that run is still
+	// running, the steps that have reported so far. 0 when none, or never run.
+	LastRunWarnedSteps int32 `protobuf:"varint,20,opt,name=last_run_warned_steps,json=lastRunWarnedSteps,proto3" json:"last_run_warned_steps,omitempty"`
+	// The distinct codes (pipeline.v1.RunWarning.code) of those steps'
+	// warnings, in step order, at most 10. Empty when last_run_warned_steps
+	// is 0. The run's step runs carry the warnings themselves.
+	LastRunWarningCodes []string `protobuf:"bytes,21,rep,name=last_run_warning_codes,json=lastRunWarningCodes,proto3" json:"last_run_warning_codes,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -337,6 +347,20 @@ func (x *Workflow) GetVersion() string {
 		return x.Version
 	}
 	return ""
+}
+
+func (x *Workflow) GetLastRunWarnedSteps() int32 {
+	if x != nil {
+		return x.LastRunWarnedSteps
+	}
+	return 0
+}
+
+func (x *Workflow) GetLastRunWarningCodes() []string {
+	if x != nil {
+		return x.LastRunWarningCodes
+	}
+	return nil
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -2099,7 +2123,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\x06ref_id\x18\x02 \x01(\tR\x05refId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
 	"\bposition\x18\x04 \x01(\x05R\bposition\x12\x19\n" +
-	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xbf\x05\n" +
+	"\bref_slug\x18\x05 \x01(\tR\arefSlug\"\xa7\x06\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2122,7 +2146,9 @@ const file_workflow_proto_rawDesc = "" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x12(\n" +
 	"\x10refused_blob_sha\x18\x11 \x01(\tR\x0erefusedBlobSha\x12)\n" +
 	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPending\x12\x18\n" +
-	"\aversion\x18\x13 \x01(\tR\aversionB\x1c\n" +
+	"\aversion\x18\x13 \x01(\tR\aversion\x121\n" +
+	"\x15last_run_warned_steps\x18\x14 \x01(\x05R\x12lastRunWarnedSteps\x123\n" +
+	"\x16last_run_warning_codes\x18\x15 \x03(\tR\x13lastRunWarningCodesB\x1c\n" +
 	"\x1a_last_failed_step_position\"\xfc\x02\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +

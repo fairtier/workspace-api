@@ -15,7 +15,7 @@ const workflowModel = `A workflow is a named, linear list of steps run one after
 
 const listWorkflowsDesc = workflowModel + `
 
-Lists every workflow with its steps (in run order), schedule (empty = manual only), whether it is enabled, and its last run's status.`
+Lists every workflow with its steps (in run order), schedule (empty = manual only), whether it is enabled, and its last run's status; last_run_warned_steps counts the steps of that run whose pipeline run had warnings (its tables may be incomplete), with their codes in last_run_warning_codes (the first five; get_workflow's step runs have the warnings).`
 
 const getWorkflowDesc = workflowModel + `
 
@@ -61,6 +61,12 @@ type workflowSummary struct {
 	// 1-based, as a person counts steps; 0 = no failed step.
 	LastFailedStep     int    `json:"last_failed_step,omitempty"`
 	LastFailedStepName string `json:"last_failed_step_name,omitempty"`
+	// LastRunWarnedSteps is how many steps of the last run produced a
+	// pipeline run with warnings (its tables may be incomplete), and
+	// LastRunWarningCodes their distinct codes, at most
+	// maxStatusWarningResources (get_workflow's step runs have them all).
+	LastRunWarnedSteps  int      `json:"last_run_warned_steps,omitempty"`
+	LastRunWarningCodes []string `json:"last_run_warning_codes,omitempty"`
 	// Version changes on every change to the resource, through any client
 	// (resource_version.go); update tools send it back as expected_version.
 	Version string `json:"version,omitempty"`
@@ -146,7 +152,8 @@ func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
 		ID: w.Id, Name: w.Name, Slug: w.Slug, Description: w.Description, Schedule: w.Schedule, Enabled: w.Enabled,
 		Steps: make([]workflowStep, 0, len(w.Steps)), LastRunStatus: w.LastRunStatus, LastRunAt: w.LastRunAt,
 		LastRunError: redactCutURL(redactString(w.LastRunError)), LastFailedStepName: w.LastFailedStepName,
-		Version: w.Version,
+		Version:            w.Version,
+		LastRunWarnedSteps: int(w.LastRunWarnedSteps), LastRunWarningCodes: statusWarningCodes(w.LastRunWarningCodes),
 	}
 	if w.LastFailedStepPosition != nil {
 		out.LastFailedStep = int(*w.LastFailedStepPosition) + 1

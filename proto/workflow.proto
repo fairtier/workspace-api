@@ -175,6 +175,16 @@ message Workflow {
   // repository or the API, its steps included; not by a run. Opaque: compare it for equality only, and send
   // it back as expected_version to update or delete only what was read.
   string version = 19;
+  // How many steps of the most recent run (the one last_run_status
+  // describes) produced a pipeline run that reported warnings
+  // (WorkflowStepRun.warnings): such a step may have loaded less than the
+  // source holds, even when the run succeeded. While that run is still
+  // running, the steps that have reported so far. 0 when none, or never run.
+  int32 last_run_warned_steps = 20;
+  // The distinct codes (pipeline.v1.RunWarning.code) of those steps'
+  // warnings, in step order, at most 10. Empty when last_run_warned_steps
+  // is 0. The run's step runs carry the warnings themselves.
+  repeated string last_run_warning_codes = 21;
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a

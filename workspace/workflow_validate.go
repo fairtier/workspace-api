@@ -238,6 +238,21 @@ func validateStepRunReport(field string, sr WorkflowStepRun) error {
 	if !stepRunStatuses[sr.Status] {
 		return &ErrInvalidWorkflow{Field: field + ".status", Msg: "unknown step status"}
 	}
+	return validateStepRunLinks(field, sr)
+}
+
+// validateStepRunLinks checks the run ids a step run links to. A step links
+// only to a run of its own kind: a pipeline run on a transformation step
+// would show that pipeline's warnings, and link it, as the step's. That the
+// run is one of the step's own pipeline is checked by the store against the
+// run's row (UpsertWorkflowRun).
+func validateStepRunLinks(field string, sr WorkflowStepRun) error {
+	if sr.Kind == StepKindTransformation && sr.PipelineRunID != "" {
+		return &ErrInvalidWorkflow{Field: field + ".pipeline_run_id", Msg: "a transformation step has no pipeline run"}
+	}
+	if sr.Kind == StepKindPipeline && sr.TransformationRunID != "" {
+		return &ErrInvalidWorkflow{Field: field + ".transformation_run_id", Msg: "a pipeline step has no transformation run"}
+	}
 	for name, id := range map[string]string{"pipeline_run_id": sr.PipelineRunID, "transformation_run_id": sr.TransformationRunID} {
 		if id == "" {
 			continue

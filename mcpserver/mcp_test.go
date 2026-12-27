@@ -22,6 +22,7 @@ import (
 
 	"github.com/fairtier/workspace-api/core"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
+	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -980,5 +981,57 @@ type manyWarningsPipelines struct {
 func (m manyWarningsPipelines) ListPipelines(context.Context, *connect.Request[pipelinev1.ListPipelinesRequest]) (*connect.Response[pipelinev1.ListPipelinesResponse], error) {
 	return connect.NewResponse(&pipelinev1.ListPipelinesResponse{Pipelines: []*pipelinev1.Pipeline{
 		{Id: "p9", Name: "big", LastRunStatus: "success", LastRunWarnings: m.ws},
+	}}), nil
+}
+
+// A workflow whose last run had steps with warnings is flagged like a
+// pipeline: in workspace_status (with a bounded list of codes) and in the
+// workflow summary; a failed run is flagged as failed, its warnings carried.
+func TestWorkspaceStatusWorkflowWarnings(t *testing.T) {
+	codes := []string{"paginator_fallback", "c1", "c2", "c3", "c4", "c5", "c6"}
+	st := &statusBuilder{budget: 0, attention: []string{}}
+	items, err := st.workflows(context.Background(), warnedWorkflows{codes: codes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("items = %+v", items)
+	}
+	if it := items[0]; it.LastRunWarnedSteps != 2 || len(it.LastRunWarningCodes) != maxStatusWarningResources || it.LastRunWarningCodes[0] != "paginator_fallback" {
+		t.Errorf("warned workflow = %+v", it)
+	}
+	if it := items[1]; it.LastRunWarnedSteps != 1 || len(it.LastRunWarningCodes) != 1 {
+		t.Errorf("failed workflow = %+v", it)
+	}
+	if it := items[2]; it.LastRunWarnedSteps != 0 || it.LastRunWarningCodes != nil {
+		t.Errorf("clean workflow = %+v", it)
+	}
+	want := []string{
+		`workflow "nightly" (w7): last run had warnings (2 steps: paginator_fallback, c1, c2, c3, c4 and more kinds); its tables may be incomplete`,
+		`workflow "hourly" (w8): last run failed`,
+	}
+	if !slices.Equal(st.attention, want) {
+		t.Errorf("attention = %q, want %q", st.attention, want)
+	}
+
+	sum := workflowSummaryOf(&workflowv1.Workflow{Id: "w7", LastRunWarnedSteps: 2, LastRunWarningCodes: codes})
+	if sum.LastRunWarnedSteps != 2 || len(sum.LastRunWarningCodes) != maxStatusWarningResources {
+		t.Errorf("summary = %+v", sum)
+	}
+	if clean := workflowSummaryOf(&workflowv1.Workflow{Id: "w9"}); clean.LastRunWarnedSteps != 0 || clean.LastRunWarningCodes != nil {
+		t.Errorf("clean summary = %+v", clean)
+	}
+}
+
+type warnedWorkflows struct {
+	WorkflowBackend
+	codes []string
+}
+
+func (m warnedWorkflows) ListWorkflows(context.Context, *connect.Request[workflowv1.ListWorkflowsRequest]) (*connect.Response[workflowv1.ListWorkflowsResponse], error) {
+	return connect.NewResponse(&workflowv1.ListWorkflowsResponse{Workflows: []*workflowv1.Workflow{
+		{Id: "w7", Name: "nightly", LastRunStatus: "success", LastRunWarnedSteps: 2, LastRunWarningCodes: m.codes},
+		{Id: "w8", Name: "hourly", LastRunStatus: "failed", LastRunWarnedSteps: 1, LastRunWarningCodes: []string{"paginator_fallback"}},
+		{Id: "w9", Name: "weekly", LastRunStatus: "success"},
 	}}), nil
 }

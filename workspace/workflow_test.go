@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -559,6 +560,48 @@ func stepRun(pos int, kind workspace.WorkflowStepKind, ref, status string) works
 	return workspace.WorkflowStepRun{Position: pos, Kind: kind, RefID: ref, Name: "n", Status: status}
 }
 
+func withRuns(sr workspace.WorkflowStepRun, pipelineRunID, transformationRunID string) workspace.WorkflowStepRun {
+	sr.PipelineRunID, sr.TransformationRunID = pipelineRunID, transformationRunID
+	return sr
+}
+
+// SetLastRun summarises the run's warned steps: how many, and their distinct
+// snake_case codes in step order, capped.
+func TestWorkflow_SetLastRunWarnings(t *testing.T) {
+	warn := func(codes ...string) []workspace.RunWarning {
+		out := make([]workspace.RunWarning, 0, len(codes))
+		for _, c := range codes {
+			out = append(out, workspace.RunWarning{Code: c, Message: c})
+		}
+		return out
+	}
+	var w workspace.Workflow
+	w.SetLastRun(&workspace.WorkflowRun{Status: "success", StepRuns: []workspace.WorkflowStepRun{
+		{Position: 0, Warnings: warn("paginator_fallback", "paginator_fallback")},
+		{Position: 1},
+		{Position: 2, Warnings: warn("Not A Code", "schema_drift", "paginator_fallback")},
+	}})
+	if w.LastRunWarnedSteps != 2 || !slices.Equal(w.LastRunWarningCodes, []string{"paginator_fallback", "schema_drift"}) {
+		t.Fatalf("summary = %d %q, want 2 [paginator_fallback schema_drift]", w.LastRunWarnedSteps, w.LastRunWarningCodes)
+	}
+
+	// A clean run clears it.
+	w.SetLastRun(&workspace.WorkflowRun{Status: "success", StepRuns: []workspace.WorkflowStepRun{{Position: 0}}})
+	if w.LastRunWarnedSteps != 0 || w.LastRunWarningCodes != nil {
+		t.Fatalf("after a clean run: %d %q", w.LastRunWarnedSteps, w.LastRunWarningCodes)
+	}
+
+	// The codes stop at ten; the count does not.
+	var many [][]workspace.RunWarning
+	for i := range 12 {
+		many = append(many, warn(fmt.Sprintf("code_%d", i)))
+	}
+	w.SetLastRunWarnings(many)
+	if w.LastRunWarnedSteps != 12 || len(w.LastRunWarningCodes) != 10 || w.LastRunWarningCodes[9] != "code_9" {
+		t.Fatalf("capped summary = %d %q", w.LastRunWarnedSteps, w.LastRunWarningCodes)
+	}
+}
+
 func TestWorkflowService_ReportIdempotent(t *testing.T) {
 	fx := newWorkflowFixture()
 	w := fx.create(t, "nightly", pipeStep(pipeAcme), trStep(trAcme))
@@ -639,6 +682,14 @@ func TestWorkflowService_ReportValidation(t *testing.T) {
 			stepRun(0, "pipeline", pipeAcme, "running"), stepRun(0, "pipeline", pipeAcme, "running"),
 		}}, "step_runs[1].position"},
 		{"step kind", workspace.WorkflowRun{ID: runA, Status: "running", StepRuns: []workspace.WorkflowStepRun{stepRun(0, "sql", pipeAcme, "running")}}, "step_runs[0].kind"},
+		// A step links only to a run of its own kind: a pipeline run on a
+		// transformation step would show that pipeline's warnings as its own.
+		{"pipeline run on a transformation step", workspace.WorkflowRun{ID: runA, Status: "running", StepRuns: []workspace.WorkflowStepRun{
+			withRuns(stepRun(0, "transformation", trAcme, "success"), missing, ""),
+		}}, "step_runs[0].pipeline_run_id"},
+		{"transformation run on a pipeline step", workspace.WorkflowRun{ID: runA, Status: "running", StepRuns: []workspace.WorkflowStepRun{
+			withRuns(stepRun(0, "pipeline", pipeAcme, "success"), "", missing),
+		}}, "step_runs[0].transformation_run_id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

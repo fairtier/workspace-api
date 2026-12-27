@@ -3,8 +3,10 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/fairtier/workspace-api/workspace"
@@ -192,7 +194,8 @@ func (r *Repository) ListWorkflowsByCustomer(ctx context.Context, customerSlug s
 		        '' AS pending_run_id, lr.last_run_at, lr.last_run_status,
 		        CASE WHEN lr.last_run_status = 'failed' THEN COALESCE(NULLIF(fs.error_message, ''), lr.error_message) ELSE '' END,
 		        CASE WHEN lr.last_run_status = 'failed' THEN fs.position END,
-		        CASE WHEN lr.last_run_status = 'failed' THEN COALESCE(fs.name, '') ELSE '' END
+		        CASE WHEN lr.last_run_status = 'failed' THEN COALESCE(fs.name, '') ELSE '' END,
+		        ws.step_warnings
 		 FROM workflows w
 		 LEFT JOIN LATERAL (
 		     SELECT id, COALESCE(started_at, created_at) AS last_run_at, status AS last_run_status, error_message
@@ -208,6 +211,14 @@ func (r *Repository) ListWorkflowsByCustomer(ctx context.Context, customerSlug s
 		     ORDER BY position
 		     LIMIT 1
 		 ) fs ON true
+		 -- The warnings of each step of that run whose pipeline run has any,
+		 -- in step order, joined as attachStepRuns joins them.
+		 LEFT JOIN LATERAL (
+		     SELECT jsonb_agg(pr.warnings ORDER BY sr.position) AS step_warnings
+		     FROM workflow_step_runs sr
+		     JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id AND pr.pipeline_id = sr.ref_id
+		     WHERE sr.workflow_run_id = lr.id AND pr.warnings <> '[]'::jsonb
+		 ) ws ON true
 		 WHERE w.customer_slug = $1
 		 ORDER BY w.created_at`,
 		customerSlug)
@@ -220,7 +231,7 @@ func (r *Repository) GetEnabledWorkflows(ctx context.Context, customerSlug strin
 	return r.queryWorkflows(ctx,
 		`SELECT w.id, w.customer_slug, w.name, w.display_name, w.description, w.schedule, w.enabled, w.created_at, w.updated_at, w.version,
 		        COALESCE(pr.id::text, '') AS pending_run_id, lr.last_run_at, lr.last_run_status,
-		        '', NULL::int, ''
+		        '', NULL::int, '', NULL::jsonb
 		 FROM workflows w
 		 LEFT JOIN LATERAL (
 		     SELECT r.id FROM workflow_runs r
@@ -241,8 +252,10 @@ func (r *Repository) GetEnabledWorkflows(ctx context.Context, customerSlug strin
 }
 
 // queryWorkflows runs a workflow list query whose columns are the workflow
-// row plus pending_run_id, last_run_at, last_run_status and the failure
-// summary (error, failed step position, name), then attaches steps.
+// row plus pending_run_id, last_run_at, last_run_status, the failure
+// summary (error, failed step position, name) and the last run's warned
+// steps' warnings (a JSON array of warning arrays, or NULL), then attaches
+// steps.
 func (r *Repository) queryWorkflows(ctx context.Context, query string, args ...any) ([]workspace.Workflow, error) {
 	rows, err := r.DB.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -282,10 +295,14 @@ func scanWorkflowListRow(rows *sql.Rows) (workspace.Workflow, error) {
 	var lastRunAt sql.NullTime
 	var lastRunStatus, lastRunError, failedStepName sql.NullString
 	var failedStepPos sql.NullInt32
+	var stepWarnings []byte
 	if err := rows.Scan(&w.ID, &w.CustomerSlug, &w.Name, &w.DisplayName, &w.Description, &w.Schedule, &w.Enabled,
 		&w.CreatedAt, &w.UpdatedAt, &w.Version, &w.PendingRunID, &lastRunAt, &lastRunStatus,
-		&lastRunError, &failedStepPos, &failedStepName); err != nil {
+		&lastRunError, &failedStepPos, &failedStepName, &stepWarnings); err != nil {
 		return w, fmt.Errorf("postgres: scan workflow: %w", err)
+	}
+	if stepWarnings != nil {
+		w.SetLastRunWarnings(parseStepWarnings(string(w.ID), stepWarnings))
 	}
 	w.LastRunError, w.LastFailedStepName = lastRunError.String, failedStepName.String
 	if failedStepPos.Valid {
@@ -299,6 +316,22 @@ func scanWorkflowListRow(rows *sql.Rows) (workspace.Workflow, error) {
 	}
 	w.LastRunStatus = lastRunStatus.String
 	return w, nil
+}
+
+// parseStepWarnings reads the list query's step_warnings, one warnings
+// array per step, each as parseRunWarnings reads a run's.
+func parseStepWarnings(workflowID string, b []byte) [][]workspace.RunWarning {
+	var steps []json.RawMessage
+	if err := json.Unmarshal(b, &steps); err != nil {
+		slog.Warn("postgres: workflow step warnings are not a JSON array, read as none", "workflow_id", workflowID, "error", err)
+		return nil
+	}
+	out := make([][]workspace.RunWarning, 0, len(steps))
+	for _, s := range steps {
+		// parseRunWarnings logs under run_id; the list has no run id at hand.
+		out = append(out, parseRunWarnings("last run of workflow "+workflowID, s))
+	}
+	return out
 }
 
 // loadWorkflowSteps returns the steps of the given workflows keyed by id, in
@@ -374,7 +407,10 @@ func (r *Repository) UpsertWorkflowRun(ctx context.Context, run *workspace.Workf
 		if err != nil {
 			return err
 		}
-		for _, sr := range run.StepRuns {
+		for i, sr := range run.StepRuns {
+			if err := checkStepPipelineRun(ctx, tx, i, sr); err != nil {
+				return err
+			}
 			if err := upsertWorkflowStepRun(ctx, tx, run.ID, sr); err != nil {
 				return err
 			}
@@ -410,6 +446,34 @@ func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.Workfl
 		return "", fmt.Errorf("postgres: upsert workflow run: %w", err)
 	}
 	return previous.String, nil
+}
+
+// checkStepPipelineRun refuses a pipeline step's pipeline_run_id that is a
+// run of another pipeline: the step would show that run's warnings and link
+// it as its own. A run with no row yet passes; the worker may report it
+// after the step, and the reads' join checks the pipeline again.
+func checkStepPipelineRun(ctx context.Context, tx *sql.Tx, i int, sr workspace.WorkflowStepRun) error {
+	if sr.Kind != workspace.StepKindPipeline || sr.PipelineRunID == "" {
+		return nil
+	}
+	var foreign bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT pipeline_id <> $2::uuid FROM pipeline_runs WHERE id = $1`,
+		sr.PipelineRunID, sr.RefID,
+	).Scan(&foreign)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: check workflow step run %d pipeline run: %w", sr.Position, err)
+	}
+	if foreign {
+		return &workspace.ErrInvalidWorkflow{
+			Field: fmt.Sprintf("step_runs[%d].pipeline_run_id", i),
+			Msg:   "pipeline_run_id is a run of another pipeline than the step's",
+		}
+	}
+	return nil
 }
 
 func upsertWorkflowStepRun(ctx context.Context, tx *sql.Tx, runID string, sr workspace.WorkflowStepRun) error {
@@ -506,11 +570,15 @@ func (r *Repository) attachStepRuns(ctx context.Context, runs []workspace.Workfl
 	}
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT sr.workflow_run_id, sr.position, sr.kind, sr.ref_id, sr.name, sr.status,
-		        COALESCE(sr.pipeline_run_id::text, ''), COALESCE(sr.transformation_run_id::text, ''),
-		        sr.started_at, sr.completed_at, sr.error_message, pr.warnings
+		        -- A recorded run of another pipeline is no run of this step
+		        -- (checkStepPipelineRun): neither its id nor its warnings are
+		        -- served. A pruned run keeps its id and reads as no warnings
+		        -- (pipeline_run_id is no foreign key).
+		        CASE WHEN pr.pipeline_id <> sr.ref_id THEN '' ELSE COALESCE(sr.pipeline_run_id::text, '') END,
+		        COALESCE(sr.transformation_run_id::text, ''),
+		        sr.started_at, sr.completed_at, sr.error_message,
+		        CASE WHEN pr.pipeline_id = sr.ref_id THEN pr.warnings END
 		 FROM workflow_step_runs sr
-		 -- The warnings are the pipeline run's own (pipeline_run_id is no
-		 -- foreign key: a pruned run reads as none).
 		 LEFT JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id
 		 WHERE sr.workflow_run_id = ANY($1::uuid[])
 		 ORDER BY sr.workflow_run_id, sr.position`,

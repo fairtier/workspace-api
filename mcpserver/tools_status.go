@@ -15,7 +15,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings: the first five, with last_run_warning_count the total; get_pipeline has them all). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
+const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings: the first five, with last_run_warning_count the total; get_pipeline has them all). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only) and workflows whose last run had steps with warnings (last_run_warned_steps, with the first five codes in last_run_warning_codes; get_workflow shows the steps), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
 
 // statusErrorLen caps each error message in workspace_status: enough to
 // recognise the failure, short enough that a workspace with many failing
@@ -40,6 +40,11 @@ type statusItem struct {
 	// LastRunWarningCount is how many there are (get_pipeline has them all).
 	LastRunWarnings     []runWarning `json:"last_run_warnings,omitempty"`
 	LastRunWarningCount int          `json:"last_run_warning_count,omitempty"`
+	// LastRunWarnedSteps is how many steps of a workflow's last run produced
+	// a pipeline run with warnings; LastRunWarningCodes their distinct codes,
+	// the first maxStatusWarningResources.
+	LastRunWarnedSteps  int      `json:"last_run_warned_steps,omitempty"`
+	LastRunWarningCodes []string `json:"last_run_warning_codes,omitempty"`
 	// warningSummary is the attention line's account of them.
 	warningSummary string
 }
@@ -104,7 +109,7 @@ func (st *statusBuilder) add(items []statusItem, kind string, it statusItem, las
 	switch {
 	case it.LastRunStatus == runFailed:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run failed", kind, it.Name, it.ID))
-	case it.LastRunWarningCount > 0:
+	case it.LastRunWarningCount > 0 || it.LastRunWarnedSteps > 0:
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): last run had warnings (%s); its tables may be incomplete",
 			kind, it.Name, it.ID, it.warningSummary))
 	case it.Enabled && it.Schedule != "" && it.LastRunAt == "":
@@ -168,6 +173,10 @@ func (st *statusBuilder) workflows(ctx context.Context, b WorkflowBackend) ([]st
 	items := make([]statusItem, 0, len(resp.Msg.Workflows))
 	for _, w := range resp.Msg.Workflows {
 		it := statusItem{ID: w.Id, Name: w.Name, Enabled: w.Enabled, Schedule: w.Schedule, LastRunStatus: w.LastRunStatus, LastRunAt: w.LastRunAt}
+		if n := int(w.LastRunWarnedSteps); n > 0 {
+			it.LastRunWarnedSteps, it.LastRunWarningCodes = n, statusWarningCodes(w.LastRunWarningCodes)
+			it.warningSummary = workflowWarningSummary(n, w.LastRunWarningCodes)
+		}
 		items = st.add(items, "workflow", it, func() string {
 			r, err := b.GetWorkflow(ctx, connect.NewRequest(&workflowv1.GetWorkflowRequest{Id: w.Id}))
 			if err != nil || len(r.Msg.RecentRuns) == 0 {
@@ -243,6 +252,34 @@ func codeWithResources(code string, rs []string) string {
 		part += fmt.Sprintf(" and %d more", more)
 	}
 	return part
+}
+
+// statusWarningCodes is a workflow's warning codes as the tools list them:
+// the first maxStatusWarningResources, nil for none.
+func statusWarningCodes(codes []string) []string {
+	if len(codes) == 0 {
+		return nil
+	}
+	return codes[:min(len(codes), maxStatusWarningResources)]
+}
+
+// workflowWarningSummary is the attention line's account of a workflow's
+// warned steps: "2 steps: paginator_fallback", then "and more kinds" (the
+// API sends at most 10 codes, so a count past five would understate).
+func workflowWarningSummary(steps int, codes []string) string {
+	noun := "steps"
+	if steps == 1 {
+		noun = "step"
+	}
+	out := fmt.Sprintf("%d %s", steps, noun)
+	if len(codes) == 0 {
+		return out
+	}
+	out += ": " + strings.Join(statusWarningCodes(codes), ", ")
+	if len(codes) > maxStatusWarningResources {
+		out += " and more kinds"
+	}
+	return out
 }
 
 // workflowRunError names the failed step, which says more than the run's own

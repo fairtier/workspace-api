@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -24,6 +25,7 @@ type memPipelines struct {
 	rows    map[workspace.PipelineID]workspace.Pipeline
 	n       int
 	updates int
+	flags   int
 }
 
 func (m *memPipelines) CreatePipeline(_ context.Context, p *workspace.Pipeline) error {
@@ -70,6 +72,24 @@ func (m *memPipelines) UpdatePipeline(_ context.Context, p *workspace.Pipeline) 
 	m.updates++
 	m.rows[p.ID] = *p
 	return nil
+}
+
+// SetPipelineEnabled writes the flag alone, counted apart from updates.
+func (m *memPipelines) SetPipelineEnabled(_ context.Context, id workspace.PipelineID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.rows[id]
+	if !ok {
+		return 0, workspace.ErrPipelineNotFound
+	}
+	if err := pre.Check("pipeline", p.Version); err != nil {
+		return 0, err
+	}
+	m.flags++
+	p.Enabled, p.UpdatedAt = enabled, at
+	p.Version++
+	m.rows[id] = p
+	return p.Version, nil
 }
 
 func (m *memPipelines) ListRecentRuns(context.Context, workspace.PipelineID, int) ([]workspace.PipelineRun, error) {
@@ -356,6 +376,31 @@ func TestMCP_UpdatePipelinePartial(t *testing.T) {
 	}
 
 	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": id}), "nothing to change")
+}
+
+// enabled alone is written by itself: a pipeline whose stored display name
+// a rule added since refuses (spaces at its ends) can still be switched
+// off, and an agent still may not switch one on.
+func TestMCP_UpdatePipelineEnabledOnly(t *testing.T) {
+	s, repo := pipelineEnv(t)
+	id := repo.seed(workspace.Pipeline{
+		Name: "legacy", DisplayName: " Legacy ", SourceType: "rest_api", DatasetName: "legacy", CustomerSlug: "acme", WriteDisposition: "append", Enabled: true,
+		SourceConfig:      json.RawMessage(`{"client":{"base_url":"https://api.example.com"},"resources":["posts"]}`),
+		SourceCredentials: json.RawMessage(`{}`),
+	})
+	res := call(t, s, "update_pipeline", map[string]any{"id": id, "enabled": false})
+	if res.IsError {
+		t.Fatalf("disabling a legacy name: %s", text(res))
+	}
+	if row := repo.row(t, id); row.Enabled || row.DisplayName != " Legacy " || repo.updates != 0 || repo.flags != 1 {
+		t.Errorf("row %+v, %d updates, %d flag writes", row, repo.updates, repo.flags)
+	}
+	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": id, "enabled": true}), "permission_denied")
+	if repo.row(t, id).Enabled || repo.flags != 1 {
+		t.Error("an agent's enable was written")
+	}
+	// A stale version is refused.
+	mustContain(t, toolErr(t, s, "update_pipeline", map[string]any{"id": id, "enabled": false, "expected_version": "999"}), "aborted")
 }
 
 func TestMCP_SourceConfigNumbersSurvive(t *testing.T) {

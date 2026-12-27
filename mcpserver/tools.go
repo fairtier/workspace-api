@@ -53,6 +53,9 @@ func toolset() []tool {
 		writeTool("trigger_workflow", "Run a workflow now", triggerWorkflowDesc, effects{destructive: true, openWorld: true}, triggerWorkflow),
 		writeTool("create_workflow", "Create a workflow", createWorkflowDesc, effects{}, createWorkflow),
 		writeTool("update_workflow", "Change a workflow", updateWorkflowDesc, effects{destructive: true, idempotent: true}, updateWorkflow),
+		// What pipelines connect with and write to.
+		readTool("list_connections", "List connections", listConnectionsDesc, listConnections),
+		readTool("list_warehouses", "List warehouses", listWarehousesDesc, listWarehouses),
 		// The workspace's git repositories.
 		readTool("list_repo_files", "List repository files", listRepoFilesDesc, listRepoFiles),
 		readTool("read_repo_file", "Read a repository file", readRepoFileDesc, readRepoFile),

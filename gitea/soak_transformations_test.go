@@ -99,6 +99,17 @@ func (s *soakTransformationStore) UpdateTransformation(_ context.Context, t *wor
 	return nil
 }
 
+func (s *soakTransformationStore) SetTransformationEnabled(_ context.Context, id workspace.TransformationID, enabled bool, at time.Time, _ workspace.Precondition) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.rows[id]
+	if !ok {
+		return 0, workspace.ErrTransformationNotFound
+	}
+	t.Enabled, t.UpdatedAt = enabled, at
+	return t.Version, nil
+}
+
 func (s *soakTransformationStore) TransformationDependants(context.Context, workspace.TransformationID) ([]workspace.Dependant, error) {
 	return nil, nil
 }

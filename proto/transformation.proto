@@ -17,7 +17,7 @@ import "pipeline.proto";
 //
 // User-facing RPCs (require JWT auth, available on public port):
 //   CreateTransformation, ListTransformations, GetTransformation,
-//   UpdateTransformation, DeleteTransformation,
+//   UpdateTransformation, SetTransformationEnabled, DeleteTransformation,
 //   ListTransformationDependants, TriggerTransformation
 //
 // Worker-facing RPCs (served on the authenticated internal port, not the
@@ -42,6 +42,16 @@ service TransformationService {
 
   // UpdateTransformation modifies an existing transformation's configuration.
   rpc UpdateTransformation(UpdateTransformationRequest) returns (UpdateTransformationResponse) {}
+
+  // SetTransformationEnabled turns a transformation on or off without
+  // resending its definition: nothing else is checked or changed, so it
+  // works on a transformation whose stored definition a full
+  // UpdateTransformation would now refuse (a display name saved before a
+  // rule existed). Same authorization as UpdateTransformation; an agent may
+  // disable but never enable (PERMISSION_DENIED). A disabled transformation
+  // keeps its definition and history, and is never run, by its schedule, a
+  // pipeline or TriggerTransformation (since workspace-api 0.88.0).
+  rpc SetTransformationEnabled(SetTransformationEnabledRequest) returns (SetTransformationEnabledResponse) {}
 
   // DeleteTransformation permanently removes a transformation and its run
   // history. The git repo itself is never touched. A transformation that a
@@ -321,6 +331,23 @@ message UpdateTransformationResponse {
   // The transformation as stored, read back after the write: field for field what
   // GetTransformation by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
+  Transformation transformation = 1;
+}
+
+message SetTransformationEnabledRequest {
+  string id = 1;
+  bool enabled = 2;
+  // Required: the version (Transformation.version) this change was made
+  // against. When the transformation has changed since, nothing is written
+  // and the call fails with ABORTED and a pipeline.v1.VersionConflict detail
+  // carrying the current version: read it again and redo the change. Empty
+  // is refused with INVALID_ARGUMENT.
+  string expected_version = 3;
+}
+
+message SetTransformationEnabledResponse {
+  // The transformation as stored, read back after the write: field for
+  // field what GetTransformation by id then answers.
   Transformation transformation = 1;
 }
 

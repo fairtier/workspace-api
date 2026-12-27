@@ -45,6 +45,9 @@ const (
 	// TransformationServiceUpdateTransformationProcedure is the fully-qualified name of the
 	// TransformationService's UpdateTransformation RPC.
 	TransformationServiceUpdateTransformationProcedure = "/transformation.v1.TransformationService/UpdateTransformation"
+	// TransformationServiceSetTransformationEnabledProcedure is the fully-qualified name of the
+	// TransformationService's SetTransformationEnabled RPC.
+	TransformationServiceSetTransformationEnabledProcedure = "/transformation.v1.TransformationService/SetTransformationEnabled"
 	// TransformationServiceDeleteTransformationProcedure is the fully-qualified name of the
 	// TransformationService's DeleteTransformation RPC.
 	TransformationServiceDeleteTransformationProcedure = "/transformation.v1.TransformationService/DeleteTransformation"
@@ -75,6 +78,15 @@ type TransformationServiceClient interface {
 	GetTransformation(context.Context, *connect.Request[v1.GetTransformationRequest]) (*connect.Response[v1.GetTransformationResponse], error)
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)
+	// SetTransformationEnabled turns a transformation on or off without
+	// resending its definition: nothing else is checked or changed, so it
+	// works on a transformation whose stored definition a full
+	// UpdateTransformation would now refuse (a display name saved before a
+	// rule existed). Same authorization as UpdateTransformation; an agent may
+	// disable but never enable (PERMISSION_DENIED). A disabled transformation
+	// keeps its definition and history, and is never run, by its schedule, a
+	// pipeline or TriggerTransformation (since workspace-api 0.88.0).
+	SetTransformationEnabled(context.Context, *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
 	// history. The git repo itself is never touched. A transformation that a
 	// workflow step runs is refused with FAILED_PRECONDITION and a
@@ -137,6 +149,12 @@ func NewTransformationServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(transformationServiceMethods.ByName("UpdateTransformation")),
 			connect.WithClientOptions(opts...),
 		),
+		setTransformationEnabled: connect.NewClient[v1.SetTransformationEnabledRequest, v1.SetTransformationEnabledResponse](
+			httpClient,
+			baseURL+TransformationServiceSetTransformationEnabledProcedure,
+			connect.WithSchema(transformationServiceMethods.ByName("SetTransformationEnabled")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteTransformation: connect.NewClient[v1.DeleteTransformationRequest, v1.DeleteTransformationResponse](
 			httpClient,
 			baseURL+TransformationServiceDeleteTransformationProcedure,
@@ -176,6 +194,7 @@ type transformationServiceClient struct {
 	listTransformations          *connect.Client[v1.ListTransformationsRequest, v1.ListTransformationsResponse]
 	getTransformation            *connect.Client[v1.GetTransformationRequest, v1.GetTransformationResponse]
 	updateTransformation         *connect.Client[v1.UpdateTransformationRequest, v1.UpdateTransformationResponse]
+	setTransformationEnabled     *connect.Client[v1.SetTransformationEnabledRequest, v1.SetTransformationEnabledResponse]
 	deleteTransformation         *connect.Client[v1.DeleteTransformationRequest, v1.DeleteTransformationResponse]
 	listTransformationDependants *connect.Client[v1.ListTransformationDependantsRequest, v1.ListTransformationDependantsResponse]
 	triggerTransformation        *connect.Client[v1.TriggerTransformationRequest, v1.TriggerTransformationResponse]
@@ -201,6 +220,11 @@ func (c *transformationServiceClient) GetTransformation(ctx context.Context, req
 // UpdateTransformation calls transformation.v1.TransformationService.UpdateTransformation.
 func (c *transformationServiceClient) UpdateTransformation(ctx context.Context, req *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error) {
 	return c.updateTransformation.CallUnary(ctx, req)
+}
+
+// SetTransformationEnabled calls transformation.v1.TransformationService.SetTransformationEnabled.
+func (c *transformationServiceClient) SetTransformationEnabled(ctx context.Context, req *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error) {
+	return c.setTransformationEnabled.CallUnary(ctx, req)
 }
 
 // DeleteTransformation calls transformation.v1.TransformationService.DeleteTransformation.
@@ -243,6 +267,15 @@ type TransformationServiceHandler interface {
 	GetTransformation(context.Context, *connect.Request[v1.GetTransformationRequest]) (*connect.Response[v1.GetTransformationResponse], error)
 	// UpdateTransformation modifies an existing transformation's configuration.
 	UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error)
+	// SetTransformationEnabled turns a transformation on or off without
+	// resending its definition: nothing else is checked or changed, so it
+	// works on a transformation whose stored definition a full
+	// UpdateTransformation would now refuse (a display name saved before a
+	// rule existed). Same authorization as UpdateTransformation; an agent may
+	// disable but never enable (PERMISSION_DENIED). A disabled transformation
+	// keeps its definition and history, and is never run, by its schedule, a
+	// pipeline or TriggerTransformation (since workspace-api 0.88.0).
+	SetTransformationEnabled(context.Context, *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error)
 	// DeleteTransformation permanently removes a transformation and its run
 	// history. The git repo itself is never touched. A transformation that a
 	// workflow step runs is refused with FAILED_PRECONDITION and a
@@ -301,6 +334,12 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 		connect.WithSchema(transformationServiceMethods.ByName("UpdateTransformation")),
 		connect.WithHandlerOptions(opts...),
 	)
+	transformationServiceSetTransformationEnabledHandler := connect.NewUnaryHandler(
+		TransformationServiceSetTransformationEnabledProcedure,
+		svc.SetTransformationEnabled,
+		connect.WithSchema(transformationServiceMethods.ByName("SetTransformationEnabled")),
+		connect.WithHandlerOptions(opts...),
+	)
 	transformationServiceDeleteTransformationHandler := connect.NewUnaryHandler(
 		TransformationServiceDeleteTransformationProcedure,
 		svc.DeleteTransformation,
@@ -341,6 +380,8 @@ func NewTransformationServiceHandler(svc TransformationServiceHandler, opts ...c
 			transformationServiceGetTransformationHandler.ServeHTTP(w, r)
 		case TransformationServiceUpdateTransformationProcedure:
 			transformationServiceUpdateTransformationHandler.ServeHTTP(w, r)
+		case TransformationServiceSetTransformationEnabledProcedure:
+			transformationServiceSetTransformationEnabledHandler.ServeHTTP(w, r)
 		case TransformationServiceDeleteTransformationProcedure:
 			transformationServiceDeleteTransformationHandler.ServeHTTP(w, r)
 		case TransformationServiceListTransformationDependantsProcedure:
@@ -374,6 +415,10 @@ func (UnimplementedTransformationServiceHandler) GetTransformation(context.Conte
 
 func (UnimplementedTransformationServiceHandler) UpdateTransformation(context.Context, *connect.Request[v1.UpdateTransformationRequest]) (*connect.Response[v1.UpdateTransformationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.UpdateTransformation is not implemented"))
+}
+
+func (UnimplementedTransformationServiceHandler) SetTransformationEnabled(context.Context, *connect.Request[v1.SetTransformationEnabledRequest]) (*connect.Response[v1.SetTransformationEnabledResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("transformation.v1.TransformationService.SetTransformationEnabled is not implemented"))
 }
 
 func (UnimplementedTransformationServiceHandler) DeleteTransformation(context.Context, *connect.Request[v1.DeleteTransformationRequest]) (*connect.Response[v1.DeleteTransformationResponse], error) {

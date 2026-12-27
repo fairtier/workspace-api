@@ -442,7 +442,7 @@ func TestAgentTriggerSeesAPendingDisable(t *testing.T) {
 // An agent's save that leaves a resource enabled re-renders its file with
 // enabled: true, so it is held to the file as well: a disable a person
 // pushed and the sweep has not taken in holds against update_pipeline,
-// update_workflow and SetWorkflowEnabled, and a save that keeps it disabled
+// update_workflow and the Set*Enabled calls, and a save that keeps it disabled
 // goes through. A person's save reads the row only, as before.
 func TestAgentSavesSeeAPendingDisable(t *testing.T) {
 	ctx := context.Background()
@@ -525,6 +525,10 @@ func TestAgentSavesSeeAPendingDisable(t *testing.T) {
 		_, err := flows.SetWorkflowEnabled(agent, repoCaller, w.ID, true, workspace.Precondition{})
 		wantRefused(t, "SetWorkflowEnabled", err, "workflow")
 		wantRefused(t, "update transformation", updateTransformation(agent, true), "transformation")
+		_, err = pipes.SetPipelineEnabled(agent, repoCaller, p.ID, true, workspace.Precondition{})
+		wantRefused(t, "SetPipelineEnabled", err, "pipeline")
+		_, err = trans.SetTransformationEnabled(agent, repoCaller, tr.ID, true, workspace.Precondition{})
+		wantRefused(t, "SetTransformationEnabled", err, "transformation")
 		for repo, path := range map[string]string{"pipelines": "pipelines/orders.yaml", "transformations": "workflows/nightly.yaml"} {
 			if got := f.git.repo(repo)[path]; !strings.Contains(got, "enabled: false") {
 				t.Errorf("a refused save re-rendered %s:\n%s", path, got)
@@ -544,6 +548,9 @@ func TestAgentSavesSeeAPendingDisable(t *testing.T) {
 		}
 		if err := updatePipeline(agent, false); err != nil {
 			t.Errorf("update_pipeline enabled false: %v", err)
+		}
+		if _, err := pipes.SetPipelineEnabled(agent, repoCaller, p.ID, false, workspace.Precondition{}); err != nil {
+			t.Errorf("SetPipelineEnabled false: %v", err)
 		}
 		if got, _ := f.r.GetPipeline(ctx, p.ID); got.Enabled {
 			t.Error("pipeline still enabled")

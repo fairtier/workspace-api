@@ -29,11 +29,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
+	connectionv1 "github.com/fairtier/workspace-api/proto/connection/v1"
 	machinev1 "github.com/fairtier/workspace-api/proto/machine/v1"
 	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
+	warehousev1 "github.com/fairtier/workspace-api/proto/warehouse/v1"
 	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
@@ -62,6 +64,8 @@ type PipelineBackend interface {
 	// source_credentials or clear_credentials (tools_pipelines.go).
 	CreatePipeline(context.Context, *connect.Request[pipelinev1.CreatePipelineRequest]) (*connect.Response[pipelinev1.CreatePipelineResponse], error)
 	UpdatePipeline(context.Context, *connect.Request[pipelinev1.UpdatePipelineRequest]) (*connect.Response[pipelinev1.UpdatePipelineResponse], error)
+	// An update of enabled alone: the flag, without resending the rest.
+	SetPipelineEnabled(context.Context, *connect.Request[pipelinev1.SetPipelineEnabledRequest]) (*connect.Response[pipelinev1.SetPipelineEnabledResponse], error)
 }
 
 type TransformationBackend interface {
@@ -90,6 +94,17 @@ type WorkflowBackend interface {
 	SetWorkflowEnabled(context.Context, *connect.Request[workflowv1.SetWorkflowEnabledRequest]) (*connect.Response[workflowv1.SetWorkflowEnabledResponse], error)
 }
 
+// ConnectionBackend and WarehouseBackend only list: no tool creates,
+// changes or deletes a connection or a warehouse, and their answers carry
+// no credential (tools_resources.go).
+type ConnectionBackend interface {
+	ListConnections(context.Context, *connect.Request[connectionv1.ListConnectionsRequest]) (*connect.Response[connectionv1.ListConnectionsResponse], error)
+}
+
+type WarehouseBackend interface {
+	ListWarehouses(context.Context, *connect.Request[warehousev1.ListWarehousesRequest]) (*connect.Response[warehousev1.ListWarehousesResponse], error)
+}
+
 // ChangeBackend reads the audit trail's change and system events
 // (server.AuditServer).
 type ChangeBackend interface {
@@ -115,6 +130,8 @@ type Backends struct {
 	Pipelines       PipelineBackend
 	Transformations TransformationBackend
 	Workflows       WorkflowBackend
+	Connections     ConnectionBackend
+	Warehouses      WarehouseBackend
 	Repos           RepoBackend
 	Notifications   NotificationBackend
 	// Dashboards, optional, checks whether Rill loaded a rill-repo write.

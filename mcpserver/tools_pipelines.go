@@ -175,6 +175,17 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 			SendsTo:      restAPIOnly(p.SourceType, workspace.RestAPIConfigOrigins(json.RawMessage(cfg))),
 		}, what, ask, false)
 	}
+	// The flag alone is written by itself: the whole-state update would
+	// resend a stored display name a rule added since refuses.
+	if in.onlyEnabled() {
+		_, err = b.Pipelines.SetPipelineEnabled(ctx, connect.NewRequest(&pipelinev1.SetPipelineEnabledRequest{
+			Id: in.ID, Enabled: *in.Enabled, ExpectedVersion: valueOr(in.ExpectedVersion, p.Version),
+		}))
+		if err != nil {
+			return pipelineSaveOut{}, credentialsNeeded(err, what, ask, true)
+		}
+		return savedPipeline(ctx, b, in.ID)
+	}
 	// No source_credentials and no clear_credentials: the API keeps what is
 	// stored and checks that it still fits the changed definition.
 	_, err = b.Pipelines.UpdatePipeline(ctx, connect.NewRequest(&pipelinev1.UpdatePipelineRequest{
@@ -196,11 +207,16 @@ func updatePipeline(ctx context.Context, b Backends, in updatePipelineIn) (pipel
 	return savedPipeline(ctx, b, in.ID)
 }
 
+// onlyEnabled reports whether the call changes nothing but the flag.
+func (in updatePipelineIn) onlyEnabled() bool {
+	return in.Enabled != nil && in.Name == nil && !in.SourceConfig.set() && in.DatasetName == nil &&
+		in.Schedule == nil && in.WriteDisposition == nil && in.MergeStrategy == nil
+}
+
 // onlyDisables reports whether the call does nothing but switch the
 // pipeline off, which is allowed even while it lacks credentials.
 func (in updatePipelineIn) onlyDisables() bool {
-	return in.Enabled != nil && !*in.Enabled && in.Name == nil && !in.SourceConfig.set() && in.DatasetName == nil &&
-		in.Schedule == nil && in.WriteDisposition == nil && in.MergeStrategy == nil
+	return in.onlyEnabled() && !*in.Enabled
 }
 
 func restAPIOnly(sourceType string, names []string) []string {

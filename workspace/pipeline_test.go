@@ -186,6 +186,22 @@ func (m *mockPipelineRepo) UpdatePipeline(ctx context.Context, p *workspace.Pipe
 	return nil
 }
 
+// SetPipelineEnabled writes the flag onto the row GetPipeline reads and
+// remembers it, a version further on.
+func (m *mockPipelineRepo) SetPipelineEnabled(ctx context.Context, id workspace.PipelineID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
+	p, err := m.GetPipeline(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if err := pre.Check("pipeline", p.Version); err != nil {
+		return 0, err
+	}
+	p.Enabled, p.UpdatedAt = enabled, at
+	p.Version++
+	m.remember(p)
+	return p.Version, nil
+}
+
 func (m *mockPipelineRepo) DeletePipeline(ctx context.Context, id workspace.PipelineID) error {
 	return m.deletePipelineFn(ctx, id)
 }

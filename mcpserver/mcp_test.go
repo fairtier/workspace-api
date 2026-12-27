@@ -203,7 +203,7 @@ var (
 	readTools = []string{
 		"workspace_status", "list_tables", "describe_table", "run_query", "list_pipelines", "get_pipeline",
 		"list_transformations", "get_transformation", "list_workflows", "get_workflow", "list_workflow_runs",
-		"list_repo_files", "read_repo_file", "get_repo_file_status", "get_file_schema", "list_notifications", "list_changes",
+		"list_connections", "list_warehouses", "list_repo_files", "read_repo_file", "get_repo_file_status", "get_file_schema", "list_notifications", "list_changes",
 		"machine_status",
 	}
 	writeTools = []string{"trigger_pipeline", "create_pipeline", "update_pipeline", "trigger_transformation", "trigger_workflow", "create_workflow", "update_workflow", "write_repo_file"}
@@ -222,8 +222,8 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 		t.Errorf("read token sees %v, want %v", got, want)
 	}
 
-	if len(got) != 18 {
-		t.Errorf("read token sees %d tools, want 18", len(got))
+	if len(got) != 20 {
+		t.Errorf("read token sees %d tools, want 20", len(got))
 	}
 	if slices.Contains(got, "delete_workflow") {
 		t.Error("a delete_workflow tool exists")
@@ -233,7 +233,7 @@ func TestMCP_ToolsListDependsOnScope(t *testing.T) {
 	slices.Sort(got)
 	want = append(slices.Clone(readTools), writeTools...)
 	slices.Sort(want)
-	if !slices.Equal(got, want) || len(got) != 26 {
+	if !slices.Equal(got, want) || len(got) != 28 {
 		t.Errorf("write token sees %v, want %v", got, want)
 	}
 
@@ -690,6 +690,8 @@ func TestMCP_AllReadToolsAnswer(t *testing.T) {
 		"get_workflow":         {"id": "w1"},
 		"list_workflow_runs":   {"workflow_id": "w1"},
 		"get_file_schema":      {"kind": "workflow"},
+		"list_connections":     {},
+		"list_warehouses":      {},
 	} {
 		if res := call(t, s, name, args); res.IsError || res.StructuredContent == nil {
 			t.Errorf("%s: IsError=%v %s", name, res.IsError, text(res))

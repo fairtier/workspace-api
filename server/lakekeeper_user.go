@@ -129,6 +129,32 @@ func (s *LakekeeperUserServer) UpdateUser(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(&lakekeeperuserv1.UpdateUserResponse{User: lakekeeperUserProto(u)}), nil
 }
 
+func (s *LakekeeperUserServer) RotateUserSecret(ctx context.Context, req *connect.Request[lakekeeperuserv1.RotateUserSecretRequest]) (*connect.Response[lakekeeperuserv1.RotateUserSecretResponse], error) {
+	if err := refuseAccessToken(ctx, req.Header()); err != nil {
+		return nil, err
+	}
+	if req.Msg.UserId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user_id is required"))
+	}
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Service.RotateUserSecret(ctx, callerID, req.Msg.UserId, pre)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&lakekeeperuserv1.RotateUserSecretResponse{
+		User:         lakekeeperUserProto(u),
+		ClientId:     u.ClientID,
+		ClientSecret: u.ClientSecret,
+	}), nil
+}
+
 func lakekeeperUserProto(r *workspace.LakekeeperUserResult) *lakekeeperuserv1.LakekeeperUser {
 	return &lakekeeperuserv1.LakekeeperUser{
 		Id:        r.ID,

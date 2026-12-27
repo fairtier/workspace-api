@@ -3,11 +3,15 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +43,8 @@ type LakekeeperUserService struct {
 	Audiences      AudienceUpdater
 	Logger         *slog.Logger
 
-	// writes serializes UpdateUser and RemoveUser: their version is checked
+	// writes serializes UpdateUser, RotateUserSecret and RemoveUser: their
+	// version is checked
 	// against a read of Casdoor and Lakekeeper, which no write here can make
 	// conditional, so two of them interleaving could leave an account with
 	// no role, or one the other removed (one process serves a workspace).
@@ -81,21 +86,64 @@ type LakekeeperUserResult struct {
 	Role         string
 	Warehouse    string // Lakekeeper warehouse the user has access to
 	ClientID     string
-	ClientSecret string // Only set on AddUser
+	ClientSecret string // Only set on AddUser and RotateUserSecret
 	// Version is derived from the account's state (lakekeeperUserVersion).
 	Version int64
 }
 
 // lakekeeperUserVersion is a service account's version. Its state lives in
-// Casdoor (the app and its client) and Lakekeeper (the role), which keep no
-// revision of it, so the version is derived from that state rather than
-// counted: it moves whenever the role, the warehouse or the client changes,
-// through any client, and an account changed and changed back is at its old
-// version again (which is the state the caller read). Never 0, which a
-// warehouse uses for "none".
-func lakekeeperUserVersion(r LakekeeperUserResult) int64 {
-	h := sha256.Sum256([]byte(strings.Join([]string{"lakekeeper-user-v1", r.ID, r.Role, r.Warehouse, r.ClientID}, "\x00")))
+// Casdoor (the app, its client and its secret) and Lakekeeper (the role),
+// which keep no revision of it, so the version is derived from that state
+// rather than counted: it moves whenever the role, the warehouse, the client
+// or its secret changes, through any client, and an account changed and
+// changed back is at its old version again (which is the state the caller
+// read). Never 0, which a warehouse uses for "none".
+//
+// The secret enters only as an HMAC keyed with the workspace's own Casdoor
+// admin secret (secretDigest), so a version, which any member may read,
+// cannot be used to test guesses of a service account's secret.
+func lakekeeperUserVersion(r LakekeeperUserResult, digest string) int64 {
+	h := sha256.Sum256([]byte(strings.Join([]string{"lakekeeper-user-v2", r.ID, r.Role, r.Warehouse, r.ClientID, digest}, "\x00")))
 	return int64(binary.BigEndian.Uint64(h[:8])>>1) | 1
+}
+
+// secretDigest is a client secret's input to the version: keyed with the
+// workspace's admin secret, never the secret itself.
+func secretDigest(ws *Workspace, clientSecret string) string {
+	m := hmac.New(sha256.New, []byte(ws.OIDCClientSecret))
+	m.Write([]byte(clientSecret))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// userNameRE is a service account's name: a DNS-1123 label. The name is
+// the tail of its Casdoor application's name and of its catalog principal,
+// and a label is what every one of those, and any tool the account's
+// credentials end up in, takes without escaping.
+var userNameRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// maxAppNameLen is the longest application name Casdoor stores (its
+// varchar(100) primary key).
+const maxAppNameLen = 100
+
+// validateUserName refuses a name AddUser could not keep as it is.
+func validateUserName(slug, name string) error {
+	if !userNameRE.MatchString(name) {
+		return &ErrInvalidName{Field: "name", Msg: "name must be a DNS label: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters"}
+	}
+	if n := len(appName(slug, name)); n > maxAppNameLen {
+		return &ErrInvalidName{Field: "name", Msg: fmt.Sprintf("name is too long for this workspace: at most %d characters", len(name)-(n-maxAppNameLen))}
+	}
+	return nil
+}
+
+// newClientSecret is a fresh client secret: 32 random bytes, hex (64
+// characters, within Casdoor's 100).
+func newClientSecret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate client secret: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // appName returns the Casdoor application name for a data platform user.
@@ -137,12 +185,11 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 		return nil, err
 	}
 
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	ws, err := s.usersWorkspace(ctx, callerID)
 	if err != nil {
-		return nil, fmt.Errorf("get customer: %w", err)
+		return nil, err
 	}
-
-	if err := s.checkAvailable(ws); err != nil {
+	if err := validateUserName(ws.Slug, name); err != nil {
 		return nil, err
 	}
 
@@ -191,7 +238,7 @@ func (s *LakekeeperUserService) AddUser(ctx context.Context, callerID core.UserI
 		ClientID:     app.ClientID,
 		ClientSecret: app.ClientSecret,
 	}
-	res.Version = lakekeeperUserVersion(*res)
+	res.Version = lakekeeperUserVersion(*res, secretDigest(ws, app.ClientSecret))
 	return res, nil
 }
 
@@ -321,7 +368,7 @@ func (s *LakekeeperUserService) list(ctx context.Context, ws *Workspace, strict 
 			Warehouse: warehouseByPrincipal[principalID],
 			ClientID:  a.ClientID,
 		}
-		r.Version = lakekeeperUserVersion(r)
+		r.Version = lakekeeperUserVersion(r, secretDigest(ws, a.ClientSecret))
 		results = append(results, r)
 	}
 	return results, nil
@@ -436,6 +483,40 @@ func (s *LakekeeperUserService) UpdateUser(ctx context.Context, callerID core.Us
 		return nil, err
 	}
 	return s.user(ctx, ws, userID, "")
+}
+
+// RotateUserSecret replaces a service account's client secret in place
+// with a new one generated here, and returns the account with it (the only
+// time the new secret is shown). Casdoor keeps one secret per application,
+// so the old one stops working the moment the new one is stored: there is
+// no overlap. Access tokens already issued with the old one stay valid
+// until they expire (Lakekeeper checks a token's signature, not Casdoor).
+// The id, client id, role and warehouse stay; the version moves. pre must
+// be its version (*ErrVersionConflict otherwise), so two people rotating at
+// once cannot both be shown a secret only one of them holds.
+func (s *LakekeeperUserService) RotateUserSecret(ctx context.Context, callerID core.UserID, userID string, pre Precondition) (*LakekeeperUserResult, error) {
+	ws, err := s.userWorkspace(ctx, callerID, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	u, err := s.userAt(ctx, ws, userID, pre)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := newClientSecret()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.casdoorAppsFor(ws).SetAppSecret(ctx, ws.CasdoorOrg, userID, secret); err != nil {
+		return nil, fmt.Errorf("casdoor set client secret: %w", err)
+	}
+	// The state is known (only the secret changed, under the lock): no read
+	// that could fail after the old secret is gone and lose the new one.
+	u.ClientSecret = secret
+	u.Version = lakekeeperUserVersion(*u, secretDigest(ws, secret))
+	return u, nil
 }
 
 // moveRole gives the principal role on the named warehouse and takes every

@@ -49,6 +49,11 @@ type CasdoorAppManager interface {
 	AddApp(ctx context.Context, org, name string) (*core.CasdoorApp, error)
 	DeleteApp(ctx context.Context, org, name string) error
 	ListApps(ctx context.Context, org string) ([]core.CasdoorApp, error)
+	// SetAppSecret replaces the application's client secret with secret,
+	// keeping everything else about it, and returns once the identity
+	// provider stores the new one (the old one no longer works).
+	// core.ErrUserNotFound when there is no such application.
+	SetAppSecret(ctx context.Context, org, name, secret string) error
 }
 
 // AudienceUpdater manages the Lakekeeper OIDC audience list in Kubernetes

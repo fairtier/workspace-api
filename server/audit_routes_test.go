@@ -100,6 +100,7 @@ func TestAuditRPCs_ChangesAreRecorded(t *testing.T) {
 		"/transformation.v1.TransformationService/SetTransformationEnabled": "change",
 		"/access_token.v1.AccessTokenService/CreateWorkspaceAccessToken":    "credential",
 		"/lakekeeper_user.v1.LakekeeperUserService/AddUser":                 "credential",
+		"/lakekeeper_user.v1.LakekeeperUserService/RotateUserSecret":        "credential",
 		"/query.v1.QueryService/ExecuteQuery":                               "statement",
 		"POST /filedrop/{pipelineID}/{filename}":                            "change",
 		"GET /oauth/google/callback":                                        "credential",

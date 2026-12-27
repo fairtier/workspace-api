@@ -23,7 +23,11 @@ const (
 
 type AddUserRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Human-readable name for the service account.
+	// Name of the service account: a DNS-1123 label (lowercase letters,
+	// digits and hyphens, starting and ending with a letter or digit, at most
+	// 63 characters), unique in the workspace. Refused with INVALID_ARGUMENT
+	// and a pipeline.v1.ValidationErrors detail on field "name" otherwise
+	// (since workspace-api 0.96.0; accounts added before keep their names).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Access role: "reader", "writer", or "admin".
 	Role string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
@@ -425,6 +429,126 @@ func (x *UpdateUserResponse) GetUser() *LakekeeperUser {
 	return nil
 }
 
+type RotateUserSecretRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the service account (LakekeeperUser.id).
+	UserId string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// Required: the version (LakekeeperUser.version) this rotation was made
+	// against. When the account has changed since (another rotation
+	// included), nothing is rotated and the call fails with ABORTED and a
+	// pipeline.v1.VersionConflict detail carrying the current version.
+	ExpectedVersion string `protobuf:"bytes,2,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RotateUserSecretRequest) Reset() {
+	*x = RotateUserSecretRequest{}
+	mi := &file_lakekeeper_user_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RotateUserSecretRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RotateUserSecretRequest) ProtoMessage() {}
+
+func (x *RotateUserSecretRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_lakekeeper_user_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RotateUserSecretRequest.ProtoReflect.Descriptor instead.
+func (*RotateUserSecretRequest) Descriptor() ([]byte, []int) {
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RotateUserSecretRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *RotateUserSecretRequest) GetExpectedVersion() string {
+	if x != nil {
+		return x.ExpectedVersion
+	}
+	return ""
+}
+
+type RotateUserSecretResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The service account, at its new version.
+	User *LakekeeperUser `protobuf:"bytes,1,opt,name=user,proto3" json:"user,omitempty"`
+	// OAuth2 client ID (unchanged).
+	ClientId string `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// The new OAuth2 client secret. Shown only once — store it securely.
+	ClientSecret  string `protobuf:"bytes,3,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RotateUserSecretResponse) Reset() {
+	*x = RotateUserSecretResponse{}
+	mi := &file_lakekeeper_user_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RotateUserSecretResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RotateUserSecretResponse) ProtoMessage() {}
+
+func (x *RotateUserSecretResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_lakekeeper_user_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RotateUserSecretResponse.ProtoReflect.Descriptor instead.
+func (*RotateUserSecretResponse) Descriptor() ([]byte, []int) {
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RotateUserSecretResponse) GetUser() *LakekeeperUser {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+func (x *RotateUserSecretResponse) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *RotateUserSecretResponse) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
 type RemoveUserResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -433,7 +557,7 @@ type RemoveUserResponse struct {
 
 func (x *RemoveUserResponse) Reset() {
 	*x = RemoveUserResponse{}
-	mi := &file_lakekeeper_user_proto_msgTypes[7]
+	mi := &file_lakekeeper_user_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -445,7 +569,7 @@ func (x *RemoveUserResponse) String() string {
 func (*RemoveUserResponse) ProtoMessage() {}
 
 func (x *RemoveUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lakekeeper_user_proto_msgTypes[7]
+	mi := &file_lakekeeper_user_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -458,7 +582,7 @@ func (x *RemoveUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveUserResponse.ProtoReflect.Descriptor instead.
 func (*RemoveUserResponse) Descriptor() ([]byte, []int) {
-	return file_lakekeeper_user_proto_rawDescGZIP(), []int{7}
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{9}
 }
 
 type ListUsersRequest struct {
@@ -469,7 +593,7 @@ type ListUsersRequest struct {
 
 func (x *ListUsersRequest) Reset() {
 	*x = ListUsersRequest{}
-	mi := &file_lakekeeper_user_proto_msgTypes[8]
+	mi := &file_lakekeeper_user_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -481,7 +605,7 @@ func (x *ListUsersRequest) String() string {
 func (*ListUsersRequest) ProtoMessage() {}
 
 func (x *ListUsersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lakekeeper_user_proto_msgTypes[8]
+	mi := &file_lakekeeper_user_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -494,7 +618,7 @@ func (x *ListUsersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsersRequest.ProtoReflect.Descriptor instead.
 func (*ListUsersRequest) Descriptor() ([]byte, []int) {
-	return file_lakekeeper_user_proto_rawDescGZIP(), []int{8}
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{10}
 }
 
 type ListUsersResponse struct {
@@ -506,7 +630,7 @@ type ListUsersResponse struct {
 
 func (x *ListUsersResponse) Reset() {
 	*x = ListUsersResponse{}
-	mi := &file_lakekeeper_user_proto_msgTypes[9]
+	mi := &file_lakekeeper_user_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -518,7 +642,7 @@ func (x *ListUsersResponse) String() string {
 func (*ListUsersResponse) ProtoMessage() {}
 
 func (x *ListUsersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lakekeeper_user_proto_msgTypes[9]
+	mi := &file_lakekeeper_user_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -531,7 +655,7 @@ func (x *ListUsersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsersResponse.ProtoReflect.Descriptor instead.
 func (*ListUsersResponse) Descriptor() ([]byte, []int) {
-	return file_lakekeeper_user_proto_rawDescGZIP(), []int{9}
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListUsersResponse) GetUsers() []*LakekeeperUser {
@@ -554,13 +678,14 @@ type LakekeeperUser struct {
 	// warehouse could not be resolved.
 	Warehouse string `protobuf:"bytes,4,opt,name=warehouse,proto3" json:"warehouse,omitempty"`
 	// OAuth2 client ID it signs in with (not a secret; the secret is shown
-	// only by AddUser).
+	// only by AddUser and RotateUserSecret).
 	ClientId string `protobuf:"bytes,5,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	// The account's version: it changes when its role, its warehouse or its
-	// client changes, through any client. It is derived from that state, which
-	// the identity provider and the catalog keep, not from a counter: an
-	// account changed and changed back is at its old version again. Opaque:
-	// compare it for equality only, and send it back as expected_version.
+	// The account's version: it changes when its role, its warehouse, its
+	// client or its client secret changes, through any client. It is derived
+	// from that state, which the identity provider and the catalog keep, not
+	// from a counter: an account changed and changed back is at its old
+	// version again. Opaque: compare it for equality only, and send it back
+	// as expected_version.
 	Version       string `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -568,7 +693,7 @@ type LakekeeperUser struct {
 
 func (x *LakekeeperUser) Reset() {
 	*x = LakekeeperUser{}
-	mi := &file_lakekeeper_user_proto_msgTypes[10]
+	mi := &file_lakekeeper_user_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -580,7 +705,7 @@ func (x *LakekeeperUser) String() string {
 func (*LakekeeperUser) ProtoMessage() {}
 
 func (x *LakekeeperUser) ProtoReflect() protoreflect.Message {
-	mi := &file_lakekeeper_user_proto_msgTypes[10]
+	mi := &file_lakekeeper_user_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -593,7 +718,7 @@ func (x *LakekeeperUser) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LakekeeperUser.ProtoReflect.Descriptor instead.
 func (*LakekeeperUser) Descriptor() ([]byte, []int) {
-	return file_lakekeeper_user_proto_rawDescGZIP(), []int{10}
+	return file_lakekeeper_user_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LakekeeperUser) GetId() string {
@@ -665,7 +790,14 @@ const file_lakekeeper_user_proto_rawDesc = "" +
 	"\x0ewarehouse_name\x18\x03 \x01(\tR\rwarehouseName\x12)\n" +
 	"\x10expected_version\x18\x04 \x01(\tR\x0fexpectedVersion\"L\n" +
 	"\x12UpdateUserResponse\x126\n" +
-	"\x04user\x18\x01 \x01(\v2\".lakekeeper_user.v1.LakekeeperUserR\x04user\"\x14\n" +
+	"\x04user\x18\x01 \x01(\v2\".lakekeeper_user.v1.LakekeeperUserR\x04user\"]\n" +
+	"\x17RotateUserSecretRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\"\x99\x01\n" +
+	"\x18RotateUserSecretResponse\x126\n" +
+	"\x04user\x18\x01 \x01(\v2\".lakekeeper_user.v1.LakekeeperUserR\x04user\x12\x1b\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12(\n" +
+	"\rclient_secret\x18\x03 \x01(\tB\x03\x80\x01\x01R\fclientSecret\"\x14\n" +
 	"\x12RemoveUserResponse\"\x12\n" +
 	"\x10ListUsersRequest\"M\n" +
 	"\x11ListUsersResponse\x128\n" +
@@ -676,7 +808,7 @@ const file_lakekeeper_user_proto_rawDesc = "" +
 	"\x04role\x18\x03 \x01(\tR\x04role\x12\x1c\n" +
 	"\twarehouse\x18\x04 \x01(\tR\twarehouse\x12\x1b\n" +
 	"\tclient_id\x18\x05 \x01(\tR\bclientId\x12\x18\n" +
-	"\aversion\x18\x06 \x01(\tR\aversion2\xdd\x03\n" +
+	"\aversion\x18\x06 \x01(\tR\aversion2\xce\x04\n" +
 	"\x15LakekeeperUserService\x12T\n" +
 	"\aAddUser\x12\".lakekeeper_user.v1.AddUserRequest\x1a#.lakekeeper_user.v1.AddUserResponse\"\x00\x12]\n" +
 	"\n" +
@@ -684,7 +816,8 @@ const file_lakekeeper_user_proto_rawDesc = "" +
 	"\tListUsers\x12$.lakekeeper_user.v1.ListUsersRequest\x1a%.lakekeeper_user.v1.ListUsersResponse\"\x00\x12T\n" +
 	"\aGetUser\x12\".lakekeeper_user.v1.GetUserRequest\x1a#.lakekeeper_user.v1.GetUserResponse\"\x00\x12]\n" +
 	"\n" +
-	"UpdateUser\x12%.lakekeeper_user.v1.UpdateUserRequest\x1a&.lakekeeper_user.v1.UpdateUserResponse\"\x00BMZKgithub.com/fairtier/workspace-api/proto/lakekeeper_user/v1;lakekeeperuserv1b\x06proto3"
+	"UpdateUser\x12%.lakekeeper_user.v1.UpdateUserRequest\x1a&.lakekeeper_user.v1.UpdateUserResponse\"\x00\x12o\n" +
+	"\x10RotateUserSecret\x12+.lakekeeper_user.v1.RotateUserSecretRequest\x1a,.lakekeeper_user.v1.RotateUserSecretResponse\"\x00BMZKgithub.com/fairtier/workspace-api/proto/lakekeeper_user/v1;lakekeeperuserv1b\x06proto3"
 
 var (
 	file_lakekeeper_user_proto_rawDescOnce sync.Once
@@ -698,40 +831,45 @@ func file_lakekeeper_user_proto_rawDescGZIP() []byte {
 	return file_lakekeeper_user_proto_rawDescData
 }
 
-var file_lakekeeper_user_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_lakekeeper_user_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_lakekeeper_user_proto_goTypes = []any{
-	(*AddUserRequest)(nil),     // 0: lakekeeper_user.v1.AddUserRequest
-	(*AddUserResponse)(nil),    // 1: lakekeeper_user.v1.AddUserResponse
-	(*RemoveUserRequest)(nil),  // 2: lakekeeper_user.v1.RemoveUserRequest
-	(*GetUserRequest)(nil),     // 3: lakekeeper_user.v1.GetUserRequest
-	(*GetUserResponse)(nil),    // 4: lakekeeper_user.v1.GetUserResponse
-	(*UpdateUserRequest)(nil),  // 5: lakekeeper_user.v1.UpdateUserRequest
-	(*UpdateUserResponse)(nil), // 6: lakekeeper_user.v1.UpdateUserResponse
-	(*RemoveUserResponse)(nil), // 7: lakekeeper_user.v1.RemoveUserResponse
-	(*ListUsersRequest)(nil),   // 8: lakekeeper_user.v1.ListUsersRequest
-	(*ListUsersResponse)(nil),  // 9: lakekeeper_user.v1.ListUsersResponse
-	(*LakekeeperUser)(nil),     // 10: lakekeeper_user.v1.LakekeeperUser
+	(*AddUserRequest)(nil),           // 0: lakekeeper_user.v1.AddUserRequest
+	(*AddUserResponse)(nil),          // 1: lakekeeper_user.v1.AddUserResponse
+	(*RemoveUserRequest)(nil),        // 2: lakekeeper_user.v1.RemoveUserRequest
+	(*GetUserRequest)(nil),           // 3: lakekeeper_user.v1.GetUserRequest
+	(*GetUserResponse)(nil),          // 4: lakekeeper_user.v1.GetUserResponse
+	(*UpdateUserRequest)(nil),        // 5: lakekeeper_user.v1.UpdateUserRequest
+	(*UpdateUserResponse)(nil),       // 6: lakekeeper_user.v1.UpdateUserResponse
+	(*RotateUserSecretRequest)(nil),  // 7: lakekeeper_user.v1.RotateUserSecretRequest
+	(*RotateUserSecretResponse)(nil), // 8: lakekeeper_user.v1.RotateUserSecretResponse
+	(*RemoveUserResponse)(nil),       // 9: lakekeeper_user.v1.RemoveUserResponse
+	(*ListUsersRequest)(nil),         // 10: lakekeeper_user.v1.ListUsersRequest
+	(*ListUsersResponse)(nil),        // 11: lakekeeper_user.v1.ListUsersResponse
+	(*LakekeeperUser)(nil),           // 12: lakekeeper_user.v1.LakekeeperUser
 }
 var file_lakekeeper_user_proto_depIdxs = []int32{
-	10, // 0: lakekeeper_user.v1.AddUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
-	10, // 1: lakekeeper_user.v1.GetUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
-	10, // 2: lakekeeper_user.v1.UpdateUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
-	10, // 3: lakekeeper_user.v1.ListUsersResponse.users:type_name -> lakekeeper_user.v1.LakekeeperUser
-	0,  // 4: lakekeeper_user.v1.LakekeeperUserService.AddUser:input_type -> lakekeeper_user.v1.AddUserRequest
-	2,  // 5: lakekeeper_user.v1.LakekeeperUserService.RemoveUser:input_type -> lakekeeper_user.v1.RemoveUserRequest
-	8,  // 6: lakekeeper_user.v1.LakekeeperUserService.ListUsers:input_type -> lakekeeper_user.v1.ListUsersRequest
-	3,  // 7: lakekeeper_user.v1.LakekeeperUserService.GetUser:input_type -> lakekeeper_user.v1.GetUserRequest
-	5,  // 8: lakekeeper_user.v1.LakekeeperUserService.UpdateUser:input_type -> lakekeeper_user.v1.UpdateUserRequest
-	1,  // 9: lakekeeper_user.v1.LakekeeperUserService.AddUser:output_type -> lakekeeper_user.v1.AddUserResponse
-	7,  // 10: lakekeeper_user.v1.LakekeeperUserService.RemoveUser:output_type -> lakekeeper_user.v1.RemoveUserResponse
-	9,  // 11: lakekeeper_user.v1.LakekeeperUserService.ListUsers:output_type -> lakekeeper_user.v1.ListUsersResponse
-	4,  // 12: lakekeeper_user.v1.LakekeeperUserService.GetUser:output_type -> lakekeeper_user.v1.GetUserResponse
-	6,  // 13: lakekeeper_user.v1.LakekeeperUserService.UpdateUser:output_type -> lakekeeper_user.v1.UpdateUserResponse
-	9,  // [9:14] is the sub-list for method output_type
-	4,  // [4:9] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	12, // 0: lakekeeper_user.v1.AddUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
+	12, // 1: lakekeeper_user.v1.GetUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
+	12, // 2: lakekeeper_user.v1.UpdateUserResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
+	12, // 3: lakekeeper_user.v1.RotateUserSecretResponse.user:type_name -> lakekeeper_user.v1.LakekeeperUser
+	12, // 4: lakekeeper_user.v1.ListUsersResponse.users:type_name -> lakekeeper_user.v1.LakekeeperUser
+	0,  // 5: lakekeeper_user.v1.LakekeeperUserService.AddUser:input_type -> lakekeeper_user.v1.AddUserRequest
+	2,  // 6: lakekeeper_user.v1.LakekeeperUserService.RemoveUser:input_type -> lakekeeper_user.v1.RemoveUserRequest
+	10, // 7: lakekeeper_user.v1.LakekeeperUserService.ListUsers:input_type -> lakekeeper_user.v1.ListUsersRequest
+	3,  // 8: lakekeeper_user.v1.LakekeeperUserService.GetUser:input_type -> lakekeeper_user.v1.GetUserRequest
+	5,  // 9: lakekeeper_user.v1.LakekeeperUserService.UpdateUser:input_type -> lakekeeper_user.v1.UpdateUserRequest
+	7,  // 10: lakekeeper_user.v1.LakekeeperUserService.RotateUserSecret:input_type -> lakekeeper_user.v1.RotateUserSecretRequest
+	1,  // 11: lakekeeper_user.v1.LakekeeperUserService.AddUser:output_type -> lakekeeper_user.v1.AddUserResponse
+	9,  // 12: lakekeeper_user.v1.LakekeeperUserService.RemoveUser:output_type -> lakekeeper_user.v1.RemoveUserResponse
+	11, // 13: lakekeeper_user.v1.LakekeeperUserService.ListUsers:output_type -> lakekeeper_user.v1.ListUsersResponse
+	4,  // 14: lakekeeper_user.v1.LakekeeperUserService.GetUser:output_type -> lakekeeper_user.v1.GetUserResponse
+	6,  // 15: lakekeeper_user.v1.LakekeeperUserService.UpdateUser:output_type -> lakekeeper_user.v1.UpdateUserResponse
+	8,  // 16: lakekeeper_user.v1.LakekeeperUserService.RotateUserSecret:output_type -> lakekeeper_user.v1.RotateUserSecretResponse
+	11, // [11:17] is the sub-list for method output_type
+	5,  // [5:11] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_lakekeeper_user_proto_init() }
@@ -745,7 +883,7 @@ func file_lakekeeper_user_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lakekeeper_user_proto_rawDesc), len(file_lakekeeper_user_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

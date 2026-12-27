@@ -128,7 +128,7 @@ func TestWorkflowStore_DeletingATargetRemovesTheStep(t *testing.T) {
 		ID: uuid.NewString(), WorkflowID: w.ID, Status: "success",
 		StepRuns: []workspace.WorkflowStepRun{{Position: 0, Kind: "pipeline", RefID: string(fx.pipe), Name: "orders", Status: "success"}},
 	}
-	if _, err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
+	if err := fx.repo.UpsertWorkflowRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,9 +175,8 @@ func TestWorkflowStore_TriggerAndUpsert(t *testing.T) {
 		ID: pending.ID, WorkflowID: w.ID, Status: "running", StartedAt: &started,
 		StepRuns: []workspace.WorkflowStepRun{{Position: 0, Kind: "pipeline", RefID: string(fx.pipe), Name: "orders", Status: "running", PipelineRunID: uuid.NewString()}},
 	}
-	prev, err := fx.repo.UpsertWorkflowRun(ctx, report)
-	if err != nil || prev != "pending" {
-		t.Fatalf("upsert running: prev=%q err=%v", prev, err)
+	if err := fx.repo.UpsertWorkflowRun(ctx, report); err != nil {
+		t.Fatalf("upsert running: %v", err)
 	}
 
 	report.Status = "failed"
@@ -185,7 +184,7 @@ func TestWorkflowStore_TriggerAndUpsert(t *testing.T) {
 	report.StepRuns[0].Status = "failed"
 	report.StepRuns[0].PipelineRunID = ""
 	for range 2 {
-		if _, err := fx.repo.UpsertWorkflowRun(ctx, report); err != nil {
+		if err := fx.repo.UpsertWorkflowRun(ctx, report); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +204,7 @@ func TestWorkflowStore_TriggerAndUpsert(t *testing.T) {
 	}
 
 	other := fx.createWorkflow(t, "other", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe2)))
-	_, err = fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: pending.ID, WorkflowID: other.ID, Status: "running"})
+	err = fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: pending.ID, WorkflowID: other.ID, Status: "running"})
 	if !errors.Is(err, workspace.ErrWorkflowRunNotFound) {
 		t.Fatalf("moving a run to another workflow: %v, want ErrWorkflowRunNotFound", err)
 	}
@@ -266,7 +265,7 @@ func TestWorkflowStore_FailureSummarySetEnabledAndStuckRuns(t *testing.T) {
 
 	old := time.Now().Add(-9 * time.Hour)
 	failedID := uuid.NewString()
-	if _, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{
+	if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{
 		ID: failedID, WorkflowID: w.ID, Status: workspace.RunStatusFailed, StartedAt: &old, ErrorMessage: "run error",
 		StepRuns: []workspace.WorkflowStepRun{
 			{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: workspace.RunStatusSuccess},
@@ -307,7 +306,7 @@ func TestWorkflowStore_FailureSummarySetEnabledAndStuckRuns(t *testing.T) {
 	for id := range running {
 		started := startedAt[i]
 		i++
-		if _, err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{
+		if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{
 			ID: id, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: started,
 			StepRuns: []workspace.WorkflowStepRun{{Position: 0, Kind: workspace.StepKindPipeline, RefID: string(fx.pipe), Name: "orders", Status: workspace.RunStatusRunning, StartedAt: started}},
 		}); err != nil {

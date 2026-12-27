@@ -171,6 +171,19 @@ func (m *mockPipelineRepo) ClaimPipelineRunFailure(_ context.Context, runID stri
 	return m.claimed.claim(runID), nil
 }
 
+func (m *mockPipelineRepo) ClaimPipelineRunSuccess(_ context.Context, runID string) (bool, error) {
+	return m.claimed.claim(successClaim(runID)), nil
+}
+
+// successClaim keys a success claim apart from the run's failure claim: each
+// outcome is claimed on its own, as in Postgres. An empty id stays empty.
+func successClaim(runID string) string {
+	if runID == "" {
+		return ""
+	}
+	return "success:" + runID
+}
+
 // claimedRuns is the repositories' Claim*RunFailure as Postgres answers
 // it: true the first time a run id is claimed, false after; an empty id (a
 // mock that mints none) is always true.

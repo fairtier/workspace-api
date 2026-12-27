@@ -23,6 +23,7 @@ import (
 type fakeWorkflowStore struct {
 	workflows map[workspace.WorkflowID]*workspace.Workflow
 	runs      map[string]*workspace.WorkflowRun
+	announced map[string]bool // ClaimWorkflowRunFailure
 	nextID    int
 	clock     time.Time
 }
@@ -31,6 +32,7 @@ func newFakeWorkflowStore() *fakeWorkflowStore {
 	return &fakeWorkflowStore{
 		workflows: map[workspace.WorkflowID]*workspace.Workflow{},
 		runs:      map[string]*workspace.WorkflowRun{},
+		announced: map[string]bool{},
 		clock:     time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -207,7 +209,7 @@ func (f *fakeWorkflowStore) CreateWorkflowRun(_ context.Context, run *workspace.
 	return nil
 }
 
-func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.WorkflowRun) (string, error) {
+func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.WorkflowRun) error {
 	existing, ok := f.runs[run.ID]
 	if !ok {
 		cp := *run
@@ -217,12 +219,11 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 		}
 		cp.StepRuns = append([]workspace.WorkflowStepRun(nil), run.StepRuns...)
 		f.runs[run.ID] = &cp
-		return "", nil
+		return nil
 	}
 	if existing.WorkflowID != run.WorkflowID {
-		return "", workspace.ErrWorkflowRunNotFound
+		return workspace.ErrWorkflowRunNotFound
 	}
-	previous := existing.Status
 	existing.Status = run.Status
 	existing.CompletedAt = run.CompletedAt
 	existing.ErrorMessage = run.ErrorMessage
@@ -235,7 +236,18 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 	for _, sr := range run.StepRuns {
 		existing.StepRuns = upsertStepRun(existing.StepRuns, sr)
 	}
-	return previous, nil
+	return nil
+}
+
+// ClaimWorkflowRunFailure is the store's claim as Postgres answers it:
+// true once per run that reads failed.
+func (f *fakeWorkflowStore) ClaimWorkflowRunFailure(_ context.Context, runID string) (bool, error) {
+	run, ok := f.runs[runID]
+	if !ok || run.Status != workspace.RunStatusFailed || f.announced[runID] {
+		return false, nil
+	}
+	f.announced[runID] = true
+	return true, nil
 }
 
 func upsertStepRun(steps []workspace.WorkflowStepRun, sr workspace.WorkflowStepRun) []workspace.WorkflowStepRun {

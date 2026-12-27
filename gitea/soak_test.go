@@ -230,6 +230,10 @@ func (s *soakStore) ClaimPipelineRunFailure(context.Context, string) (bool, erro
 	return true, nil
 }
 
+func (s *soakStore) ClaimPipelineRunSuccess(context.Context, string) (bool, error) {
+	return true, nil
+}
+
 func (s *soakStore) ListRecentRuns(context.Context, workspace.PipelineID, int) ([]workspace.PipelineRun, error) {
 	return nil, nil
 }

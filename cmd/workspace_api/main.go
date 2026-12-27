@@ -83,7 +83,7 @@ func run() error {
 		return fmt.Errorf("setup telemetry: %w", err)
 	}
 	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
 			logger.Warn("telemetry shutdown error", "err", err)
@@ -585,12 +585,26 @@ func run() error {
 	return serveAndShutdown(ctx, cancel, logger, httpServer, internalServer, internalPort)
 }
 
-// A shutdown's budget inside the 30s a pod gets: the servers' own 10s, then
-// sweepStopTimeout for the stuck-run sweeps to finish their pass, then
-// alertDrainTimeout for the queued failure alerts.
+// A shutdown's budget, one step after the other: serverShutdownTimeout for
+// both servers' in-flight requests, sweepStopTimeout for the stuck-run
+// sweeps to finish their pass, alertDrainTimeout for the queued failure
+// alerts, then telemetryShutdownTimeout to flush traces and metrics.
+// shutdownBudget is their sum, and the pod's grace before Kubernetes kills
+// the process must leave room above it (podTerminationGrace).
 const (
-	sweepStopTimeout  = 4 * time.Second
-	alertDrainTimeout = 15 * time.Second
+	serverShutdownTimeout    = 10 * time.Second
+	sweepStopTimeout         = 4 * time.Second
+	alertDrainTimeout        = 15 * time.Second
+	telemetryShutdownTimeout = 5 * time.Second
+
+	shutdownBudget = serverShutdownTimeout + sweepStopTimeout + alertDrainTimeout + telemetryShutdownTimeout
+
+	// podTerminationGrace is the terminationGracePeriodSeconds the
+	// workspace-gitops chart (charts/workspace-api) gives this pod: 45s, not
+	// Kubernetes' default 30s, which shutdownBudget exceeds. A deployment of
+	// its own needs at least as much, or a SIGKILL cuts the alert drain
+	// short. TestShutdownBudgetFitsThePodGrace keeps the two apart.
+	podTerminationGrace = 45 * time.Second
 )
 
 // waitSweeps waits, at most sweepStopTimeout, for the stuck-run sweeps to
@@ -1534,7 +1548,7 @@ func serveAndShutdown(ctx context.Context, cancel context.CancelFunc, logger *sl
 		cancel()
 	}
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
 	defer shutdownCancel()
 
 	var shutdownErr error

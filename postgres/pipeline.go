@@ -496,15 +496,58 @@ func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug stri
 // UPDATE takes orders concurrent claims, so exactly one wins. A run that is
 // not (or no longer) failed is not claimed.
 func (r *Repository) ClaimPipelineRunFailure(ctx context.Context, runID string) (bool, error) {
-	res, err := r.DB.ExecContext(ctx,
+	return r.claimRunOutcome(ctx, claimPipelineFailure, runID)
+}
+
+// ClaimPipelineRunSuccess is ClaimPipelineRunFailure for a run's success
+// (success_announced_at, migration 000030).
+func (r *Repository) ClaimPipelineRunSuccess(ctx context.Context, runID string) (bool, error) {
+	return r.claimRunOutcome(ctx, claimPipelineSuccess, runID)
+}
+
+// The run outcomes announced once per run, each its own column
+// (migrations 000029, 000030): the claim's statement and its error's name.
+type runOutcomeClaim struct{ sql, what string }
+
+var (
+	claimPipelineFailure = runOutcomeClaim{
 		`UPDATE pipeline_runs SET failure_announced_at = now()
 		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
-		runID,
-	)
-	if err != nil {
-		return false, fmt.Errorf("postgres: claim pipeline run failure: %w", err)
+		"pipeline run failure",
 	}
-	n, _ := res.RowsAffected()
+	claimPipelineSuccess = runOutcomeClaim{
+		`UPDATE pipeline_runs SET success_announced_at = now()
+		  WHERE id = $1 AND status = 'success' AND success_announced_at IS NULL`,
+		"pipeline run success",
+	}
+	claimTransformationFailure = runOutcomeClaim{
+		`UPDATE transformation_runs SET failure_announced_at = now()
+		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
+		"transformation run failure",
+	}
+	claimTransformationSuccess = runOutcomeClaim{
+		`UPDATE transformation_runs SET success_announced_at = now()
+		  WHERE id = $1 AND status = 'success' AND success_announced_at IS NULL`,
+		"transformation run success",
+	}
+	claimWorkflowFailure = runOutcomeClaim{
+		`UPDATE workflow_runs SET failure_announced_at = now()
+		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
+		"workflow run failure",
+	}
+)
+
+// claimRunOutcome runs one conditional UPDATE and reports whether it stamped
+// the row: true for exactly one caller per run and outcome.
+func (r *Repository) claimRunOutcome(ctx context.Context, c runOutcomeClaim, runID string) (bool, error) {
+	res, err := r.DB.ExecContext(ctx, c.sql, runID)
+	if err != nil {
+		return false, fmt.Errorf("postgres: claim %s: %w", c.what, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("postgres: claim %s: %w", c.what, err)
+	}
 	return n == 1, nil
 }
 

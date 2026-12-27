@@ -34,6 +34,10 @@ func (m *mockTransformationRepo) ClaimTransformationRunFailure(_ context.Context
 	return m.claimed.claim(runID), nil
 }
 
+func (m *mockTransformationRepo) ClaimTransformationRunSuccess(_ context.Context, runID string) (bool, error) {
+	return m.claimed.claim(successClaim(runID)), nil
+}
+
 func (m *mockTransformationRepo) FailStuckTransformationRuns(ctx context.Context, customerSlug string, olderThan time.Duration, message string) ([]workspace.TransformationRun, error) {
 	if m.failStuckTransformationRunsFn == nil {
 		return nil, nil

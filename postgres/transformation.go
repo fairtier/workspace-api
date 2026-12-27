@@ -401,16 +401,13 @@ func (r *Repository) FailStuckTransformationRuns(ctx context.Context, customerSl
 // ClaimTransformationRunFailure is ClaimPipelineRunFailure for
 // transformation runs.
 func (r *Repository) ClaimTransformationRunFailure(ctx context.Context, runID string) (bool, error) {
-	res, err := r.DB.ExecContext(ctx,
-		`UPDATE transformation_runs SET failure_announced_at = now()
-		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
-		runID,
-	)
-	if err != nil {
-		return false, fmt.Errorf("postgres: claim transformation run failure: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return r.claimRunOutcome(ctx, claimTransformationFailure, runID)
+}
+
+// ClaimTransformationRunSuccess is ClaimPipelineRunSuccess for
+// transformation runs.
+func (r *Repository) ClaimTransformationRunSuccess(ctx context.Context, runID string) (bool, error) {
+	return r.claimRunOutcome(ctx, claimTransformationSuccess, runID)
 }
 
 // GetPendingTransformationRun returns the oldest run still in "pending", or

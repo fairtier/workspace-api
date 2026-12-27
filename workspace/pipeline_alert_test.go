@@ -107,3 +107,25 @@ func TestPipelineService_ReportPipelineRun_AnnouncesAFailureOnce(t *testing.T) {
 		t.Errorf("notifications = %+v, want the success announced", notes.notes)
 	}
 }
+
+// A success is announced once per run too: a success report resent because
+// its answer was lost raises no second "succeeded" notification.
+func TestPipelineService_ReportPipelineRun_AnnouncesASuccessOnce(t *testing.T) {
+	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly", DisplayName: "Nightly"}
+	repo := &mockPipelineRepo{
+		getPipelineFn:       func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) { return pipe, nil },
+		updatePipelineRunFn: func(context.Context, *workspace.PipelineRun) error { return nil },
+	}
+	notes := &recordingNotifier{}
+	svc := &workspace.PipelineService{Pipelines: repo, Notifications: notes, Logger: slog.Default()}
+
+	for range 2 {
+		run := &workspace.PipelineRun{ID: "run-1", PipelineID: "pipe-1", Status: "success", RowsLoaded: 3}
+		if err := svc.ReportPipelineRun(context.Background(), "", run); err != nil {
+			t.Fatalf("ReportPipelineRun: %v", err)
+		}
+	}
+	if len(notes.notes) != 1 || notes.notes[0].Title != `Pipeline "Nightly" succeeded` {
+		t.Fatalf("notifications = %+v, want one success", notes.notes)
+	}
+}

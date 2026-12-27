@@ -148,6 +148,9 @@ type TransformationRepository interface {
 	// ClaimTransformationRunFailure is PipelineRepository's
 	// ClaimPipelineRunFailure for transformation runs.
 	ClaimTransformationRunFailure(ctx context.Context, runID string) (bool, error)
+	// ClaimTransformationRunSuccess is PipelineRepository's
+	// ClaimPipelineRunSuccess for transformation runs.
+	ClaimTransformationRunSuccess(ctx context.Context, runID string) (bool, error)
 }
 
 // PipelineReader is the narrow pipeline lookup the transformation service
@@ -844,7 +847,7 @@ func recordTransformationRun(ctx context.Context, run *TransformationRun) {
 
 // notifyRun raises a best-effort in-app notification for a completed run. It
 // never fails the report: notification problems are logged, not propagated.
-// A failure is announced once per run, as for pipelines (claimFailure).
+// Each outcome is announced once per run, as for pipelines (claimOutcome).
 func (s *TransformationService) notifyRun(ctx context.Context, run *TransformationRun) {
 	if s.Notifications == nil && s.Alerts == nil {
 		return
@@ -860,7 +863,7 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 		return
 	}
 	// Claimed after the read, as for pipelines.
-	if run.Status == "failed" && !s.claimFailure(ctx, run) {
+	if !s.claimOutcome(ctx, run) {
 		return
 	}
 
@@ -871,15 +874,19 @@ func (s *TransformationService) notifyRun(ctx context.Context, run *Transformati
 	s.publishRunNotification(ctx, t, run, title, body)
 }
 
-// claimFailure is PipelineService.claimFailure for transformation runs.
-func (s *TransformationService) claimFailure(ctx context.Context, run *TransformationRun) bool {
+// claimOutcome is PipelineService.claimOutcome for transformation runs.
+func (s *TransformationService) claimOutcome(ctx context.Context, run *TransformationRun) bool {
 	if run.ID == "" {
 		return true
 	}
-	first, err := s.Transformations.ClaimTransformationRunFailure(ctx, run.ID)
+	claim := s.Transformations.ClaimTransformationRunSuccess
+	if run.Status == "failed" {
+		claim = s.Transformations.ClaimTransformationRunFailure
+	}
+	first, err := claim(ctx, run.ID)
 	if err != nil {
 		if s.Logger != nil {
-			s.Logger.WarnContext(ctx, "notify run: claim failure", "transformation_id", run.TransformationID, "run_id", run.ID, "err", err)
+			s.Logger.WarnContext(ctx, "notify run: claim "+run.Status, "transformation_id", run.TransformationID, "run_id", run.ID, "err", err)
 		}
 		return true
 	}

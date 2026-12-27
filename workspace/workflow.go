@@ -280,14 +280,18 @@ type WorkflowRepository interface {
 	// empty.
 	CreateWorkflowRun(ctx context.Context, run *WorkflowRun) error
 	// UpsertWorkflowRun inserts or updates the run by id together with its
-	// step runs (upserted by position), atomically. It returns the status the
-	// run had before ("" if it did not exist). A run id that already belongs
+	// step runs (upserted by position), atomically. A run id that already belongs
 	// to another workflow is ErrWorkflowRunNotFound; a step run whose
 	// pipeline_run_id is a recorded run of a pipeline other than the step's
 	// is *ErrInvalidWorkflow, and nothing is written. A run not recorded yet
 	// is accepted (the worker reports the two in no fixed order); the reads
 	// join a step's pipeline run only when it is the step's pipeline's.
-	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) (previousStatus string, err error)
+	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) error
+	// ClaimWorkflowRunFailure is PipelineRepository's
+	// ClaimPipelineRunFailure for workflow runs: true at most once per
+	// failed run, so concurrent failed reports, a repeated report, or the
+	// stuck-run sweep and a late report announce the failure once.
+	ClaimWorkflowRunFailure(ctx context.Context, runID string) (bool, error)
 	// ListWorkflowRuns returns up to limit runs newest first, strictly older
 	// than after when it is non-nil, with their step runs.
 	ListWorkflowRuns(ctx context.Context, id WorkflowID, limit int, after *WorkflowRunCursor) ([]WorkflowRun, error)
@@ -813,17 +817,36 @@ func (s *WorkflowService) failStrandedRun(ctx context.Context, w *Workflow) {
 	}
 }
 
-// recordFailure upserts a run the server itself failed and notifies on the
-// transition into failed, as a worker report would.
+// recordFailure upserts a run the server itself failed and announces the
+// failure once per run, as a worker report would. The run is failed and
+// committed once the upsert returns, so the announcement goes out even if a
+// shutdown cancels ctx then: no later pass would find the run again.
 func (s *WorkflowService) recordFailure(ctx context.Context, w *Workflow, run *WorkflowRun) error {
-	previous, err := s.Workflows.UpsertWorkflowRun(ctx, run)
-	if err != nil {
+	if err := s.Workflows.UpsertWorkflowRun(ctx, run); err != nil {
 		return err
 	}
-	if previous != RunStatusFailed {
+	s.announceFailure(context.WithoutCancel(ctx), w, run)
+	return nil
+}
+
+// announceFailure announces a failed run if this caller is the first to
+// claim its failure (ClaimWorkflowRunFailure). When the claim itself fails
+// the failure is announced anyway, as for pipelines: a duplicate is the
+// lesser harm than a failure nobody hears of.
+func (s *WorkflowService) announceFailure(ctx context.Context, w *Workflow, run *WorkflowRun) {
+	if s.Notifications == nil && s.Alerts == nil {
+		return
+	}
+	first, err := s.Workflows.ClaimWorkflowRunFailure(ctx, run.ID)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.WarnContext(ctx, "notify workflow run: claim failure", "workflow_id", w.ID, "run_id", run.ID, "err", err)
+		}
+		first = true
+	}
+	if first {
 		s.notifyFailure(ctx, w, run)
 	}
-	return nil
 }
 
 // WorkflowStuckPolicy decides when a "running" workflow run is dead.
@@ -982,14 +1005,14 @@ func (s *WorkflowService) ReportWorkflowRun(ctx context.Context, callerSlug stri
 		return ErrWorkflowNotFound
 	}
 
-	previous, err := s.Workflows.UpsertWorkflowRun(ctx, run)
-	if err != nil {
+	if err := s.Workflows.UpsertWorkflowRun(ctx, run); err != nil {
 		return fmt.Errorf("record workflow run: %w", err)
 	}
-	// Progress is reported after every step, and a report may be repeated:
-	// notify on the transition into failed, not on every failed report.
-	if run.Status == RunStatusFailed && previous != RunStatusFailed {
-		s.notifyFailure(ctx, w, run)
+	// Progress is reported after every step, and a report may be repeated
+	// or arrive beside the sweep's: the failure is announced by the one
+	// path that claims it, not on every failed report.
+	if run.Status == RunStatusFailed {
+		s.announceFailure(ctx, w, run)
 	}
 	return nil
 }

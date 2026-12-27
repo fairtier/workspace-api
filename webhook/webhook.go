@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -59,8 +60,8 @@ type Poster struct {
 	Retries        int
 	Backoff        time.Duration
 	// allowAddress decides whether a dialled address may be connected to;
-	// nil is the public-only rule. Tests (export_test.go) widen it to
-	// reach an httptest receiver on loopback.
+	// nil is the public-only rule (allowedAddress). The package's tests
+	// widen it to reach an httptest receiver on loopback.
 	allowAddress func(net.IP) bool
 
 	once   sync.Once
@@ -73,7 +74,7 @@ var _ workspace.WebhookPoster = (*Poster)(nil)
 func New() *Poster { return &Poster{} }
 
 // errPrivateAddress is a dial refused by the guard.
-var errPrivateAddress = errors.New("the address resolves to a private, loopback or link-local network address, which a webhook may not use")
+var errPrivateAddress = errors.New("the address resolves to a private, loopback or link-local network address, or names a port of the machine's own services, which a webhook may not use")
 
 func (p *Poster) attemptTimeout() time.Duration {
 	if p.AttemptTimeout > 0 {
@@ -107,7 +108,41 @@ func (p *Poster) allowed(ip net.IP) bool {
 	if p.allowAddress != nil {
 		return p.allowAddress(ip)
 	}
-	return !workspace.IsInternalIP(ip)
+	return allowedAddress(ip)
+}
+
+// Ranges the save-time rule (workspace.IsInternalIP) lets through but a
+// connection from the machine must not reach: "this network" (0.0.0.0/8,
+// which Linux routes to the host itself) and the NAT64 prefix, which maps
+// onto any IPv4 address, private ones included. The same exclusions the
+// dlt worker's egress policy makes.
+var refusedNets = []*net.IPNet{
+	{IP: net.IPv4(0, 0, 0, 0), Mask: net.CIDRMask(8, 32)},
+	{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)},
+}
+
+func allowedAddress(ip net.IP) bool {
+	if workspace.IsInternalIP(ip) {
+		return false
+	}
+	for _, n := range refusedNets {
+		if n.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// refusedPort reports a port of the machine's own services (SSH, etcd, the
+// kubelet and the other node agents), which a name resolving to the
+// machine's own public address would otherwise reach from inside, past any
+// outside firewall. The dlt worker's egress policy refuses the same ones.
+func refusedPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return true
+	}
+	return n == 22 || (n >= 2379 && n <= 2380) || (n >= 10249 && n <= 10260)
 }
 
 // httpClient returns the guarded client, built on first use.
@@ -122,8 +157,8 @@ func (p *Poster) buildClient() {
 		// Control runs for every address the dialer tries, after
 		// resolution: the address checked is the one connected to.
 		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil || refusedPort(port) {
 				return errPrivateAddress
 			}
 			ip := net.ParseIP(host)

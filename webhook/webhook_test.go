@@ -77,6 +77,21 @@ func TestPostWebhook_RefusesPrivateAddresses(t *testing.T) {
 			t.Errorf("%s is allowed", ip)
 		}
 	}
+	for _, ip := range []string{"0.1.2.3", "64:ff9b::a00:1"} {
+		if p.allowed(net.ParseIP(ip)) {
+			t.Errorf("%s is allowed", ip)
+		}
+	}
+	for _, port := range []string{"22", "2379", "2380", "10250", "10255", "x"} {
+		if !refusedPort(port) {
+			t.Errorf("port %s is allowed", port)
+		}
+	}
+	for _, port := range []string{"443", "80", "8443"} {
+		if refusedPort(port) {
+			t.Errorf("port %s is refused", port)
+		}
+	}
 	for _, ip := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
 		if !p.allowed(net.ParseIP(ip)) {
 			t.Errorf("%s is refused", ip)

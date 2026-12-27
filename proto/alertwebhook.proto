@@ -44,8 +44,10 @@ message GetAlertWebhookResponse {
   // Whether an address is stored.
   bool configured = 1;
   // The stored address's scheme and host ("https://hooks.example.com"), so a
-  // person can tell which receiver is set. Never the path or the query,
-  // which often carry the receiver's credential. Empty when none is set.
+  // person can tell which receiver is set; every member may read it, so a
+  // receiver whose credential is in its host name is not a fit. Never the
+  // path or the query, which often carry the receiver's credential. Empty
+  // when none is set.
   string url_origin = 2;
   // A fingerprint of the full stored address, never the address: it changes
   // whenever the address does. Keyed with the workspace's credential key;
@@ -55,8 +57,9 @@ message GetAlertWebhookResponse {
   string updated_at = 4;
   // Subject of the person who last saved it, empty when never saved.
   string updated_by = 5;
-  // The stored webhook's version: it changes on every save, through any
-  // client; "0" while none is stored. Opaque: compare it for equality only,
+  // The stored webhook's version: it changes whenever the address does,
+  // through any client (a save of the same address keeps it); "0" while
+  // none is stored. Opaque: compare it for equality only,
   // and send it back as expected_version.
   string version = 6;
 }

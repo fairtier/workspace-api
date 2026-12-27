@@ -654,7 +654,9 @@ refuses `localhost`, single-label names, `.local`/`.internal`/`.svc` names,
 and loopback, private, shared (100.64/10), link-local (including the cloud
 metadata address) and unspecified addresses. Each connection is checked again
 against the address actually dialled, after name resolution, so a public name
-that resolves to a private address is refused at send time too. Proxy
+that resolves to a private address is refused at send time too. Ports 22, 2379-2380 and 10249-10260 (the machine's own
+services, reachable through its public address) and the 0.0.0.0/8 and NAT64
+(64:ff9b::/96) ranges are refused at send time as well. Proxy
 variables (`HTTPS_PROXY`) are not used for the webhook, and a redirect is not
 followed: point it at the final address.
 

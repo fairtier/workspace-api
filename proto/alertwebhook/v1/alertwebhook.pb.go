@@ -62,8 +62,10 @@ type GetAlertWebhookResponse struct {
 	// Whether an address is stored.
 	Configured bool `protobuf:"varint,1,opt,name=configured,proto3" json:"configured,omitempty"`
 	// The stored address's scheme and host ("https://hooks.example.com"), so a
-	// person can tell which receiver is set. Never the path or the query,
-	// which often carry the receiver's credential. Empty when none is set.
+	// person can tell which receiver is set; every member may read it, so a
+	// receiver whose credential is in its host name is not a fit. Never the
+	// path or the query, which often carry the receiver's credential. Empty
+	// when none is set.
 	UrlOrigin string `protobuf:"bytes,2,opt,name=url_origin,json=urlOrigin,proto3" json:"url_origin,omitempty"`
 	// A fingerprint of the full stored address, never the address: it changes
 	// whenever the address does. Keyed with the workspace's credential key;
@@ -73,8 +75,9 @@ type GetAlertWebhookResponse struct {
 	UpdatedAt string `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// Subject of the person who last saved it, empty when never saved.
 	UpdatedBy string `protobuf:"bytes,5,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
-	// The stored webhook's version: it changes on every save, through any
-	// client; "0" while none is stored. Opaque: compare it for equality only,
+	// The stored webhook's version: it changes whenever the address does,
+	// through any client (a save of the same address keeps it); "0" while
+	// none is stored. Opaque: compare it for equality only,
 	// and send it back as expected_version.
 	Version       string `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields

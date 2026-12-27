@@ -56,7 +56,7 @@ func TestWorkspaceEncryptedColumns_WellFormed(t *testing.T) {
 		seen[key] = true
 	}
 
-	// The four columns the workspace plane encrypts today. A new one is meant
+	// The columns the workspace plane encrypts today. A new one is meant
 	// to fail here first, so that adding it to the inventory is part of the
 	// same change rather than a step remembered at the next rotation.
 	for _, want := range []string{
@@ -64,6 +64,7 @@ func TestWorkspaceEncryptedColumns_WellFormed(t *testing.T) {
 		"transformations.git_credentials",
 		"google_oauth_grants.refresh_token",
 		"customer_oauth_clients.client_secret",
+		"alert_webhooks.url",
 	} {
 		if !seen[want] {
 			t.Errorf("%s missing from the encrypted-column inventory", want)

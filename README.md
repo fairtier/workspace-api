@@ -1443,9 +1443,12 @@ example with the golang-migrate CLI: `migrate -path postgres/migrations
 adds `000031_workflow_cancel_retries`: rolling back to 0.92.x is one down
 migration, then the older binary. The down keeps a cancelled workflow,
 step, pipeline or transformation run as `failed` (marked announced, so
-nothing notifies) and drops every step's retries and `on_failure`; a
+nothing notifies) and drops every step's `retries`, `retry_delay_seconds`
+and `on_failure`, the step runs' `attempt` and the runs' cancel marks; a
 `workflows/*.yaml` that carries one of those keys is then refused by the
-older reader until the key is removed. The console and dlt-worker that use
+older reader until the key is removed. A run still being cancelled stays
+`running`: the older release ignores the cancel, so its worker finishes it,
+or its sweep fails it (announced) if the worker is gone. The console and dlt-worker that use
 it can roll back on their own.
 
 0.92.0 (a schedule refused with the validator's reason; a refused move

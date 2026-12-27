@@ -187,6 +187,10 @@ type PipelineRepository interface {
 	// most recently archived first.
 	ListArchivedPipelinesByCustomer(ctx context.Context, customerSlug string) ([]Pipeline, error)
 	UpdatePipeline(ctx context.Context, p *Pipeline) error
+	// SetPipelineEnabled sets only a live pipeline's enabled flag (and
+	// updated_at) and returns the version it moved to; ErrPipelineNotFound
+	// for no live row, *ErrVersionConflict when pre names another version.
+	SetPipelineEnabled(ctx context.Context, id PipelineID, enabled bool, at time.Time, pre Precondition) (int64, error)
 	// DeletePipeline removes a row for real, run history included: a
 	// create's compensation only. A user's delete is ArchivePipeline.
 	DeletePipeline(ctx context.Context, id PipelineID) error

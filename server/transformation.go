@@ -185,6 +185,27 @@ func (s *TransformationServer) UpdateTransformation(ctx context.Context, req *co
 	}), nil
 }
 
+// SetTransformationEnabled turns a transformation on or off, and nothing
+// else (workspace.TransformationService.SetTransformationEnabled).
+func (s *TransformationServer) SetTransformationEnabled(ctx context.Context, req *connect.Request[transformationv1.SetTransformationEnabledRequest]) (*connect.Response[transformationv1.SetTransformationEnabledResponse], error) {
+	callerID, err := requireCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireID(req.Msg.Id); err != nil {
+		return nil, err
+	}
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.Service.SetTransformationEnabled(ctx, callerID, workspace.TransformationID(req.Msg.Id), req.Msg.Enabled, pre)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&transformationv1.SetTransformationEnabledResponse{Transformation: s.detailToPB(result)}), nil
+}
+
 func (s *TransformationServer) DeleteTransformation(ctx context.Context, req *connect.Request[transformationv1.DeleteTransformationRequest]) (*connect.Response[transformationv1.DeleteTransformationResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {

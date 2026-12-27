@@ -166,6 +166,23 @@ func (r *Repository) UpdateTransformation(ctx context.Context, t *workspace.Tran
 	return nil
 }
 
+// SetTransformationEnabled sets only the enabled flag, unless pre names a
+// version the transformation is not at (*workspace.ErrVersionConflict).
+func (r *Repository) SetTransformationEnabled(ctx context.Context, id workspace.TransformationID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
+	var version int64
+	err := r.DB.QueryRowContext(ctx,
+		`UPDATE transformations SET enabled = $1, updated_at = $2 WHERE id = $3 AND (NOT $4 OR version = $5) RETURNING version`,
+		enabled, at, id, pre.Set(), pre.Version()).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, writeRefused(ctx, r.DB, "transformation", pre, workspace.ErrTransformationNotFound,
+			`SELECT version FROM transformations WHERE id = $1`, id)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("postgres: set transformation enabled: %w", err)
+	}
+	return version, nil
+}
+
 // DeleteTransformation deletes a transformation, its run history with it,
 // unless pre names a version the row is not at once locked
 // (*workspace.ErrVersionConflict). A

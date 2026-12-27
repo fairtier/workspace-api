@@ -47,6 +47,14 @@ func TestRequiredVersions(t *testing.T) {
 			_, err := p.RestorePipelineVersion(ctx, connect.NewRequest(&pipelinev1.RestorePipelineVersionRequest{PipelineId: "p1", Sha: "abc"}))
 			return err
 		},
+		"SetPipelineEnabled": func() error {
+			_, err := p.SetPipelineEnabled(ctx, connect.NewRequest(&pipelinev1.SetPipelineEnabledRequest{Id: "p1"}))
+			return err
+		},
+		"SetTransformationEnabled": func() error {
+			_, err := tr.SetTransformationEnabled(ctx, connect.NewRequest(&transformationv1.SetTransformationEnabledRequest{Id: "t1"}))
+			return err
+		},
 		"UpdateTransformation": func() error {
 			_, err := tr.UpdateTransformation(ctx, connect.NewRequest(&transformationv1.UpdateTransformationRequest{Id: "t1"}))
 			return err

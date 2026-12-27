@@ -92,15 +92,17 @@ func TestAuditRPCs_EveryRouteClassified(t *testing.T) {
 // The changes are recorded: a sample that must never drift to "none".
 func TestAuditRPCs_ChangesAreRecorded(t *testing.T) {
 	for proc, want := range map[string]string{
-		"/pipeline.v1.PipelineService/UpdatePipeline":                    "change",
-		"/pipeline.v1.PipelineService/DeletePipeline":                    "change",
-		"/boxrepo.v1.BoxRepoService/PutFile":                             "change",
-		"/workflow.v1.WorkflowService/SetWorkflowEnabled":                "change",
-		"/access_token.v1.AccessTokenService/CreateWorkspaceAccessToken": "credential",
-		"/lakekeeper_user.v1.LakekeeperUserService/AddUser":              "credential",
-		"/query.v1.QueryService/ExecuteQuery":                            "statement",
-		"POST /filedrop/{pipelineID}/{filename}":                         "change",
-		"GET /oauth/google/callback":                                     "credential",
+		"/pipeline.v1.PipelineService/UpdatePipeline":                       "change",
+		"/pipeline.v1.PipelineService/DeletePipeline":                       "change",
+		"/boxrepo.v1.BoxRepoService/PutFile":                                "change",
+		"/workflow.v1.WorkflowService/SetWorkflowEnabled":                   "change",
+		"/pipeline.v1.PipelineService/SetPipelineEnabled":                   "change",
+		"/transformation.v1.TransformationService/SetTransformationEnabled": "change",
+		"/access_token.v1.AccessTokenService/CreateWorkspaceAccessToken":    "credential",
+		"/lakekeeper_user.v1.LakekeeperUserService/AddUser":                 "credential",
+		"/query.v1.QueryService/ExecuteQuery":                               "statement",
+		"POST /filedrop/{pipelineID}/{filename}":                            "change",
+		"GET /oauth/google/callback":                                        "credential",
 	} {
 		if got, _ := server.AuditClassOf(proc); got != want {
 			t.Errorf("%s is %q, want %q", proc, got, want)

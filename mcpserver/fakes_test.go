@@ -15,11 +15,13 @@ import (
 
 	"github.com/fairtier/workspace-api/core"
 	boxrepov1 "github.com/fairtier/workspace-api/proto/boxrepo/v1"
+	connectionv1 "github.com/fairtier/workspace-api/proto/connection/v1"
 	dashboardv1 "github.com/fairtier/workspace-api/proto/dashboard/v1"
 	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
 	transformationv1 "github.com/fairtier/workspace-api/proto/transformation/v1"
+	warehousev1 "github.com/fairtier/workspace-api/proto/warehouse/v1"
 	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -75,7 +77,7 @@ func (f *fakeWorkspace) called(call string) bool {
 
 func (f *fakeWorkspace) backends() Backends {
 	return Backends{
-		Query: f, Pipelines: f, Transformations: f, Workflows: f, Repos: f, Notifications: f, Dashboards: f,
+		Query: f, Pipelines: f, Transformations: f, Workflows: f, Connections: f, Warehouses: f, Repos: f, Notifications: f, Dashboards: f,
 		SQLSafety: func(context.Context) SQLSafety {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -200,6 +202,46 @@ func (f *fakeWorkspace) UpdatePipeline(ctx context.Context, _ *connect.Request[p
 		return nil, err
 	}
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fake"))
+}
+
+func (f *fakeWorkspace) SetPipelineEnabled(ctx context.Context, _ *connect.Request[pipelinev1.SetPipelineEnabledRequest]) (*connect.Response[pipelinev1.SetPipelineEnabledResponse], error) {
+	if err := f.record(ctx, "SetPipelineEnabled"); err != nil {
+		return nil, err
+	}
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("fake"))
+}
+
+// fakeSecret stands for every credential-like value a connection or
+// warehouse carries: list_connections and list_warehouses never show it.
+const fakeSecret = "fingerprint-and-email-never-shown"
+
+func (f *fakeWorkspace) ListConnections(ctx context.Context, _ *connect.Request[connectionv1.ListConnectionsRequest]) (*connect.Response[connectionv1.ListConnectionsResponse], error) {
+	if err := f.record(ctx, "ListConnections"); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&connectionv1.ListConnectionsResponse{Connections: []*connectionv1.Connection{{
+		Id: "c1", Type: "google", Name: "Sheets", DisplayName: "Sheets", Slug: "sheets", Status: "active",
+		Email: fakeSecret + "@example.com", CreatedAt: "2026-01-02T03:04:05Z", Scopes: []string{"spreadsheets.readonly"},
+		Version: "3", CredentialsFingerprint: fakeSecret,
+	}, {
+		// Unnamed: the display name defaults to the granting email.
+		Id: "c2", Type: "google", Name: fakeSecret + "@example.com", DisplayName: fakeSecret + "@example.com", Slug: "finance",
+		Status: "active", Email: fakeSecret + "@example.com", Version: "1",
+	}}}), nil
+}
+
+func (f *fakeWorkspace) ListWarehouses(ctx context.Context, _ *connect.Request[warehousev1.ListWarehousesRequest]) (*connect.Response[warehousev1.ListWarehousesResponse], error) {
+	if err := f.record(ctx, "ListWarehouses"); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&warehousev1.ListWarehousesResponse{Warehouses: []*warehousev1.Warehouse{{
+		Id: "wh1", Name: "lake", Slug: "lake", DisplayName: "Lake", Version: "1", IsDefault: true,
+		Storage: &warehousev1.WarehouseStorage{
+			Bucket: "ft-lake", StorageProvider: warehousev1.StorageProvider_STORAGE_PROVIDER_CLOUDFLARE_R2,
+			AssumeRoleArn: fakeSecret,
+		},
+		StorageCredentialFingerprint: fakeSecret,
+	}}}), nil
 }
 
 func (f *fakeWorkspace) ListTransformations(ctx context.Context, _ *connect.Request[transformationv1.ListTransformationsRequest]) (*connect.Response[transformationv1.ListTransformationsResponse], error) {

@@ -173,6 +173,7 @@ var auditRPCs = map[string]auditSpec{
 	// Pipelines.
 	"/pipeline.v1.PipelineService/CreatePipeline":         change("pipeline.create", "pipeline"),
 	"/pipeline.v1.PipelineService/UpdatePipeline":         change("pipeline.update", "pipeline"),
+	"/pipeline.v1.PipelineService/SetPipelineEnabled":     change("pipeline.set_enabled", "pipeline"),
 	"/pipeline.v1.PipelineService/DeletePipeline":         change("pipeline.delete", "pipeline"),
 	"/pipeline.v1.PipelineService/PurgePipeline":          change("pipeline.purge", "pipeline"),
 	"/pipeline.v1.PipelineService/TriggerPipeline":        change("pipeline.trigger", "pipeline"),
@@ -206,6 +207,7 @@ var auditRPCs = map[string]auditSpec{
 	// Transformations.
 	"/transformation.v1.TransformationService/CreateTransformation":         change("transformation.create", "transformation"),
 	"/transformation.v1.TransformationService/UpdateTransformation":         change("transformation.update", "transformation"),
+	"/transformation.v1.TransformationService/SetTransformationEnabled":     change("transformation.set_enabled", "transformation"),
 	"/transformation.v1.TransformationService/DeleteTransformation":         change("transformation.delete", "transformation"),
 	"/transformation.v1.TransformationService/TriggerTransformation":        change("transformation.trigger", "transformation"),
 	"/transformation.v1.TransformationService/GetTransformation":            none,

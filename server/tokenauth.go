@@ -91,6 +91,7 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 	"/pipeline.v1.PipelineService/TestSourceConnection":                     workspace.RateTrigger,
 	"/pipeline.v1.PipelineService/TriggerPipeline":                          workspace.RateTrigger,
 	"/pipeline.v1.PipelineService/UpdatePipeline":                           workspace.RateWrite,
+	"/pipeline.v1.PipelineService/SetPipelineEnabled":                       workspace.RateWrite,
 	"/query.v1.QueryService/DescribeTable":                                  workspace.RateQuery,
 	"/query.v1.QueryService/ExecuteQuery":                                   workspace.RateQuery,
 	"/query.v1.QueryService/ListTables":                                     workspace.RateQuery,
@@ -103,6 +104,7 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 	"/transformation.v1.TransformationService/ListTransformations":          workspace.RateRead,
 	"/transformation.v1.TransformationService/TriggerTransformation":        workspace.RateTrigger,
 	"/transformation.v1.TransformationService/UpdateTransformation":         workspace.RateWrite,
+	"/transformation.v1.TransformationService/SetTransformationEnabled":     workspace.RateWrite,
 	// A warehouse's storage credential is the storage's, not a user's,
 	// role's or the workspace's own: a token may create a warehouse on
 	// storage of its choosing (as its owner can in the Console), so

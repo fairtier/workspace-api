@@ -249,6 +249,22 @@ func (r *Repository) UpdatePipeline(ctx context.Context, p *workspace.Pipeline) 
 	return nil
 }
 
+// SetPipelineEnabled sets only a live pipeline's enabled flag, unless pre
+// names a version it is not at (*workspace.ErrVersionConflict).
+func (r *Repository) SetPipelineEnabled(ctx context.Context, id workspace.PipelineID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
+	var version int64
+	err := r.DB.QueryRowContext(ctx,
+		`UPDATE pipelines SET enabled = $1, updated_at = $2 WHERE id = $3 AND archived_at IS NULL AND (NOT $4 OR version = $5) RETURNING version`,
+		enabled, at, id, pre.Set(), pre.Version()).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, r.pipelineWriteRefused(ctx, id, pre, `archived_at IS NULL`)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("postgres: set pipeline enabled: %w", err)
+	}
+	return version, nil
+}
+
 // connectionOf is the SQL for the pipelines.connection_id a write stores:
 // the connection the credentials reference (ref, a parameter), when the
 // pipeline's workspace (slug, a column or parameter) has it, else NULL. A

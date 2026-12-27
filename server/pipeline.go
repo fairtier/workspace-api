@@ -213,6 +213,27 @@ func (s *PipelineServer) UpdatePipeline(ctx context.Context, req *connect.Reques
 	}), nil
 }
 
+// SetPipelineEnabled turns a pipeline on or off, and nothing else
+// (workspace.PipelineService.SetPipelineEnabled).
+func (s *PipelineServer) SetPipelineEnabled(ctx context.Context, req *connect.Request[pipelinev1.SetPipelineEnabledRequest]) (*connect.Response[pipelinev1.SetPipelineEnabledResponse], error) {
+	callerID, err := requireCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireID(req.Msg.Id); err != nil {
+		return nil, err
+	}
+	pre, err := requiredVersion(req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.Service.SetPipelineEnabled(ctx, callerID, workspace.PipelineID(req.Msg.Id), req.Msg.Enabled, pre)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&pipelinev1.SetPipelineEnabledResponse{Pipeline: s.detailToPB(result)}), nil
+}
+
 func (s *PipelineServer) DeletePipeline(ctx context.Context, req *connect.Request[pipelinev1.DeletePipelineRequest]) (*connect.Response[pipelinev1.DeletePipelineResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {

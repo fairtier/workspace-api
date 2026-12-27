@@ -29,9 +29,10 @@ import (
 // API save. So the schema is the structure of the file, by construction, and
 // the Go code after it only adds what a schema cannot say (whether a named
 // pipeline exists, whether a host is public; definitionSchemaGaps in the
-// tests lists every such rule). `go test ./workspace -run
-// TestDefinitionSchemas_Committed -update` rewrites the copies committed under
-// schemas/, which the test otherwise compares.
+// tests lists every such rule). `make schemas` (the test
+// TestDefinitionSchemas_CommittedCopiesAreCurrent run with
+// UPDATE_DEFINITION_SCHEMAS=1) rewrites the copies committed under schemas/,
+// which the test otherwise compares.
 
 // DefinitionKind is one kind of definition file.
 type DefinitionKind string

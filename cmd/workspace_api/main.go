@@ -451,12 +451,27 @@ func run() error {
 	// spend the same budget wherever they call (docs/mcp.md § Rate limits).
 	tokenLimits := loadTokenRateLimits(os.Getenv, logger)
 	machineServer := &server.MachineServer{Service: buildMachineStatus(logger, resolver, repo)}
+	warehouseServer := &server.WarehouseServer{Service: warehouseSvc}
+	// Connections are fully box-local: the consent popup below mints the
+	// grant into THIS database, so CreateConnection redeems it here too.
+	connectionServer := &server.ConnectionServer{
+		Workspaces:   resolver,
+		Fingerprints: readFingerprints,
+		Service: &workspace.ConnectionService{
+			Connections: repo,
+			GoogleOAuth: repo,
+		},
+		Mirror: pipelineMirror,
+		Logger: logger,
+	}
 	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, pipelineSvc.Members, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
 			Pipelines:       pipelineServer,
 			Transformations: transformationServer,
 			Workflows:       workflowServer,
+			Connections:     connectionServer,
+			Warehouses:      warehouseServer,
 			Repos:           boxRepoServer,
 			Notifications:   notificationServer,
 			Dashboards:      dashboardServer,
@@ -479,7 +494,7 @@ func run() error {
 	server.RegisterWorkspacePlane(mux, server.WorkspacePlaneServers{
 		Health:          &server.HealthServer{DB: db, Logger: logger},
 		LakekeeperUsers: &server.LakekeeperUserServer{Service: lakekeeperUserSvc},
-		Warehouses:      &server.WarehouseServer{Service: warehouseSvc},
+		Warehouses:      warehouseServer,
 		Snapshots:       &server.SnapshotServer{Workspaces: resolver, Snapshots: boxCreds, HTTPClient: http.DefaultClient},
 		Pipelines:       pipelineServer,
 		Transformations: transformationServer,
@@ -497,22 +512,11 @@ func run() error {
 		// The failure webhook: an administrator sets the address; failed
 		// runs are POSTed to it from here (alertWebhookSvc above).
 		AlertWebhooks: &server.AlertWebhookServer{Service: alertWebhookSvc, Fingerprints: readFingerprints},
-		// Connections are fully box-local: the consent popup below mints the
-		// grant into THIS database, so CreateConnection redeems it here too.
-		Connections: &server.ConnectionServer{
-			Workspaces:   resolver,
-			Fingerprints: readFingerprints,
-			Service: &workspace.ConnectionService{
-				Connections: repo,
-				GoogleOAuth: repo,
-			},
-			Mirror: pipelineMirror,
-			Logger: logger,
-		},
-		AccessTokens: accessTokenServer,
-		Dashboards:   dashboardServer,
-		Audit:        auditServer,
-		Machine:      machineServer,
+		Connections:   connectionServer,
+		AccessTokens:  accessTokenServer,
+		Dashboards:    dashboardServer,
+		Audit:         auditServer,
+		Machine:       machineServer,
 		// The same directory PurgePipeline asks, so the Console offers an
 		// administrator action exactly to the people allowed it.
 		Members: &server.MemberServer{Service: &workspace.MemberService{Workspaces: resolver, Members: pipelineSvc.Members, Logger: logger}},

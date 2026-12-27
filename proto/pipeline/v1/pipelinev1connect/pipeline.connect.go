@@ -45,6 +45,9 @@ const (
 	// PipelineServiceUpdatePipelineProcedure is the fully-qualified name of the PipelineService's
 	// UpdatePipeline RPC.
 	PipelineServiceUpdatePipelineProcedure = "/pipeline.v1.PipelineService/UpdatePipeline"
+	// PipelineServiceSetPipelineEnabledProcedure is the fully-qualified name of the PipelineService's
+	// SetPipelineEnabled RPC.
+	PipelineServiceSetPipelineEnabledProcedure = "/pipeline.v1.PipelineService/SetPipelineEnabled"
 	// PipelineServiceDeletePipelineProcedure is the fully-qualified name of the PipelineService's
 	// DeletePipeline RPC.
 	PipelineServiceDeletePipelineProcedure = "/pipeline.v1.PipelineService/DeletePipeline"
@@ -102,6 +105,15 @@ type PipelineServiceClient interface {
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)
+	// SetPipelineEnabled turns a pipeline's schedule on or off without
+	// resending its definition: nothing else is checked or changed, so it
+	// works on a pipeline whose stored definition a full UpdatePipeline would
+	// now refuse (a display name saved before a rule existed). Same
+	// authorization as UpdatePipeline; an agent may disable but never enable
+	// (PERMISSION_DENIED). A disabled pipeline keeps its definition and
+	// history, and a person's TriggerPipeline still runs it. Since
+	// workspace-api 0.88.0.
+	SetPipelineEnabled(context.Context, *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error)
 	// DeletePipeline archives a pipeline: it stops running, its files leave
 	// the workspace's pipelines repository, and its slug and display name are
 	// free for a new pipeline. The pipeline stays readable by id with its run
@@ -213,6 +225,12 @@ func NewPipelineServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(pipelineServiceMethods.ByName("UpdatePipeline")),
 			connect.WithClientOptions(opts...),
 		),
+		setPipelineEnabled: connect.NewClient[v1.SetPipelineEnabledRequest, v1.SetPipelineEnabledResponse](
+			httpClient,
+			baseURL+PipelineServiceSetPipelineEnabledProcedure,
+			connect.WithSchema(pipelineServiceMethods.ByName("SetPipelineEnabled")),
+			connect.WithClientOptions(opts...),
+		),
 		deletePipeline: connect.NewClient[v1.DeletePipelineRequest, v1.DeletePipelineResponse](
 			httpClient,
 			baseURL+PipelineServiceDeletePipelineProcedure,
@@ -306,6 +324,7 @@ type pipelineServiceClient struct {
 	listPipelines          *connect.Client[v1.ListPipelinesRequest, v1.ListPipelinesResponse]
 	getPipeline            *connect.Client[v1.GetPipelineRequest, v1.GetPipelineResponse]
 	updatePipeline         *connect.Client[v1.UpdatePipelineRequest, v1.UpdatePipelineResponse]
+	setPipelineEnabled     *connect.Client[v1.SetPipelineEnabledRequest, v1.SetPipelineEnabledResponse]
 	deletePipeline         *connect.Client[v1.DeletePipelineRequest, v1.DeletePipelineResponse]
 	listPipelineDependants *connect.Client[v1.ListPipelineDependantsRequest, v1.ListPipelineDependantsResponse]
 	purgePipeline          *connect.Client[v1.PurgePipelineRequest, v1.PurgePipelineResponse]
@@ -340,6 +359,11 @@ func (c *pipelineServiceClient) GetPipeline(ctx context.Context, req *connect.Re
 // UpdatePipeline calls pipeline.v1.PipelineService.UpdatePipeline.
 func (c *pipelineServiceClient) UpdatePipeline(ctx context.Context, req *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error) {
 	return c.updatePipeline.CallUnary(ctx, req)
+}
+
+// SetPipelineEnabled calls pipeline.v1.PipelineService.SetPipelineEnabled.
+func (c *pipelineServiceClient) SetPipelineEnabled(ctx context.Context, req *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error) {
+	return c.setPipelineEnabled.CallUnary(ctx, req)
 }
 
 // DeletePipeline calls pipeline.v1.PipelineService.DeletePipeline.
@@ -425,6 +449,15 @@ type PipelineServiceHandler interface {
 	GetPipeline(context.Context, *connect.Request[v1.GetPipelineRequest]) (*connect.Response[v1.GetPipelineResponse], error)
 	// UpdatePipeline modifies an existing pipeline's configuration.
 	UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error)
+	// SetPipelineEnabled turns a pipeline's schedule on or off without
+	// resending its definition: nothing else is checked or changed, so it
+	// works on a pipeline whose stored definition a full UpdatePipeline would
+	// now refuse (a display name saved before a rule existed). Same
+	// authorization as UpdatePipeline; an agent may disable but never enable
+	// (PERMISSION_DENIED). A disabled pipeline keeps its definition and
+	// history, and a person's TriggerPipeline still runs it. Since
+	// workspace-api 0.88.0.
+	SetPipelineEnabled(context.Context, *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error)
 	// DeletePipeline archives a pipeline: it stops running, its files leave
 	// the workspace's pipelines repository, and its slug and display name are
 	// free for a new pipeline. The pipeline stays readable by id with its run
@@ -532,6 +565,12 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 		connect.WithSchema(pipelineServiceMethods.ByName("UpdatePipeline")),
 		connect.WithHandlerOptions(opts...),
 	)
+	pipelineServiceSetPipelineEnabledHandler := connect.NewUnaryHandler(
+		PipelineServiceSetPipelineEnabledProcedure,
+		svc.SetPipelineEnabled,
+		connect.WithSchema(pipelineServiceMethods.ByName("SetPipelineEnabled")),
+		connect.WithHandlerOptions(opts...),
+	)
 	pipelineServiceDeletePipelineHandler := connect.NewUnaryHandler(
 		PipelineServiceDeletePipelineProcedure,
 		svc.DeletePipeline,
@@ -626,6 +665,8 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 			pipelineServiceGetPipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceUpdatePipelineProcedure:
 			pipelineServiceUpdatePipelineHandler.ServeHTTP(w, r)
+		case PipelineServiceSetPipelineEnabledProcedure:
+			pipelineServiceSetPipelineEnabledHandler.ServeHTTP(w, r)
 		case PipelineServiceDeletePipelineProcedure:
 			pipelineServiceDeletePipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceListPipelineDependantsProcedure:
@@ -677,6 +718,10 @@ func (UnimplementedPipelineServiceHandler) GetPipeline(context.Context, *connect
 
 func (UnimplementedPipelineServiceHandler) UpdatePipeline(context.Context, *connect.Request[v1.UpdatePipelineRequest]) (*connect.Response[v1.UpdatePipelineResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.UpdatePipeline is not implemented"))
+}
+
+func (UnimplementedPipelineServiceHandler) SetPipelineEnabled(context.Context, *connect.Request[v1.SetPipelineEnabledRequest]) (*connect.Response[v1.SetPipelineEnabledResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.SetPipelineEnabled is not implemented"))
 }
 
 func (UnimplementedPipelineServiceHandler) DeletePipeline(context.Context, *connect.Request[v1.DeletePipelineRequest]) (*connect.Response[v1.DeletePipelineResponse], error) {

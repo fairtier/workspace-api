@@ -39,6 +39,8 @@ A workspace, as the tools describe it to the agent:
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause; how many of its steps had warnings (`last_run_warned_steps`, with the first five `last_run_warning_codes`). |
 | `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced, a pipeline step's warnings). |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
+| `list_connections` | read | The connections pipelines use (a Google account today): id, name, slug, type, status, created_at and version. Never a credential, its fingerprint or the granting account's email (`name` is empty while the display name is that email, a connection's default; the slug, which pipeline files name, is shown as it is and a default one is derived from the email). |
+| `list_warehouses` | read | The warehouses (catalogs) the tables live in: id, name, slug, storage `type` (`AWS`, `CLOUDFLARE_R2`, `S3_COMPAT`), `is_default` and version. Never a storage credential or its fingerprint. |
 | `list_repo_files` | read | Files in `transformations` (including the rendered `transformations/*.yaml` and `workflows/*.yaml`), `rill` or `pipelines` (the definition files `pipelines/<name>.yaml`; never a credential file), nested paths included; with `proposal`, the files on that proposal's branch. |
 | `read_repo_file` | read | One file's content and blob sha (files up to 256 KB); for a pipeline's definition file also its pipeline's id and version; with `proposal`, as on that proposal's branch. Credential files (`*.age`) are refused. |
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + its blob sha; for a proposal's file, once a person merged it), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
@@ -162,8 +164,9 @@ alone, so a person's run of the workflow runs that step until the sweep.
 An agent's save is held to the same rule, since a save that leaves a
 resource enabled re-renders its file with `enabled: true` and would undo a
 pushed disable. `update_pipeline`, `update_workflow` (and
-`SetWorkflowEnabled`, and an update of a transformation, which no tool
-makes) that leave `enabled` on are refused when the row is enabled but the
+`SetPipelineEnabled`, which `update_pipeline` with `enabled` alone calls,
+`SetWorkflowEnabled`, and `SetTransformationEnabled` and an update of a
+transformation, which no tool makes) that leave `enabled` on are refused when the row is enabled but the
 file counts as a disable ("…; an agent's save may not leave it enabled: save
 it with enabled false"); the same save with `enabled: false` goes through,
 except over a deleted file, which any save would render again ("a person

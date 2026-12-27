@@ -121,6 +121,10 @@ type TransformationRepository interface {
 	GetTransformationByName(ctx context.Context, customerSlug, name string) (*Transformation, error)
 	ListTransformationsByCustomer(ctx context.Context, customerSlug string) ([]Transformation, error)
 	UpdateTransformation(ctx context.Context, t *Transformation) error
+	// SetTransformationEnabled sets only the enabled flag (and updated_at)
+	// and returns the version it moved to; ErrTransformationNotFound for no
+	// row, *ErrVersionConflict when pre names another version.
+	SetTransformationEnabled(ctx context.Context, id TransformationID, enabled bool, at time.Time, pre Precondition) (int64, error)
 	// DeleteTransformation deletes the row and its run history; one a
 	// workflow step still runs is refused with *ErrInUse.
 	DeleteTransformation(ctx context.Context, id TransformationID, pre Precondition) error

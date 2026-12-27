@@ -145,6 +145,22 @@ func (m *mockTransformationRepo) UpdateTransformation(ctx context.Context, t *wo
 	return nil
 }
 
+// SetTransformationEnabled is mockPipelineRepo.SetPipelineEnabled for a
+// transformation.
+func (m *mockTransformationRepo) SetTransformationEnabled(ctx context.Context, id workspace.TransformationID, enabled bool, at time.Time, pre workspace.Precondition) (int64, error) {
+	t, err := m.GetTransformation(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if err := pre.Check("transformation", t.Version); err != nil {
+		return 0, err
+	}
+	t.Enabled, t.UpdatedAt = enabled, at
+	t.Version++
+	m.remember(t)
+	return t.Version, nil
+}
+
 func (m *mockTransformationRepo) TransformationDependants(ctx context.Context, id workspace.TransformationID) ([]workspace.Dependant, error) {
 	if m.transformationDependantsFn == nil {
 		return nil, nil

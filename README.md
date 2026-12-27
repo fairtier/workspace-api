@@ -805,7 +805,8 @@ client (`OAuthClientService`) and a repository's push mirror
 
 Every update and delete takes an `expected_version`:
 `UpdatePipeline`, `DeletePipeline`, `PurgePipeline`,
-`RestorePipelineVersion`, `UpdateTransformation`, `DeleteTransformation`,
+`RestorePipelineVersion`, `SetPipelineEnabled`, `UpdateTransformation`,
+`SetTransformationEnabled`, `DeleteTransformation`,
 `UpdateWorkflow`, `SetWorkflowEnabled`, `DeleteWorkflow`, `UpdateConnection`,
 `DeleteConnection`, `UpdateWarehouse`, `DeleteWarehouse`, `UpdateUser`,
 `RemoveUser`, `SetOAuthClient`, `DeleteOAuthClient`, `SetPushMirror`,
@@ -914,7 +915,7 @@ read.
 
 **A save answers with what a read shows** (since 0.85.0). Every create and
 update of a pipeline, transformation, workflow or connection (and
-`SetWorkflowEnabled`) answers with the resource read back after the write,
+`SetPipelineEnabled`, `SetTransformationEnabled`, `SetWorkflowEnabled`) answers with the resource read back after the write,
 still under the saves hold, through the same path a Get takes
 (`PipelineService.savedPipeline`, `savedTransformation`, the workflow's
 `reload`, `ConnectionService.savedConnection`): the stored `source_config`
@@ -952,8 +953,13 @@ otherwise:
   update that sends no display name keeps, and so writes, the stored one), a
   rename of a connection or warehouse (their updates check the name only
   when they send one, so a re-authorization or a credential rotation alone
-  keeps it as stored). `SetWorkflowEnabled` changes nothing else and is not
-  held to it. A display name an import is waiting to give a transformation
+  keeps it as stored). `SetPipelineEnabled`, `SetTransformationEnabled`
+  (since 0.88.0) and `SetWorkflowEnabled` write the flag alone and are not
+  held to it, so a resource with such a name can still be turned off and
+  on. The Console's workflow and transformation switches (the
+  transformation one from the Console release that pins 0.88.0) and the MCP
+  `update_pipeline` / `update_workflow` with `enabled` alone use them (an
+  agent may turn one off, never on). A display name an import is waiting to give a transformation
   or workflow once its holder is gone, recorded before 0.87.0 from a padded
   `display_name:`, is dropped instead of applied.
 - **`write_disposition`** empty is stored as `append` on every write path:

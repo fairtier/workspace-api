@@ -9,7 +9,8 @@ option go_package = "github.com/fairtier/workspace-api/proto/pipeline/v1;pipelin
 //
 // User-facing RPCs (require JWT auth, available on public port):
 //   CreatePipeline, ListPipelines, GetPipeline, UpdatePipeline,
-//   DeletePipeline, ListPipelineDependants, TriggerPipeline
+//   SetPipelineEnabled, DeletePipeline, ListPipelineDependants,
+//   TriggerPipeline
 //
 // Worker-facing RPCs (served on the authenticated internal port, not the
 // public one; tenant-bound service tokens):
@@ -33,6 +34,16 @@ service PipelineService {
 
   // UpdatePipeline modifies an existing pipeline's configuration.
   rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse) {}
+
+  // SetPipelineEnabled turns a pipeline's schedule on or off without
+  // resending its definition: nothing else is checked or changed, so it
+  // works on a pipeline whose stored definition a full UpdatePipeline would
+  // now refuse (a display name saved before a rule existed). Same
+  // authorization as UpdatePipeline; an agent may disable but never enable
+  // (PERMISSION_DENIED). A disabled pipeline keeps its definition and
+  // history, and a person's TriggerPipeline still runs it. Since
+  // workspace-api 0.88.0.
+  rpc SetPipelineEnabled(SetPipelineEnabledRequest) returns (SetPipelineEnabledResponse) {}
 
   // DeletePipeline archives a pipeline: it stops running, its files leave
   // the workspace's pipelines repository, and its slug and display name are
@@ -483,6 +494,23 @@ message UpdatePipelineResponse {
   // The pipeline as stored, read back after the write: field for field what
   // GetPipeline by id then answers (since workspace-api 0.85.0; before, parts of it
   // echoed the request or were unset).
+  Pipeline pipeline = 1;
+}
+
+message SetPipelineEnabledRequest {
+  string id = 1;
+  bool enabled = 2;
+  // Required: the version (Pipeline.version) this change was made against.
+  // When the pipeline has changed since, nothing is written and the call
+  // fails with ABORTED and a VersionConflict detail carrying the current
+  // version: read it again and redo the change. Empty is refused with
+  // INVALID_ARGUMENT.
+  string expected_version = 3;
+}
+
+message SetPipelineEnabledResponse {
+  // The pipeline as stored, read back after the write: field for field what
+  // GetPipeline by id then answers.
   Pipeline pipeline = 1;
 }
 

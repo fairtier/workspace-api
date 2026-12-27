@@ -376,6 +376,11 @@ message CreatePipelineRequest {
   // (INVALID_ARGUMENT); a slug the workspace has no connection of is
   // INVALID_ARGUMENT.
   string connection_slug = 11;
+  // Whether the schedule runs. Absent means true; set false to create a
+  // pipeline paused, so a scheduled one never runs before a second write
+  // could disable it. A pipeline an agent creates starts disabled whatever
+  // this says.
+  optional bool enabled = 12;
 }
 
 message CreatePipelineResponse {

@@ -234,6 +234,10 @@ message CreateTransformationRequest {
   // trigger_after_pipeline_id. Given with it, both must name the same
   // pipeline (INVALID_ARGUMENT otherwise).
   string trigger_after_pipeline_slug = 11;
+  // Whether the transformation runs (on its schedule and after its
+  // pipeline). Absent means true; set false to create one paused. One an
+  // agent creates starts disabled whatever this says.
+  optional bool enabled = 12;
 }
 
 message CreateTransformationResponse {

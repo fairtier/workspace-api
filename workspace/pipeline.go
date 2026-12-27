@@ -89,6 +89,10 @@ type Pipeline struct {
 	// update attaches (the API's connection_slug), in place of credentials
 	// naming it by id (attachConnectionByName).
 	AttachConnection string
+	// CreateDisabled is transient: CreatePipeline starts the pipeline
+	// disabled (the API's enabled: false on create). Without it a person's
+	// pipeline starts enabled; an agent's starts disabled either way.
+	CreateDisabled bool
 	// fileConnection is transient: the connection: line of the file the
 	// pipeline was read from (pipelineFromFile).
 	fileConnection string
@@ -388,8 +392,9 @@ func (s *PipelineService) CreatePipeline(ctx context.Context, callerID core.User
 	if p.WriteDisposition == "" {
 		p.WriteDisposition = "append"
 	}
-	// An agent's pipeline starts disabled (agentcall.go).
-	p.Enabled = !IsAgentCall(ctx)
+	// An agent's pipeline starts disabled (agentcall.go), and so does one
+	// the caller asks for disabled.
+	p.Enabled = !IsAgentCall(ctx) && !p.CreateDisabled
 
 	// Check and write under one lock with transformation saves, so that a
 	// dataset and a schema of the same name can't both pass.

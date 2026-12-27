@@ -495,8 +495,12 @@ type CreateTransformationRequest struct {
 	// trigger_after_pipeline_id. Given with it, both must name the same
 	// pipeline (INVALID_ARGUMENT otherwise).
 	TriggerAfterPipelineSlug string `protobuf:"bytes,11,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Whether the transformation runs (on its schedule and after its
+	// pipeline). Absent means true; set false to create one paused. One an
+	// agent creates starts disabled whatever this says.
+	Enabled       *bool `protobuf:"varint,12,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTransformationRequest) Reset() {
@@ -604,6 +608,13 @@ func (x *CreateTransformationRequest) GetTriggerAfterPipelineSlug() string {
 		return x.TriggerAfterPipelineSlug
 	}
 	return ""
+}
+
+func (x *CreateTransformationRequest) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
 }
 
 type CreateTransformationResponse struct {
@@ -1844,7 +1855,7 @@ const file_transformation_proto_rawDesc = "" +
 	"\rmodel_results\x18\v \x01(\tR\fmodelResults\x12#\n" +
 	"\rerror_message\x18\f \x01(\tR\ferrorMessage\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\r \x01(\tR\tcreatedAt\"\x9f\x03\n" +
+	"created_at\x18\r \x01(\tR\tcreatedAt\"\xca\x03\n" +
 	"\x1bCreateTransformationRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
 	"\brepo_url\x18\x02 \x01(\tR\arepoUrl\x12\x19\n" +
@@ -1857,7 +1868,10 @@ const file_transformation_proto_rawDesc = "" +
 	"\fdisplay_name\x18\t \x01(\tR\vdisplayName\x12\x12\n" +
 	"\x04slug\x18\n" +
 	" \x01(\tR\x04slug\x12=\n" +
-	"\x1btrigger_after_pipeline_slug\x18\v \x01(\tR\x18triggerAfterPipelineSlug\"i\n" +
+	"\x1btrigger_after_pipeline_slug\x18\v \x01(\tR\x18triggerAfterPipelineSlug\x12\x1d\n" +
+	"\aenabled\x18\f \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
+	"\n" +
+	"\b_enabled\"i\n" +
 	"\x1cCreateTransformationResponse\x12I\n" +
 	"\x0etransformation\x18\x01 \x01(\v2!.transformation.v1.TransformationR\x0etransformation\"\x1c\n" +
 	"\x1aListTransformationsRequest\"j\n" +
@@ -2034,6 +2048,7 @@ func file_transformation_proto_init() {
 	if File_transformation_proto != nil {
 		return
 	}
+	file_transformation_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

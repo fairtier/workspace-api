@@ -907,6 +907,11 @@ Per resource, what this adds:
   (`connection_id`, `connection_slug`). Create and update take
   `connection_slug` to attach a connection by name, as a file does; not
   together with `source_credentials` or `clear_credentials`.
+- **Pipelines and transformations**: create takes an optional `enabled`
+  (absent means enabled, as before), so a client can create one paused
+  instead of disabling it with a second write, between which a scheduled
+  pipeline could already run. One an agent creates starts disabled either
+  way. Workflows already had it.
 - **Workflows**: a step may name its target by `ref_slug` instead of
   `ref_id`; given both, they must name the same one.
 - **Connections**: `UpdateConnection` with `google_grant_id` re-authorizes

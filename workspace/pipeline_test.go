@@ -267,6 +267,35 @@ func TestPipelineService_CreatePipeline(t *testing.T) {
 		}
 	})
 
+	t.Run("created disabled when asked", func(t *testing.T) {
+		var created *workspace.Pipeline
+		svc := &workspace.PipelineService{
+			Workspaces: &mockCustomerReader{
+				getByUserIDFn: func(context.Context, core.UserID) (*workspace.Workspace, error) {
+					return &workspace.Workspace{Slug: "acme"}, nil
+				},
+			},
+			Pipelines: &mockPipelineRepo{
+				createPipelineFn: func(_ context.Context, p *workspace.Pipeline) error {
+					created = p
+					return nil
+				},
+			},
+			Logger: slog.Default(),
+		}
+		p := &workspace.Pipeline{
+			Name: "test", DisplayName: "test", SourceType: "sql_database", DatasetName: "d",
+			Schedule: "0 * * * *", CreateDisabled: true,
+			SourceCredentials: json.RawMessage(`{"connection_string":"postgres://u:p@localhost/db"}`),
+		}
+		if _, err := svc.CreatePipeline(context.Background(), "user-1", p); err != nil {
+			t.Fatalf("CreatePipeline() error = %v", err)
+		}
+		if created.Enabled {
+			t.Error("Enabled = true, want false: the create asked for a disabled pipeline")
+		}
+	})
+
 	t.Run("preserves explicit write_disposition", func(t *testing.T) {
 		var created *workspace.Pipeline
 
@@ -1648,6 +1677,13 @@ func TestPipelineService_AgentStartsNoDataFlow(t *testing.T) {
 	agent := workspace.ContextWithAgentCall(context.Background())
 	var refused *workspace.ErrAgentMayNotStart
 
+	var created *workspace.Pipeline
+	svc.Pipelines.(*mockPipelineRepo).createPipelineFn = func(_ context.Context, p *workspace.Pipeline) error { created = p; return nil }
+	if _, err := svc.CreatePipeline(agent, "user-1", &workspace.Pipeline{
+		Name: "a", DisplayName: "a", SourceType: "rest_api", DatasetName: "d2", SourceConfig: disabled.SourceConfig,
+	}); err != nil || created == nil || created.Enabled {
+		t.Fatalf("agent create: %v, enabled %v (want false)", err, created != nil && created.Enabled)
+	}
 	if _, err := svc.TriggerPipeline(agent, "user-1", "pipe-1"); !errors.As(err, &refused) {
 		t.Errorf("agent runs disabled: err = %v", err)
 	}

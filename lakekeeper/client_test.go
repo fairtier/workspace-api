@@ -946,8 +946,10 @@ func TestSTSEndpointRefusesRole(t *testing.T) {
 // AWS may have an STS endpoint of its own together with a role; an endpoint
 // without vending would be dropped, so it is refused.
 func TestSTSEndpointRules(t *testing.T) {
-	aws := core.S3Config{Bucket: "b", StorageProvider: "aws", CredentialDelegationMode: "vended",
-		STSEndpoint: "https://sts.eu-central-1.amazonaws.com", AssumeRoleARN: "arn:aws:iam::1:role/r"}
+	aws := core.S3Config{
+		Bucket: "b", StorageProvider: "aws", CredentialDelegationMode: "vended",
+		STSEndpoint: "https://sts.eu-central-1.amazonaws.com", AssumeRoleARN: "arn:aws:iam::1:role/r",
+	}
 	if _, _, err := buildStorageConfig(aws); err != nil {
 		t.Errorf("aws with endpoint and role: %v", err)
 	}

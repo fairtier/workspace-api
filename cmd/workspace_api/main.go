@@ -581,7 +581,7 @@ func run() error {
 	// A source test carries a credential and belongs to nobody once it is
 	// answered, so it is swept like an abandoned OAuth grant rather than left
 	// to accumulate.
-	// Service accounts made before 0.97 issue week-long tokens: shorten
+	// Service accounts made before 0.98 issue week-long tokens: shorten
 	// them once, retrying while Casdoor is not up yet.
 	go lakekeeperUserSvc.ConvergeTokenLifetimesOnce(ctx, ws, time.Minute)
 	go workspace.SweepExpiredSourceTests(ctx, repo, loadDurationEnv("SOURCE_TEST_SWEEP_INTERVAL", 15*time.Minute), logger)

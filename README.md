@@ -1053,7 +1053,7 @@ Per resource, what this adds:
   (role and warehouse in place; the client and its secret stay), the
   account's `client_id` and `version` in every read, `expected_version` on
   `RemoveUser`. A person's act only, never an access token's, like the rest
-  of the service, and since 0.97.0 an administrator's. See § "Catalog service accounts" below for the name rule
+  of the service, and since 0.98.0 an administrator's. See § "Catalog service accounts" below for the name rule
   and `RotateUserSecret`.
 
 ### Catalog service accounts
@@ -1098,7 +1098,7 @@ untouched; the version moves.
   the way), the account holds a secret nobody saw: rotate again.
 - **Who may.** A workspace administrator, as for every change below.
 
-**Who may change them.** Since 0.97.0 `AddUser`, `UpdateUser`, `RemoveUser`
+**Who may change them.** Since 0.98.0 `AddUser`, `UpdateUser`, `RemoveUser`
 and `RotateUserSecret` are administrator-only (§ "Workspace administrators":
 the same `LookupRole` as the access-token administrator RPCs, so the Console
 offers them exactly to `ROLE_ADMIN`). A member is refused with
@@ -1117,14 +1117,14 @@ credentials.
 **Token lifetime.** A service account's application issues access tokens
 that live one hour (`core.ServiceAccountTokenHours`, Casdoor's
 `expireInHours`); the client-credentials answer carries `expires_in` and no
-refresh token. Accounts made before 0.97.0 issued seven-day tokens: on start,
+refresh token. Accounts made before 0.98.0 issued seven-day tokens: on start,
 workspace-api sets every `lk-<slug>-*` application whose lifetime is
 anything else to one hour, and retries each minute until one pass succeeds.
 The update names that column and sends only the application's key and the
 lifetime: Casdoor 4.29 also stores every other field a body carries, so the
 application as read would write back a secret a concurrent rotation had just
 replaced. The secret, client, role and version stay. Tokens issued before keep their own expiry,
-so the seven-day window closes a week after the first start of 0.97.0.
+so the seven-day window closes a week after the first start of 0.98.0.
 
 The holder fetches a new token when one expires. The clients that take a
 client id and secret for an Iceberg REST catalog do that themselves: the

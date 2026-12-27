@@ -8,11 +8,11 @@ option go_package = "github.com/fairtier/workspace-api/proto/lakekeeper_user/v1;
 // account is backed by a Casdoor OIDC application and granted access to the
 // customer's Lakekeeper warehouse. All RPCs require a person's sign-in (never
 // an access token). Any member may read (ListUsers, GetUser: never a
-// secret); since workspace-api 0.97.0 only a workspace administrator may add,
+// secret); since workspace-api 0.98.0 only a workspace administrator may add,
 // update, remove or rotate one (the role MemberService.WhoAmI reports), and
 // anyone else is refused with PERMISSION_DENIED (UNAVAILABLE when the
 // workspace cannot ask its member directory). A service account's access
-// tokens live one hour (since 0.97.0; seven days before): its holder uses the
+// tokens live one hour (since 0.98.0; seven days before): its holder uses the
 // client_credentials grant and fetches a new one when one expires.
 service LakekeeperUserService {
   // AddUser creates a new data platform service account with the specified role

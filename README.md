@@ -29,9 +29,14 @@ services that run against a single data workspace:
   workspace — including creating and changing pipelines, whose credentials
   stay a person's to enter — with a handful of playbook prompts (diagnose failures, build a
   workflow, profile a table, review a transformation), authenticated by
-  revocable workspace access tokens. The same tokens, with the
-  `workspace:manage` scope, let a script, CI or an IaC tool call the
-  ConnectRPC API. Off by default; see [docs/mcp.md](./docs/mcp.md).
+  revocable workspace access tokens. Off by default; see
+  [docs/mcp.md](./docs/mcp.md).
+- **Access tokens** — the same tokens, with the `workspace:manage` scope, let
+  a script, CI or an IaC tool (the Terraform provider) call the ConnectRPC
+  API. A switch of their own (`ACCESS_TOKENS_ENABLED`), so a workspace
+  without MCP has them too; MCP turns them on as well, since `/mcp`
+  authenticates with them. Off by default; see
+  [docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp).
 - **Health** — an unauthenticated `workspace_health.v1.HealthService`
   alongside the plain HTTP `/healthz` and `/readyz` probes.
 
@@ -93,7 +98,8 @@ outside the host.** The internal port authenticates its callers, but it exists
 for co-located workers and should not be published. Its requests must carry a
 token of the worker's own Casdoor application (`INTERNAL_WORKER_APP`), which may
 call every procedure there, or of the maintenance job's
-(`INTERNAL_MAINTENANCE_APP`), which may send its run report and nothing else;
+(`INTERNAL_MAINTENANCE_APP`), which may send its run report and nothing else
+(and the run report is its alone: the worker's application may not send it);
 any other application is refused (`PERMISSION_DENIED`). Both
 ports read at most 8 MiB per ConnectRPC request; file uploads stream over plain
 HTTP under their own `FILEDROP_MAX_BYTES`.
@@ -125,8 +131,9 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `BOX_SNAPSHOT_TOKEN` | | Token for the snapshot sidecar. |
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts on every procedure (the maintenance job's, below, gets its run report alone). Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
-| `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. The worker's application may still send the report, **deprecated since 0.75.0**: each such report is logged as a warning ("deprecated: the maintenance run report was sent with the worker's Casdoor application"), so a job still using the worker's client keeps reporting while it moves to its own. That permission is removed in a later release once both hold: the GitOps tree every supported machine pins gives the job its own client (workspace-gitops from commit `97499a6`, PR #127, on: the CronJob reads `iceberg-maintenance-oidc`), and no machine has logged the warning for a release. A self-hosted tree older than that must move the job to its own client before upgrading past the removal. |
-| `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp` and the access-token API it authenticates with, and lets the ConnectRPC API accept `workspace:manage` access tokens ([docs/mcp.md](./docs/mcp.md#tokens-for-the-api-workspacemanage)). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
+| `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only, and that procedure is its alone. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. Since 0.89.0 the worker's application may no longer send the report (`PERMISSION_DENIED`; 0.75.0–0.88.x took it and logged "deprecated: the maintenance run report was sent with the worker's Casdoor application"). So a job that reports with the worker's client — iceberg-maintenance 0.14.0 or later (the first that reports) under a GitOps tree before workspace-gitops `97499a6` (PR #127), whose CronJob gives it `dlt-worker-oidc` — has its reports refused (they wait in the job's outbox and are retried with each run); its catalog work is unaffected. Move the job to its own client (the tree from `97499a6` on reads `iceberg-maintenance-oidc`) before upgrading. Images before 0.14.0 send no report. |
+| `ACCESS_TOKENS_ENABLED` | | `true` serves the access-token API (`access_token.v1.AccessTokenService`) and lets the ConnectRPC API accept `workspace:manage` access tokens, for scripts, CI and the Terraform provider, with or without MCP ([docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp)). The bootstrap document says so in `capabilities.access_tokens`. Off by default; `MCP_ENABLED=true` turns it on whatever this says. Since 0.89.0. |
+| `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp`, and with it the access-token API it authenticates with (as `ACCESS_TOKENS_ENABLED=true`). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
 | `MCP_OAUTH_INTROSPECTION_CLIENT_ID`, `MCP_OAUTH_INTROSPECTION_CLIENT_SECRET`, `MCP_OAUTH_INTROSPECTION_URL` | | A Casdoor client pair (tagged `dcr`, signing with the same cert as the allowed clients) and the introspection endpoint with which `/mcp` confirms OAuth access tokens. Both credentials set, with `MCP_OAUTH_ALLOWED_CLIENTS`, turns on OAuth sign-in for hosted MCP clients such as claude.ai; see [docs/mcp.md](./docs/mcp.md#oauth-sign-in-claudeai-and-other-hosted-clients). |
@@ -778,7 +785,8 @@ caller's subject, display name and email, from Casdoor, or from the
 sign-in's own claims when Casdoor does not list them or did not answer.
 
 `MemberService` is served on every workspace, with or without `MCP_ENABLED`
-(`ListAccessTokens.can_administer`, the older signal, exists only with it,
+(`ListAccessTokens.can_administer`, the older signal, exists only while the
+access-token API is served,
 and answers `false` during an outage). It takes a person's sign-in only: a
 workspace access token is refused (`PERMISSION_DENIED`), because no
 administrator-only RPC accepts one, so a token has no role to ask about. No
@@ -1411,6 +1419,17 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.89.0 (access tokens served without MCP, `ACCESS_TOKENS_ENABLED` and
+`capabilities.access_tokens`; the maintenance run report refused to the
+worker's application) adds no migration: rolling back to 0.88.x is the older
+binary alone. That binary ignores `ACCESS_TOKENS_ENABLED`, so on a workspace
+with MCP off it serves no token API and refuses every token again (the tokens
+stay in the database and work again on the way back up); with MCP on nothing
+changes. A Console 0.43.0 or later reading the older binary's bootstrap
+document finds no `access_tokens` and falls back to `capabilities.mcp`, as the
+older binary serves tokens exactly then. The older binary also takes the
+worker's maintenance report again, logged as deprecated.
 
 0.84.0 (workflow failures and every success announced once per run)
 adds migration 000030, which adds the nullable `failure_announced_at` to

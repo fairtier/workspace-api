@@ -253,3 +253,24 @@ func TestBootstrapAdvertisesMCPOAuth(t *testing.T) {
 		t.Errorf("OAuth not advertised with its clients: %s", encoded)
 	}
 }
+
+// The token capability is an explicit false until the wiring says the token
+// service is served, independent of MCP.
+func TestBootstrapAdvertisesAccessTokens(t *testing.T) {
+	doc := BootstrapFromWorkspace(&workspace.Workspace{Slug: "acme"}, "console", false, false)
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"access_tokens":false`) {
+		t.Errorf("capabilities.access_tokens missing, want an explicit false: %s", encoded)
+	}
+	doc.AdvertiseAccessTokens()
+	encoded, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"access_tokens":true`) || !strings.Contains(string(encoded), `"mcp":false`) {
+		t.Errorf("tokens without MCP not advertised as such: %s", encoded)
+	}
+}

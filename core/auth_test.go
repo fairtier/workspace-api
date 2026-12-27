@@ -962,8 +962,9 @@ func TestRequireInternalApp(t *testing.T) {
 	}
 }
 
-// TestRequireInternalApps: the worker reaches every procedure, another listed
-// application only its own, an unlisted one none. The procedure is the one
+// TestRequireInternalApps: the worker reaches every procedure but those
+// listed for another application, which reaches only its own; an unlisted
+// application reaches none. The procedure is the one
 // the handler serves, not anything the caller says.
 func TestRequireInternalApps(t *testing.T) {
 	boxJWKS, signBox := testJWKS(t)
@@ -992,7 +993,7 @@ func TestRequireInternalApps(t *testing.T) {
 		procedure, sub string
 		ok             bool
 	}{
-		{"/t.v1.S/Report", "admin/dlt-worker", true},
+		{"/t.v1.S/Report", "admin/dlt-worker", false},
 		{"/t.v1.S/Configs", "admin/dlt-worker", true},
 		{"/t.v1.S/Report", "admin/iceberg-maintenance", true},
 		{"/t.v1.S/Configs", "admin/iceberg-maintenance", false},

@@ -464,7 +464,10 @@ func run() error {
 		Mirror: pipelineMirror,
 		Logger: logger,
 	}
-	accessTokenServer, mountMCP := buildMCP(mcpCfg, logger, ws, resolver, repo, pipelineSvc.Members, userAuth,
+	// Access tokens are a workspace capability of their own
+	// (ACCESS_TOKENS_ENABLED), and MCP needs them: served when either is on.
+	accessTokenServer := buildAccessTokens(loadAccessTokensConfig(os.Getenv), mcpCfg, logger, ws, resolver, repo, pipelineSvc.Members)
+	mountMCP := buildMCP(mcpCfg, logger, ws, accessTokenServer, userAuth,
 		mcpserver.Backends{
 			Query:           mcpQuery,
 			Pipelines:       pipelineServer,
@@ -484,8 +487,9 @@ func run() error {
 	go logAgentSQLMode(ctx, mcpCfg, logger, mcpQuery, ws)
 	// The public ConnectRPC services take a person's sign-in, or an access
 	// token with the workspace:manage scope on the RPCs such a token may
-	// call (server.NewWorkspaceAuthInterceptor). Without MCP_ENABLED there
-	// is no token service, and every access token is refused.
+	// call (server.NewWorkspaceAuthInterceptor). Without the token service
+	// (neither ACCESS_TOKENS_ENABLED nor MCP_ENABLED) every access token is
+	// refused.
 	// The audit interceptor runs after authentication: it records who.
 	authOpts := connectHandlerOptions(otelInterceptor, server.NewWorkspaceAuthInterceptor(userAuth, apiTokens(accessTokenServer), tokenLimits),
 		server.NewAuditInterceptor(auditRecorder))
@@ -527,6 +531,7 @@ func run() error {
 	server.RegisterWorkspacePlainHTTP(mux, logger, userAuth, db, resolver, repo, repo, fileDropSvc, googleOAuth, firstCORSOrigin(), auditRecorder)
 	// The pre-authentication discovery document.
 	bootstrap := server.BootstrapFromWorkspace(ws, clientID, fileDropSvc != nil, googleOAuth != nil)
+	advertiseAccessTokens(bootstrap, accessTokenServer)
 	mcpCfg.advertise(bootstrap, ws)
 	server.RegisterWorkspaceBootstrap(mux, logger, bootstrap)
 
@@ -641,7 +646,8 @@ func drainAlerts(logger *slog.Logger, q *workspace.AlertQueue) {
 }
 
 // apiTokens is what verifies access tokens on the ConnectRPC services: the
-// token service when MCP_ENABLED built one, else nil, which refuses them all.
+// token service when buildAccessTokens built one, else nil, which refuses them
+// all.
 // An untyped nil, so the interceptor's nil check sees it.
 func apiTokens(s *server.AccessTokenServer) server.AccessTokenAuthenticator {
 	if s == nil {
@@ -1079,45 +1085,20 @@ func buildInternalOpts(_ context.Context, logger *slog.Logger, ws *workspace.Wor
 		otelInterceptor,
 		core.NewInternalAuthInterceptor(jwks, boxTrust, logger),
 		core.RequireInternalApps(worker, others),
-		warnWorkerMaintenanceReport(worker, logger),
 	), nil
-}
-
-// warnWorkerMaintenanceReport logs, as deprecated, every maintenance run
-// report sent with the worker's application. internalApps still lets the
-// worker send it, for a GitOps tree from before the maintenance job got its
-// own client; README § "Configuration" (INTERNAL_MAINTENANCE_APP) says when
-// that ends. The line is how an operator finds a machine still on the old
-// tree.
-func warnWorkerMaintenanceReport(worker string, logger *slog.Logger) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			if req.Spec().Procedure == machinev1connect.MaintenanceReportServiceReportMaintenanceRunProcedure &&
-				core.InternalCallerFromContext(ctx).App == worker {
-				logger.WarnContext(ctx, "deprecated: the maintenance run report was sent with the worker's Casdoor application; "+
-					"give the iceberg-maintenance job its own (INTERNAL_MAINTENANCE_APP). A later release refuses it",
-					"app", worker, "procedure", req.Spec().Procedure)
-			}
-			return next(ctx, req)
-		}
-	}
 }
 
 // defaultInternalMaintenanceApp is the box Casdoor application of the
 // nightly iceberg-maintenance job, as the workspace's GitOps tree names it.
 const defaultInternalMaintenanceApp = "iceberg-maintenance"
 
-// internalApps is who may call the internal API, and what: the worker's
-// application every procedure, the maintenance job's (INTERNAL_MAINTENANCE_APP,
-// default "iceberg-maintenance") its run report and nothing else. The job
-// needs no more, and a token of it that reached the worker RPCs would read
-// every pipeline credential.
-//
-// The worker keeps the run report too, deprecated: a job that still reports
-// with the worker's client (the GitOps tree before the job got its own) goes
-// on being taken while a machine moves over, and each such report is logged
-// (warnWorkerMaintenanceReport). When it goes: README § "Configuration",
-// INTERNAL_MAINTENANCE_APP.
+// internalApps is who may call the internal API, and what: the maintenance
+// job's application (INTERNAL_MAINTENANCE_APP, default "iceberg-maintenance")
+// its run report and nothing else, and the worker's every other procedure.
+// The job needs no more, and a token of it that reached the worker RPCs
+// would read every pipeline credential. The report is the job's alone
+// (core.RequireInternalApps): since 0.89.0 the worker's client may no longer
+// send it (README § "Configuration", INTERNAL_MAINTENANCE_APP).
 func internalApps(getenv func(string) string) (string, map[string][]string, error) {
 	worker := internalWorkerApp(getenv)
 	maintenance := cmp.Or(strings.TrimSpace(getenv("INTERNAL_MAINTENANCE_APP")), defaultInternalMaintenanceApp)

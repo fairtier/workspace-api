@@ -487,7 +487,8 @@ of every run, whether it succeeded, finished with failed operations
 (`partial`) or stopped early (`failed`), the job sends
 `machine.v1.MaintenanceReportService/ReportMaintenanceRun` to the internal
 port with a token of its own Casdoor client (`INTERNAL_MAINTENANCE_APP`,
-admitted there to this one RPC; the worker's is also taken), and keeps a report it could not
+admitted there to this one RPC, which is its alone: since 0.89.0 the worker's
+client is refused it), and keeps a report it could not
 deliver to send with the next run. The API binds the report to the
 workspace of that token, checks its shape, cuts and redacts its error
 messages, stores it by its run id (a resend replaces it) and keeps the
@@ -529,7 +530,7 @@ Those stay with the person who operates the machine.
 
 | Variable | Purpose |
 | --- | --- |
-| `MCP_ENABLED` | `true` serves `/mcp`, its OAuth protected-resource metadata, and `access_token.v1.AccessTokenService`, and lets the ConnectRPC API accept [`workspace:manage` tokens](#tokens-for-the-api-workspacemanage). Anything else (the default) serves none of them and refuses every access token. |
+| `MCP_ENABLED` | `true` serves `/mcp` and its OAuth protected-resource metadata, and turns on the [access tokens](#access-tokens) it authenticates with (`access_token.v1.AccessTokenService`, and [`workspace:manage` tokens](#tokens-for-the-api-workspacemanage) on the ConnectRPC API), whatever `ACCESS_TOKENS_ENABLED` says. Anything else (the default) serves no `/mcp`; tokens then follow `ACCESS_TOKENS_ENABLED` alone ([without MCP](#access-tokens-without-mcp)). |
 | `WORKSPACE_API_URL` | This API's public base URL. The MCP resource identifier is `<url>/mcp`. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `WORKSPACE_DUCKFLIGHT_READONLY_AUTH_TOKEN` | Optional. A DuckFlight token listed in DuckFlight's `AUTH_READONLY_TOKENS`; agent SQL is sent with it. Without it, agent SQL uses `WORKSPACE_DUCKFLIGHT_AUTH_TOKEN` restricted by the read-only request header. See [read-only SQL](#read-only-sql). |
 | `MCP_REQUIRE_READONLY_ENGINE` | Unset (the default) or `true`: agent SQL is refused when DuckFlight cannot give it a read-only session. `false`: it falls back to the read-write engine behind the lexical guard alone. Leave it unset; `false` exists only for a DuckFlight that predates read-only sessions. Before 0.44.1 the fallback was the default. |
@@ -551,8 +552,8 @@ belong to, `AUTH_JWKS_URL` verifies their signature, and
 `CORS_ALLOWED_ORIGINS` is the allowlist for browser `Origin`s.
 
 While it is enabled, the unauthenticated bootstrap document
-(`/.well-known/fairtier-workspace`) says so: `capabilities.mcp` is `true` and
-`mcp_url` is the endpoint. Disabled, `capabilities.mcp` is `false` and there is
+(`/.well-known/fairtier-workspace`) says so: `capabilities.mcp` is `true`,
+`mcp_url` is the endpoint, and `capabilities.access_tokens` is `true` too. Disabled, `capabilities.mcp` is `false` and there is
 no `mcp_url`; a box older than this field sends neither. While `/mcp` also
 accepts [OAuth sign-in](#oauth-sign-in-claudeai-and-other-hosted-clients) —
 fully configured, and with `WORKSPACE_CASDOOR_ISSUER` and
@@ -610,7 +611,10 @@ issues **access tokens**: `ftw_` followed by 64 hex characters.
 The workspace [Console](https://github.com/fairtier/console) (0.15.0 and later)
 creates, lists and revokes them on its **AI agents** page (`/agents`), with the
 setup snippet for common clients and the token filled in while it is on screen.
-The page says agent access is not enabled while `MCP_ENABLED` is off.
+The page follows the bootstrap document: with `capabilities.access_tokens`
+off it says tokens are not enabled; with tokens on and `capabilities.mcp` off
+(Console 0.43.0 and later) it offers API tokens and the token lists, and says
+agent access is not enabled.
 
 Without the Console, call the API with your sign-in token (the bearer the
 Console sends; copy it from your browser's developer tools while signed in):
@@ -671,7 +675,8 @@ stays refused until someone adds it. Never on it:
 | `AssistService`, `PipelineAssistService` | They spend inference that the workspace's host may pay for, and a machine has no use for a draft. |
 
 A read or write token on the API gets `PERMISSION_DENIED` too, and any token
-is `UNAUTHENTICATED` while `MCP_ENABLED` is off. The plain-HTTP endpoints
+is `UNAUTHENTICATED` while the token service is off (neither
+`ACCESS_TOKENS_ENABLED` nor `MCP_ENABLED`). The plain-HTTP endpoints
 (file upload, the Google consent start) accept a sign-in only. A manage token
 is checked like any other on each use ([below](#who-may-use-a-token)): a
 person's stops working when they leave the workspace; one the
@@ -685,6 +690,35 @@ owner's own sign-in that lasts for months.
 What a manage token changes is recorded as its owner's work, as the Console's
 writes are; nothing yet names the token in a commit, and its `last_used_at` is
 the only trace of which token it was.
+
+### Access tokens without MCP
+
+Tokens are a workspace capability of their own, not a part of MCP: a
+workspace whose operator does not want agents still needs a credential for
+its scripts, its CI and the
+[Terraform provider](https://github.com/fairtier/terraform-provider-fairtier),
+which drives the ConnectRPC API with a `workspace:manage` token.
+`ACCESS_TOKENS_ENABLED=true` (since 0.89.0) serves `AccessTokenService` and
+lets the API accept manage tokens with `/mcp` off:
+
+| `ACCESS_TOKENS_ENABLED` | `MCP_ENABLED` | Token API, manage tokens on the API | `/mcp` | `capabilities` |
+|---|---|---|---|---|
+| unset / `false` | unset | off: every token `UNAUTHENTICATED` | not served | `access_tokens: false`, `mcp: false` |
+| `true` | unset | served | not served | `access_tokens: true`, `mcp: false` |
+| any | `true` | served | served | `access_tokens: true`, `mcp: true` |
+
+MCP authenticates with these tokens, so `MCP_ENABLED=true` serves them even
+with `ACCESS_TOKENS_ENABLED=false` (logged at start). Every rule on this page
+holds whichever switch turned them on: who may mint (a member; the
+workspace's tokens, administrators only), who may use (an active member,
+checked on each use), administrator revoke, the scopes and where each is
+accepted, the RPC allowlist, the rate limits and the audit trail. A read or
+write token can still be created with MCP off — it is refused by the API and
+works once `/mcp` is served — but the Console offers only manage tokens then.
+
+A box older than 0.89.0 sends no `access_tokens`; it served tokens exactly
+while it served MCP, so a Console reads the field's absence as the value of
+`capabilities.mcp`.
 
 ### Who may use a token
 

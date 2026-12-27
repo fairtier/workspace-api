@@ -94,7 +94,11 @@ never add an administrator check that asks the directory another way
 
 An optional MCP endpoint (`mcpserver/`, `MCP_ENABLED`) exposes the same
 user-facing handlers as tools to a person's own agent; see
-[docs/mcp.md](./docs/mcp.md). Workspace access tokens (`ftw_…`) carry
+[docs/mcp.md](./docs/mcp.md). The access-token service is its own switch
+(`ACCESS_TOKENS_ENABLED`, `cmd/workspace_api/accesstokens.go`, advertised as
+`capabilities.access_tokens`), which MCP turns on too because `/mcp`
+authenticates with tokens: never make tokens depend on MCP again (a
+self-hoster's Terraform provider needs them without it). Workspace access tokens (`ftw_…`) carry
 `workspace:read`/`workspace:write`, accepted by `/mcp` only, or
 `workspace:manage` alone, accepted by the ConnectRPC services only
 (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
@@ -158,8 +162,9 @@ account, no client-go), `/proc` + statfs (`hoststat/`), and the maintenance
 job's run reports (`maintenance_runs`, written only by
 `MaintenanceReportService` on the internal port, `workspace/maintenance_runs.go`;
 the job's own Casdoor application may call that one procedure and nothing else
-there — `internalApps` in `cmd/workspace_api`, `core.RequireInternalApps` —
-so never widen its list: a worker RPC hands out every pipeline credential). A refused read is
+there, and the worker's may not call it — `internalApps` in
+`cmd/workspace_api`, `core.RequireInternalApps` — so never widen its list: a
+worker RPC hands out every pipeline credential). A refused read is
 an `unknown` reason, never an error of the call. Never add an action to it
 (run a backup or maintenance, restart, logs, exec): none of those can be
 granted by name in RBAC, so each would hand the API the whole namespace

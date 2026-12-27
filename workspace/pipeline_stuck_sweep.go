@@ -122,10 +122,12 @@ func StuckRunTimeoutFor(limits WorkerRunLimits, override time.Duration) (timeout
 type StuckRunStore interface {
 	// FailStuckRunningRuns marks every pipeline_runs row stuck in "running"
 	// longer than olderThan (measured from the later of started_at and
-	// created_at) as "failed", stamping completed_at and an error message.
+	// created_at) as "failed", stamping completed_at and an error message;
+	// one whose cancel was requested (its workflow run's cancel went
+	// unheeded) as "cancelled" with StuckRunCancelledMessage.
 	// A non-empty customerSlug restricts the sweep to that workspace's
 	// pipelines; empty sweeps all workspaces (the central deployment).
-	// Returns the runs it failed.
+	// Returns the runs it ended.
 	FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) ([]PipelineRun, error)
 }
 
@@ -206,11 +208,12 @@ func (s *StuckRunSweeper) SweepOnce(ctx context.Context) (err error) {
 		return nil
 	}
 	pipelineRunsStuck.Add(ctx, n)
-	s.Logger.WarnContext(ctx, "failed pipeline runs orphaned in 'running' past timeout",
+	s.Logger.WarnContext(ctx, "ended pipeline runs orphaned in 'running' past timeout",
 		"count", n, "timeout", s.timeout())
 	if s.Service != nil {
-		// The runs are failed and committed: announce them even if a
-		// shutdown cancels ctx now, or no later pass would find them.
+		// The runs are ended and committed: announce them even if a
+		// shutdown cancels ctx now, or no later pass would find them. A
+		// cancelled one is announced by nobody (notifyRun).
 		actx := context.WithoutCancel(ctx)
 		for i := range runs {
 			recordPipelineRun(actx, &runs[i])

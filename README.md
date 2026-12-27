@@ -1438,6 +1438,17 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
+0.95.0 (an unheeded workflow cancel leaves the running step's own pipeline
+or transformation run running, its cancel requested, instead of ending it;
+the stuck sweep times a step by its run's `max_attempts`; docs/workflows.md
+§ "Cancelling a run") adds `000033_run_cancel_requested`: rolling back to
+0.94.x is one down migration, then the older binary. The down drops
+`pipeline_runs.cancel_requested_at` and `transformation_runs.cancel_requested_at`
+and nothing else: a run that carried a request and is still `running` stays
+`running`, and if its worker never reports, the older release's stuck sweep
+ends it `failed` and announces it, as 0.93 did. Runs 0.95 already ended
+`cancelled` stay so.
+
 0.94.0 (workflow Phase 2 follow-ups: the MCP tool `cancel_workflow_run`,
 a step run's `max_attempts`, a workflow's `last_run_id` and
 `last_run_cancel_requested_at`; docs/workflows.md) adds

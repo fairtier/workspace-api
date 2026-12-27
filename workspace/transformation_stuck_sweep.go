@@ -34,6 +34,13 @@ func TransformationWorkerRunLimits(timeout time.Duration) WorkerRunLimits {
 const errTransformationStuck = "the worker never reported a result; it was interrupted or lost contact. " +
 	"The run was marked failed after %s in the running state."
 
+// StuckRunCancelledMessage is the error the pipeline and transformation
+// stuck-run sweeps record on a run they end "cancelled" rather than failed:
+// a run whose workflow step the workflow sweep cancelled for an unheeded
+// cancel (cancel_requested_at), and which then never reported an outcome.
+// Nobody announces it.
+const StuckRunCancelledMessage = "cancelled: its workflow run was cancelled, and the worker neither stopped it nor reported a result before the stuck-run timeout"
+
 // readableDuration renders a sweep timeout for people: "3 hours", not
 // "3h0m0s".
 func readableDuration(d time.Duration) string {
@@ -116,7 +123,7 @@ func (s *TransformationStuckRunSweeper) SweepOnce(ctx context.Context) (err erro
 	}
 	span.SetAttributes(attribute.Int("workspace.transformation.runs.swept", n))
 	if n > 0 {
-		s.Logger.WarnContext(ctx, "failed transformation runs orphaned in 'running' past timeout",
+		s.Logger.WarnContext(ctx, "ended transformation runs orphaned in 'running' past timeout",
 			"count", n, "timeout", s.timeout())
 	}
 	return nil
@@ -136,8 +143,9 @@ func (s *TransformationService) SweepStuckRuns(ctx context.Context, customerSlug
 	if err != nil {
 		return 0, fmt.Errorf("fail stuck transformation runs: %w", err)
 	}
-	// The runs are failed and committed: announce them even if a shutdown
-	// cancels ctx now, or no later pass would find them.
+	// The runs are ended and committed: announce them even if a shutdown
+	// cancels ctx now, or no later pass would find them. A cancelled one
+	// (StuckRunCancelledMessage) is announced by nobody (notifyRun).
 	actx := context.WithoutCancel(ctx)
 	for i := range runs {
 		run := &runs[i]

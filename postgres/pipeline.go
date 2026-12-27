@@ -490,21 +490,26 @@ func (r *Repository) unchangedRun(ctx context.Context, table, owner, runID, owne
 // A non-empty customerSlug scopes the sweep to that workspace's pipelines
 // (pipeline_runs carries no slug of its own, so the scope goes through the
 // pipelines join); empty sweeps all workspaces.
-// Returns the runs it failed. See workspace.StuckRunSweeper.
+// A run whose cancel was requested (cancel_requested_at, migration 000033:
+// its workflow run's cancel went unheeded) ends "cancelled" with
+// workspace.StuckRunCancelledMessage instead, which nobody announces.
+// Returns the runs it ended. See workspace.StuckRunSweeper.
 func (r *Repository) FailStuckRunningRuns(ctx context.Context, customerSlug string, olderThan time.Duration) ([]workspace.PipelineRun, error) {
 	cutoff := time.Now().Add(-olderThan)
 	rows, err := r.DB.QueryContext(ctx,
 		`UPDATE pipeline_runs r
-		    SET status = 'failed',
+		    SET status = CASE WHEN r.cancel_requested_at IS NULL THEN 'failed' ELSE 'cancelled' END,
 		        completed_at = now(),
-		        error_message = 'failed by stuck-run sweep: no terminal report within timeout (box worker likely OOM-killed or evicted mid-load)'
+		        error_message = CASE WHEN r.cancel_requested_at IS NULL
+		            THEN 'failed by stuck-run sweep: no terminal report within timeout (box worker likely OOM-killed or evicted mid-load)'
+		            ELSE $3 END
 		   FROM pipelines p
 		  WHERE p.id = r.pipeline_id
 		    AND r.status = 'running'
 		    AND GREATEST(r.started_at, r.created_at) < $1
 		    AND ($2 = '' OR p.customer_slug = $2)
 		RETURNING r.id, r.pipeline_id, r.status, r.started_at, r.completed_at, r.rows_loaded, r.error_message, r.created_at`,
-		cutoff, customerSlug,
+		cutoff, customerSlug, workspace.StuckRunCancelledMessage,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: fail stuck running runs: %w", err)

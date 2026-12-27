@@ -113,14 +113,26 @@ offer Cancel on a workflow (and show that one is under way) without reading
 its runs.
 
 When the stuck-run sweep ends a cancel the worker did not act on (below),
-the step that was running ends `cancelled`, and so does that step's own
-pipeline or transformation run if it is still `running`, in the sweep's
-transaction: it is not left for its own stuck sweep to fail and announce
-hours later. A final report of that run arriving afterwards still records its
-real outcome. The trade-off: a worker that predates cancel is still running
-that step when the sweep ends it, so until its report lands the pipeline
-reads as having no active run, and a Run now meanwhile queues a second run,
-which that worker runs after the first.
+the step that was running ends `cancelled`, but that step's own pipeline or
+transformation run, if it is still `running`, is **not** ended: the sweep
+stamps its `cancel_requested_at` (migration 000033) in the same transaction
+and leaves it `running`. The usual unheeded cancel is a worker that predates
+cancel and is still running that step; a run ended under it would leave the
+pipeline with no active run, so a Run now would queue a second load that the
+same worker runs after the first. Left `running`, it stays the pipeline's
+active run (a Run now answers with it), and:
+
+- a final report from the worker records the run's real outcome, as any
+  report does;
+- if none comes, the run's own stuck-run sweep (`PIPELINE_RUN_STUCK_TIMEOUT`
+  / `TRANSFORMATION_RUN_STUCK_TIMEOUT`, the usual timeout) ends it
+  `cancelled` with "cancelled: its workflow run was cancelled, and the worker
+  neither stopped it nor reported a result …", announced to nobody, instead
+  of `failed` and announced.
+
+The stamp is not on the wire; `GetPipelineRun` / `GetTransformationRun` show
+the run `running` until one of the two ends it. A sweep that fails a run
+(no cancel asked) leaves the step's run alone, as before.
 
 ### Step run deep links
 
@@ -429,7 +441,12 @@ and again when it ends):
   doubling `PIPELINE_RETRY_BASE_DELAY` backoff, plus an hour's grace — the
   same derivation as the pipeline stuck-run sweep, read under the worker's
   own variable names (19h01m30s with the worker's defaults), times the
-  step's attempts (`retries` + 1), plus every retry's wait.
+  step's attempts, plus every retry's wait. The attempts are the step run's
+  own `max_attempts`, the allowance the run had, so editing the step's
+  `retries` during a run changes neither way how long it may take; a step
+  run without one (recorded before 000032 and not reported since) takes
+  today's `retries` + 1. The retry delay has no snapshot and is today's
+  (none, if the step no longer runs that target at that position).
   `WORKFLOW_RUN_STUCK_TIMEOUT` can lengthen it, never shorten it (a shorter
   value is raised, with a warning). A worker with no time limit
   (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS` off) turns this

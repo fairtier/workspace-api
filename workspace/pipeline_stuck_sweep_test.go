@@ -84,6 +84,28 @@ func TestStuckRunSweepAnnouncesEachRunOnce(t *testing.T) {
 	}
 }
 
+// A run the sweep ends cancelled (its workflow run's cancel went unheeded)
+// is announced by nobody.
+func TestStuckRunSweepAnnouncesNoCancelledRun(t *testing.T) {
+	pipe := &workspace.Pipeline{ID: "pipe-1", CustomerSlug: "acme", Name: "nightly", DisplayName: "Nightly"}
+	repo := &mockPipelineRepo{
+		getPipelineFn: func(context.Context, workspace.PipelineID) (*workspace.Pipeline, error) { return pipe, nil },
+	}
+	notes := &recordingNotifier{}
+	alerter := &mockAlerter{}
+	svc := &workspace.PipelineService{Pipelines: repo, Notifications: notes, Alerts: alerter, Logger: slog.New(slog.DiscardHandler)}
+	store := &fakeStuckRunStore{swept: []workspace.PipelineRun{
+		{ID: "run-1", PipelineID: "pipe-1", Status: workspace.RunStatusCancelled, ErrorMessage: workspace.StuckRunCancelledMessage},
+	}}
+	s := &workspace.StuckRunSweeper{Store: store, Service: svc, Slug: "acme", Logger: slog.New(slog.DiscardHandler)}
+	if err := s.SweepOnce(context.Background()); err != nil {
+		t.Fatalf("SweepOnce: %v", err)
+	}
+	if len(alerter.calls) != 0 || len(notes.notes) != 0 {
+		t.Fatalf("alerts = %d, notifications = %d, want none", len(alerter.calls), len(notes.notes))
+	}
+}
+
 func TestStuckRunSweepDefaultTimeout(t *testing.T) {
 	store := &fakeStuckRunStore{}
 	s := &workspace.StuckRunSweeper{Store: store, Logger: slog.New(slog.DiscardHandler)}

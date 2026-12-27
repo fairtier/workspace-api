@@ -873,10 +873,10 @@ type CreatePipelineRequest struct {
 	// (INVALID_ARGUMENT); a slug the workspace has no connection of is
 	// INVALID_ARGUMENT.
 	ConnectionSlug string `protobuf:"bytes,11,opt,name=connection_slug,json=connectionSlug,proto3" json:"connection_slug,omitempty"`
-	// Whether the schedule runs. Absent means true (the behaviour before this
-	// field existed); set false to create a pipeline paused, so a scheduled
-	// one never runs before a second write could disable it. A pipeline an
-	// agent creates starts disabled whatever this says.
+	// Whether the schedule runs. Absent means true; set false to create a
+	// pipeline paused, so a scheduled one never runs before a second write
+	// could disable it. A pipeline an agent creates starts disabled whatever
+	// this says.
 	Enabled       *bool `protobuf:"varint,12,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

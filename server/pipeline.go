@@ -48,6 +48,10 @@ func NewInternalPipelineServer(svc *workspace.PipelineService, tests *workspace.
 	return &PipelineServer{Service: svc, SourceTests: tests, worker: newWorkerAuth()}
 }
 
+// createDisabled reads a create request's optional enabled: only an explicit
+// false creates the resource disabled; absent means enabled.
+func createDisabled(enabled *bool) bool { return enabled != nil && !*enabled }
+
 // --- User-facing RPCs ---
 
 func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Request[pipelinev1.CreatePipelineRequest]) (*connect.Response[pipelinev1.CreatePipelineResponse], error) {
@@ -83,7 +87,7 @@ func (s *PipelineServer) CreatePipeline(ctx context.Context, req *connect.Reques
 		WriteDisposition:  req.Msg.WriteDisposition,
 		MergeStrategy:     req.Msg.MergeStrategy,
 		AttachConnection:  req.Msg.ConnectionSlug,
-		CreateDisabled:    req.Msg.Enabled != nil && !req.Msg.GetEnabled(),
+		CreateDisabled:    createDisabled(req.Msg.Enabled),
 	}
 
 	result, err := s.Service.CreatePipeline(ctx, callerID, p)

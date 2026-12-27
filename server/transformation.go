@@ -69,7 +69,7 @@ func (s *TransformationServer) CreateTransformation(ctx context.Context, req *co
 		TriggerAfterPipelineID:   workspace.PipelineID(req.Msg.TriggerAfterPipelineId),
 		DBTSelector:              req.Msg.DbtSelector,
 		Schemas:                  req.Msg.Schemas,
-		CreateDisabled:           req.Msg.Enabled != nil && !req.Msg.GetEnabled(),
+		CreateDisabled:           createDisabled(req.Msg.Enabled),
 	}
 
 	result, err := s.Service.CreateTransformation(ctx, callerID, t)

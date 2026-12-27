@@ -496,9 +496,8 @@ type CreateTransformationRequest struct {
 	// pipeline (INVALID_ARGUMENT otherwise).
 	TriggerAfterPipelineSlug string `protobuf:"bytes,11,opt,name=trigger_after_pipeline_slug,json=triggerAfterPipelineSlug,proto3" json:"trigger_after_pipeline_slug,omitempty"`
 	// Whether the transformation runs (on its schedule and after its
-	// pipeline). Absent means true (the behaviour before this field existed);
-	// set false to create one paused. One an agent creates starts disabled
-	// whatever this says.
+	// pipeline). Absent means true; set false to create one paused. One an
+	// agent creates starts disabled whatever this says.
 	Enabled       *bool `protobuf:"varint,12,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

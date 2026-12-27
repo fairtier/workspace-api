@@ -624,9 +624,8 @@ func (s *TransformationService) UpdateTransformation(ctx context.Context, caller
 
 // newTransformationDefaults sets a new transformation's ref (main) and
 // enabled: a person's starts enabled unless CreateDisabled asks otherwise,
-// an agent's disabled, and an agent's
-// runs the box repo's main (agentcall.go). No MCP tool creates one; the
-// rule holds anyway.
+// an agent's disabled, and an agent's runs the box repo's main
+// (agentcall.go). No MCP tool creates one; the rule holds anyway.
 func newTransformationDefaults(ctx context.Context, t *Transformation) error {
 	t.RepoRef = cmp.Or(t.RepoRef, "main")
 	t.Enabled = !IsAgentCall(ctx) && !t.CreateDisabled

@@ -213,10 +213,11 @@ open transactions its SQL left behind, and the next caller may be someone else.
   `BoxRepoService.clientFor` return, never a raw `RepoFileClient`, so every
   commit carries its event; work that outlives a request keeps its event with
   `DetachedAuditContext`. Nothing of a request is recorded but a field the
-  extractor names. `audit_events` and `git_pushes` (who pushed) migrations
-  are forward-only: a down migration never drops or narrows them, and both
+  extractor names. `audit_events`, `git_pushes` and `git_push_events` (who
+  pushed: a row per commit and range, a row per push) migrations are
+  forward-only: a down migration never drops or narrows them, and all three
   are append-only by trigger, deleted only by the retention sweep
-  (`fairtier.audit_prune`). The push webhook route checks the signature of
+  (`fairtier.audit_prune`, through `pruneBatch`). The push webhook route checks the signature of
   the repository its path names before it parses anything.
 
 ## Build & run

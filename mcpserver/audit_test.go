@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -124,6 +125,50 @@ func TestMCPAudit_ListChangesSkipsAccessEvents(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.Changes[0].Via, "mcp, access token ") {
 		t.Errorf("via = %q", out.Changes[0].Via)
+	}
+}
+
+// list_changes names every push of a git change's newest commit.
+func TestMCPAudit_ListChangesListsEveryPush(t *testing.T) {
+	var audit *workspace.MemoryAuditLog
+	pushes := &workspace.MemoryGitPushStore{}
+	env := newTestEnvWith(t, func(b *Backends) {
+		audit = b.Audit.Auditor.Log.(*workspace.MemoryAuditLog)
+		b.Changes = &server.AuditServer{Workspaces: b.Audit.Auditor.Workspaces, Log: audit, Pushers: pushes}
+	})
+	sha := strings.Repeat("d", 40)
+	ctx := context.Background()
+	const slug = "acme"
+	(&workspace.Auditor{Log: audit}).Record(ctx, &workspace.AuditEvent{
+		CustomerSlug: slug, Category: workspace.AuditSystem, Action: "git.adopt", OccurredAt: time.Now(),
+		Actor: workspace.AuditActor{Kind: workspace.AuditActorGit}, Commits: []string{sha},
+		Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "pipelines", Path: "pipelines/orders.yaml"}}},
+	})
+	row := workspace.GitPush{Repo: "pipelines", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherLogin: "alice", Source: "webhook"}
+	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	if err := pushes.RecordGitPushes(ctx, slug, []workspace.GitPush{row}, []workspace.GitPushEvent{
+		{Repo: row.Repo, Ref: row.Ref, PusherLogin: "alice", Source: "webhook", ReceivedAt: at},
+		{Repo: row.Repo, Ref: row.Ref, PusherLogin: "carol", Source: "webhook", ReceivedAt: at.Add(time.Minute)},
+	}, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	pat, _ := env.mintPAT(t, workspace.ScopeWorkspaceRead)
+	res := call(t, env.connect(t, pat), "list_changes", map[string]any{"since": "1h"})
+	if res.IsError {
+		t.Fatalf("list_changes: %s", text(res))
+	}
+	var out listChangesOut
+	if err := json.Unmarshal([]byte(text(res)), &out); err != nil {
+		t.Fatalf("%v: %s", err, text(res))
+	}
+	var got []pushOut
+	for _, c := range out.Changes {
+		if c.Action == "git.adopt" {
+			got = c.Pushes
+		}
+	}
+	if len(got) != 2 || got[0].Pusher != "alice" || got[1].Pusher != "carol" || got[1].At != "2026-12-02T00:01:00Z" || got[1].Ref != "refs/heads/main" {
+		t.Errorf("pushes = %+v", got)
 	}
 }
 

@@ -416,7 +416,7 @@ func TestAudit_AdoptionNamesThePusher(t *testing.T) {
 	sha := repo.push(path, strings.Replace(repo.files[path], `schedule: ""`, `schedule: "0 6 * * *"`, 1), "Mallory", "m@example.test")
 	if err := pushers.RecordGitPushes(ctx, "acme", []workspace.GitPush{
 		{Repo: "pipelines", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherID: 4, PusherLogin: "alice", Source: workspace.GitPushFromWebhook},
-	}, workspace.GitPushHead{}); err != nil {
+	}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.AdoptCustomer(ctx, "acme"); err != nil {
@@ -435,7 +435,7 @@ func TestAudit_AdoptionNamesThePusher(t *testing.T) {
 	sha2 := repo.push(path, strings.Replace(repo.files[path], `0 6 * * *`, `0 7 * * *`, 1), "Mallory", "m@example.test")
 	if err := pushers.RecordGitPushes(ctx, "acme", []workspace.GitPush{
 		{Repo: "pipelines", Ref: "refs/heads/feature", SHA: sha2, PusherLogin: "bob", Source: workspace.GitPushFromWebhook},
-	}, workspace.GitPushHead{}); err != nil {
+	}, nil, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.AdoptCustomer(ctx, "acme"); err != nil {

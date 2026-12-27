@@ -29,8 +29,15 @@ type fakeGit struct {
 	refs    map[string]string
 	calls   int
 	failAt  int
-	// failBase fails every listing whose not is it (a commit gc took).
+	// failBase fails every listing whose not is it (a commit gc took, when
+	// gone has it too; else Gitea failing).
 	failBase string
+	// gone are commits git no longer has (CommitExists).
+	gone map[string]bool
+	// branchFails fails that many BranchExists calls first.
+	branchFails int
+	// failExists fails every CommitExists.
+	failExists bool
 }
 
 func newFakeGit() *fakeGit {
@@ -107,8 +114,20 @@ func (g *fakeGit) ListCommitRange(_ context.Context, _, head, base string, page,
 }
 
 func (g *fakeGit) BranchExists(_ context.Context, _, branch string) (bool, error) {
+	if g.branchFails > 0 {
+		g.branchFails--
+		return false, errors.New("gitea down")
+	}
 	_, ok := g.refs["refs/heads/"+branch]
 	return ok, nil
+}
+
+func (g *fakeGit) CommitExists(_ context.Context, _, sha string) (bool, error) {
+	if g.failExists {
+		return false, errors.New("gitea down")
+	}
+	_, ok := g.seq[sha]
+	return ok && !g.gone[sha], nil
 }
 
 func (g *fakeGit) ListRepoActivity(_ context.Context, _ string, page, limit int) ([]workspace.RepoActivity, error) {
@@ -389,29 +408,73 @@ func TestFillGitPushers(t *testing.T) {
 	store := &workspace.MemoryGitPushStore{}
 	ctx := context.Background()
 	sha := strings.Repeat("ab", 20)
-	if err := store.RecordGitPushes(ctx, "acme", []workspace.GitPush{
+	rows := []workspace.GitPush{
 		{Repo: "transformations", Ref: "refs/heads/feature", SHA: sha, PusherLogin: "bob", Source: "webhook"},
 		{Repo: "transformations", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherLogin: "alice", Source: "webhook"},
-	}, workspace.GitPushHead{}); err != nil {
+	}
+	at := time.Now()
+	events := []workspace.GitPushEvent{
+		{Repo: "transformations", Ref: "refs/heads/feature", PusherLogin: "bob", Source: "webhook", ReceivedAt: at},
+		{Repo: "transformations", Ref: "refs/heads/main", DefaultBranch: true, PusherLogin: "alice", Source: "webhook", ReceivedAt: at.Add(time.Second)},
+		// The same push again, by carol: a push of its own.
+		{Repo: "transformations", Ref: "refs/heads/main", DefaultBranch: true, PusherLogin: "carol", Source: "webhook", ReceivedAt: at.Add(2 * time.Second)},
+	}
+	if err := store.RecordGitPushes(ctx, "acme", rows, events, workspace.GitPushHead{}); err != nil {
 		t.Fatal(err)
 	}
 	git := workspace.AuditActor{Kind: workspace.AuditActorGit}
-	events := []workspace.AuditEvent{
+	trail := []workspace.AuditEvent{
 		{Actor: git, Commits: []string{sha}, Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "transformations"}}}},
 		{Actor: git, Commits: []string{sha}, Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "pipelines"}}}},
 		{Actor: workspace.AuditActor{Kind: workspace.AuditActorPerson}, Commits: []string{sha}, Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "transformations"}}}},
+		// Its pusher stored with it, final: kept, and the pushes read.
+		{Actor: git, Commits: []string{sha}, Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "transformations"}}, Pusher: "alice", PusherSource: "webhook"}},
 	}
-	workspace.FillGitPushers(ctx, store, "acme", events)
-	if d := events[0].Detail; d.Pusher != "alice" || d.PusherSource != "webhook" {
+	workspace.FillGitPushers(ctx, store, "acme", trail)
+	if d := trail[0].Detail; d.Pusher != "alice" || d.PusherSource != "webhook" {
 		t.Errorf("git event: pusher %q from %q, want alice (the default branch's push)", d.Pusher, d.PusherSource)
 	}
-	if d := events[1].Detail; d.Pusher != "" || d.PusherSource != "" {
+	for _, i := range []int{0, 3} {
+		var got []string
+		for _, p := range trail[i].Detail.Pushes {
+			got = append(got, p.Pusher+" "+p.Ref)
+		}
+		if want := []string{"bob refs/heads/feature", "alice refs/heads/main", "carol refs/heads/main"}; !slices.Equal(got, want) {
+			t.Errorf("event %d: pushes %v, want %v", i, got, want)
+		}
+	}
+	if d := trail[3].Detail; d.Pusher != "alice" {
+		t.Errorf("a final pusher was replaced: %q", d.Pusher)
+	}
+	if d := trail[1].Detail; d.Pusher != "" || d.PusherSource != "" || len(d.Pushes) != 0 {
 		t.Errorf("another repository's commit: %+v", d)
 	}
-	if d := events[2].Detail; d.Pusher != "" {
+	if d := trail[2].Detail; d.Pusher != "" || len(d.Pushes) != 0 {
 		t.Errorf("a person's commit: %+v", d)
 	}
-	workspace.FillGitPushers(ctx, nil, "acme", events)
+	workspace.FillGitPushers(ctx, nil, "acme", trail)
+}
+
+// At most GitPushesListed pushes of a commit are listed, the newest.
+func TestGitPushers_ListsTheNewestPushes(t *testing.T) {
+	store := &workspace.MemoryGitPushStore{}
+	ctx := context.Background()
+	sha := strings.Repeat("cd", 20)
+	row := workspace.GitPush{Repo: "transformations", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherLogin: "p0", Source: "webhook"}
+	var events []workspace.GitPushEvent
+	at := time.Now()
+	for i := range workspace.GitPushesListed + 2 {
+		events = append(events, workspace.GitPushEvent{Repo: row.Repo, Ref: row.Ref, PusherLogin: fmt.Sprintf("p%d", i), Source: "webhook", ReceivedAt: at.Add(time.Duration(i) * time.Second)})
+	}
+	if err := store.RecordGitPushes(ctx, "acme", []workspace.GitPush{row}, events, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	ref := workspace.GitCommitRef{Repo: row.Repo, SHA: sha}
+	p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref})
+	got := p[ref]
+	if len(got.Pushes) != workspace.GitPushesListed || !got.PushesTruncated || got.Pushes[0].Login != "p2" || got.Pushes[len(got.Pushes)-1].Login != fmt.Sprintf("p%d", workspace.GitPushesListed+1) {
+		t.Errorf("pushes = %d (truncated %v), from %q", len(got.Pushes), got.PushesTruncated, got.Pushes[0].Login)
+	}
 }
 
 // A signed delivery that arrives after a gap filled its push in from the
@@ -549,7 +612,7 @@ func TestGitPush_AHeadGoneFromGitIsNotStuck(t *testing.T) {
 	}
 	y := git.line(w, 1)[0]
 	z := git.line(y, 1)[0]
-	git.failBase = x
+	git.failBase, git.gone = x, map[string]bool{x: true}
 	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", y, z, "alice")); err != nil {
 		t.Fatalf("err = %v, want the push stored", err)
 	}
@@ -557,6 +620,202 @@ func TestGitPush_AHeadGoneFromGitIsNotStuck(t *testing.T) {
 		t.Errorf("head = %+v, want the new push", h)
 	}
 	if !slices.Contains(shasOf(store.Rows()), z) {
+		t.Errorf("rows %v lack the pushed commit", shasOf(store.Rows()))
+	}
+}
+
+// pushesOf is every push of one commit, as the trail's readers list them.
+func pushesOf(t *testing.T, store *workspace.MemoryGitPushStore, sha string) []string {
+	t.Helper()
+	ref := workspace.GitCommitRef{Repo: "transformations", SHA: sha}
+	p, err := store.GitPushers(context.Background(), "acme", []workspace.GitCommitRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, ps := range p[ref].Pushes {
+		out = append(out, ps.Login+"@"+ps.Source)
+	}
+	return out
+}
+
+// A push repeated after it was undone (A→B, B→A, A→B), by another account,
+// is a push of its own: both pushers of B are listed, the first still the
+// commit's pusher. A Resend of the last push is not a push.
+func TestGitPush_ARepeatedPushIsAttributed(t *testing.T) {
+	git := newFakeGit()
+	a := git.line("", 1)[0]
+	b := git.line(a, 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	third := pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "carol")
+	third.ID = "d-third"
+	for _, d := range []workspace.GitPushDelivery{
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", a, b, "alice"),
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", b, a, "bob"),
+		third, third,
+	} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := pushesOf(t, store, b); !slices.Equal(got, []string{"alice@webhook", "carol@webhook"}) {
+		t.Errorf("b's pushes = %v, want alice's and carol's", got)
+	}
+	if n := len(store.Events()); n != 3 {
+		t.Errorf("%d events, want one per push (the resend is none)", n)
+	}
+	ref := workspace.GitCommitRef{Repo: "transformations", SHA: b}
+	if p, _ := store.GitPushers(ctx, "acme", []workspace.GitCommitRef{ref}); p[ref].Login != "alice" {
+		t.Errorf("b's pusher = %+v, want the first", p[ref])
+	}
+}
+
+// A gap's pushes are events of their own, one per feed entry and one for
+// what the feed did not attribute; a late signed delivery of one stands for
+// its feed event, and a replay of a push recorded signed adds none.
+func TestGitPush_EventsOfAGapAndALateDelivery(t *testing.T) {
+	git := newFakeGit()
+	base := git.line("", 1)[0]
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	first := git.line(base, 1)
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", base, first[0], "alice")); err != nil {
+		t.Fatal(err)
+	}
+	carol := git.line(first[0], 2)
+	hidden := git.line(carol[1], 1)
+	git.feed = []workspace.RepoActivity{
+		{OpType: "commit_repo", RefName: "refs/heads/main", ActorID: 9, ActorLogin: "carol", Before: first[0], After: carol[1], Commits: []string{carol[1]}},
+	}
+	next := git.line(hidden[0], 1)
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", hidden[0], next[0], "alice")); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range store.Events() {
+		got = append(got, ev.PusherLogin+"@"+ev.Source)
+	}
+	if want := []string{"alice@webhook", "carol@feed", "@feed", "alice@webhook"}; !slices.Equal(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
+	}
+	// carol's own delivery arrives late.
+	late := pushTo(t, "s3cret", "transformations", "refs/heads/main", first[0], carol[1], "carol")
+	if err := r.Receive(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if got := pushesOf(t, store, carol[0]); !slices.Equal(got, []string{"carol@webhook"}) {
+		t.Errorf("after the late delivery: %v, want only the signed push", got)
+	}
+	n := len(store.Events())
+	if err := r.Receive(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Events()) != n {
+		t.Errorf("a replay of a signed push added an event")
+	}
+}
+
+// A failure of Gitea's when a push is compared with the ref's last one
+// fails the delivery and leaves the head: taken as new, a late delivery
+// would move it back.
+func TestGitPush_ACompareFailureLeavesTheHead(t *testing.T) {
+	git := newFakeGit()
+	c := git.line("", 3)
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	for _, d := range []workspace.GitPushDelivery{
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice"),
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", c[1], c[2], "alice"),
+	} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := len(store.Rows())
+	// The first push's delivery again, late; Gitea fails the compare.
+	git.failBase = c[2]
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice")); err == nil {
+		t.Fatal("the delivery was stored though it could not be compared")
+	}
+	if h, _, _ := store.GitPushHead(ctx, "acme", "transformations", "refs/heads/main"); h.After != c[2] {
+		t.Errorf("head = %+v, want it left at %s", h, c[2][:8])
+	}
+	// Nor when Gitea cannot say whether the head is gone.
+	git.failExists = true
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", c[0], c[1], "alice")); err == nil {
+		t.Fatal("stored though the head's commit could not be looked up")
+	}
+	if len(store.Rows()) != rows {
+		t.Errorf("rows were stored")
+	}
+}
+
+// A failed lookup of the default branch loses no new branch's first push:
+// past a default branch that exists, the walk lists what the branch
+// brought; in an empty repository, asked again, the push is walked whole.
+func TestGitPush_ADefaultBranchLookupFailure(t *testing.T) {
+	git := newFakeGit()
+	c := git.line("", 2)
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	git.branchFails = 1
+	if err := r.Receive(ctx, pushWith(t, "s3cret", "transformations", "refs/heads/feature", zeroSHA, c[1], "bob", "main")); err != nil {
+		t.Fatal(err)
+	}
+	if got := shasOf(store.Rows()); !slices.Equal(got, newestFirst(c)) {
+		t.Errorf("empty repository: stored %v, want both commits", got)
+	}
+
+	git2 := newFakeGit()
+	root := git2.line("", 2)
+	git2.refs["refs/heads/main"] = root[1]
+	own := git2.line(root[1], 1)
+	r2, store2 := receiverFor(t, git2)
+	git2.branchFails = 1
+	if err := r2.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/feature", zeroSHA, own[0], "bob")); err != nil {
+		t.Fatal(err)
+	}
+	if got := shasOf(store2.Rows()); !slices.Equal(got, own) {
+		t.Errorf("past main: stored %v, want only the branch's own commit", got)
+	}
+}
+
+// The default branch made anew after the sweep pruned its rows brought what
+// its last tip (kept in the head) did not have, never its old history; with
+// that tip gone from git it is walked until known.
+func TestGitPush_ARecreatedDefaultBranchAfterThePrune(t *testing.T) {
+	git := newFakeGit()
+	old := git.line("", 30)
+	r, store := receiverFor(t, git)
+	ctx := context.Background()
+	for _, d := range []workspace.GitPushDelivery{
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", old[0], old[29], "alice"),
+		pushTo(t, "s3cret", "transformations", "refs/heads/main", old[29], zeroSHA, "alice"),
+	} {
+		if err := r.Receive(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.Prune(time.Now().Add(time.Hour))
+	fresh := git.line(old[29], 2)
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", zeroSHA, fresh[1], "bob")); err != nil {
+		t.Fatal(err)
+	}
+	if got := shasOf(store.Rows()); !slices.Equal(got, newestFirst(fresh)) {
+		t.Errorf("stored %d commits, want only the two new ones", len(got))
+	}
+
+	// Its tip gone from git: walked until a known commit.
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", fresh[1], zeroSHA, "bob")); err != nil {
+		t.Fatal(err)
+	}
+	git.failBase, git.gone = fresh[1], map[string]bool{fresh[1]: true}
+	other := git.line(fresh[0], 1)
+	if err := r.Receive(ctx, pushTo(t, "s3cret", "transformations", "refs/heads/main", zeroSHA, other[0], "bob")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(shasOf(store.Rows()), other[0]) {
 		t.Errorf("rows %v lack the pushed commit", shasOf(store.Rows()))
 	}
 }

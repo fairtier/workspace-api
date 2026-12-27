@@ -293,8 +293,9 @@ const auditPruneBatch = 5000
 
 // PruneAuditEvents deletes, in batches, the access events older than
 // AccessDays, the others older than Days, and then the oldest rows above
-// MaxRows (access events first). The pusher records (git_pushes) older than
-// Days go with them; they are not counted in what it returns.
+// MaxRows (access events first). The pusher records (git_pushes,
+// git_push_events) older than Days go with them; they are not counted in
+// what it returns.
 func (r *Repository) PruneAuditEvents(ctx context.Context, ret workspace.AuditRetention, now time.Time) (int64, error) {
 	var total int64
 	if ret.AccessDays > 0 {
@@ -358,8 +359,9 @@ func (r *Repository) pruneToCap(ctx context.Context, which string, maxRows int64
 	}
 }
 
-// pruneBatch deletes the rows of table (audit_events, git_pushes) the select
-// names, in one transaction that may delete (fairtier.audit_prune).
+// pruneBatch deletes the rows of table (audit_events, git_pushes,
+// git_push_events) the select names, in one transaction that may delete
+// (fairtier.audit_prune).
 func (r *Repository) pruneBatch(ctx context.Context, table, sel string, args ...any) (int64, error) {
 	tx, err := r.DB.BeginTx(ctx, nil)
 	if err != nil {

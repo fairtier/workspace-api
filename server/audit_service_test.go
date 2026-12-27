@@ -168,3 +168,45 @@ func TestAuditServer_ListChangesHasNoAccessEvents(t *testing.T) {
 		t.Errorf("%d events", len(evs))
 	}
 }
+
+// A git event lists every push of its newest commit, a repeated one by
+// another account too, read as the records are now.
+func TestAuditServer_ListsEveryPush(t *testing.T) {
+	srv, log, _ := seedAuditTrail(t)
+	store := &workspace.MemoryGitPushStore{}
+	srv.Pushers = store
+	sha := strings.Repeat("c", 40)
+	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	(&workspace.Auditor{Log: log}).Record(context.Background(), &workspace.AuditEvent{
+		CustomerSlug: "acme", Category: workspace.AuditSystem, Action: "git.adopt", OccurredAt: at,
+		Actor: workspace.AuditActor{Kind: workspace.AuditActorGit}, Commits: []string{sha},
+		Detail: workspace.AuditDetail{Files: []workspace.AuditFile{{Repo: "transformations", Path: "models/a.sql"}}},
+	})
+	row := workspace.GitPush{Repo: "transformations", Ref: "refs/heads/main", SHA: sha, DefaultBranch: true, PusherLogin: "alice", Source: "webhook"}
+	events := []workspace.GitPushEvent{
+		{Repo: row.Repo, Ref: row.Ref, DefaultBranch: true, PusherLogin: "alice", Source: "webhook", ReceivedAt: at},
+		{Repo: row.Repo, Ref: row.Ref, DefaultBranch: true, PusherLogin: "carol", Source: "webhook", ReceivedAt: at.Add(time.Minute)},
+	}
+	if err := store.RecordGitPushes(context.Background(), "acme", []workspace.GitPush{row}, events, workspace.GitPushHead{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := core.ContextWithUserID(context.Background(), auditAdmin)
+	res, err := srv.ListAuditEvents(ctx, connect.NewRequest(&auditv1.ListAuditEventsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range res.Msg.Events {
+		if len(ev.Commits) == 1 && ev.Commits[0] == sha {
+			if ev.Detail.Pusher != "alice" {
+				t.Errorf("pusher = %q, want the first", ev.Detail.Pusher)
+			}
+			for _, p := range ev.Detail.Pushes {
+				got = append(got, p.Pusher+" "+p.Source+" "+p.Ref+" "+p.ReceivedAt)
+			}
+		}
+	}
+	if want := []string{"alice webhook refs/heads/main 2026-12-02T00:00:00Z", "carol webhook refs/heads/main 2026-12-02T00:01:00Z"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("pushes = %v, want %v", got, want)
+	}
+}

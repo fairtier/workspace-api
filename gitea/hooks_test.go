@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/fairtier/workspace-api/workspace"
@@ -132,5 +133,35 @@ func TestListRepoActivity(t *testing.T) {
 	}
 	if a := acts[2]; a.ActorLogin != "" || a.Before != "" || len(a.Commits) != 0 {
 		t.Errorf("an unreadable entry = %+v", a)
+	}
+}
+
+// A commit Gitea answers with 404 does not exist; any other failure is an
+// error.
+func TestCommitExists(t *testing.T) {
+	var paths []string
+	c := hookServer(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/have"):
+			_, _ = w.Write([]byte(`{"sha":"have"}`))
+		case strings.HasSuffix(r.URL.Path, "/gone"):
+			http.NotFound(w, r)
+		default:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}
+	})
+	ctx := context.Background()
+	if ok, err := c.CommitExists(ctx, "transformations", "have"); !ok || err != nil {
+		t.Errorf("have: %v %v", ok, err)
+	}
+	if ok, err := c.CommitExists(ctx, "transformations", "gone"); ok || err != nil {
+		t.Errorf("gone: %v %v, want false and no error", ok, err)
+	}
+	if _, err := c.CommitExists(ctx, "transformations", "fail"); err == nil {
+		t.Error("a server error was no error")
+	}
+	if paths[0] != "/api/v1/repos/"+Owner+"/transformations/git/commits/have" {
+		t.Errorf("path = %s", paths[0])
 	}
 }

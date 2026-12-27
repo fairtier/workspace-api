@@ -145,6 +145,15 @@ type AuditFile struct {
 	Deleted    bool   `json:"deleted,omitempty"`
 }
 
+// AuditPush is one push of a commit, as the workspace's Gitea reported it.
+type AuditPush struct {
+	// Pusher is "" when the record does not name the account.
+	Pusher     string    `json:"pusher,omitempty"`
+	Source     string    `json:"source"`
+	Ref        string    `json:"ref"`
+	ReceivedAt time.Time `json:"received_at"`
+}
+
 // AuditSQL is a statement's kind and size. Never its text: a literal is where
 // secrets and personal data sit.
 type AuditSQL struct {
@@ -173,10 +182,17 @@ type AuditDetail struct {
 	// the box's Gitea reported it (git_push.go); PusherSource says how
 	// ("webhook", or "feed" for a missed delivery, where an empty Pusher
 	// means the feed hid the account). Both empty: no push of it is known.
-	Pusher           string `json:"pusher,omitempty"`
-	PusherSource     string `json:"pusher_source,omitempty"`
-	CommitsTotal     int    `json:"commits_total,omitempty"`
-	CommitsTruncated bool   `json:"commits_truncated,omitempty"`
+	Pusher       string `json:"pusher,omitempty"`
+	PusherSource string `json:"pusher_source,omitempty"`
+	// Pushes are every push known to have brought the newest listed commit,
+	// oldest first (a push repeated after it was undone is one of its own):
+	// at most GitPushesListed, the newest, PushesTruncated when there were
+	// more. Read from the records whenever the trail is read
+	// (FillGitPushers), never stored with the event.
+	Pushes           []AuditPush `json:"pushes,omitempty"`
+	PushesTruncated  bool        `json:"pushes_truncated,omitempty"`
+	CommitsTotal     int         `json:"commits_total,omitempty"`
+	CommitsTruncated bool        `json:"commits_truncated,omitempty"`
 	// ErrorField is the request field a refusal named (a validation error).
 	ErrorField string `json:"error_field,omitempty"`
 	// Tool is the MCP tool a call went through.

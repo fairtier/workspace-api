@@ -294,6 +294,21 @@ func (s *PipelineServer) PurgePipeline(ctx context.Context, req *connect.Request
 	return connect.NewResponse(&pipelinev1.PurgePipelineResponse{}), nil
 }
 
+func (s *PipelineServer) GetPipelineRun(ctx context.Context, req *connect.Request[pipelinev1.GetPipelineRunRequest]) (*connect.Response[pipelinev1.GetPipelineRunResponse], error) {
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	run, err := s.Service.GetPipelineRun(ctx, callerID, req.Msg.Id)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&pipelinev1.GetPipelineRunResponse{Run: pipelineRunToPB(run)}), nil
+}
+
 func (s *PipelineServer) TriggerPipeline(ctx context.Context, req *connect.Request[pipelinev1.TriggerPipelineRequest]) (*connect.Response[pipelinev1.TriggerPipelineResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {

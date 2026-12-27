@@ -1193,3 +1193,61 @@ func TestWorkflowMirror_PaddedPendingDisplayNameIsDropped(t *testing.T) {
 		t.Errorf("still waits for %q", r.PendingDisplayName)
 	}
 }
+
+// A step's failure policy goes to the file only where it is not the default
+// (so a file of a workflow that sets none still reads in a release before
+// it), and an edit of it in the file is adopted; a key the file leaves out
+// is the default, never the row's.
+func TestWorkflowMirror_StepFailurePolicy(t *testing.T) {
+	fx := newWorkflowMirrorFixture(t)
+	retried := pipeStep(pipeAcme)
+	retried.Retries, retried.RetryDelaySeconds = 2, 60
+	carryOn := pipeStep(pipe2)
+	carryOn.OnFailure = workspace.OnFailureContinue
+	fx.create(t, "Nightly", "", retried, carryOn, trStep(trAcme))
+
+	want := renderedHeader + "# yaml-language-server: $schema=../.fairtier/schemas/workflow.schema.json\n" + `display_name: Nightly
+enabled: true
+steps:
+    - pipeline: orders
+      retries: 2
+      retry_delay_seconds: 60
+    - pipeline: customers
+      on_failure: continue
+    - transformation: nightly-marts
+`
+	if got := fx.repo.files[nightlyPath]; got != want {
+		t.Fatalf("rendered file:\n%s\nwant:\n%s", got, want)
+	}
+
+	fx.repo.tamper(nightlyPath, `display_name: Nightly
+steps:
+  - pipeline: orders
+  - pipeline: customers
+    retries: 5
+    retry_delay_seconds: 3600
+    on_failure: stop
+  - transformation: nightly-marts
+    on_failure: continue
+`)
+	fx.adopt(t)
+	got := fx.stored(t).Steps
+	if s := got[0]; s.Retries != 0 || s.RetryDelaySeconds != 0 || s.StepOnFailure() != workspace.OnFailureStop {
+		t.Errorf("step 1 = %+v, want the defaults its file line leaves", s)
+	}
+	if s := got[1]; s.Retries != 5 || s.RetryDelaySeconds != 3600 || s.StepOnFailure() != workspace.OnFailureStop {
+		t.Errorf("step 2 = %+v, want 5 retries, 3600s, stop", s)
+	}
+	if s := got[2]; s.StepOnFailure() != workspace.OnFailureContinue {
+		t.Errorf("step 3 = %+v, want continue", s)
+	}
+
+	fx.repo.tamper(nightlyPath, "display_name: Nightly\nsteps:\n  - pipeline: orders\n    retries: 9\n")
+	fx.adopt(t)
+	if n := fx.notes.notes[len(fx.notes.notes)-1]; !strings.Contains(n.Body, "step 1: retries must be 0 to 5") {
+		t.Errorf("refusal = %q / %q, want the retries bound", n.Title, n.Body)
+	}
+	if fx.stored(t).Steps[1].Retries != 5 {
+		t.Error("a refused edit changed the row")
+	}
+}

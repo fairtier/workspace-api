@@ -11,7 +11,7 @@ import (
 
 // workflowModel is the two sentences every workflow tool teaches: what a
 // workflow is and where the step ids come from.
-const workflowModel = `A workflow is a named, linear list of steps run one after the other on one optional cron schedule; the first failed step stops the run and the remaining steps are recorded as skipped (no branching, no parallelism, no parameters). Each step runs an existing pipeline or transformation, referenced by kind ("pipeline" or "transformation") and its id — find ids with list_pipelines / list_transformations.`
+const workflowModel = `A workflow is a named, linear list of steps run one after the other on one optional cron schedule; the first failed step stops the run and the remaining steps are recorded as skipped, unless that step's on_failure is "continue" (then the later steps run anyway and the run still ends failed). A step can be retried: retries (0-5) more attempts after a failed one, waiting retry_delay_seconds (0-3600) before the first retry and twice as long before each further one. No branching, no parallelism, no parameters. Each step runs an existing pipeline or transformation, referenced by kind ("pipeline" or "transformation") and its id — find ids with list_pipelines / list_transformations. A run ends success, failed, or cancelled (a person stopped it; its stopped step is cancelled and the later ones skipped).`
 
 const listWorkflowsDesc = workflowModel + `
 
@@ -36,14 +36,20 @@ const updateWorkflowDesc = workflowModel + `
 Changes one workflow. Only the fields you pass change; the rest are kept. steps, when passed, replaces the whole step list (in run order). Set enabled to false to stop the schedule without losing the definition; set schedule to "" for manual runs only. Turning a disabled workflow on is refused (permission_denied): a person enables it in the Console. Pass expected_version (the version you read) to have the change refused if someone else changed the workflow since; a refusal means: read it again, then redo the change. There is deliberately no delete tool — a person deletes workflows in the Console.`
 
 type workflowStepIn struct {
-	Kind  string `json:"kind" jsonschema:"pipeline or transformation"`
-	RefID string `json:"ref_id" jsonschema:"the pipeline's or transformation's id, as list_pipelines / list_transformations report it"`
+	Kind              string  `json:"kind" jsonschema:"pipeline or transformation"`
+	RefID             string  `json:"ref_id" jsonschema:"the pipeline's or transformation's id, as list_pipelines / list_transformations report it"`
+	Retries           *int32  `json:"retries,omitempty" jsonschema:"0 to 5: how many more attempts after a failed one before the step counts as failed; omit to keep what the step that runs this target has (0 for a new step)"`
+	RetryDelaySeconds *int32  `json:"retry_delay_seconds,omitempty" jsonschema:"0 to 3600: seconds before the first retry, doubled before each further one; omit to keep (0 for a new step)"`
+	OnFailure         *string `json:"on_failure,omitempty" jsonschema:"stop (skip the later steps) or continue (run them anyway; the run still ends failed); omit to keep (stop for a new step)"`
 }
 
 type workflowStep struct {
-	Kind  string `json:"kind"`
-	RefID string `json:"ref_id"`
-	Name  string `json:"name,omitempty"`
+	Kind              string `json:"kind"`
+	RefID             string `json:"ref_id"`
+	Name              string `json:"name,omitempty"`
+	Retries           int32  `json:"retries,omitempty"`
+	RetryDelaySeconds int32  `json:"retry_delay_seconds,omitempty"`
+	OnFailure         string `json:"on_failure,omitempty"`
 }
 
 type workflowSummary struct {
@@ -85,6 +91,9 @@ type workflowStepRun struct {
 	ErrorMessage        string `json:"error_message,omitempty"`
 	// Warnings are those of the pipeline run the step produced.
 	Warnings []runWarning `json:"warnings,omitempty"`
+	// Attempt is the attempt the step is on or ended on (1 = first run of
+	// its target); the run ids are that attempt's.
+	Attempt int32 `json:"attempt,omitempty"`
 }
 
 type workflowRun struct {
@@ -96,6 +105,9 @@ type workflowRun struct {
 	CompletedAt  string            `json:"completed_at,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
 	StepRuns     []workflowStepRun `json:"step_runs,omitempty"`
+	// CancelRequestedAt is set while a person's cancel of a running run is
+	// being carried out, and on a cancelled run.
+	CancelRequestedAt string `json:"cancel_requested_at,omitempty"`
 }
 
 type listWorkflowsOut struct {
@@ -159,7 +171,10 @@ func workflowSummaryOf(w *workflowv1.Workflow) workflowSummary {
 		out.LastFailedStep = int(*w.LastFailedStepPosition) + 1
 	}
 	for _, s := range w.Steps {
-		out.Steps = append(out.Steps, workflowStep{Kind: s.Kind, RefID: s.RefId, Name: s.Name})
+		out.Steps = append(out.Steps, workflowStep{
+			Kind: s.Kind, RefID: s.RefId, Name: s.Name,
+			Retries: s.GetRetries(), RetryDelaySeconds: s.GetRetryDelaySeconds(), OnFailure: s.GetOnFailure(),
+		})
 	}
 	return out
 }
@@ -171,6 +186,7 @@ func workflowRunOf(r *workflowv1.WorkflowRun) workflowRun {
 	out := workflowRun{
 		ID: r.Id, Status: r.Status, Trigger: r.Trigger, CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
 		CompletedAt: r.CompletedAt, ErrorMessage: truncate(redactString(r.ErrorMessage), maxErrorMessageLen),
+		CancelRequestedAt: r.CancelRequestedAt,
 	}
 	for _, sr := range r.StepRuns {
 		out.StepRuns = append(out.StepRuns, workflowStepRun{
@@ -179,6 +195,7 @@ func workflowRunOf(r *workflowv1.WorkflowRun) workflowRun {
 			StartedAt: sr.StartedAt, CompletedAt: sr.CompletedAt,
 			ErrorMessage: truncate(redactString(sr.ErrorMessage), maxErrorMessageLen),
 			Warnings:     runWarningsOf(sr.Warnings),
+			Attempt:      sr.Attempt,
 		})
 	}
 	return out
@@ -195,7 +212,11 @@ func workflowRunsOf(runs []*workflowv1.WorkflowRun) []workflowRun {
 func stepsToPB(steps []workflowStepIn) []*workflowv1.WorkflowStep {
 	out := make([]*workflowv1.WorkflowStep, 0, len(steps))
 	for _, s := range steps { // the service orders steps by slice position
-		out = append(out, &workflowv1.WorkflowStep{Kind: s.Kind, RefId: s.RefID})
+		// Policy fields left out keep the stored step's (the API's rule).
+		out = append(out, &workflowv1.WorkflowStep{
+			Kind: s.Kind, RefId: s.RefID,
+			Retries: s.Retries, RetryDelaySeconds: s.RetryDelaySeconds, OnFailure: s.OnFailure,
+		})
 	}
 	return out
 }

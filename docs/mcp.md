@@ -37,7 +37,7 @@ A workspace, as the tools describe it to the agent:
 | `list_transformations` | read | Transformations with schedule, trigger and last run. |
 | `get_transformation` | read | One transformation and its recent runs: commit, model/test counts, errors; `used_by`, `deletion_pending` and `deletion_refused`. |
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause; how many of its steps had warnings (`last_run_warned_steps`, with the first five `last_run_warning_codes`). |
-| `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced, a pipeline step's warnings). |
+| `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced and the attempt, a pipeline step's warnings) and, on a run a person cancelled, `cancel_requested_at`. |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
 | `list_connections` | read | The connections pipelines use (a Google account today): id, name, slug, type, status, created_at and version. Never a credential, its fingerprint or the granting account's email (`name` is empty while the display name is that email, a connection's default; the slug, which pipeline files name, is shown as it is and a default one is derived from the email). |
 | `list_warehouses` | read | The warehouses (catalogs) the tables live in: id, name, slug, storage `type` (`AWS`, `CLOUDFLARE_R2`, `S3_COMPAT`), `is_default` and version. Never a storage credential or its fingerprint. |
@@ -53,8 +53,8 @@ A workspace, as the tools describe it to the agent:
 | `update_pipeline` | write | Change name, source config, dataset, schedule, write disposition, merge strategy, or disable it; omitted fields are kept, and so are the stored credentials. It cannot enable a disabled pipeline. |
 | `trigger_transformation` | write | Queue a run of an **enabled** transformation now; a disabled one is refused. |
 | `trigger_workflow` | write | Queue a run of an **enabled** workflow now (an already-pending run is returned instead); a disabled one is refused. |
-| `create_workflow` | write | Create a workflow, **disabled**, from steps that reference existing pipeline/transformation ids. |
-| `update_workflow` | write | Change name, description, schedule, the whole step list, or disable it; omitted fields are kept. It cannot enable a disabled workflow. |
+| `create_workflow` | write | Create a workflow, **disabled**, from steps that reference existing pipeline/transformation ids, each optionally with `retries` (0–5), `retry_delay_seconds` (0–3600) and `on_failure` (`stop` \| `continue`) ([step failure policy](./workflows.md#step-failure-policy)). |
+| `update_workflow` | write | Change name, description, schedule, the whole step list, or disable it; omitted fields are kept, a step's omitted failure policy fields too (from the step that runs the same target). It cannot enable a disabled workflow. |
 | `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). The dbt project and every `rill` file are written as a **proposal** (`proposal: <name>`): a commit to `proposal/<name>` and a pull request a person merges ([code is a proposal](#code-an-agent-writes-is-a-proposal)). `transformations/*.yaml`, `workflows/*.yaml` and `pipelines/*.yaml` go to the default branch under the [no new data flow](#no-new-data-flow-from-an-agent) rule; in `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
 
 The get and list tools show each pipeline's, transformation's and workflow's

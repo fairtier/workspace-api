@@ -49,7 +49,7 @@ func newAuditRecorder(t *testing.T) (*AuditRecorder, *workspace.MemoryAuditLog) 
 // version the caller expected. Every other value is only named.
 var auditIdentityFields = map[protoreflect.Name]bool{
 	"id": true, "slug": true, "expected_version": true, "repo": true, "path": true, "sha": true,
-	"provider": true, "user_id": true, "pipeline_id": true,
+	"provider": true, "user_id": true, "pipeline_id": true, "workflow_id": true,
 }
 
 // fillSentinels sets every scalar field of m, at any depth, to a value that

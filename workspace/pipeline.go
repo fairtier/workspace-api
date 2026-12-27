@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -684,6 +685,40 @@ func (s *PipelineService) GetPipeline(ctx context.Context, callerID core.UserID,
 		return nil, nil, err
 	}
 	return pipeline, runs, nil
+}
+
+// PipelineRunReader reads one pipeline run by id, whatever its pipeline.
+type PipelineRunReader interface {
+	GetPipelineRun(ctx context.Context, id string) (*PipelineRun, error)
+}
+
+// GetPipelineRun returns one run of a pipeline of the caller's workspace by
+// its id (a workflow step's link to its run): a run of an archived pipeline
+// too. Another workspace's run is ErrPipelineRunNotFound, as a missing one.
+func (s *PipelineService) GetPipelineRun(ctx context.Context, callerID core.UserID, runID string) (*PipelineRun, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	reader, ok := s.Pipelines.(PipelineRunReader)
+	if _, perr := uuid.Parse(runID); perr != nil || !ok {
+		return nil, ErrPipelineRunNotFound
+	}
+	run, err := reader.GetPipelineRun(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline run: %w", err)
+	}
+	pipeline, err := s.Pipelines.GetPipelineIncludingArchived(ctx, run.PipelineID)
+	if errors.Is(err, ErrPipelineNotFound) {
+		return nil, ErrPipelineRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	if pipeline.CustomerSlug != ws.Slug {
+		return nil, ErrPipelineRunNotFound
+	}
+	return run, nil
 }
 
 // GetPipelineByName returns the caller's workspace's pipeline by its name
@@ -1674,7 +1709,8 @@ func recordPipelineRun(ctx context.Context, run *PipelineRun) {
 		attrPipelineID.String(string(run.PipelineID)),
 		attrRunStatus.String(run.Status),
 	)
-	if run.Status != "success" && run.Status != "failed" {
+	// "cancelled" too: a step run a workflow cancel stopped.
+	if !RunFinished(run.Status) {
 		return
 	}
 

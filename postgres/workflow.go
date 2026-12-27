@@ -76,6 +76,9 @@ func sameSteps(stored, steps []workspace.WorkflowStep) bool {
 		if a.Position != b.Position || a.Kind != b.Kind || a.PipelineID != b.PipelineID || a.TransformationID != b.TransformationID {
 			return false
 		}
+		if a.Retries != b.Retries || a.RetryDelaySeconds != b.RetryDelaySeconds || a.StepOnFailure() != b.StepOnFailure() {
+			return false
+		}
 	}
 	return true
 }
@@ -130,9 +133,11 @@ func (r *Repository) SetWorkflowEnabled(ctx context.Context, id workspace.Workfl
 func insertWorkflowSteps(ctx context.Context, tx *sql.Tx, id workspace.WorkflowID, steps []workspace.WorkflowStep) error {
 	for _, s := range steps {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO workflow_steps (workflow_id, position, kind, pipeline_id, transformation_id)
-			 VALUES ($1, $2, $3, $4, $5)`,
+			`INSERT INTO workflow_steps (workflow_id, position, kind, pipeline_id, transformation_id,
+			     retries, retry_delay_seconds, on_failure)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 			id, s.Position, string(s.Kind), nullUUID(string(s.PipelineID)), nullUUID(string(s.TransformationID)),
+			s.Retries, s.RetryDelaySeconds, s.StepOnFailure(),
 		)
 		if err != nil {
 			return fmt.Errorf("postgres: insert workflow step %d: %w", s.Position, err)
@@ -243,6 +248,10 @@ func (r *Repository) GetEnabledWorkflows(ctx context.Context, customerSlug strin
 		     SELECT COALESCE(r.started_at, r.created_at) AS last_run_at, r.status AS last_run_status
 		     FROM workflow_runs r
 		     WHERE r.workflow_id = w.id AND r.status <> 'pending'
+		       -- A run cancelled before it started ran nothing: it is no
+		       -- schedule baseline (a Run-now queued and cancelled at 01:59
+		       -- must not hold back the 02:00 slot).
+		       AND NOT (r.status = 'cancelled' AND r.started_at IS NULL)
 		     ORDER BY COALESCE(r.started_at, r.created_at) DESC
 		     LIMIT 1
 		 ) lr ON true
@@ -341,7 +350,8 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 		`SELECT s.workflow_id, s.position, s.kind,
 		        COALESCE(s.pipeline_id::text, ''), COALESCE(s.transformation_id::text, ''),
 		        COALESCE(p.display_name, t.display_name, ''), COALESCE(p.enabled, t.enabled, false),
-		        COALESCE(p.name, t.name, '')
+		        COALESCE(p.name, t.name, ''),
+		        s.retries, s.retry_delay_seconds, s.on_failure
 		 FROM workflow_steps s
 		 LEFT JOIN pipelines p ON p.id = s.pipeline_id
 		 LEFT JOIN transformations t ON t.id = s.transformation_id
@@ -359,7 +369,8 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 		var id workspace.WorkflowID
 		var s workspace.WorkflowStep
 		var kind, pipelineID, transformationID string
-		if err := rows.Scan(&id, &s.Position, &kind, &pipelineID, &transformationID, &s.Name, &s.RefEnabled, &s.RefName); err != nil {
+		if err := rows.Scan(&id, &s.Position, &kind, &pipelineID, &transformationID, &s.Name, &s.RefEnabled, &s.RefName,
+			&s.Retries, &s.RetryDelaySeconds, &s.OnFailure); err != nil {
 			return nil, fmt.Errorf("postgres: scan workflow step: %w", err)
 		}
 		s.Kind = workspace.WorkflowStepKind(kind)
@@ -374,7 +385,7 @@ func loadWorkflowSteps(ctx context.Context, q queryer, ids []string) (map[worksp
 
 func (r *Repository) GetPendingWorkflowRun(ctx context.Context, id workspace.WorkflowID) (*workspace.WorkflowRun, error) {
 	runs, err := r.queryWorkflowRuns(ctx,
-		`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at
+		`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at, cancel_requested_at
 		 FROM workflow_runs WHERE workflow_id = $1 AND status = 'pending'
 		 ORDER BY created_at ASC LIMIT 1`, id)
 	if err != nil || len(runs) == 0 {
@@ -430,7 +441,7 @@ func (r *Repository) FailStuckWorkflowRun(ctx context.Context, runID string, fai
 	var failed *workspace.WorkflowRun
 	err := r.inTx(ctx, func(tx *sql.Tx) error {
 		runs, err := queryWorkflowRuns(ctx, tx,
-			`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at
+			`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at, cancel_requested_at
 			 FROM workflow_runs WHERE id = $1 AND status = 'running'
 			 FOR NO KEY UPDATE`, runID)
 		if err != nil || len(runs) == 0 {
@@ -469,6 +480,73 @@ func (r *Repository) FailStuckWorkflowRun(ctx context.Context, runID string, fai
 // (workflow_runs.failure_announced_at, migration 000030).
 func (r *Repository) ClaimWorkflowRunFailure(ctx context.Context, runID string) (bool, error) {
 	return r.claimRunOutcome(ctx, claimWorkflowFailure, runID)
+}
+
+// CancelWorkflowRun implements workspace.WorkflowRepository: decided and
+// written under the run's row lock, so a report that lands meanwhile is
+// either seen (a run gone running is marked, not cancelled; one finished is
+// refused) or waits and then meets the cancel: a running report of a
+// cancelled run is dropped as late (finishedRun), and its answer carries the
+// cancel.
+func (r *Repository) CancelWorkflowRun(ctx context.Context, id workspace.WorkflowID, runID string, at time.Time, message string) (*workspace.WorkflowRun, error) {
+	var out *workspace.WorkflowRun
+	err := r.inTx(ctx, func(tx *sql.Tx) error {
+		runs, err := queryWorkflowRuns(ctx, tx,
+			`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at, cancel_requested_at
+			 FROM workflow_runs WHERE id = $1 AND workflow_id = $2
+			 FOR NO KEY UPDATE`, runID, id)
+		if err != nil {
+			return err
+		}
+		if len(runs) == 0 {
+			return workspace.ErrWorkflowRunNotFound
+		}
+		run := &runs[0]
+		switch {
+		case workspace.RunFinished(run.Status):
+			return workspace.ErrRunFinished
+		case run.Status == workspace.RunStatusPending:
+			_, err = tx.ExecContext(ctx,
+				`UPDATE workflow_runs SET status = 'cancelled', completed_at = $2, error_message = $3, cancel_requested_at = $2
+				  WHERE id = $1`, run.ID, at, message)
+		case run.CancelRequestedAt == nil:
+			_, err = tx.ExecContext(ctx,
+				`UPDATE workflow_runs SET cancel_requested_at = $2 WHERE id = $1`, run.ID, at)
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: cancel workflow run: %w", err)
+		}
+		runs, err = queryWorkflowRuns(ctx, tx,
+			`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at, cancel_requested_at
+			 FROM workflow_runs WHERE id = $1`, runID)
+		if err != nil {
+			return err
+		}
+		if err := attachStepRuns(ctx, tx, runs); err != nil {
+			return err
+		}
+		out = &runs[0]
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// WorkflowRunCancelRequested implements workspace.WorkflowRepository.
+func (r *Repository) WorkflowRunCancelRequested(ctx context.Context, runID string) (bool, error) {
+	var cancel bool
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT status = 'cancelled' OR cancel_requested_at IS NOT NULL FROM workflow_runs WHERE id = $1`, runID,
+	).Scan(&cancel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("postgres: read workflow run cancel: %w", err)
+	}
+	return cancel, nil
 }
 
 // upsertWorkflowRunRow writes the run row. The conflict WHERE refuses to
@@ -542,8 +620,8 @@ func checkStepPipelineRun(ctx context.Context, tx *sql.Tx, i int, sr workspace.W
 func upsertWorkflowStepRun(ctx context.Context, tx *sql.Tx, runID string, sr workspace.WorkflowStepRun) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO workflow_step_runs (workflow_run_id, position, kind, ref_id, name, status,
-		     pipeline_run_id, transformation_run_id, started_at, completed_at, error_message)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		     pipeline_run_id, transformation_run_id, started_at, completed_at, error_message, attempt)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		 ON CONFLICT (workflow_run_id, position) DO UPDATE SET
 		     kind = EXCLUDED.kind,
 		     ref_id = EXCLUDED.ref_id,
@@ -553,9 +631,11 @@ func upsertWorkflowStepRun(ctx context.Context, tx *sql.Tx, runID string, sr wor
 		     transformation_run_id = COALESCE(EXCLUDED.transformation_run_id, workflow_step_runs.transformation_run_id),
 		     started_at = COALESCE(EXCLUDED.started_at, workflow_step_runs.started_at),
 		     completed_at = EXCLUDED.completed_at,
-		     error_message = EXCLUDED.error_message`,
+		     error_message = EXCLUDED.error_message,
+		     -- 0 is "not said": a report that leaves it out keeps the stored attempt.
+		     attempt = CASE WHEN EXCLUDED.attempt = 0 THEN workflow_step_runs.attempt ELSE EXCLUDED.attempt END`,
 		runID, sr.Position, string(sr.Kind), sr.RefID, sr.Name, sr.Status,
-		nullUUID(sr.PipelineRunID), nullUUID(sr.TransformationRunID), sr.StartedAt, sr.CompletedAt, sr.ErrorMessage,
+		nullUUID(sr.PipelineRunID), nullUUID(sr.TransformationRunID), sr.StartedAt, sr.CompletedAt, sr.ErrorMessage, sr.Attempt,
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: upsert workflow step run %d: %w", sr.Position, err)
@@ -570,7 +650,7 @@ func (r *Repository) ListWorkflowRuns(ctx context.Context, id workspace.Workflow
 		afterAt, afterID = &after.CreatedAt, after.ID
 	}
 	runs, err := r.queryWorkflowRuns(ctx,
-		`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at
+		`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at, cancel_requested_at
 		 FROM workflow_runs
 		 WHERE workflow_id = $1
 		   AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
@@ -589,7 +669,7 @@ func (r *Repository) ListWorkflowRuns(ctx context.Context, id workspace.Workflow
 // age.
 func (r *Repository) ListRunningWorkflowRuns(ctx context.Context, customerSlug string) ([]workspace.WorkflowRun, error) {
 	runs, err := r.queryWorkflowRuns(ctx,
-		`SELECT r.id, r.workflow_id, r.status, r.trigger, r.started_at, r.completed_at, r.error_message, r.created_at
+		`SELECT r.id, r.workflow_id, r.status, r.trigger, r.started_at, r.completed_at, r.error_message, r.created_at, r.cancel_requested_at
 		 FROM workflow_runs r
 		 JOIN workflows w ON w.id = r.workflow_id
 		 WHERE w.customer_slug = $1 AND r.status = 'running'
@@ -615,13 +695,14 @@ func queryWorkflowRuns(ctx context.Context, q queryer, query string, args ...any
 	var runs []workspace.WorkflowRun
 	for rows.Next() {
 		var run workspace.WorkflowRun
-		var startedAt, completedAt sql.NullTime
+		var startedAt, completedAt, cancelAt sql.NullTime
 		if err := rows.Scan(&run.ID, &run.WorkflowID, &run.Status, &run.Trigger, &startedAt, &completedAt,
-			&run.ErrorMessage, &run.CreatedAt); err != nil {
+			&run.ErrorMessage, &run.CreatedAt, &cancelAt); err != nil {
 			return nil, fmt.Errorf("postgres: scan workflow run: %w", err)
 		}
 		run.StartedAt = timePtr(startedAt)
 		run.CompletedAt = timePtr(completedAt)
+		run.CancelRequestedAt = timePtr(cancelAt)
 		runs = append(runs, run)
 	}
 	return runs, rows.Err()
@@ -648,7 +729,8 @@ func attachStepRuns(ctx context.Context, q queryer, runs []workspace.WorkflowRun
 		        CASE WHEN pr.pipeline_id <> sr.ref_id THEN '' ELSE COALESCE(sr.pipeline_run_id::text, '') END,
 		        COALESCE(sr.transformation_run_id::text, ''),
 		        sr.started_at, sr.completed_at, sr.error_message,
-		        CASE WHEN pr.pipeline_id = sr.ref_id THEN pr.warnings END
+		        CASE WHEN pr.pipeline_id = sr.ref_id THEN pr.warnings END,
+		        sr.attempt
 		 FROM workflow_step_runs sr
 		 LEFT JOIN pipeline_runs pr ON pr.id = sr.pipeline_run_id
 		 WHERE sr.workflow_run_id = ANY($1::uuid[])
@@ -666,7 +748,8 @@ func attachStepRuns(ctx context.Context, q queryer, runs []workspace.WorkflowRun
 		var startedAt, completedAt sql.NullTime
 		var warnings []byte
 		if err := rows.Scan(&runID, &sr.Position, &kind, &sr.RefID, &sr.Name, &sr.Status,
-			&sr.PipelineRunID, &sr.TransformationRunID, &startedAt, &completedAt, &sr.ErrorMessage, &warnings); err != nil {
+			&sr.PipelineRunID, &sr.TransformationRunID, &startedAt, &completedAt, &sr.ErrorMessage, &warnings,
+			&sr.Attempt); err != nil {
 			return fmt.Errorf("postgres: scan workflow step run: %w", err)
 		}
 		if warnings != nil {

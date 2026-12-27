@@ -49,6 +49,7 @@ var domainErrorCodes = []struct {
 	{workspace.ErrWorkflowAlreadyExists, connect.CodeAlreadyExists},
 	{workspace.ErrWorkflowRunNotFound, connect.CodeNotFound},
 	{workspace.ErrWorkflowHasNoSteps, connect.CodeFailedPrecondition},
+	{workspace.ErrWorkflowRunAlreadyFinished, connect.CodeFailedPrecondition},
 	{workspace.ErrInvalidPageToken, connect.CodeInvalidArgument},
 	{workspace.ErrWorkspaceNotFound, connect.CodeNotFound},
 	{workspace.ErrBoxRepoUnavailable, connect.CodeFailedPrecondition},

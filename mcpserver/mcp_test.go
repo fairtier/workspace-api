@@ -356,6 +356,28 @@ func TestMCP_WorkflowHappyPath(t *testing.T) {
 		t.Errorf("update request = %+v", upd)
 	}
 
+	// A step's failure policy passes through when given; left out, it is
+	// absent on the wire, so the API keeps the stored step's.
+	res = call(t, s, "update_workflow", map[string]any{"id": "w2", "steps": []any{
+		map[string]any{"kind": "pipeline", "ref_id": "p1", "retries": 2, "retry_delay_seconds": 30, "on_failure": "continue"},
+		map[string]any{"kind": "transformation", "ref_id": "t1"},
+	}})
+	if res.IsError {
+		t.Fatalf("update_workflow with a step policy: %s", text(res))
+	}
+	upd = env.fake.updates[len(env.fake.updates)-1]
+	if st := upd.Steps[0]; st.GetRetries() != 2 || st.GetRetryDelaySeconds() != 30 || st.GetOnFailure() != "continue" {
+		t.Errorf("step policy sent = %+v", st)
+	}
+	if st := upd.Steps[1]; st.Retries != nil || st.RetryDelaySeconds != nil || st.OnFailure != nil {
+		t.Errorf("an omitted step policy was sent: %+v", st)
+	}
+	if res := call(t, s, "create_workflow", map[string]any{
+		"name": "bad", "steps": []any{map[string]any{"kind": "pipeline", "ref_id": "p1", "retries": "two"}},
+	}); !res.IsError {
+		t.Error("a non-integer retries was accepted by the tool schema")
+	}
+
 	run := structured[workflowRunOut](t, call(t, s, "trigger_workflow", map[string]any{"id": "w2"})).Run
 	if run.Status != "pending" || run.Trigger != "manual" {
 		t.Errorf("trigger_workflow run = %+v", run)

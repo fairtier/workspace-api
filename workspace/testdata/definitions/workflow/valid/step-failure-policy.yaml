@@ -1,0 +1,11 @@
+display_name: Nightly
+steps:
+  - pipeline: customers
+    retries: 3
+    retry_delay_seconds: 60
+  - pipeline: orders
+    on_failure: continue
+  - transformation: nightly-marts
+    retries: 0
+    retry_delay_seconds: 3600
+    on_failure: stop

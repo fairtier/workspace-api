@@ -401,9 +401,6 @@ func (r *Repository) CreateWorkflowRun(ctx context.Context, run *workspace.Workf
 
 func (r *Repository) UpsertWorkflowRun(ctx context.Context, run *workspace.WorkflowRun) error {
 	return r.inTx(ctx, func(tx *sql.Tx) error {
-		if err := refuseWorkflowRunRegression(ctx, tx, run); err != nil {
-			return err
-		}
 		if err := upsertWorkflowRunRow(ctx, tx, run); err != nil {
 			return err
 		}
@@ -423,33 +420,6 @@ func upsertWorkflowStepRuns(ctx context.Context, tx *sql.Tx, run *workspace.Work
 	return nil
 }
 
-// refuseWorkflowRunRegression is workspace.ErrRunFinished for a pending or
-// running report of a run whose row has finished: the worker sends one
-// report per transition, and a late progress report must not move a failed
-// run back to running before its failure is claimed (or a success back to
-// running at all). The row lock it takes holds off every other write of the
-// run until this transaction ends, so the check stays true for the upsert.
-func refuseWorkflowRunRegression(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun) error {
-	if run.Status != workspace.RunStatusPending && run.Status != workspace.RunStatusRunning {
-		return nil
-	}
-	var finished bool
-	err := tx.QueryRowContext(ctx,
-		`SELECT `+finishedRun+` FROM workflow_runs WHERE id = $1 AND workflow_id = $2 FOR UPDATE`,
-		run.ID, run.WorkflowID,
-	).Scan(&finished)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("postgres: read workflow run status: %w", err)
-	}
-	if finished {
-		return workspace.ErrRunFinished
-	}
-	return nil
-}
-
 // FailStuckWorkflowRun implements workspace.WorkflowRepository: the sweep's
 // decision is taken on the run as it is under its row lock, and written in
 // the same transaction. A report of the run (UpsertWorkflowRun's upsert
@@ -462,7 +432,7 @@ func (r *Repository) FailStuckWorkflowRun(ctx context.Context, runID string, fai
 		runs, err := queryWorkflowRuns(ctx, tx,
 			`SELECT id, workflow_id, status, trigger, started_at, completed_at, error_message, created_at
 			 FROM workflow_runs WHERE id = $1 AND status = 'running'
-			 FOR UPDATE`, runID)
+			 FOR NO KEY UPDATE`, runID)
 		if err != nil || len(runs) == 0 {
 			return err
 		}
@@ -502,7 +472,10 @@ func (r *Repository) ClaimWorkflowRunFailure(ctx context.Context, runID string) 
 }
 
 // upsertWorkflowRunRow writes the run row. The conflict WHERE refuses to
-// move a run id to another workflow: no row comes back.
+// move a run id to another workflow (ErrWorkflowRunNotFound) and to move a
+// finished run back to pending or running (workspace.ErrRunFinished: a late
+// progress report). Both are checked on the row as the conflict finds it, so
+// a final report that inserts the row first, concurrently, is not undone.
 func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.WorkflowRun) error {
 	var id string
 	err := tx.QueryRowContext(ctx,
@@ -515,10 +488,21 @@ func upsertWorkflowRunRow(ctx context.Context, tx *sql.Tx, run *workspace.Workfl
 		     completed_at = EXCLUDED.completed_at,
 		     error_message = EXCLUDED.error_message
 		 WHERE workflow_runs.workflow_id = EXCLUDED.workflow_id
+		   AND NOT (workflow_runs.`+finishedRun+` AND EXCLUDED.status IN ('pending', 'running'))
 		 RETURNING id`,
 		run.ID, run.WorkflowID, run.Status, run.Trigger, run.StartedAt, run.CompletedAt, run.ErrorMessage,
 	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
+		// The conflict's row lock is held: the row is as the WHERE saw it.
+		var sameWorkflow bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT workflow_id = $2 FROM workflow_runs WHERE id = $1`, run.ID, run.WorkflowID,
+		).Scan(&sameWorkflow); err != nil {
+			return fmt.Errorf("postgres: upsert workflow run: %w", err)
+		}
+		if sameWorkflow {
+			return workspace.ErrRunFinished
+		}
 		return workspace.ErrWorkflowRunNotFound
 	}
 	if err != nil {

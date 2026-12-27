@@ -275,3 +275,77 @@ func TestLateRunningReport_DoesNotReopenAFinishedRun(t *testing.T) {
 	// nothing.
 	sinks.want(t, "late running reports", 0, 0)
 }
+
+// The races the row lock settles: a late "running" report of a run whose
+// final report is inserting the row concurrently, and reports arriving while
+// the sweep holds the run.
+func TestRunReports_RacesAtTheRowLock(t *testing.T) {
+	fx := newWorkflowDBFixture(t)
+	ctx := context.Background()
+	w := fx.createWorkflow(t, "races", workspace.NewWorkflowStep(workspace.StepKindPipeline, string(fx.pipe)))
+
+	t.Run("running beside the insert of a final report", func(t *testing.T) {
+		id := uuid.NewString()
+		holder, err := fx.repo.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := holder.ExecContext(ctx,
+			`INSERT INTO workflow_runs (id, workflow_id, status, trigger, error_message, created_at) VALUES ($1, $2, 'failed', 'schedule', 'source down', now())`,
+			id, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: id, WorkflowID: w.ID, Status: workspace.RunStatusRunning})
+		}()
+		time.Sleep(300 * time.Millisecond) // the upsert reaches the conflict and waits
+		if err := holder.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, workspace.ErrRunFinished) {
+			t.Fatalf("running upsert = %v; want ErrRunFinished", err)
+		}
+		if status, _, _ := workflowRunRow(t, fx.repo, id); status != workspace.RunStatusFailed {
+			t.Fatalf("run = %s; want failed", status)
+		}
+	})
+
+	t.Run("reports waiting on the sweep", func(t *testing.T) {
+		old := time.Now().Add(-9 * time.Hour)
+		for _, tc := range []struct {
+			report, want string
+			err          error
+		}{
+			{workspace.RunStatusRunning, workspace.RunStatusFailed, workspace.ErrRunFinished},
+			{workspace.RunStatusSuccess, workspace.RunStatusSuccess, nil},
+		} {
+			id := uuid.NewString()
+			if err := fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: id, WorkflowID: w.ID, Status: workspace.RunStatusRunning, StartedAt: &old}); err != nil {
+				t.Fatal(err)
+			}
+			locked := make(chan struct{})
+			reported := make(chan error, 1)
+			go func() {
+				<-locked
+				reported <- fx.repo.UpsertWorkflowRun(ctx, &workspace.WorkflowRun{ID: id, WorkflowID: w.ID, Status: tc.report})
+			}()
+			failed, err := fx.repo.FailStuckWorkflowRun(ctx, id, func(run *workspace.WorkflowRun) bool {
+				close(locked)
+				time.Sleep(300 * time.Millisecond) // the report waits on the lock
+				now := time.Now()
+				run.Status, run.CompletedAt, run.ErrorMessage = workspace.RunStatusFailed, &now, "stuck"
+				return true
+			})
+			if err != nil || failed == nil {
+				t.Fatalf("FailStuckWorkflowRun = %v, %v", failed, err)
+			}
+			if err := <-reported; !errors.Is(err, tc.err) {
+				t.Fatalf("%s report = %v; want %v", tc.report, err, tc.err)
+			}
+			if status, _, _ := workflowRunRow(t, fx.repo, id); status != tc.want {
+				t.Fatalf("after a %s report the run is %s; want %s", tc.report, status, tc.want)
+			}
+		}
+	})
+}

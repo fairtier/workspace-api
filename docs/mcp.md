@@ -37,7 +37,7 @@ A workspace, as the tools describe it to the agent:
 | `list_transformations` | read | Transformations with schedule, trigger and last run. |
 | `get_transformation` | read | One transformation and its recent runs: commit, model/test counts, errors; `used_by`, `deletion_pending` and `deletion_refused`. |
 | `list_workflows` | read | Workflows with their steps, schedule, enabled flag and last run — when it failed, which step and the line of its error naming the cause; how many of its steps had warnings (`last_run_warned_steps`, with the first five `last_run_warning_codes`). |
-| `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced and the attempt, a pipeline step's warnings) and, on a run a person cancelled, `cancel_requested_at`. |
+| `get_workflow` | read | One workflow and its 10 most recent runs, each with step runs (status, error, the pipeline/transformation run produced and the attempt with `max_attempts`, the attempts the step was allowed in that run, a pipeline step's warnings) and, on a run a person cancelled, `cancel_requested_at`. |
 | `list_workflow_runs` | read | A workflow's older runs, paginated (`page_size` ≤ 100, `page_token`). |
 | `list_connections` | read | The connections pipelines use (a Google account today): id, name, slug, type, status, created_at and version. Never a credential, its fingerprint or the granting account's email (`name` is empty while the display name is that email, a connection's default; the slug, which pipeline files name, is shown as it is and a default one is derived from the email). |
 | `list_warehouses` | read | The warehouses (catalogs) the tables live in: id, name, slug, storage `type` (`AWS`, `CLOUDFLARE_R2`, `S3_COMPAT`), `is_default` and version. Never a storage credential or its fingerprint. |
@@ -55,6 +55,7 @@ A workspace, as the tools describe it to the agent:
 | `trigger_workflow` | write | Queue a run of an **enabled** workflow now (an already-pending run is returned instead); a disabled one is refused. |
 | `create_workflow` | write | Create a workflow, **disabled**, from steps that reference existing pipeline/transformation ids, each optionally with `retries` (0–5), `retry_delay_seconds` (0–3600) and `on_failure` (`stop` \| `continue`) ([step failure policy](./workflows.md#step-failure-policy)). |
 | `update_workflow` | write | Change name, description, schedule, the whole step list, or disable it; omitted fields are kept, a step's omitted failure policy fields too (from the step that runs the same target). It cannot enable a disabled workflow. |
+| `cancel_workflow_run` | write | Cancel a run of a workflow (`workflow_id`, `run_id`; the latest run's id is `list_workflows`' and `get_workflow`'s `last_run_id`) that has not finished: a pending run at once, a running one when the worker stops its step ([cancelling a run](./workflows.md#cancelling-a-run)). A finished run is refused (`failed_precondition`). Open to an agent: it only stops work, as disabling does. |
 | `write_repo_file` | write | Commit one file to `transformations`, `rill` or `pipelines` (pass the sha from `read_repo_file` to update). The dbt project and every `rill` file are written as a **proposal** (`proposal: <name>`): a commit to `proposal/<name>` and a pull request a person merges ([code is a proposal](#code-an-agent-writes-is-a-proposal)). `transformations/*.yaml`, `workflows/*.yaml` and `pipelines/*.yaml` go to the default branch under the [no new data flow](#no-new-data-flow-from-an-agent) rule; in `pipelines` only `pipelines/<name>.yaml` is written, checked before the commit and taken in at once; see [a pipeline as a file](#a-pipeline-as-a-file). |
 
 The get and list tools show each pipeline's, transformation's and workflow's
@@ -112,7 +113,7 @@ Refusals are `permission_denied` (for a pipeline file, `invalid_argument` on
 `enabled`; an `enabled` that is no boolean, such as YAML 1.1's `off`, is
 `invalid_argument`: on `enabled` in a workflow or transformation file, on
 `content` in a pipeline file, whose schema refuses it first), and nothing is
-written. `enabled:` with no value is the default (enabled for a workflow). Open to the agent: disabling, editing and running what a
+written. `enabled:` with no value is the default (enabled for a workflow). Open to the agent: disabling, cancelling a run (`cancel_workflow_run`), editing and running what a
 person has enabled (an edit of an enabled pipeline or transformation, its
 source or schedule included, is not held back: the person enabled it). A
 workflow step never runs a disabled pipeline or transformation either (the

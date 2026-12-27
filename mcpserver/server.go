@@ -83,7 +83,8 @@ type RepoBackend interface {
 }
 
 // WorkflowBackend deliberately omits DeleteWorkflow: an agent may disable a
-// workflow, not destroy it and its run history.
+// workflow, not destroy it and its run history. It may cancel a run: that
+// only stops work, as disabling does.
 type WorkflowBackend interface {
 	ListWorkflows(context.Context, *connect.Request[workflowv1.ListWorkflowsRequest]) (*connect.Response[workflowv1.ListWorkflowsResponse], error)
 	GetWorkflow(context.Context, *connect.Request[workflowv1.GetWorkflowRequest]) (*connect.Response[workflowv1.GetWorkflowResponse], error)
@@ -92,6 +93,7 @@ type WorkflowBackend interface {
 	CreateWorkflow(context.Context, *connect.Request[workflowv1.CreateWorkflowRequest]) (*connect.Response[workflowv1.CreateWorkflowResponse], error)
 	UpdateWorkflow(context.Context, *connect.Request[workflowv1.UpdateWorkflowRequest]) (*connect.Response[workflowv1.UpdateWorkflowResponse], error)
 	SetWorkflowEnabled(context.Context, *connect.Request[workflowv1.SetWorkflowEnabledRequest]) (*connect.Response[workflowv1.SetWorkflowEnabledResponse], error)
+	CancelWorkflowRun(context.Context, *connect.Request[workflowv1.CancelWorkflowRunRequest]) (*connect.Response[workflowv1.CancelWorkflowRunResponse], error)
 }
 
 // ConnectionBackend and WarehouseBackend only list: no tool creates,

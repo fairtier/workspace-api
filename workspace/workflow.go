@@ -119,6 +119,11 @@ type Workflow struct {
 	// which is the worker's cron baseline.
 	LastRunAt     *time.Time
 	LastRunStatus string
+	// LastRunID and LastRunCancelRequestedAt are the most recent run's id
+	// and cancel request (List/Get only): what a client cancels it by, and
+	// whether it is already being stopped.
+	LastRunID                string
+	LastRunCancelRequestedAt *time.Time
 
 	// Transient failure summary of the most recent run (List/Get only), set
 	// when it failed: the one-line summary (ErrorSummary) of the failed
@@ -170,6 +175,7 @@ const maxLastRunErrorLen = 200
 // onto w.
 func (w *Workflow) SetLastRun(run *WorkflowRun) {
 	w.LastRunStatus = run.Status
+	w.LastRunID, w.LastRunCancelRequestedAt = run.ID, run.CancelRequestedAt
 	w.LastRunAt = &run.CreatedAt
 	if run.StartedAt != nil {
 		w.LastRunAt = run.StartedAt
@@ -347,6 +353,11 @@ type WorkflowStepRun struct {
 	// of its target, 2 for the first retry. 0: not started, or recorded
 	// before attempts were counted; a report of 0 keeps the stored value.
 	Attempt int
+	// MaxAttempts is how many attempts the step was allowed in this run (its
+	// retries + 1 when the run executed): a snapshot, like Name. 0: recorded
+	// before it was kept. The first non-zero value stored stays; a report of
+	// 0 is filled from the definition (fillMaxAttempts).
+	MaxAttempts int
 }
 
 // WorkflowRunCursor is a keyset position in a workflow's newest-first run
@@ -1067,7 +1078,7 @@ const (
 	errStuckIdle = "no report from the worker for %s since its last step transition, with no step running: the run was marked failed (the worker probably restarted or was killed mid-run)"
 	// errCancelUnheeded is recorded on a run being cancelled that the
 	// worker did not stop.
-	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the step's own pipeline or transformation run still records its outcome"
+	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the running step's pipeline or transformation run is marked cancelled too (a later report of its outcome replaces that)"
 )
 
 // SweepStuckRuns ends the workspace's "running" workflow runs that policy
@@ -1266,6 +1277,7 @@ func (s *WorkflowService) ReportWorkflowRunCancel(ctx context.Context, callerSlu
 	}
 	// A report never carries the cancel: only CancelWorkflowRun sets it.
 	run.CancelRequestedAt = nil
+	fillMaxAttempts(run, w)
 
 	err = s.Workflows.UpsertWorkflowRun(ctx, run)
 	if errors.Is(err, ErrRunFinished) {
@@ -1290,6 +1302,25 @@ func (s *WorkflowService) ReportWorkflowRunCancel(ctx context.Context, callerSlu
 		s.announceFailure(ctx, w, run)
 	}
 	return false, nil
+}
+
+// fillMaxAttempts gives each step run the report leaves without an
+// allowance (a worker that predates max_attempts) the one of the step that
+// runs its target in w, the definition as it is at this report. The store
+// keeps the first non-zero value, so it is the run's snapshot either way.
+func fillMaxAttempts(run *WorkflowRun, w *Workflow) {
+	for i := range run.StepRuns {
+		sr := &run.StepRuns[i]
+		if sr.MaxAttempts != 0 {
+			continue
+		}
+		for _, st := range w.Steps {
+			if st.Kind == sr.Kind && st.RefID() == sr.RefID {
+				sr.MaxAttempts = st.Retries + 1
+				break
+			}
+		}
+	}
 }
 
 // recordWorkflowRun counts a run that reached an outcome (workflowRuns), and

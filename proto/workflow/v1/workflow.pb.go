@@ -224,8 +224,16 @@ type Workflow struct {
 	// warnings, in step order, at most 10. Empty when last_run_warned_steps
 	// is 0. The run's step runs carry the warnings themselves.
 	LastRunWarningCodes []string `protobuf:"bytes,21,rep,name=last_run_warning_codes,json=lastRunWarningCodes,proto3" json:"last_run_warning_codes,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The id of the most recent run (the one last_run_status describes), empty
+	// if never run: what CancelWorkflowRun takes as run_id when that run is
+	// still "pending" or "running". Set by ListWorkflows and GetWorkflow.
+	LastRunId string `protobuf:"bytes,22,opt,name=last_run_id,json=lastRunId,proto3" json:"last_run_id,omitempty"`
+	// RFC 3339 time at which a cancel of the most recent run was asked for
+	// (WorkflowRun.cancel_requested_at), empty if none was: with
+	// last_run_status "running", that run is being stopped.
+	LastRunCancelRequestedAt string `protobuf:"bytes,23,opt,name=last_run_cancel_requested_at,json=lastRunCancelRequestedAt,proto3" json:"last_run_cancel_requested_at,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *Workflow) Reset() {
@@ -405,6 +413,20 @@ func (x *Workflow) GetLastRunWarningCodes() []string {
 	return nil
 }
 
+func (x *Workflow) GetLastRunId() string {
+	if x != nil {
+		return x.LastRunId
+	}
+	return ""
+}
+
+func (x *Workflow) GetLastRunCancelRequestedAt() string {
+	if x != nil {
+		return x.LastRunCancelRequestedAt
+	}
+	return ""
+}
+
 // WorkflowStepRun records what one step did within one workflow run. It is a
 // snapshot: kind, ref_id and name are what the step was when the run
 // executed, so history survives later edits and deletions.
@@ -442,7 +464,12 @@ type WorkflowStepRun struct {
 	// pipeline_run_id / transformation_run_id are the latest attempt's.
 	// 0 for a step that has not started, and for runs reported before
 	// attempts were counted.
-	Attempt       int32 `protobuf:"varint,12,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Attempt int32 `protobuf:"varint,12,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// How many attempts the step was allowed in this run: its retries + 1, as
+	// they were when the run executed (a snapshot, like name), so a later edit
+	// of the step's retries does not change what an old run says. 0 for runs
+	// recorded before it was kept (workspace-api 0.94.0).
+	MaxAttempts   int32 `protobuf:"varint,13,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -557,6 +584,13 @@ func (x *WorkflowStepRun) GetWarnings() []*v1.RunWarning {
 func (x *WorkflowStepRun) GetAttempt() int32 {
 	if x != nil {
 		return x.Attempt
+	}
+	return 0
+}
+
+func (x *WorkflowStepRun) GetMaxAttempts() int32 {
+	if x != nil {
+		return x.MaxAttempts
 	}
 	return 0
 }
@@ -2072,7 +2106,12 @@ type WorkflowStepRunReport struct {
 	ErrorMessage string `protobuf:"bytes,10,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	// The attempt the step is on or ended on (WorkflowStepRun.attempt); 0
 	// keeps the stored value.
-	Attempt       int32 `protobuf:"varint,11,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Attempt int32 `protobuf:"varint,11,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// The attempts the step is allowed in this run: the retries + 1 of the
+	// config the worker runs it from. The first non-zero value a step run
+	// gets is kept for good; 0 (a worker that predates it) has the server
+	// take it from the workflow's definition at that report.
+	MaxAttempts   int32 `protobuf:"varint,12,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2180,6 +2219,13 @@ func (x *WorkflowStepRunReport) GetErrorMessage() string {
 func (x *WorkflowStepRunReport) GetAttempt() int32 {
 	if x != nil {
 		return x.Attempt
+	}
+	return 0
+}
+
+func (x *WorkflowStepRunReport) GetMaxAttempts() int32 {
+	if x != nil {
+		return x.MaxAttempts
 	}
 	return 0
 }
@@ -2362,7 +2408,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\n" +
 	"\b_retriesB\x16\n" +
 	"\x14_retry_delay_secondsB\r\n" +
-	"\v_on_failure\"\xa7\x06\n" +
+	"\v_on_failure\"\x87\a\n" +
 	"\bWorkflow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcustomer_slug\x18\x02 \x01(\tR\fcustomerSlug\x12\x12\n" +
@@ -2387,8 +2433,10 @@ const file_workflow_proto_rawDesc = "" +
 	"\x10deletion_pending\x18\x12 \x01(\bR\x0fdeletionPending\x12\x18\n" +
 	"\aversion\x18\x13 \x01(\tR\aversion\x121\n" +
 	"\x15last_run_warned_steps\x18\x14 \x01(\x05R\x12lastRunWarnedSteps\x123\n" +
-	"\x16last_run_warning_codes\x18\x15 \x03(\tR\x13lastRunWarningCodesB\x1c\n" +
-	"\x1a_last_failed_step_position\"\x96\x03\n" +
+	"\x16last_run_warning_codes\x18\x15 \x03(\tR\x13lastRunWarningCodes\x12\x1e\n" +
+	"\vlast_run_id\x18\x16 \x01(\tR\tlastRunId\x12>\n" +
+	"\x1clast_run_cancel_requested_at\x18\x17 \x01(\tR\x18lastRunCancelRequestedAtB\x1c\n" +
+	"\x1a_last_failed_step_position\"\xb9\x03\n" +
 	"\x0fWorkflowStepRun\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2403,7 +2451,8 @@ const file_workflow_proto_rawDesc = "" +
 	"\rerror_message\x18\n" +
 	" \x01(\tR\ferrorMessage\x123\n" +
 	"\bwarnings\x18\v \x03(\v2\x17.pipeline.v1.RunWarningR\bwarnings\x12\x18\n" +
-	"\aattempt\x18\f \x01(\x05R\aattempt\"\xe1\x02\n" +
+	"\aattempt\x18\f \x01(\x05R\aattempt\x12!\n" +
+	"\fmax_attempts\x18\r \x01(\x05R\vmaxAttempts\"\xe1\x02\n" +
 	"\vWorkflowRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
@@ -2510,7 +2559,7 @@ const file_workflow_proto_rawDesc = "" +
 	"\vlast_run_at\x18\b \x01(\tR\tlastRunAt\x12&\n" +
 	"\x0flast_run_status\x18\t \x01(\tR\rlastRunStatus\x12\x12\n" +
 	"\x04slug\x18\n" +
-	" \x01(\tR\x04slug\"\xe7\x02\n" +
+	" \x01(\tR\x04slug\"\x8a\x03\n" +
 	"\x15WorkflowStepRunReport\x12\x1a\n" +
 	"\bposition\x18\x01 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x15\n" +
@@ -2524,7 +2573,8 @@ const file_workflow_proto_rawDesc = "" +
 	"\fcompleted_at\x18\t \x01(\tR\vcompletedAt\x12#\n" +
 	"\rerror_message\x18\n" +
 	" \x01(\tR\ferrorMessage\x12\x18\n" +
-	"\aattempt\x18\v \x01(\x05R\aattempt\"\xac\x02\n" +
+	"\aattempt\x18\v \x01(\x05R\aattempt\x12!\n" +
+	"\fmax_attempts\x18\f \x01(\x05R\vmaxAttempts\"\xac\x02\n" +
 	"\x18ReportWorkflowRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +

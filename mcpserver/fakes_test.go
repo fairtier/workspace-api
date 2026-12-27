@@ -381,6 +381,18 @@ func (f *fakeWorkspace) TriggerWorkflow(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&workflowv1.TriggerWorkflowResponse{Run: &workflowv1.WorkflowRun{Id: "wr3", WorkflowId: req.Msg.Id, Status: "pending", Trigger: "manual"}}), nil
 }
 
+func (f *fakeWorkspace) CancelWorkflowRun(ctx context.Context, req *connect.Request[workflowv1.CancelWorkflowRunRequest]) (*connect.Response[workflowv1.CancelWorkflowRunResponse], error) {
+	if err := f.record(ctx, "CancelWorkflowRun"); err != nil {
+		return nil, err
+	}
+	if req.Msg.RunId == "wr-done" { // as the API: a finished run
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the workflow run has already finished"))
+	}
+	return connect.NewResponse(&workflowv1.CancelWorkflowRunResponse{Run: &workflowv1.WorkflowRun{
+		Id: req.Msg.RunId, WorkflowId: req.Msg.WorkflowId, Status: "running", CancelRequestedAt: "2026-12-27T10:00:00Z",
+	}}), nil
+}
+
 func (f *fakeWorkspace) CreateWorkflow(ctx context.Context, req *connect.Request[workflowv1.CreateWorkflowRequest]) (*connect.Response[workflowv1.CreateWorkflowResponse], error) {
 	if err := f.record(ctx, "CreateWorkflow"); err != nil {
 		return nil, err

@@ -224,6 +224,14 @@ message Workflow {
   // warnings, in step order, at most 10. Empty when last_run_warned_steps
   // is 0. The run's step runs carry the warnings themselves.
   repeated string last_run_warning_codes = 21;
+  // The id of the most recent run (the one last_run_status describes), empty
+  // if never run: what CancelWorkflowRun takes as run_id when that run is
+  // still "pending" or "running". Set by ListWorkflows and GetWorkflow.
+  string last_run_id = 22;
+  // RFC 3339 time at which a cancel of the most recent run was asked for
+  // (WorkflowRun.cancel_requested_at), empty if none was: with
+  // last_run_status "running", that run is being stopped.
+  string last_run_cancel_requested_at = 23;
 }
 
 // WorkflowStepRun records what one step did within one workflow run. It is a
@@ -263,6 +271,11 @@ message WorkflowStepRun {
   // 0 for a step that has not started, and for runs reported before
   // attempts were counted.
   int32 attempt = 12;
+  // How many attempts the step was allowed in this run: its retries + 1, as
+  // they were when the run executed (a snapshot, like name), so a later edit
+  // of the step's retries does not change what an old run says. 0 for runs
+  // recorded before it was kept (workspace-api 0.94.0).
+  int32 max_attempts = 13;
 }
 
 // WorkflowRun records one execution of a workflow.
@@ -529,6 +542,11 @@ message WorkflowStepRunReport {
   // The attempt the step is on or ended on (WorkflowStepRun.attempt); 0
   // keeps the stored value.
   int32 attempt = 11;
+  // The attempts the step is allowed in this run: the retries + 1 of the
+  // config the worker runs it from. The first non-zero value a step run
+  // gets is kept for good; 0 (a worker that predates it) has the server
+  // take it from the workflow's definition at that report.
+  int32 max_attempts = 12;
 }
 
 message ReportWorkflowRunRequest {

@@ -455,7 +455,9 @@ func (r *Repository) UpdatePipelineRun(ctx context.Context, run *workspace.Pipel
 // The condition sits in the UPDATE's own WHERE, so Postgres checks it again
 // on the row a concurrent report committed: a "running" report racing the
 // final one cannot land on top of it.
-const finishedRun = `status IN ('success', 'failed')`
+// "cancelled" (migration 000031) is a final state too: a step's run that a
+// workflow cancel stopped, and a cancelled workflow run.
+const finishedRun = `status IN ('success', 'failed', 'cancelled')`
 
 // unchangedRun says why a run report's UPDATE changed no row: the row is
 // there (so the report was a late one of a finished run) or it is not.
@@ -573,7 +575,8 @@ var (
 	}
 	claimWorkflowFailure = runOutcomeClaim{
 		`UPDATE workflow_runs SET failure_announced_at = now()
-		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL`,
+		  WHERE id = $1 AND status = 'failed' AND failure_announced_at IS NULL
+		    AND cancel_requested_at IS NULL`,
 		"workflow run failure",
 	}
 )
@@ -592,17 +595,41 @@ func (r *Repository) claimRunOutcome(ctx context.Context, c runOutcomeClaim, run
 	return n == 1, nil
 }
 
+// pipelineRunColumns are the columns scanPipelineRuns reads.
+const pipelineRunColumns = `id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings`
+
 func (r *Repository) ListRecentRuns(ctx context.Context, pipelineID workspace.PipelineID, limit int) ([]workspace.PipelineRun, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, pipeline_id, status, started_at, completed_at, rows_loaded, error_message, created_at, warnings
+		`SELECT `+pipelineRunColumns+`
 		 FROM pipeline_runs WHERE pipeline_id = $1 ORDER BY created_at DESC LIMIT $2`,
 		pipelineID, limit,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list recent runs: %w", err)
 	}
-	defer rows.Close()
+	return scanPipelineRuns(rows)
+}
 
+// GetPipelineRun returns one pipeline run by id, whatever its pipeline (an
+// archived one's too); workspace.ErrPipelineRunNotFound when there is none.
+func (r *Repository) GetPipelineRun(ctx context.Context, id string) (*workspace.PipelineRun, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT `+pipelineRunColumns+` FROM pipeline_runs WHERE id = $1`, id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get pipeline run: %w", err)
+	}
+	runs, err := scanPipelineRuns(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, workspace.ErrPipelineRunNotFound
+	}
+	return &runs[0], nil
+}
+
+// scanPipelineRuns reads pipelineRunColumns rows and closes them.
+func scanPipelineRuns(rows *sql.Rows) ([]workspace.PipelineRun, error) {
+	defer rows.Close()
 	var runs []workspace.PipelineRun
 	for rows.Next() {
 		var r workspace.PipelineRun

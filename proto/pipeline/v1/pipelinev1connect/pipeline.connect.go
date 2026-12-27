@@ -60,6 +60,9 @@ const (
 	// PipelineServiceTriggerPipelineProcedure is the fully-qualified name of the PipelineService's
 	// TriggerPipeline RPC.
 	PipelineServiceTriggerPipelineProcedure = "/pipeline.v1.PipelineService/TriggerPipeline"
+	// PipelineServiceGetPipelineRunProcedure is the fully-qualified name of the PipelineService's
+	// GetPipelineRun RPC.
+	PipelineServiceGetPipelineRunProcedure = "/pipeline.v1.PipelineService/GetPipelineRun"
 	// PipelineServiceListPipelineVersionsProcedure is the fully-qualified name of the PipelineService's
 	// ListPipelineVersions RPC.
 	PipelineServiceListPipelineVersionsProcedure = "/pipeline.v1.PipelineService/ListPipelineVersions"
@@ -139,6 +142,12 @@ type PipelineServiceClient interface {
 	// Idempotent: when a run is already queued or running, that run is returned
 	// instead of queueing another.
 	TriggerPipeline(context.Context, *connect.Request[v1.TriggerPipelineRequest]) (*connect.Response[v1.TriggerPipelineResponse], error)
+	// GetPipelineRun returns one run of a pipeline of the caller's workspace by
+	// its id, whatever its age: the run a workflow step links to
+	// (WorkflowStepRun.pipeline_run_id). A run of another workspace's pipeline
+	// is NOT_FOUND, as a missing one is. A run of an archived (deleted)
+	// pipeline is still served, with that pipeline's id.
+	GetPipelineRun(context.Context, *connect.Request[v1.GetPipelineRunRequest]) (*connect.Response[v1.GetPipelineRunResponse], error)
 	// ListPipelineVersions returns the newest-first history of the pipeline's
 	// rendered definition file in the workspace's git repo (VM boxes only;
 	// FAILED_PRECONDITION elsewhere). History follows the current file path —
@@ -255,6 +264,12 @@ func NewPipelineServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(pipelineServiceMethods.ByName("TriggerPipeline")),
 			connect.WithClientOptions(opts...),
 		),
+		getPipelineRun: connect.NewClient[v1.GetPipelineRunRequest, v1.GetPipelineRunResponse](
+			httpClient,
+			baseURL+PipelineServiceGetPipelineRunProcedure,
+			connect.WithSchema(pipelineServiceMethods.ByName("GetPipelineRun")),
+			connect.WithClientOptions(opts...),
+		),
 		listPipelineVersions: connect.NewClient[v1.ListPipelineVersionsRequest, v1.ListPipelineVersionsResponse](
 			httpClient,
 			baseURL+PipelineServiceListPipelineVersionsProcedure,
@@ -329,6 +344,7 @@ type pipelineServiceClient struct {
 	listPipelineDependants *connect.Client[v1.ListPipelineDependantsRequest, v1.ListPipelineDependantsResponse]
 	purgePipeline          *connect.Client[v1.PurgePipelineRequest, v1.PurgePipelineResponse]
 	triggerPipeline        *connect.Client[v1.TriggerPipelineRequest, v1.TriggerPipelineResponse]
+	getPipelineRun         *connect.Client[v1.GetPipelineRunRequest, v1.GetPipelineRunResponse]
 	listPipelineVersions   *connect.Client[v1.ListPipelineVersionsRequest, v1.ListPipelineVersionsResponse]
 	restorePipelineVersion *connect.Client[v1.RestorePipelineVersionRequest, v1.RestorePipelineVersionResponse]
 	listUploadedFiles      *connect.Client[v1.ListUploadedFilesRequest, v1.ListUploadedFilesResponse]
@@ -384,6 +400,11 @@ func (c *pipelineServiceClient) PurgePipeline(ctx context.Context, req *connect.
 // TriggerPipeline calls pipeline.v1.PipelineService.TriggerPipeline.
 func (c *pipelineServiceClient) TriggerPipeline(ctx context.Context, req *connect.Request[v1.TriggerPipelineRequest]) (*connect.Response[v1.TriggerPipelineResponse], error) {
 	return c.triggerPipeline.CallUnary(ctx, req)
+}
+
+// GetPipelineRun calls pipeline.v1.PipelineService.GetPipelineRun.
+func (c *pipelineServiceClient) GetPipelineRun(ctx context.Context, req *connect.Request[v1.GetPipelineRunRequest]) (*connect.Response[v1.GetPipelineRunResponse], error) {
+	return c.getPipelineRun.CallUnary(ctx, req)
 }
 
 // ListPipelineVersions calls pipeline.v1.PipelineService.ListPipelineVersions.
@@ -483,6 +504,12 @@ type PipelineServiceHandler interface {
 	// Idempotent: when a run is already queued or running, that run is returned
 	// instead of queueing another.
 	TriggerPipeline(context.Context, *connect.Request[v1.TriggerPipelineRequest]) (*connect.Response[v1.TriggerPipelineResponse], error)
+	// GetPipelineRun returns one run of a pipeline of the caller's workspace by
+	// its id, whatever its age: the run a workflow step links to
+	// (WorkflowStepRun.pipeline_run_id). A run of another workspace's pipeline
+	// is NOT_FOUND, as a missing one is. A run of an archived (deleted)
+	// pipeline is still served, with that pipeline's id.
+	GetPipelineRun(context.Context, *connect.Request[v1.GetPipelineRunRequest]) (*connect.Response[v1.GetPipelineRunResponse], error)
 	// ListPipelineVersions returns the newest-first history of the pipeline's
 	// rendered definition file in the workspace's git repo (VM boxes only;
 	// FAILED_PRECONDITION elsewhere). History follows the current file path —
@@ -595,6 +622,12 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 		connect.WithSchema(pipelineServiceMethods.ByName("TriggerPipeline")),
 		connect.WithHandlerOptions(opts...),
 	)
+	pipelineServiceGetPipelineRunHandler := connect.NewUnaryHandler(
+		PipelineServiceGetPipelineRunProcedure,
+		svc.GetPipelineRun,
+		connect.WithSchema(pipelineServiceMethods.ByName("GetPipelineRun")),
+		connect.WithHandlerOptions(opts...),
+	)
 	pipelineServiceListPipelineVersionsHandler := connect.NewUnaryHandler(
 		PipelineServiceListPipelineVersionsProcedure,
 		svc.ListPipelineVersions,
@@ -675,6 +708,8 @@ func NewPipelineServiceHandler(svc PipelineServiceHandler, opts ...connect.Handl
 			pipelineServicePurgePipelineHandler.ServeHTTP(w, r)
 		case PipelineServiceTriggerPipelineProcedure:
 			pipelineServiceTriggerPipelineHandler.ServeHTTP(w, r)
+		case PipelineServiceGetPipelineRunProcedure:
+			pipelineServiceGetPipelineRunHandler.ServeHTTP(w, r)
 		case PipelineServiceListPipelineVersionsProcedure:
 			pipelineServiceListPipelineVersionsHandler.ServeHTTP(w, r)
 		case PipelineServiceRestorePipelineVersionProcedure:
@@ -738,6 +773,10 @@ func (UnimplementedPipelineServiceHandler) PurgePipeline(context.Context, *conne
 
 func (UnimplementedPipelineServiceHandler) TriggerPipeline(context.Context, *connect.Request[v1.TriggerPipelineRequest]) (*connect.Response[v1.TriggerPipelineResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.TriggerPipeline is not implemented"))
+}
+
+func (UnimplementedPipelineServiceHandler) GetPipelineRun(context.Context, *connect.Request[v1.GetPipelineRunRequest]) (*connect.Response[v1.GetPipelineRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pipeline.v1.PipelineService.GetPipelineRun is not implemented"))
 }
 
 func (UnimplementedPipelineServiceHandler) ListPipelineVersions(context.Context, *connect.Request[v1.ListPipelineVersionsRequest]) (*connect.Response[v1.ListPipelineVersionsResponse], error) {

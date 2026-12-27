@@ -1,0 +1,3 @@
+steps:
+  - pipeline: customers
+    retries: -1

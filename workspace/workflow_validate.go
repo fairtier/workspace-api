@@ -151,6 +151,9 @@ func validateStepShape(steps []WorkflowStep) error {
 		if err := validateStepRef(fmt.Sprintf("steps[%d]", i), step.Kind, step.RefID()); err != nil {
 			return err
 		}
+		if err := validateStepPolicy(fmt.Sprintf("steps[%d]", i), step); err != nil {
+			return err
+		}
 		key := string(step.Kind) + "/" + step.RefID()
 		if first, dup := seen[key]; dup {
 			return &ErrInvalidWorkflow{
@@ -161,6 +164,23 @@ func validateStepShape(steps []WorkflowStep) error {
 		seen[key] = i
 	}
 	return nil
+}
+
+// validateStepPolicy checks a step's failure policy: retries
+// 0..MaxStepRetries, a delay of 0..MaxStepRetryDelaySeconds seconds, and
+// on_failure "stop" or "continue" (empty is stop).
+func validateStepPolicy(field string, step WorkflowStep) error {
+	if step.Retries < 0 || step.Retries > MaxStepRetries {
+		return &ErrInvalidWorkflow{Field: field + ".retries", Msg: fmt.Sprintf("retries must be 0 to %d", MaxStepRetries)}
+	}
+	if step.RetryDelaySeconds < 0 || step.RetryDelaySeconds > MaxStepRetryDelaySeconds {
+		return &ErrInvalidWorkflow{Field: field + ".retry_delay_seconds", Msg: fmt.Sprintf("retry_delay_seconds must be 0 to %d", MaxStepRetryDelaySeconds)}
+	}
+	switch step.OnFailure {
+	case "", OnFailureStop, OnFailureContinue:
+		return nil
+	}
+	return &ErrInvalidWorkflow{Field: field + ".on_failure", Msg: `on_failure must be "stop" or "continue"`}
 }
 
 // validateStepRef checks a kind/ref pair's syntax.
@@ -207,12 +227,12 @@ func stepRefOwner(ctx context.Context, pipelines PipelineReader, transformations
 // reportableRunStatuses are what the worker may report a run as; "pending"
 // belongs to TriggerWorkflow alone.
 var reportableRunStatuses = map[string]bool{
-	RunStatusRunning: true, RunStatusSuccess: true, RunStatusFailed: true,
+	RunStatusRunning: true, RunStatusSuccess: true, RunStatusFailed: true, RunStatusCancelled: true,
 }
 
 var stepRunStatuses = map[string]bool{
 	RunStatusPending: true, RunStatusRunning: true, RunStatusSuccess: true,
-	RunStatusFailed: true, RunStatusSkipped: true,
+	RunStatusFailed: true, RunStatusSkipped: true, RunStatusCancelled: true,
 }
 
 // validateWorkflowRunReport checks a worker report before it is stored.
@@ -221,7 +241,7 @@ func validateWorkflowRunReport(run *WorkflowRun) error {
 		return &ErrInvalidWorkflow{Field: "run_id", Msg: "run_id must be a UUID"}
 	}
 	if !reportableRunStatuses[run.Status] {
-		return &ErrInvalidWorkflow{Field: "status", Msg: `status must be "running", "success" or "failed"`}
+		return &ErrInvalidWorkflow{Field: "status", Msg: `status must be "running", "success", "failed" or "cancelled"`}
 	}
 	if run.Trigger != "" && run.Trigger != WorkflowTriggerManual && run.Trigger != WorkflowTriggerSchedule {
 		return &ErrInvalidWorkflow{Field: "trigger", Msg: `trigger must be "manual" or "schedule"`}
@@ -251,6 +271,9 @@ func validateStepRunReport(field string, sr WorkflowStepRun) error {
 	}
 	if !stepRunStatuses[sr.Status] {
 		return &ErrInvalidWorkflow{Field: field + ".status", Msg: "unknown step status"}
+	}
+	if sr.Attempt < 0 || sr.Attempt > MaxStepRetries+1 {
+		return &ErrInvalidWorkflow{Field: field + ".attempt", Msg: fmt.Sprintf("attempt must be 0 to %d", MaxStepRetries+1)}
 	}
 	return validateStepRunLinks(field, sr)
 }

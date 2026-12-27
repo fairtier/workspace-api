@@ -155,7 +155,31 @@ func (f *fakeWorkflowStore) FailStuckWorkflowRun(ctx context.Context, runID stri
 }
 
 func finished(status string) bool {
-	return status == workspace.RunStatusSuccess || status == workspace.RunStatusFailed
+	return workspace.RunFinished(status)
+}
+
+// CancelWorkflowRun is the store's cancel as Postgres does it.
+func (f *fakeWorkflowStore) CancelWorkflowRun(_ context.Context, id workspace.WorkflowID, runID string, at time.Time, message string) (*workspace.WorkflowRun, error) {
+	r, ok := f.runs[runID]
+	if !ok || r.WorkflowID != id {
+		return nil, workspace.ErrWorkflowRunNotFound
+	}
+	switch {
+	case finished(r.Status):
+		return nil, workspace.ErrRunFinished
+	case r.Status == workspace.RunStatusPending:
+		r.Status, r.CompletedAt, r.ErrorMessage, r.CancelRequestedAt = workspace.RunStatusCancelled, &at, message, &at
+	case r.CancelRequestedAt == nil:
+		r.CancelRequestedAt = &at
+	}
+	cp := *r
+	cp.StepRuns = append([]workspace.WorkflowStepRun(nil), r.StepRuns...)
+	return &cp, nil
+}
+
+func (f *fakeWorkflowStore) WorkflowRunCancelRequested(_ context.Context, runID string) (bool, error) {
+	r, ok := f.runs[runID]
+	return ok && (r.Status == workspace.RunStatusCancelled || r.CancelRequestedAt != nil), nil
 }
 
 func (f *fakeWorkflowStore) DeleteWorkflow(_ context.Context, id workspace.WorkflowID, _ workspace.Precondition) error {
@@ -183,7 +207,7 @@ func (f *fakeWorkflowStore) GetEnabledWorkflows(ctx context.Context, slug string
 		}
 		// The cron baseline: the newest run that left pending.
 		for _, r := range f.sortedRuns(w.ID) {
-			if r.Status != workspace.RunStatusPending {
+			if r.Status != workspace.RunStatusPending && (r.Status != workspace.RunStatusCancelled || r.StartedAt != nil) {
 				cp.LastRunStatus, cp.LastRunAt = r.Status, r.StartedAt
 				break
 			}
@@ -249,6 +273,9 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 	if finished(existing.Status) && !finished(run.Status) {
 		return workspace.ErrRunFinished
 	}
+	if existing.Status == workspace.RunStatusCancelled && run.Status != workspace.RunStatusCancelled {
+		return workspace.ErrRunFinished
+	}
 	existing.Status = run.Status
 	existing.CompletedAt = run.CompletedAt
 	existing.ErrorMessage = run.ErrorMessage
@@ -268,7 +295,7 @@ func (f *fakeWorkflowStore) UpsertWorkflowRun(_ context.Context, run *workspace.
 // true once per run that reads failed.
 func (f *fakeWorkflowStore) ClaimWorkflowRunFailure(_ context.Context, runID string) (bool, error) {
 	run, ok := f.runs[runID]
-	if !ok || run.Status != workspace.RunStatusFailed || f.announced[runID] {
+	if !ok || run.Status != workspace.RunStatusFailed || run.CancelRequestedAt != nil || f.announced[runID] {
 		return false, nil
 	}
 	f.announced[runID] = true

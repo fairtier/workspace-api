@@ -44,6 +44,7 @@ const (
 	attrTransformID     = attribute.Key("workspace.transformation.id")
 	attrWorkflowID      = attribute.Key("workspace.workflow.id")
 	attrRunStatus       = attribute.Key("workspace.run.status")
+	attrRunTrigger      = attribute.Key("workspace.run.trigger")
 	attrRepoPath        = attribute.Key("workspace.repo.path")
 	attrRepoPlane       = attribute.Key("workspace.repo.plane")
 	attrRepoFileKind    = attribute.Key("workspace.repo.file_kind")
@@ -115,6 +116,23 @@ var (
 	// never reported a result, failed by the sweep.
 	transformationRunsStuck, _ = meter.Int64Counter("workspace.transformation.runs.stuck_failed",
 		metric.WithDescription("Transformation runs failed by the sweep after sitting in 'running' past the timeout."),
+		metric.WithUnit("{run}"))
+
+	// workflowRuns counts workflow runs that reached an outcome (success,
+	// failed, cancelled): reported final by the worker, cancelled before
+	// they started, or ended by the stuck-run sweep. As for pipeline runs, a
+	// final report the worker sends again is counted again.
+	workflowRuns, _ = meter.Int64Counter("workspace.workflow.runs",
+		metric.WithDescription("Workflow runs that reached an outcome (success, failed, cancelled)."),
+		metric.WithUnit("{run}"))
+	workflowRunDuration, _ = meter.Float64Histogram("workspace.workflow.run.duration",
+		metric.WithDescription("Wall-clock duration of a workflow run that reached an outcome, from its start."),
+		metric.WithUnit("s"))
+	// workflowRunsStuck is pipelineRunsStuck's twin, by the outcome the
+	// sweep gave the run: failed (the worker died mid-run) or cancelled (a
+	// cancel the worker did not act on).
+	workflowRunsStuck, _ = meter.Int64Counter("workspace.workflow.runs.stuck_ended",
+		metric.WithDescription("Workflow runs the stuck-run sweep ended, by the status it gave them."),
 		metric.WithUnit("{run}"))
 
 	// repoSyncDuration times a full converge. This sits on the request path

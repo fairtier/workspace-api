@@ -327,17 +327,41 @@ func (r *Repository) UpdateTransformationRun(ctx context.Context, run *workspace
 	return nil
 }
 
+// transformationRunColumns are the columns scanTransformationRuns reads.
+const transformationRunColumns = `id, transformation_id, status, started_at, completed_at, commit_sha, models_total, models_failed, tests_total, tests_failed, model_results, error_message, created_at`
+
 func (r *Repository) ListRecentTransformationRuns(ctx context.Context, id workspace.TransformationID, limit int) ([]workspace.TransformationRun, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, transformation_id, status, started_at, completed_at, commit_sha, models_total, models_failed, tests_total, tests_failed, model_results, error_message, created_at
+		`SELECT `+transformationRunColumns+`
 		 FROM transformation_runs WHERE transformation_id = $1 ORDER BY created_at DESC LIMIT $2`,
 		id, limit,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list recent transformation runs: %w", err)
 	}
-	defer rows.Close()
+	return scanTransformationRuns(rows)
+}
 
+// GetTransformationRun returns one transformation run by id;
+// workspace.ErrTransformationRunNotFound when there is none.
+func (r *Repository) GetTransformationRun(ctx context.Context, id string) (*workspace.TransformationRun, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT `+transformationRunColumns+` FROM transformation_runs WHERE id = $1`, id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get transformation run: %w", err)
+	}
+	runs, err := scanTransformationRuns(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, workspace.ErrTransformationRunNotFound
+	}
+	return &runs[0], nil
+}
+
+// scanTransformationRuns reads transformationRunColumns rows and closes them.
+func scanTransformationRuns(rows *sql.Rows) ([]workspace.TransformationRun, error) {
+	defer rows.Close()
 	var runs []workspace.TransformationRun
 	for rows.Next() {
 		var run workspace.TransformationRun

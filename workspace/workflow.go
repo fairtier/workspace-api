@@ -8,6 +8,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/fairtier/workspace-api/core"
 )
 
@@ -26,13 +31,40 @@ const (
 
 // Workflow run and step-run statuses. Runs use the same vocabulary as
 // pipeline and transformation runs; a step can additionally be skipped,
-// which is what every step after the first failure becomes.
+// which is what every step after the first failure (or after a cancel)
+// becomes. "cancelled" is a run stopped on request (CancelWorkflowRun): the
+// workflow run, the step that was running, and that step's pipeline or
+// transformation run. It is final, like success and failed, and announced by
+// nobody: a person asked for it.
 const (
-	RunStatusPending = "pending"
-	RunStatusRunning = "running"
-	RunStatusSuccess = "success"
-	RunStatusFailed  = "failed"
-	RunStatusSkipped = "skipped"
+	RunStatusPending   = "pending"
+	RunStatusRunning   = "running"
+	RunStatusSuccess   = "success"
+	RunStatusFailed    = "failed"
+	RunStatusSkipped   = "skipped"
+	RunStatusCancelled = "cancelled"
+)
+
+// RunFinished reports whether a run status is final: nothing moves a run in
+// it back to pending or running.
+func RunFinished(status string) bool {
+	return status == RunStatusSuccess || status == RunStatusFailed || status == RunStatusCancelled
+}
+
+// What a step that still fails after its retries does to the run.
+const (
+	// OnFailureStop skips every later step (the only behaviour before
+	// per-step policies).
+	OnFailureStop = "stop"
+	// OnFailureContinue runs the later steps anyway; the run still ends
+	// failed.
+	OnFailureContinue = "continue"
+)
+
+// Bounds of a step's retry policy.
+const (
+	MaxStepRetries           = 5
+	MaxStepRetryDelaySeconds = 3600
 )
 
 // Workflow run triggers.
@@ -184,6 +216,75 @@ type WorkflowStep struct {
 	Name       string
 	RefEnabled bool
 	RefName    string
+
+	// The step's failure policy: how many times a failed attempt is run
+	// again (0..MaxStepRetries), the delay before the first retry in seconds
+	// (doubled before each further one, 0..MaxStepRetryDelaySeconds), and
+	// what a step that still fails does (OnFailureStop, OnFailureContinue;
+	// empty reads as stop).
+	Retries           int
+	RetryDelaySeconds int
+	OnFailure         string
+	// Keep is transient, on an API update only: the policy fields the
+	// request left unset, which the save takes from the stored step that runs
+	// the same target (README § "Complete operations": a field added later
+	// is kept by an older client's update).
+	Keep StepPolicyFields
+}
+
+// StepPolicyFields names a step's failure-policy fields (WorkflowStep.Keep).
+type StepPolicyFields uint8
+
+const (
+	KeepRetries StepPolicyFields = 1 << iota
+	KeepRetryDelay
+	KeepOnFailure
+)
+
+// StepOnFailure is the step's on_failure, empty read as OnFailureStop.
+func (s WorkflowStep) StepOnFailure() string {
+	if s.OnFailure == "" {
+		return OnFailureStop
+	}
+	return s.OnFailure
+}
+
+// keepStepPolicies fills each step's unset policy fields (Keep) from the
+// stored step that runs the same target, or the defaults for a new one, and
+// clears Keep.
+func keepStepPolicies(steps []WorkflowStep, stored []WorkflowStep) {
+	byTarget := make(map[string]WorkflowStep, len(stored))
+	for _, st := range stored {
+		byTarget[string(st.Kind)+"/"+st.RefID()] = st
+	}
+	for i := range steps {
+		step := &steps[i]
+		// A new step keeps the defaults: the zero step's policy.
+		old := byTarget[string(step.Kind)+"/"+step.RefID()]
+		if step.Keep&KeepRetries != 0 {
+			step.Retries = old.Retries
+		}
+		if step.Keep&KeepRetryDelay != 0 {
+			step.RetryDelaySeconds = old.RetryDelaySeconds
+		}
+		if step.Keep&KeepOnFailure != 0 {
+			step.OnFailure = old.StepOnFailure()
+		}
+		step.Keep = 0
+	}
+}
+
+// maxAttemptTime is the longest a step of this policy may legitimately stay
+// running, given the longest one attempt may take: every attempt plus every
+// retry's wait.
+func (s WorkflowStep) maxAttemptTime(perAttempt time.Duration) time.Duration {
+	total := perAttempt * time.Duration(s.Retries+1)
+	delay := time.Duration(s.RetryDelaySeconds) * time.Second
+	for range s.Retries {
+		total += delay
+		delay *= 2
+	}
+	return total
 }
 
 // RefID returns the id of whatever the step references.
@@ -210,13 +311,16 @@ func NewWorkflowStep(kind WorkflowStepKind, refID string) WorkflowStep {
 type WorkflowRun struct {
 	ID           string
 	WorkflowID   WorkflowID
-	Status       string // "pending", "running", "success", "failed"
+	Status       string // "pending", "running", "success", "failed", "cancelled"
 	Trigger      string // "manual", "schedule"
 	StartedAt    *time.Time
 	CompletedAt  *time.Time
 	ErrorMessage string
 	CreatedAt    time.Time
 	StepRuns     []WorkflowStepRun
+	// CancelRequestedAt is when a cancel of the run was asked for
+	// (CancelWorkflowRun); nil when none was. Never taken from a report.
+	CancelRequestedAt *time.Time
 }
 
 // WorkflowStepRun is a snapshot of one step within one run: kind, ref and
@@ -229,7 +333,7 @@ type WorkflowStepRun struct {
 	Kind                WorkflowStepKind
 	RefID               string
 	Name                string
-	Status              string // "pending", "running", "success", "failed", "skipped"
+	Status              string // "pending", "running", "success", "failed", "skipped", "cancelled"
 	PipelineRunID       string
 	TransformationRunID string
 	StartedAt           *time.Time
@@ -239,6 +343,10 @@ type WorkflowStepRun struct {
 	// (PipelineRun.Warnings), read from that run: never stored with the step
 	// and never taken from a report.
 	Warnings []RunWarning
+	// Attempt is the attempt the step is on or ended on: 1 for the first run
+	// of its target, 2 for the first retry. 0: not started, or recorded
+	// before attempts were counted; a report of 0 keeps the stored value.
+	Attempt int
 }
 
 // WorkflowRunCursor is a keyset position in a workflow's newest-first run
@@ -286,13 +394,27 @@ type WorkflowRepository interface {
 	// is accepted (the worker reports the two in no fixed order); the reads
 	// join a step's pipeline run only when it is the step's pipeline's.
 	// A report of a pending or running run whose row is already finished
-	// (success, failed) is ErrRunFinished, and nothing is written: a late
-	// progress report never moves a run back.
+	// (success, failed, cancelled) is ErrRunFinished, and nothing is
+	// written: a late progress report never moves a run back. So is any
+	// report but a cancelled one of a cancelled run: a cancel is final.
 	UpsertWorkflowRun(ctx context.Context, run *WorkflowRun) error
+	// CancelWorkflowRun cancels a run of workflow id, atomically under the
+	// run's row lock: a pending run becomes cancelled (completed at at, with
+	// message as its error), a running one gets CancelRequestedAt = at
+	// unless it has one already. It returns the run as it then is, step runs
+	// included. A run that is not the workflow's is ErrWorkflowRunNotFound;
+	// a finished one is ErrRunFinished, and nothing is written.
+	CancelWorkflowRun(ctx context.Context, id WorkflowID, runID string, at time.Time, message string) (*WorkflowRun, error)
+	// WorkflowRunCancelRequested reports whether the run is to be stopped:
+	// it is cancelled, or a cancel of it was asked for. A run that does not
+	// exist is false.
+	WorkflowRunCancelRequested(ctx context.Context, runID string) (bool, error)
 	// ClaimWorkflowRunFailure is PipelineRepository's
 	// ClaimPipelineRunFailure for workflow runs: true at most once per
 	// failed run, so concurrent failed reports, a repeated report, or the
-	// stuck-run sweep and a late report announce the failure once.
+	// stuck-run sweep and a late report announce the failure once. A run
+	// a person asked to cancel is never claimed: it may still end failed
+	// (its worker failed before it heard), but nobody is told.
 	ClaimWorkflowRunFailure(ctx context.Context, runID string) (bool, error)
 	// ListWorkflowRuns returns up to limit runs newest first, strictly older
 	// than after when it is non-nil, with their step runs.
@@ -305,7 +427,8 @@ type WorkflowRepository interface {
 	// run's row lock it reads the run again with its step runs and, only if
 	// it is still "running", hands that state to fail. fail returns false
 	// when the run is no longer stuck; otherwise it has turned the run into
-	// its failed form, which is written in the same transaction. A report
+	// its failed form (or, for a run being cancelled, its cancelled form),
+	// which is written in the same transaction. A report
 	// that landed after the sweep's list (a success, a step transition) is
 	// what fail judges, never overwritten. It returns the failed run, or nil
 	// when nothing was written.
@@ -438,6 +561,7 @@ func (s *WorkflowService) CreateWorkflow(ctx context.Context, callerID core.User
 	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
 		return nil, err
 	}
+	keepStepPolicies(w.Steps, nil)
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
@@ -605,6 +729,8 @@ func (s *WorkflowService) UpdateWorkflow(ctx context.Context, callerID core.User
 	if err := s.resolveStepNames(ctx, ws.Slug, w.Steps); err != nil {
 		return nil, err
 	}
+	// A policy field the request leaves unset keeps the stored step's.
+	keepStepPolicies(w.Steps, existing.Steps)
 	if err := s.validateWorkflow(ctx, ws.Slug, w); err != nil {
 		return nil, err
 	}
@@ -776,6 +902,36 @@ func (s *WorkflowService) ListWorkflowRuns(ctx context.Context, callerID core.Us
 	return runs, encodeWorkflowRunCursor(WorkflowRunCursor{CreatedAt: last.CreatedAt, ID: last.ID}), nil
 }
 
+// errCancelledBeforeStart is the error recorded on a run cancelled while it
+// was still pending.
+const errCancelledBeforeStart = "cancelled before it started"
+
+// CancelWorkflowRun stops a run of the caller's workflow that has not
+// finished: a pending run is cancelled at once, a running one is marked for
+// the worker, which stops it (ReportWorkflowRun answers cancel_requested;
+// SweepStuckRuns cancels one whose worker never does). A finished run is
+// ErrRunFinished. Nothing is announced: a person asked for it. An agent may
+// cancel too: stopping a run starts no data flow.
+func (s *WorkflowService) CancelWorkflowRun(ctx context.Context, callerID core.UserID, id WorkflowID, runID string) (*WorkflowRun, error) {
+	if _, _, err := s.ownedWorkflow(ctx, callerID, id); err != nil {
+		return nil, err
+	}
+	if _, err := uuid.Parse(runID); err != nil {
+		return nil, ErrWorkflowRunNotFound
+	}
+	run, err := s.Workflows.CancelWorkflowRun(ctx, id, runID, time.Now(), errCancelledBeforeStart)
+	if errors.Is(err, ErrRunFinished) {
+		return nil, ErrWorkflowRunAlreadyFinished
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cancel workflow run: %w", err)
+	}
+	if run.Status == RunStatusCancelled {
+		recordWorkflowRun(ctx, run)
+	}
+	return run, nil
+}
+
 func clampPageSize(n int) int {
 	switch {
 	case n <= 0:
@@ -828,7 +984,12 @@ func (s *WorkflowService) failStrandedRun(ctx context.Context, w *Workflow) {
 		ID: w.PendingRunID, WorkflowID: w.ID, Status: RunStatusFailed, Trigger: WorkflowTriggerManual,
 		StartedAt: &now, CompletedAt: &now, ErrorMessage: errNoStepsLeft,
 	}
-	if err := s.recordFailure(ctx, w, run); err != nil && s.Logger != nil {
+	err := s.recordFailure(ctx, w, run)
+	if errors.Is(err, ErrRunFinished) {
+		// Cancelled meanwhile: nothing left to fail.
+		return
+	}
+	if err != nil && s.Logger != nil {
 		s.Logger.WarnContext(ctx, "fail stranded workflow run", "workflow_id", w.ID, "run_id", run.ID, "err", err)
 	}
 }
@@ -874,12 +1035,19 @@ func (s *WorkflowService) announceFailure(ctx context.Context, w *Workflow, run 
 // days — while the age of its current step and of its last transition do:
 //
 //   - a step "running" for longer than StepTimeout is past anything the
-//     worker allows one step (StuckRunTimeoutFor, the pipeline sweep's own
-//     derivation from the worker's limits); 0 turns this rule off, as a
-//     worker without a time limit leaves no age that proves a step dead;
+//     worker allows one attempt of a step (StuckRunTimeoutFor, the pipeline
+//     sweep's own derivation from the worker's limits), times the step's
+//     attempts plus its retries' waits (WorkflowStep.Retries); 0 turns this
+//     rule off, as a worker without a time limit leaves no age that proves a
+//     step dead;
 //   - a run with no step "running" whose last transition (run start, or any
 //     step's start/end) is older than IdleGrace is dead: the worker moves
 //     from one step straight to the next.
+//
+// A run whose cancel was asked for (CancelRequestedAt) is also ended when
+// the cancel is older than IdleGrace: a worker that acts on cancels stops a
+// run within seconds, so one that has not is gone or predates cancel. Such a
+// run, stuck or ignored, ends "cancelled", not "failed".
 type WorkflowStuckPolicy struct {
 	StepTimeout time.Duration
 	// IdleGrace; 0 = DefaultWorkflowIdleGrace.
@@ -897,12 +1065,15 @@ const DefaultWorkflowIdleGrace = 15 * time.Minute
 const (
 	errStuckStep = "no report from the worker: step %d has been running for %s, longer than the worker allows one step (%s); the run was marked failed (the worker probably restarted or was killed mid-run)"
 	errStuckIdle = "no report from the worker for %s since its last step transition, with no step running: the run was marked failed (the worker probably restarted or was killed mid-run)"
+	// errCancelUnheeded is recorded on a run being cancelled that the
+	// worker did not stop.
+	errCancelUnheeded = "cancelled: the worker did not stop the run within %s of the cancel (it may predate cancel, or be gone); the step's own pipeline or transformation run still records its outcome"
 )
 
-// SweepStuckRuns fails the workspace's "running" workflow runs that policy
-// finds dead: the run and its running step become failed, steps that never
-// started become skipped, and the usual failure notification fires once. It
-// returns how many runs it failed.
+// SweepStuckRuns ends the workspace's "running" workflow runs that policy
+// finds dead: the run and its running step become failed (cancelled, for a
+// run whose cancel was asked for), steps that never started become skipped,
+// and a failure is announced once. It returns how many runs it ended.
 //
 // The list only picks the candidates. Each is judged again on the state
 // FailStuckWorkflowRun reads under the run's row lock, so a report that
@@ -914,46 +1085,78 @@ func (s *WorkflowService) SweepStuckRuns(ctx context.Context, customerSlug strin
 	if err != nil {
 		return 0, fmt.Errorf("list running workflow runs: %w", err)
 	}
-	failed := 0
+	ended := 0
 	for i := range runs {
-		if _, stuck := policy.stuck(&runs[i], time.Now()); !stuck {
-			continue
-		}
-		w, err := s.Workflows.GetWorkflow(ctx, runs[i].WorkflowID)
+		done, err := s.sweepRun(ctx, &runs[i], policy)
 		if err != nil {
-			return failed, fmt.Errorf("get workflow: %w", err)
+			return ended, err
 		}
-		run, err := s.Workflows.FailStuckWorkflowRun(ctx, runs[i].ID, func(run *WorkflowRun) bool {
-			now := time.Now()
-			msg, stuck := policy.stuck(run, now)
-			if stuck {
-				failStuckRun(run, w, msg, now)
-			}
-			return stuck
-		})
-		if err != nil {
-			return failed, fmt.Errorf("fail stuck workflow run: %w", err)
+		if done {
+			ended++
 		}
-		if run == nil {
-			continue
+	}
+	return ended, nil
+}
+
+// sweepRun ends one candidate of SweepStuckRuns if policy, judged again
+// under the run's row lock, finds it dead, and reports whether it did.
+func (s *WorkflowService) sweepRun(ctx context.Context, candidate *WorkflowRun, policy WorkflowStuckPolicy) (bool, error) {
+	w, err := s.Workflows.GetWorkflow(ctx, candidate.WorkflowID)
+	if errors.Is(err, ErrWorkflowNotFound) {
+		// Deleted meanwhile: its runs went with it.
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get workflow: %w", err)
+	}
+	if _, stuck := policy.stuck(candidate, w, time.Now()); !stuck {
+		return false, nil
+	}
+	run, err := s.Workflows.FailStuckWorkflowRun(ctx, candidate.ID, func(run *WorkflowRun) bool {
+		now := time.Now()
+		msg, stuck := policy.stuck(run, w, now)
+		if stuck {
+			endStuckRun(run, w, msg, now)
 		}
+		return stuck
+	})
+	if err != nil {
+		return false, fmt.Errorf("fail stuck workflow run: %w", err)
+	}
+	if run == nil {
+		return false, nil
+	}
+	workflowRunsStuck.Add(ctx, 1, metric.WithAttributes(attrRunStatus.String(run.Status)))
+	recordWorkflowRun(ctx, run)
+	if run.Status == RunStatusFailed {
 		// Committed: announced even if a shutdown cancels ctx now, as no
 		// later pass would find the run again.
 		s.announceFailure(context.WithoutCancel(ctx), w, run)
-		failed++
 	}
-	return failed, nil
+	return true, nil
 }
 
-// stuck reports whether run is dead at now, and the error to record.
-func (p WorkflowStuckPolicy) stuck(run *WorkflowRun, now time.Time) (string, bool) {
+// idleGrace is IdleGrace, or its default.
+func (p WorkflowStuckPolicy) idleGrace() time.Duration {
+	if p.IdleGrace <= 0 {
+		return DefaultWorkflowIdleGrace
+	}
+	return p.IdleGrace
+}
+
+// stuck reports whether run of workflow w is to be ended at now, and the
+// error to record.
+func (p WorkflowStuckPolicy) stuck(run *WorkflowRun, w *Workflow, now time.Time) (string, bool) {
+	if c := run.CancelRequestedAt; c != nil && now.Sub(*c) > p.idleGrace() {
+		return fmt.Sprintf(errCancelUnheeded, p.idleGrace()), true
+	}
 	last := run.CreatedAt
 	if run.StartedAt != nil {
 		last = laterOf(last, *run.StartedAt)
 	}
 	for _, sr := range run.StepRuns {
 		if sr.Status == RunStatusRunning {
-			return p.stuckStep(sr, last, now)
+			return p.stuckStep(sr, stepAt(w, sr), last, now)
 		}
 		if sr.StartedAt != nil {
 			last = laterOf(last, *sr.StartedAt)
@@ -962,19 +1165,28 @@ func (p WorkflowStuckPolicy) stuck(run *WorkflowRun, now time.Time) (string, boo
 			last = laterOf(last, *sr.CompletedAt)
 		}
 	}
-	grace := p.IdleGrace
-	if grace <= 0 {
-		grace = DefaultWorkflowIdleGrace
-	}
-	if idle := now.Sub(last); idle > grace {
+	if idle := now.Sub(last); idle > p.idleGrace() {
 		return fmt.Sprintf(errStuckIdle, idle.Round(time.Minute)), true
 	}
 	return "", false
 }
 
+// stepAt is w's step that a step run ran: the one at its position, when it
+// still runs the same target. A step changed since gets no retries: its
+// timeout is one attempt's, the policy of before per-step retries.
+func stepAt(w *Workflow, sr WorkflowStepRun) WorkflowStep {
+	for _, st := range w.Steps {
+		if st.Position == sr.Position && st.Kind == sr.Kind && st.RefID() == sr.RefID {
+			return st
+		}
+	}
+	return WorkflowStep{}
+}
+
 // stuckStep judges a run by its running step, timed from its own start (the
-// run's last transition before it, if the worker sent none).
-func (p WorkflowStuckPolicy) stuckStep(sr WorkflowStepRun, fallback, now time.Time) (string, bool) {
+// run's last transition before it, if the worker sent none): one attempt's
+// limit times the step's attempts, plus its retries' waits.
+func (p WorkflowStuckPolicy) stuckStep(sr WorkflowStepRun, step WorkflowStep, fallback, now time.Time) (string, bool) {
 	if p.StepTimeout <= 0 {
 		return "", false
 	}
@@ -982,8 +1194,9 @@ func (p WorkflowStuckPolicy) stuckStep(sr WorkflowStepRun, fallback, now time.Ti
 	if sr.StartedAt != nil {
 		since = *sr.StartedAt
 	}
-	if age := now.Sub(since); age > p.StepTimeout {
-		return fmt.Sprintf(errStuckStep, sr.Position+1, age.Round(time.Minute), p.StepTimeout), true
+	limit := step.maxAttemptTime(p.StepTimeout)
+	if age := now.Sub(since); age > limit {
+		return fmt.Sprintf(errStuckStep, sr.Position+1, age.Round(time.Minute), limit), true
 	}
 	return "", false
 }
@@ -995,18 +1208,23 @@ func laterOf(a, b time.Time) time.Time {
 	return a
 }
 
-// failStuckRun turns a stuck run into its failed form: a running (or
-// pending) step fails, and every step the workflow defines that has no
-// step run yet is recorded as skipped.
-func failStuckRun(run *WorkflowRun, w *Workflow, msg string, now time.Time) {
-	run.Status, run.CompletedAt, run.ErrorMessage = RunStatusFailed, &now, msg
+// endStuckRun turns a stuck run into its ended form: failed, or cancelled
+// when a cancel of it was asked for. Its running step takes the same
+// status, a pending one is skipped, and every step the workflow defines that
+// has no step run yet is recorded as skipped.
+func endStuckRun(run *WorkflowRun, w *Workflow, msg string, now time.Time) {
+	status := RunStatusFailed
+	if run.CancelRequestedAt != nil {
+		status = RunStatusCancelled
+	}
+	run.Status, run.CompletedAt, run.ErrorMessage = status, &now, msg
 	seen := map[int]bool{}
 	for i := range run.StepRuns {
 		sr := &run.StepRuns[i]
 		seen[sr.Position] = true
 		switch sr.Status {
 		case RunStatusRunning:
-			sr.Status, sr.CompletedAt, sr.ErrorMessage = RunStatusFailed, &now, msg
+			sr.Status, sr.CompletedAt, sr.ErrorMessage = status, &now, msg
 		case RunStatusPending:
 			sr.Status = RunStatusSkipped
 		}
@@ -1022,37 +1240,80 @@ func failStuckRun(run *WorkflowRun, w *Workflow, msg string, now time.Time) {
 
 // ReportWorkflowRun records a workflow run's progress from the dlt-worker: an
 // upsert on run.ID, step runs included, so a repeated report is harmless.
+// ReportWorkflowRunCancel answers too whether the run is to be stopped
+// (CancelWorkflowRun): for a progress report, the worker stops the run when
+// it is; a final report answers false.
 //
 // callerSlug is the tenant bound to the caller's service token: the workflow
 // must belong to it. Empty skips the check, as for ReportTransformationRun.
 func (s *WorkflowService) ReportWorkflowRun(ctx context.Context, callerSlug string, run *WorkflowRun) error {
+	_, err := s.ReportWorkflowRunCancel(ctx, callerSlug, run)
+	return err
+}
+
+// ReportWorkflowRunCancel is ReportWorkflowRun, also answering whether the
+// run is to be stopped (ReportWorkflowRunResponse.cancel_requested).
+func (s *WorkflowService) ReportWorkflowRunCancel(ctx context.Context, callerSlug string, run *WorkflowRun) (cancel bool, err error) {
 	if err := validateWorkflowRunReport(run); err != nil {
-		return err
+		return false, err
 	}
 	w, err := s.Workflows.GetWorkflow(ctx, run.WorkflowID)
 	if err != nil {
-		return fmt.Errorf("get workflow: %w", err)
+		return false, fmt.Errorf("get workflow: %w", err)
 	}
 	if callerSlug != "" && w.CustomerSlug != callerSlug {
-		return ErrWorkflowNotFound
+		return false, ErrWorkflowNotFound
 	}
+	// A report never carries the cancel: only CancelWorkflowRun sets it.
+	run.CancelRequestedAt = nil
 
 	err = s.Workflows.UpsertWorkflowRun(ctx, run)
 	if errors.Is(err, ErrRunFinished) {
-		// A progress report that arrived after the final one: the run keeps
-		// its outcome, and the final report's path announces it.
-		return nil
+		// A progress report that arrived after the final one, or any report
+		// of a cancelled run: the run keeps its outcome, and the final
+		// report's path announces it. The worker still hears of a cancel: a
+		// run cancelled while pending is finished.
+		return s.cancelRequested(ctx, run.ID)
 	}
 	if err != nil {
-		return fmt.Errorf("record workflow run: %w", err)
+		return false, fmt.Errorf("record workflow run: %w", err)
 	}
+	if !RunFinished(run.Status) {
+		return s.cancelRequested(ctx, run.ID)
+	}
+	recordWorkflowRun(ctx, run)
 	// Progress is reported after every step, and a report may be repeated
 	// or arrive beside the sweep's: the failure is announced by the one
-	// path that claims it, not on every failed report.
+	// path that claims it, not on every failed report. A cancelled run is
+	// announced by nobody.
 	if run.Status == RunStatusFailed {
 		s.announceFailure(ctx, w, run)
 	}
-	return nil
+	return false, nil
+}
+
+// recordWorkflowRun counts a run that reached an outcome (workflowRuns), and
+// its duration when it started.
+func recordWorkflowRun(ctx context.Context, run *WorkflowRun) {
+	trace.SpanFromContext(ctx).SetAttributes(attrWorkflowID.String(string(run.WorkflowID)), attrRunStatus.String(run.Status))
+	attrs := []attribute.KeyValue{attrRunStatus.String(run.Status)}
+	if run.Trigger != "" {
+		attrs = append(attrs, attrRunTrigger.String(run.Trigger))
+	}
+	opt := metric.WithAttributes(attrs...)
+	workflowRuns.Add(ctx, 1, opt)
+	if seconds, ok := runDurationSeconds(run.StartedAt, run.CompletedAt); ok {
+		workflowRunDuration.Record(ctx, seconds, opt)
+	}
+}
+
+// cancelRequested is WorkflowRunCancelRequested, an error wrapped.
+func (s *WorkflowService) cancelRequested(ctx context.Context, runID string) (bool, error) {
+	cancel, err := s.Workflows.WorkflowRunCancelRequested(ctx, runID)
+	if err != nil {
+		return false, fmt.Errorf("read workflow run cancel: %w", err)
+	}
+	return cancel, nil
 }
 
 // notifyFailure raises a best-effort in-app notification for a failed run.
@@ -1125,7 +1386,10 @@ var (
 	ErrWorkflowAlreadyExists = errors.New("workflow already exists")
 	ErrWorkflowRunNotFound   = errors.New("workflow run not found")
 	ErrWorkflowHasNoSteps    = errors.New("workflow has no steps")
-	ErrInvalidPageToken      = errors.New("invalid page token")
+	// ErrWorkflowRunAlreadyFinished refuses a cancel of a run that has an
+	// outcome already.
+	ErrWorkflowRunAlreadyFinished = errors.New("the workflow run has already finished")
+	ErrInvalidPageToken           = errors.New("invalid page token")
 )
 
 // ErrInvalidWorkflow rejects a workflow definition or run report. Field names

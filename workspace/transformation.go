@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -546,6 +547,40 @@ func (s *TransformationService) GetTransformation(ctx context.Context, callerID 
 	return t, runs, nil
 }
 
+// TransformationRunReader reads one transformation run by id.
+type TransformationRunReader interface {
+	GetTransformationRun(ctx context.Context, id string) (*TransformationRun, error)
+}
+
+// GetTransformationRun returns one run of a transformation of the caller's
+// workspace by its id (a workflow step's link to its run). Another
+// workspace's run is ErrTransformationRunNotFound, as a missing one.
+func (s *TransformationService) GetTransformationRun(ctx context.Context, callerID core.UserID, runID string) (*TransformationRun, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+	if err != nil {
+		return nil, fmt.Errorf("get customer: %w", err)
+	}
+	reader, ok := s.Transformations.(TransformationRunReader)
+	if _, perr := uuid.Parse(runID); perr != nil || !ok {
+		return nil, ErrTransformationRunNotFound
+	}
+	run, err := reader.GetTransformationRun(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("get transformation run: %w", err)
+	}
+	t, err := s.Transformations.GetTransformation(ctx, run.TransformationID)
+	if errors.Is(err, ErrTransformationNotFound) {
+		return nil, ErrTransformationRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get transformation: %w", err)
+	}
+	if t.CustomerSlug != ws.Slug {
+		return nil, ErrTransformationRunNotFound
+	}
+	return run, nil
+}
+
 // GetTransformationByName returns the caller's workspace's transformation by
 // its name (slug), with its recent runs.
 func (s *TransformationService) GetTransformationByName(ctx context.Context, callerID core.UserID, name string) (*Transformation, []TransformationRun, error) {
@@ -883,7 +918,8 @@ func recordTransformationRun(ctx context.Context, run *TransformationRun) {
 		attrTransformID.String(string(run.TransformationID)),
 		attrRunStatus.String(run.Status),
 	)
-	if run.Status != "success" && run.Status != "failed" {
+	// "cancelled" too: a step run a workflow cancel stopped.
+	if !RunFinished(run.Status) {
 		return
 	}
 

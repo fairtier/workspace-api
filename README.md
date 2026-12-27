@@ -1359,9 +1359,10 @@ Metrics come in three groups:
 
 - **The libraries'**: RPC and HTTP server/client duration and size, plus Go
   runtime memory, goroutines, and GC.
-- **The workspace plane's**, all prefixed `workspace.`: pipeline and
-  transformation runs by status with their durations and rows loaded, runs the
-  stuck sweeps declared dead, repo converge duration and commits, how the adopt
+- **The workspace plane's**, all prefixed `workspace.`: pipeline,
+  transformation and workflow runs by status with their durations (and a
+  pipeline's rows loaded), runs the stuck sweeps ended (a workflow run by the
+  status the sweep gave it, failed or cancelled), repo converge duration and commits, how the adopt
   pass classified out-of-band edits, notifications raised and streams open,
   uploads accepted, and AI drafts by outcome.
 - **The database pool's** (`db.client.connection.*`), which is what shows a box

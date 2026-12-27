@@ -182,6 +182,7 @@ var auditRPCs = map[string]auditSpec{
 	// A probe of a source: it configures nothing.
 	"/pipeline.v1.PipelineService/TestSourceConnection":   none,
 	"/pipeline.v1.PipelineService/GetPipeline":            none,
+	"/pipeline.v1.PipelineService/GetPipelineRun":         none,
 	"/pipeline.v1.PipelineService/GetSourceTest":          none,
 	"/pipeline.v1.PipelineService/ListPipelineDependants": none,
 	"/pipeline.v1.PipelineService/ListPipelines":          none,
@@ -211,6 +212,7 @@ var auditRPCs = map[string]auditSpec{
 	"/transformation.v1.TransformationService/DeleteTransformation":         change("transformation.delete", "transformation"),
 	"/transformation.v1.TransformationService/TriggerTransformation":        change("transformation.trigger", "transformation"),
 	"/transformation.v1.TransformationService/GetTransformation":            none,
+	"/transformation.v1.TransformationService/GetTransformationRun":         none,
 	"/transformation.v1.TransformationService/ListTransformationDependants": none,
 	"/transformation.v1.TransformationService/ListTransformations":          none,
 	// Warehouses.
@@ -225,6 +227,7 @@ var auditRPCs = map[string]auditSpec{
 	"/workflow.v1.WorkflowService/SetWorkflowEnabled": change("workflow.set_enabled", "workflow"),
 	"/workflow.v1.WorkflowService/DeleteWorkflow":     change("workflow.delete", "workflow"),
 	"/workflow.v1.WorkflowService/TriggerWorkflow":    change("workflow.trigger", "workflow"),
+	"/workflow.v1.WorkflowService/CancelWorkflowRun":  change("workflow.cancel_run", "workflow").uid("workflow_id"),
 	"/workflow.v1.WorkflowService/GetWorkflow":        none,
 	"/workflow.v1.WorkflowService/ListWorkflowRuns":   none,
 	"/workflow.v1.WorkflowService/ListWorkflows":      none,

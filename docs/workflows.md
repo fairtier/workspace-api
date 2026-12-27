@@ -4,7 +4,10 @@ A **workflow** is the simplest orchestration that is still useful: a named,
 ordered, **linear** list of steps, each running an existing pipeline or
 transformation, with one optional cron schedule. Steps run one after the
 other; the first failure stops the run and every later step is recorded as
-skipped. There is deliberately no DAG, no parallelism and no parameters.
+skipped, unless that step says to continue. A step can be retried before it
+counts as failed ([step failure policy](#step-failure-policy)), and a person
+can [cancel a run](#cancelling-a-run). There is deliberately no DAG, no
+parallelism and no parameters.
 
 The older chaining mechanism — `transformations.trigger_after_pipeline_id` —
 is unchanged and independent of workflows.
@@ -22,9 +25,9 @@ workspace's git repository, and edits made there are adopted back — see
 | Table | Holds |
 | --- | --- |
 | `workflows` | `customer_slug`, `name` (the slug: a DNS label, unique per workspace, fixed at create, the file's stem), `display_name` (unique per workspace), `description`, `schedule` (`''` = manual only), `enabled`. |
-| `workflow_steps` | `(workflow_id, position)`, `kind` (`pipeline` \| `transformation`), and exactly one of `pipeline_id` / `transformation_id` (FKs). A target appears at most once per workflow. |
-| `workflow_runs` | `status` (`pending` \| `running` \| `success` \| `failed`), `trigger` (`manual` \| `schedule`), timestamps, `error_message`. |
-| `workflow_step_runs` | `(workflow_run_id, position)`, a snapshot of `kind` / `ref_id` / `name`, `status` (`pending` \| `running` \| `success` \| `failed` \| `skipped`), the `pipeline_run_id` or `transformation_run_id` the step produced, timestamps, `error_message`. |
+| `workflow_steps` | `(workflow_id, position)`, `kind` (`pipeline` \| `transformation`), and exactly one of `pipeline_id` / `transformation_id` (FKs). A target appears at most once per workflow. The step's failure policy: `retries` (0–5), `retry_delay_seconds` (0–3600), `on_failure` (`stop` \| `continue`) (migration 000031). |
+| `workflow_runs` | `status` (`pending` \| `running` \| `success` \| `failed` \| `cancelled`), `trigger` (`manual` \| `schedule`), timestamps, `error_message`, `cancel_requested_at` (a person's cancel, 000031). |
+| `workflow_step_runs` | `(workflow_run_id, position)`, a snapshot of `kind` / `ref_id` / `name`, `status` (`pending` \| `running` \| `success` \| `failed` \| `skipped` \| `cancelled`), the `pipeline_run_id` or `transformation_run_id` the step produced (its latest attempt's), `attempt` (1-based; 0 on rows from before 000031), timestamps, `error_message`. |
 
 Run statuses use the same words as pipeline and transformation runs
 (`success`, not `succeeded`), so one status vocabulary serves every run in the
@@ -34,7 +37,9 @@ Rules enforced on create/update: name required; 1–20 steps; each step's kind
 is `pipeline` or `transformation` and its `ref_id` a UUID of that kind that
 exists **in the same workspace** (a missing and a foreign target are
 indistinguishable); no target twice; the schedule is empty or a five-field
-cron expression (UTC) of values, ranges, lists, steps and month/day names.
+cron expression (UTC) of values, ranges, lists, steps and month/day names;
+a step's `retries` is 0–5, its `retry_delay_seconds` 0–3600 and its
+`on_failure` empty (= `stop`), `stop` or `continue`.
 `@daily`-style shortcuts are **refused** (the error names the five-field
 equivalent): the worker's `croniter` would accept them, but the Console's
 cron editor rejects them for every schedule — pipelines and transformations
@@ -43,7 +48,65 @@ server-side cron check at all.
 
 Violations come back as `InvalidArgument` with one `FieldViolation` whose
 `field` is the offending input: `name`, `steps` (none, or more than 20),
-`steps[i].kind`, `steps[i].ref_id`, `schedule`, `description`.
+`steps[i].kind`, `steps[i].ref_id`, `steps[i].retries`,
+`steps[i].retry_delay_seconds`, `steps[i].on_failure`, `schedule`,
+`description`.
+
+### Step failure policy
+
+Three fields of a step, all optional on the wire (README § "Complete
+operations": a request that leaves one out keeps the stored step's, matched
+by the step's target, so a client that predates them never resets them; a
+new step gets the default):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `retries` | 0 | More attempts after a failed one, at most 5, before the step counts as failed. |
+| `retry_delay_seconds` | 0 | Wait before the first retry, at most 3600; doubled before each further one (60 → 60, 120, 240 s). |
+| `on_failure` | `stop` | `stop`: the later steps are skipped. `continue`: they run anyway. |
+
+Each attempt is a fresh run of the target with its own run id; the step run
+shows the latest attempt's id and its `attempt` number. A step whose target is
+missing or disabled fails without being retried (no attempt can succeed). A
+run in which a `continue` step failed still ends **`failed`** (the error
+names the first failed step), so a failure is never reported as a success;
+the later steps' outcomes are their own. A pipeline's own retries
+(`PIPELINE_MAX_RETRIES`, inside one run) are separate and happen first.
+
+### Cancelling a run
+
+`CancelWorkflowRun{workflow_id, run_id}` (a person in the Console, or a
+`workspace:manage` access token; no MCP tool offers it yet) stops a run that
+has not finished:
+
+- **`pending`** (queued, not started): it becomes `cancelled` at once with
+  "cancelled before it started", and is neither served nor a cron baseline.
+- **`running`**: `cancel_requested_at` is set and the run stays `running`
+  until the worker stops it. The worker learns of it from the answer to its
+  next `ReportWorkflowRun` (`cancel_requested`), stops the step in flight
+  (the pipeline or dbt process, or its Kubernetes Job), records that step
+  `cancelled`, the later ones `skipped`, and reports the run `cancelled`.
+  A second cancel changes nothing.
+- **Finished** (`success`, `failed`, `cancelled`): `FailedPrecondition`.
+
+`cancelled` is a finished status everywhere a finished status counts, and a
+final one: no report but a `cancelled` one moves it (a worker that predates
+cancel, or picked the run up as it was cancelled, may still run it and
+report `success` or `failed`; that report is dropped and answered with
+`cancel_requested`, and its pipeline and transformation runs stay recorded
+on their own), the stuck-run sweep leaves it, and nobody is notified (a
+person asked for it). A run being cancelled that the worker reports
+`failed` before it heard of the cancel keeps that outcome, unannounced. A pipeline or transformation
+run the cancelled step stopped is recorded as `cancelled` too. The audit
+trail records each cancel (`workflow.cancel_run`).
+
+### Step run deep links
+
+`pipeline.v1.GetPipelineRun{id}` and `transformation.v1.GetTransformationRun{id}`
+read one run by its id, so a step run's `pipeline_run_id` /
+`transformation_run_id` opens that exact run (a run of an archived pipeline
+included). Another workspace's run, or no run, is `NotFound`. Over an access
+token they are served to `workspace:manage` tokens, like the other run reads.
 
 `CreateWorkflow` creates the workflow enabled unless the request sets the
 optional `enabled` to false. `SetWorkflowEnabled{id, enabled}` flips the flag
@@ -130,14 +193,18 @@ steps:
 | `display_name` | The display name, unique in the workspace. Absent: the name. |
 | `description`, `schedule` | As in the API; `schedule` is a five-field UTC cron expression or absent (manual only). |
 | `enabled` | Defaults to `true` when absent, as `CreateWorkflow` does. |
-| `steps` | 1–20 entries in run order, each **exactly one** of `pipeline: <key>` or `transformation: <key>`. |
+| `steps` | 1–20 entries in run order, each **exactly one** of `pipeline: <key>` or `transformation: <key>`, and optionally `retries`, `retry_delay_seconds`, `on_failure` ([step failure policy](#step-failure-policy)). A key the file leaves out is the default, not the stored value: the file is the whole definition. |
 
 A step names its target by the target's **file slug**: the file name of
 `pipelines/<slug>.yaml` or `transformations/<slug>.yaml` without `.yaml`
 — the target's name, which never changes, so a step never goes stale. That is
 the key a person can read off the repositories; ids stay in the API and the
 database. An id is refused (since 0.65.0); the mirror writes names only:
-each step's `ref_slug`. The file's JSON Schema is
+each step's `ref_slug`, and a failure policy key only where it differs from
+the default, so the file of a workflow that sets none reads in a release
+before 000031 (whose strict reader refuses the keys). After a rollback
+below 000031, a file that does carry one is refused, with a notification,
+until the key is removed from it. The file's JSON Schema is
 `schemas/workflow.schema.json` (README § "Definition file schemas"), and a
 rendered file names it in its second line.
 
@@ -230,7 +297,8 @@ The worker is sequential. Every poll tick it handles pipelines, then
 workflows, then transformations:
 
 1. `GetWorkflowConfigs{customer_slug}`. Each item carries the steps (position,
-   kind, `ref_id`, current name, `ref_enabled`), `schedule`, `enabled`,
+   kind, `ref_id`, current name, `ref_enabled`, `retries`,
+   `retry_delay_seconds`, `on_failure`), `schedule`, `enabled`,
    `trigger_now` + `pending_run_id`, and `last_run_at` / `last_run_status`.
    **A disabled workflow is served only while it has a pending run** (a
    Run-now outranks `enabled`); without one it is not in the response at
@@ -284,24 +352,37 @@ workflows, then transformations:
      after the run's local row is written and before the run executes; a
      step that fails or reuses a run without running goes straight to its
      outcome.
+   - A failed attempt with `retries` left: wait the step's delay (doubled per
+     retry), run the target again under a fresh run id and report the step
+     `running` with the new id and `attempt`. A run reused from earlier in
+     the tick counts as attempt 1.
    - Report the workflow run again with the step's terminal status.
-6. **Finish**: on the first failed step, mark every later step `skipped` and
-   report the run `failed` with `completed_at` and an `error_message`;
-   otherwise report it `success`.
+   - While a step runs, re-send the current report every so often (the
+     reference worker: `WORKFLOW_CANCEL_POLL_SECONDS`); an answer with
+     `cancel_requested` means stop the step, report it `cancelled` and the
+     later steps `skipped`, and report the run `cancelled`.
+6. **Finish**: on a failed step whose `on_failure` is `stop`, mark every
+   later step `skipped`; on `continue`, go on. Report the run `failed` with
+   `completed_at` and an `error_message` when any step failed, otherwise
+   `success`.
 
 `ReportWorkflowRun` is an idempotent upsert: the run by `run_id`, step runs by
 `(run_id, position)`. Repeating a report changes nothing; a later report
 overwrites status, `completed_at` and `error_message`, keeps the stored
 `started_at` / `trigger` / step run ids when the report leaves them empty, and
 a run id that already belongs to another workflow is refused (`NotFound`).
-A `pending` or `running` report of a run already `success` or `failed` (a
-progress report delivered after the final one) is dropped and answered `OK`:
+A `pending` or `running` report of a run already `success`, `failed` or
+`cancelled` (a progress report delivered after the final one) is dropped and
+answered `OK` (with `cancel_requested` when the run was cancelled):
 nothing of it is written, so a finished run never moves back, and a final
 report always lands, also over the sweep's failure. Pipeline and
 transformation run reports follow the same rule.
-Send the full step list every time; positions not sent are left as they were.
+Send the full step list every time; positions not sent are left as they were;
+a step's `attempt` 0 keeps the stored one. The answer's `cancel_requested` is
+true while a cancel of the run is pending or after it was cancelled.
 The in-app "workflow failed" notification fires once, on the transition into
 `failed`; its body names the failed step and the summary line of its error.
+A `cancelled` run raises none.
 
 Error codes of `ReportWorkflowRun`, for the worker's retry decision:
 
@@ -324,7 +405,8 @@ and again when it ends):
   `PIPELINE_RUN_TIMEOUT_SECONDS`, `PIPELINE_MAX_RETRIES` retries with the
   doubling `PIPELINE_RETRY_BASE_DELAY` backoff, plus an hour's grace — the
   same derivation as the pipeline stuck-run sweep, read under the worker's
-  own variable names (19h01m30s with the worker's defaults).
+  own variable names (19h01m30s with the worker's defaults), times the
+  step's attempts (`retries` + 1), plus every retry's wait.
   `WORKFLOW_RUN_STUCK_TIMEOUT` can lengthen it, never shorten it (a shorter
   value is raised, with a warning). A worker with no time limit
   (`PIPELINE_RUN_TIMEOUT_SECONDS=0`, or `PIPELINE_SUBPROCESS` off) turns this
@@ -334,8 +416,13 @@ and again when it ends):
   transition (the run's start, or any step's start or end) is older than
   15 minutes plus one sweep interval is dead.
 
-A swept run and its running step become `failed`, steps that never started
-`skipped`, and the failure notification fires once. The list of `running`
+- **A cancel the worker did not act on.** A run whose `cancel_requested_at`
+  is older than the idle grace (a worker that predates cancel, or one that is
+  gone) is ended as `cancelled`.
+
+A swept run and its running step become `failed` (`cancelled` for a run
+being cancelled), steps that never started `skipped`, and the failure
+notification fires once (none for a cancelled one). The list of `running`
 runs only picks candidates: each is judged again on the run and its steps as
 they are under the run's row lock, and written in that transaction, so a
 report that lands between the list and the write (a success, the next step
@@ -352,8 +439,10 @@ its progress reports in between are dropped (above).
   The once-per-commit guard for refused *new* files is in memory, so a restart
   reports them again. Agents should prefer the API tools — see
   [mcp.md](./mcp.md#authoring-a-workflow-tool-or-file).
-- **Linear only.** No branching, fan-out, conditional steps, retries per step,
-  or parameters.
+- **Linear only.** No branching, fan-out, conditional steps or parameters.
+- **A deleted target never removes a step.** Deleting a pipeline or a
+  transformation that a step runs is refused (above), so there is no step
+  removal to notify about.
 - **Double runs.** A pipeline or transformation used as a step keeps its own
   `schedule` (and a transformation its `trigger_after_pipeline_id`), so it
   can run both on its own and as part of the workflow. The intended setup is
@@ -371,15 +460,17 @@ its progress reports in between are dropped (above).
   `running` runs, does not fail it again. Conversely, a "step running" report that is lost
   and not retried within the idle grace makes a live run look idle and it
   is swept, then corrected by the worker's final report.
-- **No metrics** beyond the RPC-level ones; workflow runs are not counted in
-  the `workspace.` metric family yet.
+- **Metrics**: `workspace.workflow.runs` and `workspace.workflow.run.duration`
+  (by `workspace.run.status` and `workspace.run.trigger`) count runs that
+  reached an outcome, and `workspace.workflow.runs.stuck_ended` (by status)
+  those the sweep ended. A final report the worker sends again is counted
+  again, as for pipeline runs.
 - The step **name** in the definition is resolved live from the target; the
   step run keeps the name the worker reported.
 
 ## Follow-ups
 
-- **Cancel** a pending or running run.
-- **`GetPipelineRun` / `GetTransformationRun`**, so a step run's
-  `pipeline_run_id` / `transformation_run_id` can deep-link to the exact run.
+- **An MCP tool to cancel a run** (the RPC is open to write-scope tokens;
+  no tool is offered yet).
 - **Step target schedule info on `GetWorkflow`**, so the Console can warn
   about the double-run setup above.

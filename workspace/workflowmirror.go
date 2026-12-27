@@ -153,10 +153,28 @@ type workflowFile struct {
 	doc any
 }
 
-// workflowFileStep names exactly one target by its file slug.
+// workflowFileStep names exactly one target by its file slug, and the
+// step's failure policy. The policy keys are written only when they are not
+// the defaults, so a file of a workflow that sets none reads in a release
+// before them (whose strict reader refuses a key it does not know).
 type workflowFileStep struct {
 	Pipeline       string `yaml:"pipeline,omitempty"`
 	Transformation string `yaml:"transformation,omitempty"`
+	// Retries after a failed attempt (0..MaxStepRetries); absent is 0.
+	Retries int `yaml:"retries,omitempty"`
+	// RetryDelaySeconds before the first retry, doubled before each
+	// further one (0..MaxStepRetryDelaySeconds); absent is 0.
+	RetryDelaySeconds int `yaml:"retry_delay_seconds,omitempty"`
+	// OnFailure is "stop" (also when absent) or "continue".
+	OnFailure string `yaml:"on_failure,omitempty"`
+}
+
+// withPolicy copies the file step's failure policy onto step. A file is the
+// whole definition: an absent key is the default, never the row's.
+func (s workflowFileStep) withPolicy(step WorkflowStep) WorkflowStep {
+	step.Retries, step.RetryDelaySeconds = s.Retries, s.RetryDelaySeconds
+	step.OnFailure = cmp.Or(s.OnFailure, OnFailureStop)
+	return step
 }
 
 // WorkflowMirrorer is what WorkflowService needs from the mirror.
@@ -462,12 +480,12 @@ func (k *workflowTargetKeys) resolve(i int, s workflowFileStep) (WorkflowStep, s
 		return WorkflowStep{}, fmt.Sprintf("step %d names both a pipeline and a transformation; a step runs exactly one", i+1)
 	case s.Pipeline != "":
 		if id, ok := k.pipelineBySlug[s.Pipeline]; ok {
-			return NewWorkflowStep(StepKindPipeline, string(id)), ""
+			return s.withPolicy(NewWorkflowStep(StepKindPipeline, string(id))), ""
 		}
 		return WorkflowStep{}, fmt.Sprintf("step %d names pipeline %q, which does not exist in this workspace (use the file name of pipelines/<name>.yaml without .yaml)", i+1, s.Pipeline)
 	case s.Transformation != "":
 		if id, ok := k.transformBySlug[s.Transformation]; ok {
-			return NewWorkflowStep(StepKindTransformation, string(id)), ""
+			return s.withPolicy(NewWorkflowStep(StepKindTransformation, string(id))), ""
 		}
 		return WorkflowStep{}, fmt.Sprintf("step %d names transformation %q, which does not exist in this workspace (use the file name of transformations/<name>.yaml without .yaml)", i+1, s.Transformation)
 	default:
@@ -510,13 +528,19 @@ func renderWorkflowFile(w *Workflow, keys *workflowTargetKeys) (string, error) {
 		Steps:       make([]workflowFileStep, 0, len(w.Steps)),
 	}
 	for _, s := range w.Steps {
+		// The policy only where it is not the default (workflowFileStep).
+		fs := workflowFileStep{Retries: s.Retries, RetryDelaySeconds: s.RetryDelaySeconds}
+		if s.StepOnFailure() != OnFailureStop {
+			fs.OnFailure = s.StepOnFailure()
+		}
 		// The step's ref_slug, read with the workflow; the listing's key for
 		// a step read without it.
 		if s.Kind == StepKindPipeline {
-			f.Steps = append(f.Steps, workflowFileStep{Pipeline: cmp.Or(s.RefName, keys.pipelineKey(s.PipelineID))})
+			fs.Pipeline = cmp.Or(s.RefName, keys.pipelineKey(s.PipelineID))
 		} else {
-			f.Steps = append(f.Steps, workflowFileStep{Transformation: cmp.Or(s.RefName, keys.transformationKey(s.TransformationID))})
+			fs.Transformation = cmp.Or(s.RefName, keys.transformationKey(s.TransformationID))
 		}
+		f.Steps = append(f.Steps, fs)
 	}
 	out, err := yaml.Marshal(f)
 	if err != nil {

@@ -244,6 +244,21 @@ func (s *TransformationServer) ListTransformationDependants(ctx context.Context,
 	return connect.NewResponse(&transformationv1.ListTransformationDependantsResponse{Dependants: dependantsToPB(deps)}), nil
 }
 
+func (s *TransformationServer) GetTransformationRun(ctx context.Context, req *connect.Request[transformationv1.GetTransformationRunRequest]) (*connect.Response[transformationv1.GetTransformationRunResponse], error) {
+	callerID := core.UserIDFromContext(ctx)
+	if callerID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if req.Msg.Id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	run, err := s.Service.GetTransformationRun(ctx, callerID, req.Msg.Id)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&transformationv1.GetTransformationRunResponse{Run: transformationRunToPB(run)}), nil
+}
+
 func (s *TransformationServer) TriggerTransformation(ctx context.Context, req *connect.Request[transformationv1.TriggerTransformationRequest]) (*connect.Response[transformationv1.TriggerTransformationResponse], error) {
 	callerID := core.UserIDFromContext(ctx)
 	if callerID == "" {

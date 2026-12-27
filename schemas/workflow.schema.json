@@ -36,6 +36,26 @@
             "type": "string",
             "description": "The transformation's name (the file name of transformations/\u003cname\u003e.yaml, without .yaml).",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "retries": {
+            "type": "integer",
+            "description": "How many times the step runs again after a failed attempt before it counts as failed. Absent: 0.",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "retry_delay_seconds": {
+            "type": "integer",
+            "description": "Seconds to wait before the first retry, doubled before each further one. Absent: 0.",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "on_failure": {
+            "type": "string",
+            "description": "What a step that still fails does: \"stop\" skips the later steps, \"continue\" runs them anyway (the run still ends failed). Absent: stop.",
+            "enum": [
+              "stop",
+              "continue"
+            ]
           }
         },
         "additionalProperties": false,

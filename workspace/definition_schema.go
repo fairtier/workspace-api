@@ -617,7 +617,7 @@ func transformationFileSchema() *jsonschema.Schema {
 func workflowFileSchema() *jsonschema.Schema {
 	s := objectSchema(reflect.TypeFor[workflowFile](), "yaml")
 	s.Title = "FairTier workflow file (workflows/<name>.yaml)"
-	s.Description = "A linear run of a FairTier workspace's pipelines and transformations, stopping at the first failed step. " +
+	s.Description = "A linear run of a FairTier workspace's pipelines and transformations, stopping at the first failed step unless that step says on_failure: continue. " +
 		"The file's path names it: workflows/<name>.yaml, where <name> is a lowercase DNS label fixed when it is created."
 	s.Required = []string{"steps"}
 	displayNameSchema(prop(s, "display_name"))
@@ -631,5 +631,11 @@ func workflowFileSchema() *jsonschema.Schema {
 	step.Properties["pipeline"] = labelSchema("The pipeline's name (the file name of pipelines/<name>.yaml, without .yaml).")
 	step.Properties["transformation"] = labelSchema("The transformation's name (the file name of transformations/<name>.yaml, without .yaml).")
 	step.OneOf = []*jsonschema.Schema{{Required: []string{"pipeline"}}, {Required: []string{"transformation"}}}
+	retries := describe(prop(step, "retries"), "How many times the step runs again after a failed attempt before it counts as failed. Absent: 0.")
+	retries.Minimum, retries.Maximum = ptr(0.0), ptr(float64(MaxStepRetries))
+	delay := describe(prop(step, "retry_delay_seconds"), "Seconds to wait before the first retry, doubled before each further one. Absent: 0.")
+	delay.Minimum, delay.Maximum = ptr(0.0), ptr(float64(MaxStepRetryDelaySeconds))
+	onFailure := describe(prop(step, "on_failure"), `What a step that still fails does: "stop" skips the later steps, "continue" runs them anyway (the run still ends failed). Absent: stop.`)
+	onFailure.Enum = []any{OnFailureStop, OnFailureContinue}
 	return s
 }

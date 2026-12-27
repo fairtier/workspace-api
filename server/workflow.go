@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/fairtier/workspace-api/core"
 	workflowv1 "github.com/fairtier/workspace-api/proto/workflow/v1"
@@ -218,6 +219,21 @@ func (s *WorkflowServer) ListWorkflowRuns(ctx context.Context, req *connect.Requ
 	}), nil
 }
 
+func (s *WorkflowServer) CancelWorkflowRun(ctx context.Context, req *connect.Request[workflowv1.CancelWorkflowRunRequest]) (*connect.Response[workflowv1.CancelWorkflowRunResponse], error) {
+	callerID, err := requireCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.WorkflowId == "" || req.Msg.RunId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("workflow_id and run_id are required"))
+	}
+	run, err := s.Service.CancelWorkflowRun(ctx, callerID, workspace.WorkflowID(req.Msg.WorkflowId), req.Msg.RunId)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	return connect.NewResponse(&workflowv1.CancelWorkflowRunResponse{Run: workflowRunToPB(run)}), nil
+}
+
 // --- Worker-facing RPCs (tenant-bound service auth, internal mux only) ---
 
 func (s *WorkflowServer) GetWorkflowConfigs(ctx context.Context, req *connect.Request[workflowv1.GetWorkflowConfigsRequest]) (*connect.Response[workflowv1.GetWorkflowConfigsResponse], error) {
@@ -252,10 +268,11 @@ func (s *WorkflowServer) ReportWorkflowRun(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	if err := s.Service.ReportWorkflowRun(ctx, callerSlug, run); err != nil {
+	cancel, err := s.Service.ReportWorkflowRunCancel(ctx, callerSlug, run)
+	if err != nil {
 		return nil, domainError(err)
 	}
-	return connect.NewResponse(&workflowv1.ReportWorkflowRunResponse{}), nil
+	return connect.NewResponse(&workflowv1.ReportWorkflowRunResponse{CancelRequested: cancel}), nil
 }
 
 // --- Conversion helpers ---
@@ -265,6 +282,23 @@ func stepsFromPB(steps []*workflowv1.WorkflowStep) []workspace.WorkflowStep {
 	for _, s := range steps {
 		step := workspace.NewWorkflowStep(workspace.WorkflowStepKind(s.Kind), s.RefId)
 		step.RefName = s.RefSlug
+		// Absent policy fields keep the stored step's (Keep): a client
+		// that predates them never clears them.
+		if s.Retries == nil {
+			step.Keep |= workspace.KeepRetries
+		} else {
+			step.Retries = int(*s.Retries)
+		}
+		if s.RetryDelaySeconds == nil {
+			step.Keep |= workspace.KeepRetryDelay
+		} else {
+			step.RetryDelaySeconds = int(*s.RetryDelaySeconds)
+		}
+		if s.OnFailure == nil {
+			step.Keep |= workspace.KeepOnFailure
+		} else {
+			step.OnFailure = *s.OnFailure
+		}
 		out = append(out, step)
 	}
 	return out
@@ -324,6 +358,7 @@ func stepRunFromReport(sr *workflowv1.WorkflowStepRunReport) (workspace.Workflow
 		StartedAt:           startedAt,
 		CompletedAt:         completedAt,
 		ErrorMessage:        sr.ErrorMessage,
+		Attempt:             int(sr.Attempt),
 	}, nil
 }
 
@@ -331,11 +366,14 @@ func workflowToPB(w *workspace.Workflow) *workflowv1.Workflow {
 	steps := make([]*workflowv1.WorkflowStep, 0, len(w.Steps))
 	for _, s := range w.Steps {
 		steps = append(steps, &workflowv1.WorkflowStep{
-			Kind:     string(s.Kind),
-			RefId:    s.RefID(),
-			Name:     s.Name,
-			Position: int32(s.Position),
-			RefSlug:  s.RefName,
+			Kind:              string(s.Kind),
+			RefId:             s.RefID(),
+			Name:              s.Name,
+			Position:          int32(s.Position),
+			RefSlug:           s.RefName,
+			Retries:           proto.Int32(int32(s.Retries)),           //nolint:gosec // 0..MaxStepRetries
+			RetryDelaySeconds: proto.Int32(int32(s.RetryDelaySeconds)), //nolint:gosec // 0..MaxStepRetryDelaySeconds
+			OnFailure:         proto.String(s.StepOnFailure()),
 		})
 	}
 	return &workflowv1.Workflow{
@@ -376,12 +414,15 @@ func workflowConfigToPB(w *workspace.Workflow) *workflowv1.WorkflowConfigItem {
 	steps := make([]*workflowv1.WorkflowConfigStep, 0, len(w.Steps))
 	for _, s := range w.Steps {
 		steps = append(steps, &workflowv1.WorkflowConfigStep{
-			Position:   int32(s.Position),
-			Kind:       string(s.Kind),
-			RefId:      s.RefID(),
-			Name:       s.Name,
-			RefEnabled: s.RefEnabled,
-			RefSlug:    s.RefName,
+			Position:          int32(s.Position),
+			Kind:              string(s.Kind),
+			RefId:             s.RefID(),
+			Name:              s.Name,
+			RefEnabled:        s.RefEnabled,
+			RefSlug:           s.RefName,
+			Retries:           int32(s.Retries),           //nolint:gosec // 0..MaxStepRetries
+			RetryDelaySeconds: int32(s.RetryDelaySeconds), //nolint:gosec // 0..MaxStepRetryDelaySeconds
+			OnFailure:         s.StepOnFailure(),
 		})
 	}
 	return &workflowv1.WorkflowConfigItem{
@@ -421,6 +462,7 @@ func workflowRunToPB(r *workspace.WorkflowRun) *workflowv1.WorkflowRun {
 			CompletedAt:         formatTime(sr.CompletedAt),
 			ErrorMessage:        sr.ErrorMessage,
 			Warnings:            runWarningsToPB(sr.Warnings),
+			Attempt:             int32(sr.Attempt), //nolint:gosec // 0..MaxStepRetries+1
 		})
 	}
 	return &workflowv1.WorkflowRun{
@@ -433,6 +475,8 @@ func workflowRunToPB(r *workspace.WorkflowRun) *workflowv1.WorkflowRun {
 		ErrorMessage: r.ErrorMessage,
 		CreatedAt:    formatTime(&r.CreatedAt),
 		StepRuns:     stepRuns,
+		// Never zero when set: CancelWorkflowRun stamps the time.
+		CancelRequestedAt: formatTime(r.CancelRequestedAt),
 	}
 }
 

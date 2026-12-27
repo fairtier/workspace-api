@@ -1296,7 +1296,7 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-0.80.0 (the failure webhook: `AlertWebhookService`, and
+0.81.0 (the failure webhook: `AlertWebhookService`, and
 failed runs of all three kinds POSTed to it) adds migration 000028, which
 creates `alert_webhooks` and nothing else. Its down migration drops that
 table: the stored address is lost, nothing refers to it, and an

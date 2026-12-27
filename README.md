@@ -1425,7 +1425,9 @@ example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
 Which schema a database is at is `HealthService/Check`'s `schema_version`
-(0.91.0 and later; 0 when unknown), read from `schema_migrations`; the schema
+(0.91.0 and later), read from `schema_migrations`; it is absent when unknown
+(no answer from the database, or a migration that failed part-way), and
+absent never means safe; the schema
 a release migrates to is the number of the newest file in its
 `postgres/migrations/`. A schema version above that number is a rollback that
 needs the down migrations (or a restore from a backup taken before the newer

@@ -65,7 +65,18 @@ type CheckResponse struct {
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// Build version of the running workspace plane, for confirming which
 	// revision answered. Empty in development builds.
-	Version       string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// The schema version of the workspace plane's database: the newest
+	// migration applied (golang-migrate's schema_migrations.version, the number
+	// in postgres/migrations/NNNNNN_*.up.sql). 0 when it is not known: the
+	// database did not answer, or this deployment does not report it.
+	//
+	// A binary refuses to start on a database migrated past its own newest
+	// migration, so whoever moves a workspace to an older release compares this
+	// with the schema that release migrates to before moving it (a release
+	// plane reads it on the machine and reports it; it is never asked here
+	// for permission). Public: it says no more than version does.
+	SchemaVersion int64 `protobuf:"varint,4,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -121,16 +132,24 @@ func (x *CheckResponse) GetVersion() string {
 	return ""
 }
 
+func (x *CheckResponse) GetSchemaVersion() int64 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
 var File_workspace_health_proto protoreflect.FileDescriptor
 
 const file_workspace_health_proto_rawDesc = "" +
 	"\n" +
 	"\x16workspace_health.proto\x12\x13workspace_health.v1\"\x0e\n" +
-	"\fCheckRequest\"]\n" +
+	"\fCheckRequest\"\x84\x01\n" +
 	"\rCheckResponse\x12\x18\n" +
 	"\ahealthy\x18\x01 \x01(\bR\ahealthy\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\tR\aversion2a\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12%\n" +
+	"\x0eschema_version\x18\x04 \x01(\x03R\rschemaVersion2a\n" +
 	"\rHealthService\x12P\n" +
 	"\x05Check\x12!.workspace_health.v1.CheckRequest\x1a\".workspace_health.v1.CheckResponse\"\x00BOZMgithub.com/fairtier/workspace-api/proto/workspace_health/v1;workspacehealthv1b\x06proto3"
 

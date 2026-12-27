@@ -38,7 +38,10 @@ services that run against a single data workspace:
   authenticates with them. Off by default; see
   [docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp).
 - **Health** — an unauthenticated `workspace_health.v1.HealthService`
-  alongside the plain HTTP `/healthz` and `/readyz` probes.
+  alongside the plain HTTP `/healthz` and `/readyz` probes. Its answer
+  carries the build version and the database's schema version (the newest
+  migration applied), which is what decides whether an older release can
+  start on this database ([Rolling back across a migration](#rolling-back-across-a-migration)).
 
 Everything is exposed over [ConnectRPC](https://connectrpc.com), so the same
 service definitions serve gRPC, gRPC-Web, and plain HTTP/JSON clients.
@@ -1420,6 +1423,15 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+Which schema a database is at is `HealthService/Check`'s `schema_version`
+(0.91.0 and later; 0 when unknown), read from `schema_migrations`; the schema
+a release migrates to is the number of the newest file in its
+`postgres/migrations/`. A schema version above that number is a rollback that
+needs the down migrations (or a restore from a backup taken before the newer
+release first started) before the older binary will start. A release plane
+that moves machines can read the first on the machine and refuse a move that
+would cross the second.
 
 0.89.0 (access tokens served without MCP, `ACCESS_TOKENS_ENABLED` and
 `capabilities.access_tokens`; the maintenance run report refused to the

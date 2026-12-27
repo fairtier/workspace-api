@@ -1065,6 +1065,15 @@ identity provider that issues its client id and secret, and the tokens
 Lakekeeper accepts. Service accounts live only there: they are not
 workspace files, so there is no git form to validate.
 
+**Which applications are accounts.** The workspace's Casdoor organization
+also holds the box's own client-credentials applications (DuckFlight's, the
+worker's, Rill's, ...). Only the `lk-<workspace slug>-<name>` ones, with a
+non-empty name, are service accounts: `ListUsers` and `GetUser` show those
+alone (since 0.99.0; before, `ListUsers` showed every client-credentials
+application with its client id), and every change refuses any other name
+with `NOT_FOUND`, after the administrator check and before any application
+is read or changed. One predicate (`isDataPlatformApp`) decides both.
+
 **Names.** `AddUser` takes a DNS-1123 label: lowercase letters, digits and
 hyphens, starting and ending with a letter or digit, at most 63 characters,
 and short enough that the application name fits Casdoor's 100 (the error
@@ -1076,8 +1085,10 @@ keep whatever name they have; they read, update and remove as before.
 **Rotating the secret.** `RotateUserSecret(user_id, expected_version)`
 replaces the client secret in place: workspace-api generates it (32 random
 bytes, hex), writes only the application's `clientSecret` column in Casdoor
-(the application is read and written back with that one column named, so
-no field the SDK does not know is zeroed), reads it back to confirm, and
+(the update names that column and, since 0.99.0, sends only the
+application's key and the secret: Casdoor 4.29 stores every other non-empty
+field a body carries, so the application as read would undo a change another
+replica or the Casdoor UI made meanwhile), reads it back to confirm, and
 answers the account with the new secret, once. The id, the client id, the
 role and the warehouse stay, so the audience list and every grant are
 untouched; the version moves.

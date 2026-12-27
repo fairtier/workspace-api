@@ -80,13 +80,15 @@ func TestSetAppSecret_WritesOnlyTheSecretColumn(t *testing.T) {
 	if len(f.query) != 1 || f.query[0] != "columns=clientSecret&id=admin%2Flk-acme-jane" && f.query[0] != "id=admin%2Flk-acme-jane&columns=clientSecret" {
 		t.Errorf("update query = %v, want id=admin/lk-acme-jane and columns=clientSecret", f.query)
 	}
-	// The body is the application as read, with only the secret changed.
-	if f.body["clientSecret"] != "new" || f.body["clientId"] != "jane-client" || f.body["organization"] != "customer-acme" ||
-		f.body["expireInHours"] != float64(168) {
-		t.Errorf("update body = %v", f.body)
+	// The key and the secret only: the rest of the application as read
+	// would write back what a concurrent change replaced (Casdoor stores
+	// every field sent).
+	if len(f.body) != 4 || f.body["clientSecret"] != "new" || f.body["owner"] != "admin" ||
+		f.body["name"] != "lk-acme-jane" || f.body["organization"] != "customer-acme" {
+		t.Errorf("update body = %v, want owner, name, organization and clientSecret only", f.body)
 	}
-	if tags, _ := f.body["tags"].([]any); len(tags) != 1 || tags[0] != "dcr" {
-		t.Errorf("update body lost the dcr tag: %v", f.body["tags"])
+	if f.app["clientSecret"] != "new" {
+		t.Errorf("stored secret = %v", f.app["clientSecret"])
 	}
 }
 
@@ -125,8 +127,7 @@ func TestSetAppSecret_ReadBackMismatch(t *testing.T) {
 	}
 }
 
-// The lifetime is written as the secret is: the one column, the rest of the
-// application as read.
+// The lifetime is written as the secret is: the key and the one column.
 func TestSetAppTokenLifetime_WritesOnlyThatColumn(t *testing.T) {
 	f, m := newFakeApps(t)
 	if err := m.SetAppTokenLifetime(t.Context(), "customer-acme", "lk-acme-jane", core.ServiceAccountTokenHours); err != nil {

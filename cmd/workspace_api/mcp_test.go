@@ -115,7 +115,6 @@ func TestToSQLSafety(t *testing.T) {
 
 func TestBuildMCP(t *testing.T) {
 	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"}
-	resolver := &workspace.StaticResolver{Workspace: *ws}
 	logger := slog.New(slog.DiscardHandler)
 	serve := func(mount func(*http.ServeMux), path string) int {
 		mux := http.NewServeMux()
@@ -125,21 +124,24 @@ func TestBuildMCP(t *testing.T) {
 		return rec.Code
 	}
 
-	tokens, mount := buildMCP(mcpConfig{}, logger, ws, resolver, &workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{}, core.UserAuth{}, mcpserver.Backends{}, nil)
-	if tokens != nil {
-		t.Error("AccessTokenService built while MCP is disabled")
-	}
-	if code := serve(mount, "/mcp"); code != http.StatusNotFound {
-		t.Errorf("disabled: /mcp answered %d, want 404", code)
+	// Off, /mcp is not served, whether or not tokens are.
+	for _, tokens := range []*server.AccessTokenServer{nil, testTokenServer(ws)} {
+		if code := serve(buildMCP(mcpConfig{}, logger, ws, tokens, core.UserAuth{}, mcpserver.Backends{}, nil), "/mcp"); code != http.StatusNotFound {
+			t.Errorf("disabled (tokens %v): /mcp answered %d, want 404", tokens != nil, code)
+		}
 	}
 
-	tokens, mount = buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com"}, logger, ws, resolver, &workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{}, core.UserAuth{}, mcpserver.Backends{}, nil)
-	if tokens == nil {
-		t.Fatal("no AccessTokenService while MCP is enabled")
-	}
+	mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com"}, logger, ws, testTokenServer(ws), core.UserAuth{}, mcpserver.Backends{}, nil)
 	if code := serve(mount, "/mcp"); code != http.StatusUnauthorized {
 		t.Errorf("enabled: unauthenticated /mcp answered %d, want 401", code)
 	}
+}
+
+// testTokenServer is the access-token service as buildAccessTokens wires it,
+// over an in-memory store and an empty directory.
+func testTokenServer(ws *workspace.Workspace) *server.AccessTokenServer {
+	return buildAccessTokens(accessTokensConfig{Requested: true}, mcpConfig{}, slog.New(slog.DiscardHandler), ws,
+		&workspace.StaticResolver{Workspace: *ws}, &workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{})
 }
 
 func TestLoadMCPConfigOAuth(t *testing.T) {
@@ -188,10 +190,9 @@ func TestLoadMCPConfigOAuth(t *testing.T) {
 // /mcp accepts its tokens.
 func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
 	ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
-	resolver := &workspace.StaticResolver{Workspace: *ws}
 	logger := slog.New(slog.DiscardHandler)
 	meta := func(cfg mcpConfig) map[string]any {
-		_, mount := buildMCP(cfg, logger, ws, resolver, &workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+		mount := buildMCP(cfg, logger, ws, testTokenServer(ws), core.UserAuth{}, mcpserver.Backends{}, nil)
 		mux := http.NewServeMux()
 		mount(mux)
 		rec := httptest.NewRecorder()
@@ -218,8 +219,8 @@ func TestBuildMCPAdvertisesAuthorizationServerOnlyWithOAuth(t *testing.T) {
 
 func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
 	ws := &workspace.Workspace{Slug: "acme", CasdoorIssuer: "https://auth.example.com"} // no CasdoorOrg
-	_, mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}},
-		slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws}, &workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+	mount := buildMCP(mcpConfig{Enabled: true, APIURL: "https://api.example.com", IntrospectionClientID: "id", IntrospectionClientSecret: "s", AllowedClients: []string{"client"}},
+		slog.New(slog.DiscardHandler), ws, testTokenServer(ws), core.UserAuth{}, mcpserver.Backends{}, nil)
 	mux := http.NewServeMux()
 	mount(mux)
 	rec := httptest.NewRecorder()
@@ -235,8 +236,7 @@ func TestBuildMCPRefusesOAuthWithoutWorkspaceIdentity(t *testing.T) {
 func TestBuildMCPServesAuthorizationServerMetadataOnlyWithOAuth(t *testing.T) {
 	ws := &workspace.Workspace{Slug: "acme", CasdoorOrg: "acme", CasdoorIssuer: "https://auth.example.com"}
 	get := func(cfg mcpConfig, method string) *httptest.ResponseRecorder {
-		_, mount := buildMCP(cfg, slog.New(slog.DiscardHandler), ws, &workspace.StaticResolver{Workspace: *ws},
-			&workspace.MemoryAccessTokenStore{}, &workspace.StaticMemberDirectory{}, core.UserAuth{}, mcpserver.Backends{}, nil)
+		mount := buildMCP(cfg, slog.New(slog.DiscardHandler), ws, testTokenServer(ws), core.UserAuth{}, mcpserver.Backends{}, nil)
 		mux := http.NewServeMux()
 		mount(mux)
 		rec := httptest.NewRecorder()

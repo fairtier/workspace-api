@@ -589,41 +589,68 @@ func RequireInternalApp(app string) connect.UnaryInterceptorFunc {
 }
 
 // RequireInternalApps is RequireInternalApp with more than one application:
-// worker may call every procedure of the internal API, and each application
-// in others only the procedures listed for it (full procedure names,
-// "/package.Service/Method"). Any other application is refused, and so is a
-// listed one on any procedure not listed for it. It panics on a list that
+// each application in others may call only the procedures listed for it
+// (full procedure names, "/package.Service/Method"), and those procedures are
+// its alone; worker may call every other procedure of the internal API. Any
+// other application is refused, a listed one on any procedure not listed for
+// it, and worker on a procedure listed for another. It panics on a list that
 // names worker, an empty application or no procedure, which is a wiring
 // mistake.
 //
 // The box's workspace-api admits the iceberg-maintenance job's application
 // to its run report alone this way: the job needs one RPC, and a token that
-// reached the worker RPCs would read every pipeline's credentials.
+// reached the worker RPCs would read every pipeline's credentials. The
+// report is the job's, so the worker's client cannot send one in its name.
 func RequireInternalApps(worker string, others map[string][]string) connect.UnaryInterceptorFunc {
-	allowed := make(map[string]map[string]bool, len(others))
+	gate := newInternalAppGate(worker, others)
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			if err := gate.check(InternalCallerFromContext(ctx).App, req.Spec().Procedure); err != nil {
+				return nil, err
+			}
+			return next(ctx, req)
+		}
+	}
+}
+
+// internalAppGate is RequireInternalApps' decision.
+type internalAppGate struct {
+	worker  string
+	allowed map[string]map[string]bool
+	// owned: the procedures listed for another application, which the
+	// worker may not call.
+	owned map[string]bool
+}
+
+func newInternalAppGate(worker string, others map[string][]string) internalAppGate {
+	g := internalAppGate{worker: worker, allowed: make(map[string]map[string]bool, len(others)), owned: make(map[string]bool)}
 	for app, procedures := range others {
 		if app == "" || app == worker || len(procedures) == 0 {
 			panic(fmt.Sprintf("RequireInternalApps: application %q needs a name other than the worker's and at least one procedure", app))
 		}
-		allowed[app] = make(map[string]bool, len(procedures))
+		g.allowed[app] = make(map[string]bool, len(procedures))
 		for _, p := range procedures {
-			allowed[app][p] = true
+			g.allowed[app][p] = true
+			g.owned[p] = true
 		}
 	}
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			app := InternalCallerFromContext(ctx).App
-			switch procedures, listed := allowed[app]; {
-			case app != "" && app == worker, procedures[req.Spec().Procedure]:
-				return next(ctx, req)
-			case listed:
-				return nil, connect.NewError(connect.CodePermissionDenied,
-					fmt.Errorf("the %q application may not call %s on the internal API", app, req.Spec().Procedure))
-			default:
-				return nil, connect.NewError(connect.CodePermissionDenied,
-					fmt.Errorf("the internal API serves the %q application only", worker))
-			}
-		}
+	return g
+}
+
+func (g internalAppGate) check(app, procedure string) error {
+	procedures, listed := g.allowed[app]
+	switch {
+	case app != "" && app == g.worker && !g.owned[procedure], procedures[procedure]:
+		return nil
+	case app != "" && app == g.worker:
+		return connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("%s belongs to another application of the internal API; the %q application may not call it", procedure, app))
+	case listed:
+		return connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("the %q application may not call %s on the internal API", app, procedure))
+	default:
+		return connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("the internal API serves the %q application only", g.worker))
 	}
 }
 

@@ -21,7 +21,9 @@ import (
 
 // mcpConfig is the MCP endpoint's env:
 //
-//	MCP_ENABLED=true   serve /mcp and AccessTokenService (off by default)
+//	MCP_ENABLED=true   serve /mcp (off by default), and with it the
+//	                   access-token service it authenticates with
+//	                   (accessTokensConfig)
 //	WORKSPACE_API_URL  this API's public base URL, from which the MCP
 //	                   resource identifier (<url>/mcp) is derived. Defaults
 //	                   to https://api.<customer domain>.
@@ -225,35 +227,28 @@ func logAgentSQLMode(ctx context.Context, cfg mcpConfig, logger *slog.Logger, q 
 	}
 }
 
-// buildMCP wires the MCP endpoint and the token service it authenticates
-// with. Both exist only when MCP_ENABLED=true: the returned AccessTokenServer
-// is then mounted with the rest of the workspace plane, and mount adds /mcp
-// plus its protected-resource metadata. Disabled, the server is nil (not
-// mounted) and mount does nothing.
+// buildMCP wires the MCP endpoint, authenticated with the access-token
+// service buildAccessTokens built (MCP_ENABLED turns that on too, so it is
+// non-nil whenever cfg.Enabled). mount adds /mcp plus its protected-resource
+// metadata; disabled, it does nothing.
 //
-// The token service also authenticates workspace:manage tokens on the
-// ConnectRPC services (server.NewWorkspaceAuthInterceptor), never on the RPCs
-// that manage tokens, users or roles — what keeps a leaked access token from
-// minting its successors. /mcp refuses manage tokens, and accepts no sign-in
-// token: besides its own access tokens it takes only OAuth access tokens the
-// workspace's Casdoor issued for the /mcp resource itself (when configured).
-func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resolver workspace.Resolver,
-	tokens workspace.AccessTokenStore, members workspace.MemberDirectory, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,
-) (*server.AccessTokenServer, func(*http.ServeMux)) {
+// /mcp refuses manage tokens, and accepts no sign-in token: besides read and
+// write access tokens it takes only OAuth access tokens the workspace's
+// Casdoor issued for the /mcp resource itself (when configured). The token
+// service also authenticates workspace:manage tokens on the ConnectRPC
+// services (server.NewWorkspaceAuthInterceptor), never on the RPCs that
+// manage tokens, users or roles — what keeps a leaked access token from
+// minting its successors.
+func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace,
+	tokens *server.AccessTokenServer, userAuth core.UserAuth, backends mcpserver.Backends, origins []string,
+) func(*http.ServeMux) {
 	if !cfg.Enabled {
 		logger.Info("MCP endpoint disabled (MCP_ENABLED is not true)")
-		return nil, func(*http.ServeMux) {}
+		return func(*http.ServeMux) {}
 	}
-	if ws.OIDCClientID == "" || ws.OIDCClientSecret == "" || ws.CasdoorOrg == "" {
-		logger.Error("access tokens will all be refused: the workspace's Casdoor admin pair (WORKSPACE_OIDC_CLIENT_ID/_SECRET) is not set, so a token's owner cannot be checked")
-	}
-	pats := &workspace.AccessTokenService{
-		Workspaces: resolver,
-		Tokens:     tokens,
-		// The one directory (and its cache) every administrator check and
-		// MemberService.WhoAmI ask, so they agree on who is one.
-		Members: members,
-		Logger:  logger,
+	if tokens == nil {
+		// A wiring mistake: buildAccessTokens serves tokens whenever MCP is on.
+		panic("buildMCP: MCP is enabled without the access-token service")
 	}
 	opts := mcpserver.Options{
 		ResourceURL:    cfg.endpointURL(),
@@ -290,9 +285,9 @@ func buildMCP(cfg mcpConfig, logger *slog.Logger, ws *workspace.Workspace, resol
 	default:
 		logger.Info("MCP OAuth sign-in disabled (MCP_OAUTH_INTROSPECTION_CLIENT_ID/SECRET not set); /mcp accepts access tokens only")
 	}
-	opts.Verifier = mcpserver.NewTokenVerifier(pats, oauth)
+	opts.Verifier = mcpserver.NewTokenVerifier(tokens.Service, oauth)
 	logger.Info("MCP endpoint enabled", "resource", opts.ResourceURL, "oauth", oauth != nil, "require_readonly_engine", cfg.RequireReadOnlyEngine)
-	return &server.AccessTokenServer{Service: pats}, func(mux *http.ServeMux) {
+	return func(mux *http.ServeMux) {
 		mcpserver.Register(mux, backends, opts)
 	}
 }

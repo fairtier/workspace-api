@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,8 +27,8 @@ import (
 
 // TestInternalAPIAppsByProcedure runs the internal mux's real options against
 // handlers that answer Unimplemented once admitted: the worker reaches every
-// procedure, the maintenance job its run report only, any other application
-// of the box's Casdoor nothing.
+// procedure but the run report, the maintenance job the run report only, any
+// other application of the box's Casdoor nothing.
 func TestInternalAPIAppsByProcedure(t *testing.T) {
 	t.Setenv("INTERNAL_WORKER_APP", "")
 	t.Setenv("INTERNAL_MAINTENANCE_APP", "")
@@ -69,7 +68,7 @@ func TestInternalAPIAppsByProcedure(t *testing.T) {
 		},
 	}
 	admitted := map[string]map[string]bool{
-		"dlt-worker":          {"GetPipelineConfigs": true, "GetTransformationConfigs": true, "ReportMaintenanceRun": true},
+		"dlt-worker":          {"GetPipelineConfigs": true, "GetTransformationConfigs": true},
 		"iceberg-maintenance": {"ReportMaintenanceRun": true},
 		"rill-iceberg":        {},
 		"lk-acme-jane":        {},
@@ -86,14 +85,6 @@ func TestInternalAPIAppsByProcedure(t *testing.T) {
 				t.Errorf("%s calling %s: code %v (%v), want %v", app, name, got, err, want)
 			}
 		}
-	}
-	// The worker's run report is taken, and logged as deprecated; nothing
-	// else is.
-	if n := strings.Count(logs.String(), "deprecated: the maintenance run report"); n != 1 {
-		t.Errorf("%d deprecation lines, want 1 (the worker's report):\n%s", n, logs.String())
-	}
-	if !strings.Contains(logs.String(), "app=dlt-worker") {
-		t.Errorf("deprecation line names no application:\n%s", logs.String())
 	}
 }
 

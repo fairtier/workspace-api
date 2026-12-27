@@ -120,10 +120,20 @@ type WorkspaceCapabilities struct {
 	// The Console reads that half from OAuthClientService.GetOAuthClient.
 	GoogleOAuth bool `json:"google_oauth"`
 
-	// MCP reports that this deployment serves the MCP endpoint and the
-	// access-token API it authenticates with (MCP_ENABLED). A wiring fact
-	// like FileDrop, set with AdvertiseMCP. A Console reading an older box
-	// that omits it has to find out another way (calling the token API).
+	// AccessTokens reports that this deployment serves the access-token API
+	// (access_token.v1.AccessTokenService) and accepts workspace:manage
+	// tokens on its ConnectRPC services: ACCESS_TOKENS_ENABLED, or
+	// MCP_ENABLED, which needs them. A wiring fact like FileDrop, set with
+	// AdvertiseAccessTokens. The Console shows token management from this,
+	// not from MCP. A box older than the field omits it, and served tokens
+	// exactly while it served MCP, so a Console reads its absence as the
+	// value of mcp.
+	AccessTokens bool `json:"access_tokens"`
+
+	// MCP reports that this deployment serves the MCP endpoint
+	// (MCP_ENABLED), which implies AccessTokens. A wiring fact like
+	// FileDrop, set with AdvertiseMCP. A Console reading an older box that
+	// omits it has to find out another way (calling the token API).
 	MCP bool `json:"mcp"`
 
 	// MCPOAuth reports that /mcp also accepts OAuth sign-in through the
@@ -133,6 +143,11 @@ type WorkspaceCapabilities struct {
 	// /mcp with access tokens only, and absent on one older than the field:
 	// the Console treats both as "access tokens only".
 	MCPOAuth bool `json:"mcp_oauth"`
+}
+
+// AdvertiseAccessTokens marks the access-token API as served.
+func (d *WorkspaceBootstrap) AdvertiseAccessTokens() {
+	d.Capabilities.AccessTokens = true
 }
 
 // AdvertiseMCP marks the MCP endpoint as served at endpointURL.

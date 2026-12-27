@@ -112,7 +112,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `PG_DSN` | yes | Postgres connection string. |
-| `WORKSPACE_SLUG` | yes | Identifier for this workspace. |
+| `WORKSPACE_SLUG` | yes | Identifier for this workspace: a DNS label. With `org` as a hyphen-separated word (`my-org`) the workspace cannot have catalog service accounts (§ "Catalog service accounts"; warned at start). |
 | `WORKSPACE_CUSTOMER_DOMAIN` | yes | Base domain the workspace's services are published under. |
 | `WORKSPACE_CASDOOR_ORG` | yes | Casdoor organization that owns this workspace's users. Supplied explicitly — the workspace plane never derives it from the slug. A Console token's `owner` claim must name it. |
 | `WORKSPACE_CASDOOR_ISSUER` | yes | OIDC issuer trusted for bearer tokens (the workspace's own Casdoor). Supplied explicitly, not derived from the domain; the `iss` claim is always checked against it. |
@@ -1107,9 +1107,13 @@ asked for (an `AddApp` whose read-back shows another application fails and
 deletes nothing, since what answers under the name may be anyone's). A workspace whose slug has `org` as a
 hyphen-separated word (`org`, `my-org`, `a-org-b`) therefore cannot have
 service accounts at all: every one of its names contains `-org-`, and
-`AddUser` says so. A name another workspace holds is refused by Casdoor's
-unique key, which reaches the caller as an internal error, not
-`ALREADY_EXISTS`. Accounts made before 0.100.0 carry only `dcr`: on start,
+`AddUser` says so (and workspace-api warns at start; it still starts, since
+nothing else depends on the slug's words). A name Casdoor already holds,
+this workspace's or another's, is `ALREADY_EXISTS` (since 0.102.0; before,
+Casdoor's unique key reached the caller as an internal error carrying the
+database's text): `AddUser` reads the name after a failed add and answers
+the same whoever holds it, naming nobody. Accounts made between 0.11.0 and 0.100.0 carry only `dcr` (older ones no
+tag at all): on start,
 workspace-api tags each application in its own organization and namespace
 that carries no `workspace:` tag yet, writing only the `tags` column (the
 key and the tags, `dcr` kept, under the account-writes lock, idempotent),
@@ -1123,7 +1127,22 @@ only accounts made by 0.100.0 or later. Until a pass has tagged them, an
 older box's accounts are not listed and refuse changes with `NOT_FOUND`;
 their credentials keep working throughout (the audience list and the
 catalog grants do not go through the tag). The lifetime pass runs after the
-tag pass on every attempt, also when one account cannot be tagged. Casdoor 4.29 also reads an application's
+tag pass on every attempt, also when one account cannot be tagged.
+
+**Confinement.** Accounts made before 0.11.0 carry no tag at all, not
+even `dcr`, and an application with neither `dcr` nor Casdoor's `cimd` is
+`app/<name>` to Casdoor: on 4.29 an administrator of its organization,
+which on a box is the workspace's (its users above all), on 3.x of the
+whole Casdoor. Its client pair, handed to whoever holds the account, could
+list and add the workspace's people (checked against 4.29.0; tagged `dcr`
+the same pair is refused both and still gets its token). Since 0.102.0 the
+startup pass, between the tag pass and the lifetime pass, adds `dcr` to
+each of the workspace's accounts (`isDataPlatformApp`, so after the tag
+pass has claimed it) that lacks it, writing only the `tags` column, under
+the account-writes lock, judged again on the read just before the write
+(its one workspace tag still this workspace's); idempotent, and retried
+with the others. The client, the secret and the version stay, so nothing
+that holds the pair changes. Casdoor 4.29 also reads an application's
 other tags as a sign-in allowlist for people; a client-credentials
 application signs nobody in, so the tag limits nothing.
 
@@ -1183,8 +1202,8 @@ that live one hour (`core.ServiceAccountTokenHours`, Casdoor's
 `expireInHours`); the client-credentials answer carries `expires_in` and no
 refresh token. Accounts made before 0.98.0 issued seven-day tokens: on start,
 workspace-api sets every service account whose lifetime is anything else to
-one hour (after the tag converge above, so an old account gets both in one
-pass), and retries each minute until one pass succeeds.
+one hour (after the tag and confinement converges above, so an old account
+gets all three in one pass), and retries each minute until one pass succeeds.
 The update names that column and sends only the application's key and the
 lifetime: Casdoor 4.29 also stores every other field a body carries, so the
 application as read would write back a secret a concurrent rotation had just

@@ -46,9 +46,13 @@ func (m *AppManager) client(org string) *casdoorsdk.Client {
 //
 // The "dcr" tag is load-bearing, not cosmetic. Casdoor accepts an
 // application's clientId/clientSecret as API authentication on any /api/*
-// path, and an untagged application's subject ("app") is allowed everything by
-// the built-in policy — so the pair handed to a service-account holder would
-// carry management authority over the whole Casdoor. The tag moves the subject
+// path, and an untagged application's subject ("app/<name>") acts as an
+// administrator: on Casdoor 4.29 of the application's organization (of
+// every organization when the application is in "built-in"), on 3.x of the
+// whole Casdoor — so the pair handed to a service-account holder would carry
+// management authority (checked against 4.29.0: an untagged pair lists and
+// adds the organization's users, the same pair tagged "dcr" is refused both
+// and still gets its token). The tag moves the subject
 // to "app-dcr", whose policy covers only /api/login/oauth/*,
 // /api/get-oauth-token, /api/userinfo and /api/get-application: everything a
 // client-credentials service account needs to obtain and spend a token, and
@@ -68,19 +72,15 @@ func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.Cas
 		Name:                 name,
 		Organization:         org,
 		DisplayName:          name,
-		Tags:                 []string{"dcr", tag},
+		Tags:                 []string{dcrTag, tag},
 		GrantTypes:           []string{"client_credentials"},
 		TokenFormat:          "JWT",
 		ExpireInHours:        core.ServiceAccountTokenHours,
 		RefreshExpireInHours: 336,
 	}
 
-	ok, err := m.client(org).AddApplication(app)
-	if err != nil {
-		return nil, fmt.Errorf("casdoor add application: %w", err)
-	}
-	if !ok {
-		return nil, core.ErrUserAlreadyExists
+	if ok, err := m.client(org).AddApplication(app); err != nil || !ok {
+		return nil, m.addFailed(org, name, err)
 	}
 
 	// Casdoor generates ClientId and ClientSecret on creation. Fetch to get them.
@@ -104,6 +104,20 @@ func (m *AppManager) AddApp(_ context.Context, org, name, tag string) (*core.Cas
 		Organization: created.Organization,
 		Tags:         created.Tags,
 	}, nil
+}
+
+// addFailed is the error of an add Casdoor refused (err, or nil for one it
+// answered unaffected). Names are global (owner "admin"), and Casdoor 4.29
+// refuses a taken one only by its database's unique key, an error whose
+// text is the database's: a name that reads back is core.ErrUserAlreadyExists,
+// whoever holds it, here or in another organization, and names nobody. An add
+// Casdoor stored but whose answer was lost reads back too and is reported as
+// taken: the application is left (it may be anyone's by the time of the read).
+func (m *AppManager) addFailed(org, name string, err error) error {
+	if taken, _ := m.client(org).GetApplication(name); taken != nil || err == nil {
+		return core.ErrUserAlreadyExists
+	}
+	return fmt.Errorf("casdoor add application: %w", err)
 }
 
 // DeleteApp deletes a Casdoor application by name within the given
@@ -152,24 +166,71 @@ func (m *AppManager) SetAppTokenLifetime(_ context.Context, org, name string, ho
 // written, and one carrying another such tag is core.ErrUserNotFound (not
 // the caller's).
 func (m *AppManager) AddAppTag(_ context.Context, org, name, tag, exclusive string) (bool, error) {
+	return m.addTag(org, name, func(tags []string) (string, bool) {
+		for _, t := range tags {
+			if strings.HasPrefix(t, exclusive) {
+				return "", t != tag
+			}
+		}
+		return tag, false
+	})
+}
+
+// dcrTag confines an application's client pair to the token endpoints
+// (AddApp says why); ConfineApp adds it to an application made without it.
+const dcrTag = "dcr"
+
+// cimdTag confines a pair as "dcr" does (Casdoor's IsDynamicClient); no
+// application here is made with it.
+const cimdTag = "cimd"
+
+// ConfineApp adds "dcr" to an application's tags, keeping the others and
+// the rest of it (updateColumn), and reports whether it wrote: workspace-api
+// before 0.11.0 made service accounts without it, so their client pair is
+// an administrator of the organization on Casdoor 4.29 (AddApp). Judged on
+// the application as read just before the write: unless its only tag
+// starting with ownerPrefix is owner (still the caller's account), it is
+// core.ErrUserNotFound and not written; one already carrying "dcr" is not
+// written.
+func (m *AppManager) ConfineApp(_ context.Context, org, name, owner, ownerPrefix string) (bool, error) {
+	return m.addTag(org, name, func(tags []string) (string, bool) {
+		var owners []string
+		for _, t := range tags {
+			if strings.HasPrefix(t, ownerPrefix) {
+				owners = append(owners, t)
+			}
+		}
+		if len(owners) != 1 || owners[0] != owner {
+			return "", true
+		}
+		if slices.Contains(tags, dcrTag) || slices.Contains(tags, cimdTag) {
+			return "", false
+		}
+		return dcrTag, false
+	})
+}
+
+// addTag adds the tag judge names for the application's tags as read just
+// before the write (updateColumn), and reports whether it wrote. judge
+// answers "" to write nothing, and notOurs for an application that is not
+// the caller's (core.ErrUserNotFound, nothing written).
+func (m *AppManager) addTag(org, name string, judge func(tags []string) (add string, notOurs bool)) (bool, error) {
 	var want []string
-	var other bool
+	var notOurs bool
 	err := m.updateColumn(org, name, "tags",
 		func(a *casdoorsdk.Application) (any, bool) {
-			for _, t := range a.Tags {
-				if strings.HasPrefix(t, exclusive) {
-					other = t != tag
-					return nil, false
-				}
+			var add string
+			if add, notOurs = judge(a.Tags); add == "" || notOurs {
+				return nil, false
 			}
-			want = append(slices.Clone(a.Tags), tag)
+			want = append(slices.Clone(a.Tags), add)
 			return want, true
 		},
 		func(a *casdoorsdk.Application) bool { return slices.Equal(a.Tags, want) })
 	switch {
 	case err != nil:
 		return false, err
-	case other:
+	case notOurs:
 		return false, core.ErrUserNotFound
 	}
 	return want != nil, nil
@@ -267,6 +328,7 @@ func (m *AppManager) ListApps(_ context.Context, org string) ([]core.CasdoorApp,
 			ClientSecret:       a.ClientSecret,
 			Organization:       a.Organization,
 			Tags:               a.Tags,
+			Confined:           slices.Contains(a.Tags, dcrTag) || slices.Contains(a.Tags, cimdTag),
 			TokenLifetimeHours: a.ExpireInHours,
 		})
 	}

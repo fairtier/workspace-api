@@ -199,7 +199,7 @@ func TestConvergeServiceAccountsOnce_RetriesUntilDone(t *testing.T) {
 	calls := 0
 	m.listAppsFn = func(ctx context.Context, org string) ([]core.CasdoorApp, error) {
 		calls++
-		if calls < 3 {
+		if calls <= 6 { // two whole passes, three lists each
 			return nil, errors.New("casdoor not up yet")
 		}
 		return list(ctx, org)
@@ -214,9 +214,9 @@ func TestConvergeServiceAccountsOnce_RetriesUntilDone(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("did not finish")
 	}
-	// Two failed passes, then one that lists for the tags and for the
-	// lifetimes.
-	if calls != 4 || !slices.Equal(m.lifetimes, []string{"lk-acme-jane=1"}) {
+	// Two failed passes, then one that lists for the tags, the
+	// confinement and the lifetimes.
+	if calls != 9 || !slices.Equal(m.lifetimes, []string{"lk-acme-jane=1"}) {
 		t.Errorf("calls = %d, set = %v", calls, m.lifetimes)
 	}
 	// Unconfigured: returns at once.

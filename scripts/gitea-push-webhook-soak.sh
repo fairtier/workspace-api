@@ -37,15 +37,17 @@ curl -fsS "${URL}/api/healthz" >/dev/null
 
 # Ephemeral credentials for this run only — never persisted anywhere.
 PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
-user() { # name [--admin]
-  docker exec "$NAME" gitea admin user create "${@:2}" --username "$1" --password "$PASSWORD" \
+user() { # name scopes [--admin]
+  docker exec "$NAME" gitea admin user create "${@:3}" --username "$1" --password "$PASSWORD" \
     --email "$1@soak.invalid" --must-change-password=false >/dev/null
-  docker exec "$NAME" gitea admin user generate-access-token --username "$1" --token-name soak --scopes all --raw
+  docker exec "$NAME" gitea admin user generate-access-token --username "$1" --token-name soak --scopes "$2" --raw
 }
-SITE="$(user site-admin --admin)"
-OWNER="$(user fairtier-admin)"
-API="$(user workspace-api)"
-PUSHER="$(user alice)"
+SITE="$(user site-admin all --admin)"
+OWNER="$(user fairtier-admin all)"
+# The scope of the box's platform-editor token (workspace-gitops
+# charts/workspace-api/templates/gitea-user-job.yaml).
+API="$(user workspace-api write:repository)"
+PUSHER="$(user alice write:repository,write:user)"
 api() { curl -fsS -o /dev/null -H "Authorization: token $1" -H 'Content-Type: application/json' -X "$2" -d "$4" "${URL}/api/v1$3"; }
 # workspace-api's own user is restricted on the box.
 api "$SITE" PATCH /admin/users/workspace-api '{"login_name":"workspace-api","source_id":0,"restricted":true}'

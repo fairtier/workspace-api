@@ -139,9 +139,9 @@ func lifetimeFixture(apps []core.CasdoorApp) (*workspace.LakekeeperUserService, 
 func TestConvergeTokenLifetimes(t *testing.T) {
 	ctx := context.Background()
 	svc, ws, m := lifetimeFixture([]core.CasdoorApp{
-		{Name: "lk-acme-jane", TokenLifetimeHours: 168},
-		{Name: "lk-acme-bob", TokenLifetimeHours: core.ServiceAccountTokenHours},
-		{Name: "lk-acme-zero", TokenLifetimeHours: 0},
+		{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", TokenLifetimeHours: 168},
+		{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-bob", TokenLifetimeHours: core.ServiceAccountTokenHours},
+		{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-zero", TokenLifetimeHours: 0},
 		{Name: "acme-console", TokenLifetimeHours: 168}, // the workspace's own app
 		{Name: "lk-other-x", TokenLifetimeHours: 168},   // another workspace's namespace
 	})
@@ -163,8 +163,8 @@ func TestConvergeTokenLifetimes(t *testing.T) {
 func TestConvergeTokenLifetimes_Failures(t *testing.T) {
 	ctx := context.Background()
 	svc, ws, m := lifetimeFixture([]core.CasdoorApp{
-		{Name: "lk-acme-gone", TokenLifetimeHours: 168},
-		{Name: "lk-acme-jane", TokenLifetimeHours: 168},
+		{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-gone", TokenLifetimeHours: 168},
+		{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", TokenLifetimeHours: 168},
 	})
 	// One removed meanwhile is skipped; the rest still converge.
 	m.setLifetimeFn = func(_, name string, _ float64) error {
@@ -193,8 +193,8 @@ func TestConvergeTokenLifetimes_Failures(t *testing.T) {
 }
 
 // The startup pass retries until Casdoor answers, then stops.
-func TestConvergeTokenLifetimesOnce_RetriesUntilDone(t *testing.T) {
-	svc, ws, m := lifetimeFixture([]core.CasdoorApp{{Name: "lk-acme-jane", TokenLifetimeHours: 168}})
+func TestConvergeServiceAccountsOnce_RetriesUntilDone(t *testing.T) {
+	svc, ws, m := lifetimeFixture([]core.CasdoorApp{{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", TokenLifetimeHours: 168}})
 	list := m.listAppsFn
 	calls := 0
 	m.listAppsFn = func(ctx context.Context, org string) ([]core.CasdoorApp, error) {
@@ -206,7 +206,7 @@ func TestConvergeTokenLifetimesOnce_RetriesUntilDone(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		svc.ConvergeTokenLifetimesOnce(t.Context(), ws, time.Millisecond)
+		svc.ConvergeServiceAccountsOnce(t.Context(), ws, time.Millisecond)
 		close(done)
 	}()
 	select {
@@ -214,9 +214,11 @@ func TestConvergeTokenLifetimesOnce_RetriesUntilDone(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("did not finish")
 	}
-	if calls != 3 || !slices.Equal(m.lifetimes, []string{"lk-acme-jane=1"}) {
+	// Two failed passes, then one that lists for the tags and for the
+	// lifetimes.
+	if calls != 4 || !slices.Equal(m.lifetimes, []string{"lk-acme-jane=1"}) {
 		t.Errorf("calls = %d, set = %v", calls, m.lifetimes)
 	}
 	// Unconfigured: returns at once.
-	svc.ConvergeTokenLifetimesOnce(t.Context(), &workspace.Workspace{Slug: "acme"}, time.Hour)
+	svc.ConvergeServiceAccountsOnce(t.Context(), &workspace.Workspace{Slug: "acme"}, time.Hour)
 }

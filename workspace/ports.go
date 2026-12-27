@@ -46,7 +46,9 @@ type TokenProvider interface {
 // CasdoorAppManager manages per-user Casdoor applications (service
 // accounts) for OAuth2 client_credentials authentication.
 type CasdoorAppManager interface {
-	AddApp(ctx context.Context, org, name string) (*core.CasdoorApp, error)
+	// AddApp creates a client-credentials application of org carrying tag
+	// (the workspace's service-account tag) besides the adapter's own.
+	AddApp(ctx context.Context, org, name, tag string) (*core.CasdoorApp, error)
 	DeleteApp(ctx context.Context, org, name string) error
 	ListApps(ctx context.Context, org string) ([]core.CasdoorApp, error)
 	// SetAppSecret replaces the application's client secret with secret,
@@ -58,6 +60,12 @@ type CasdoorAppManager interface {
 	// application issues live, keeping everything else about it.
 	// core.ErrUserNotFound when there is no such application.
 	SetAppTokenLifetime(ctx context.Context, org, name string, hours float64) error
+	// AddAppTag adds tag to the application's tags, keeping the others and
+	// everything else about it, and reports whether it wrote. Judged on the
+	// application as read just before the write: nothing is written when it
+	// carries any tag starting with exclusive, and one whose such tag is not
+	// tag is core.ErrUserNotFound, as is an application org does not have.
+	AddAppTag(ctx context.Context, org, name, tag, exclusive string) (bool, error)
 }
 
 // AudienceUpdater manages the Lakekeeper OIDC audience list in Kubernetes

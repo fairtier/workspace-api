@@ -70,6 +70,11 @@ type CasdoorApp struct {
 	Name         string
 	ClientID     string
 	ClientSecret string
+	// Organization is the Casdoor organization the application belongs to.
+	Organization string
+	// Tags are the application's Casdoor tags ("dcr" and the workspace's
+	// service-account tag on one AddApp made).
+	Tags []string
 	// TokenLifetimeHours is how long the access tokens it issues live
 	// (Casdoor's expireInHours).
 	TokenLifetimeHours float64

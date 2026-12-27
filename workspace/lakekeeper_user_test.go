@@ -26,11 +26,20 @@ func (m *mockResolver) GetWorkspaceByUser(context.Context, core.UserID) (*worksp
 	return m.ws, nil
 }
 
+// acmeTags are the tags AddUser gives workspace acme's service accounts.
+var acmeTags = []string{"dcr", "workspace:acme"}
+
 // mockCasdoorAppManager satisfies workspace.CasdoorAppManager.
 type mockCasdoorAppManager struct {
+	// listAppsFn answers ListApps; nil lists no application.
 	listAppsFn  func(ctx context.Context, org string) ([]core.CasdoorApp, error)
 	addedApps   []string
+	addedTags   []string // the tag each AddApp was given
 	deletedApps []string
+	// addTagFn, when set, answers AddAppTag; tagged records each call
+	// ("name+tag").
+	addTagFn func(org, name, tag string) error
+	tagged   []string
 	// setSecretFn, when set, answers SetAppSecret; secrets records each call.
 	setSecretFn func(org, name, secret string) error
 	secrets     []string
@@ -62,9 +71,20 @@ func adminCaller() *workspace.StaticMemberDirectory {
 	return &workspace.StaticMemberDirectory{Members: []workspace.Member{{Subject: "caller", Admin: true}}}
 }
 
-func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name string) (*core.CasdoorApp, error) {
+func (m *mockCasdoorAppManager) AddAppTag(_ context.Context, org, name, tag, _ string) (bool, error) {
+	m.tagged = append(m.tagged, name+"+"+tag)
+	if m.addTagFn != nil {
+		if err := m.addTagFn(org, name, tag); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (m *mockCasdoorAppManager) AddApp(_ context.Context, _, name, tag string) (*core.CasdoorApp, error) {
 	m.addedApps = append(m.addedApps, name)
-	return &core.CasdoorApp{Name: "lk-acme-jane", ClientID: "app-cid", ClientSecret: "app-secret"}, nil
+	m.addedTags = append(m.addedTags, tag)
+	return &core.CasdoorApp{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", ClientID: "app-cid", ClientSecret: "app-secret"}, nil
 }
 
 func (m *mockCasdoorAppManager) DeleteApp(_ context.Context, _, name string) error {
@@ -73,6 +93,9 @@ func (m *mockCasdoorAppManager) DeleteApp(_ context.Context, _, name string) err
 }
 
 func (m *mockCasdoorAppManager) ListApps(ctx context.Context, org string) ([]core.CasdoorApp, error) {
+	if m.listAppsFn == nil {
+		return nil, nil
+	}
 	return m.listAppsFn(ctx, org)
 }
 
@@ -153,6 +176,9 @@ func (m *mockLakekeeperClient) RemoveWarehouseRole(_ context.Context, _, _, wh, 
 }
 
 func (m *mockLakekeeperClient) GetWarehouseAssignments(ctx context.Context, url, token, warehouseID string) ([]core.WarehouseAssignment, error) {
+	if m.getWarehouseAssignmentsFn == nil {
+		return nil, nil
+	}
 	return m.getWarehouseAssignmentsFn(ctx, url, token, warehouseID)
 }
 
@@ -319,7 +345,9 @@ func TestRemoveUser_OwnNamespace(t *testing.T) {
 		OIDCClientID:     "cid",
 		OIDCClientSecret: "secret",
 	}
-	casdoor := &mockCasdoorAppManager{}
+	casdoor := &mockCasdoorAppManager{listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
+		return []core.CasdoorApp{{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane"}}, nil
+	}}
 	lakekeeper := &mockLakekeeperClient{
 		listWarehousesFn: func(context.Context, string, string) ([]core.Warehouse, error) {
 			return []core.Warehouse{{ID: "wh-default", Name: "default"}}, nil
@@ -362,9 +390,9 @@ func TestListUsers_WarehousePerUser(t *testing.T) {
 		CasdoorApps: &mockCasdoorAppManager{
 			listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
 				return []core.CasdoorApp{
-					{Name: "lk-acme-jane"},
-					{Name: "lk-acme-bob"},
-					{Name: "lk-acme-nobody"},
+					{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane"},
+					{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-bob"},
+					{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-nobody"},
 				}, nil
 			},
 		},

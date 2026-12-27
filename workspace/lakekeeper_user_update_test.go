@@ -35,7 +35,7 @@ func usersFixture() (*workspace.LakekeeperUserService, *mockLakekeeperClient, ma
 		Workspaces: &mockResolver{ws: ws},
 		Members:    adminCaller(),
 		CasdoorApps: &mockCasdoorAppManager{listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
-			return []core.CasdoorApp{{Name: "lk-acme-jane", ClientID: "jane-client"}, {Name: "acme-console", ClientID: "c"}}, nil
+			return []core.CasdoorApp{{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", ClientID: "jane-client"}, {Name: "acme-console", ClientID: "c"}}, nil
 		}},
 		Tokens:     &mockTokenProvider{},
 		Lakekeeper: lk,
@@ -130,7 +130,7 @@ func rotationFixture() (*workspace.LakekeeperUserService, *mockCasdoorAppManager
 	stored := "jane-secret"
 	apps := &mockCasdoorAppManager{
 		listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
-			return []core.CasdoorApp{{Name: "lk-acme-jane", ClientID: "jane-client", ClientSecret: stored}}, nil
+			return []core.CasdoorApp{{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", ClientID: "jane-client", ClientSecret: stored}}, nil
 		},
 	}
 	apps.setSecretFn = func(_, _, secret string) error { stored = secret; return nil }
@@ -246,12 +246,12 @@ func TestLakekeeperUser_ReadsShowOnlyTheWorkspaceAccounts(t *testing.T) {
 	svc, _, _ := usersFixture()
 	svc.CasdoorApps = &mockCasdoorAppManager{listAppsFn: func(context.Context, string) ([]core.CasdoorApp, error) {
 		return []core.CasdoorApp{
-			{Name: "lk-acme-jane", ClientID: "jane-client"},
+			{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-jane", ClientID: "jane-client"},
 			{Name: "duckflight", ClientID: "duckflight-client"},
 			{Name: "dlt-worker", ClientID: "worker-client"},
 			{Name: "rill-iceberg", ClientID: "rill-client"},
 			{Name: "lk-other-bob", ClientID: "other-client"},
-			{Name: "lk-acme-", ClientID: "empty-client"},
+			{Organization: "customer-acme", Tags: acmeTags, Name: "lk-acme-", ClientID: "empty-client"},
 		}, nil
 	}}
 	users, err := svc.ListUsers(ctx, "caller")

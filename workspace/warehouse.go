@@ -405,13 +405,16 @@ func (s *WarehouseService) checkDeletable(ctx context.Context, c *warehouseCatal
 }
 
 // warehouseUserDependants are the catalog service accounts among a
-// warehouse's assignments, each once, sorted by name.
+// warehouse's assignments, each once, sorted by name. Only the name is known
+// here (the principal), so it goes by the namespace alone: a principal there
+// that is not the workspace's account still refuses the delete, which is the
+// safe side.
 func warehouseUserDependants(slug string, assignments []core.WarehouseAssignment) []Dependant {
 	seen := map[string]bool{}
 	var out []Dependant
 	for _, a := range assignments {
 		app, ok := strings.CutPrefix(a.UserID, "oidc~admin/")
-		if !ok || !isDataPlatformApp(slug, app) || seen[app] {
+		if !ok || !inAccountNamespace(slug, app) || seen[app] {
 			continue
 		}
 		seen[app] = true

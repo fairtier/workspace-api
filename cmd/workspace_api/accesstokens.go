@@ -92,6 +92,11 @@ func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenSer
 	if tokens == nil {
 		return
 	}
+	interval := loadDurationEnv("TOKEN_EXPIRY_REMINDER_INTERVAL", time.Hour)
+	if interval <= 0 {
+		logger.Warn("TOKEN_EXPIRY_REMINDER_INTERVAL is not positive: no reminder before a workspace-owned token expires")
+		return
+	}
 	r := &workspace.TokenExpiryReminder{Slug: slug, Tokens: store, Notifications: bell, Logger: logger}
-	go r.Run(ctx, loadDurationEnv("TOKEN_EXPIRY_REMINDER_INTERVAL", time.Hour))
+	go r.Run(ctx, interval)
 }

@@ -97,11 +97,10 @@ func (r *TokenExpiryReminder) remind(ctx context.Context, t *AccessToken, now ti
 		return false
 	}
 	created, err := r.Notifications.NotifyOnce(ctx, tokenExpiryNotification(t, threshold, now))
-	if err != nil {
-		if ctx.Err() == nil {
-			r.warn(ctx, "token expiry reminder: notify", err, "token_id", t.ID)
-		}
-		return false
+	if err != nil && ctx.Err() == nil {
+		// created with an error: stored, only the live push failed; the
+		// bell's list still shows it.
+		r.warn(ctx, "token expiry reminder: notify", err, "token_id", t.ID, "stored", created)
 	}
 	if created && r.Logger != nil {
 		r.Logger.InfoContext(ctx, "token expiry reminder raised", "token_id", t.ID,
@@ -129,7 +128,9 @@ func tokenExpiryThresholdDue(t *AccessToken, now time.Time) (time.Duration, bool
 }
 
 // tokenExpiryNotification is the reminder for t at threshold. The bell is
-// the workspace's, seen by every member; the text says who can act.
+// the workspace's, seen by every member, so it names the token but not its
+// prefix (only administrators list a workspace-owned token); the text says
+// who can act.
 func tokenExpiryNotification(t *AccessToken, threshold time.Duration, now time.Time) Notification {
 	days := int((t.ExpiresAt.Sub(now) + 24*time.Hour - 1) / (24 * time.Hour))
 	when := "in 1 day"
@@ -141,11 +142,11 @@ func tokenExpiryNotification(t *AccessToken, threshold time.Duration, now time.T
 		CustomerSlug: t.CustomerSlug,
 		Type:         "info",
 		Title:        fmt.Sprintf("Workspace token %q expires %s", t.Name, when),
-		Body: fmt.Sprintf("The workspace-owned access token %q (%s…) expires on %s. "+
+		Body: fmt.Sprintf("The workspace-owned access token %q expires on %s. "+
 			"Whatever uses it, such as a CI job, stops working then. "+
 			"A workspace administrator can create a replacement on the AI agents page, "+
 			"move the job to it and revoke this one.",
-			t.Name, t.Prefix, t.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")),
+			t.Name, t.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")),
 		Link: "agents",
 	}
 }

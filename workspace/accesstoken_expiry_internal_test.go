@@ -106,8 +106,8 @@ func TestTokenExpiryReminder(t *testing.T) {
 		t.Fatalf("inside the last day: %v", got)
 	}
 	for _, n := range bell.sent {
-		if n.CustomerSlug != "acme" || n.Link != "agents" || n.Type != "info" || !strings.Contains(n.Body, "ftw_abcdefgh…") {
-			t.Errorf("notification %+v: want the acme bell, the agents page and the token prefix", n)
+		if n.CustomerSlug != "acme" || n.Link != "agents" || n.Type != "info" || strings.Contains(n.Body, "ftw_") {
+			t.Errorf("notification %+v: want the acme bell, the agents page and no token prefix", n)
 		}
 	}
 	if len(bell.sent) != 3 {

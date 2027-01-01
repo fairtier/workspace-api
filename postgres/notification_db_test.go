@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fairtier/workspace-api/workspace"
@@ -38,5 +40,44 @@ func TestCreateNotificationOnce(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].ID != id || list[0].Title != "first" || list[0].Link != "agents" {
 		t.Fatalf("stored %+v, want the first notification only", list)
+	}
+}
+
+// Two writers racing on one id (two replicas, or a pass overlapping a
+// restart) create it exactly once.
+func TestCreateNotificationOnce_Concurrent(t *testing.T) {
+	db := testDB(t)
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM notifications WHERE customer_slug = 'notify-once-race'`); err != nil {
+		t.Fatal(err)
+	}
+	repo := &Repository{DB: db}
+	const id = "6f1d7c2a-2222-5000-8000-000000000002"
+	const writers = 8
+	var wg sync.WaitGroup
+	var created atomic.Int32
+	errs := make(chan error, writers)
+	for range writers {
+		wg.Go(func() {
+			n := &workspace.Notification{ID: id, CustomerSlug: "notify-once-race", Type: "info", Title: "race"}
+			ok, err := repo.CreateNotificationOnce(context.Background(), n)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if ok {
+				created.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := created.Load(); got != 1 {
+		t.Fatalf("created %d times, want 1", got)
 	}
 }

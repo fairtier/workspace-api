@@ -790,7 +790,7 @@ schedule and to keep out of anything a departing person can still read.
 
 **It reminds before it expires.** The machine holding it usually fails
 silently on the day it expires, so the workspace raises a notification in its
-bell 14 days and again 3 days before: the token's name and prefix, the expiry
+bell 14 days and again 3 days before: the token's name (not its prefix), the expiry
 time, and that an administrator can create the replacement on the AI agents
 page (the notification links there). Each reminder is raised once per token,
 whatever restarts in between, and only for a threshold the token lived past (a

@@ -3,6 +3,7 @@ package workspace_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -41,35 +42,41 @@ func (m *mockNotificationRepo) CreateNotificationOnce(_ context.Context, n *work
 	return true, nil
 }
 
-func (m *mockNotificationRepo) ListNotifications(_ context.Context, slug string, limit int) ([]workspace.Notification, error) {
+// inAudiences reports whether n is for one of audiences, as the store's
+// audience = ANY($n) does (the service stores an empty audience as members).
+func inAudiences(n *workspace.Notification, audiences []workspace.NotificationAudience) bool {
+	return slices.Contains(audiences, n.Audience)
+}
+
+func (m *mockNotificationRepo) ListNotifications(_ context.Context, slug string, audiences []workspace.NotificationAudience, limit int) ([]workspace.Notification, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []workspace.Notification
 	for i := len(m.items) - 1; i >= 0 && len(out) < limit; i-- {
-		if m.items[i].CustomerSlug == slug {
+		if m.items[i].CustomerSlug == slug && inAudiences(&m.items[i], audiences) {
 			out = append(out, m.items[i])
 		}
 	}
 	return out, nil
 }
 
-func (m *mockNotificationRepo) UnreadCount(_ context.Context, slug string) (int, error) {
+func (m *mockNotificationRepo) UnreadCount(_ context.Context, slug string, audiences []workspace.NotificationAudience) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := 0
 	for _, n := range m.items {
-		if n.CustomerSlug == slug && !n.Read {
+		if n.CustomerSlug == slug && inAudiences(&n, audiences) && !n.Read {
 			c++
 		}
 	}
 	return c, nil
 }
 
-func (m *mockNotificationRepo) MarkRead(_ context.Context, slug, id string) error {
+func (m *mockNotificationRepo) MarkRead(_ context.Context, slug string, audiences []workspace.NotificationAudience, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.items {
-		if m.items[i].ID == id && m.items[i].CustomerSlug == slug {
+		if m.items[i].ID == id && m.items[i].CustomerSlug == slug && inAudiences(&m.items[i], audiences) {
 			m.items[i].Read = true
 			return nil
 		}
@@ -77,16 +84,19 @@ func (m *mockNotificationRepo) MarkRead(_ context.Context, slug, id string) erro
 	return workspace.ErrNotificationNotFound
 }
 
-func (m *mockNotificationRepo) MarkAllRead(_ context.Context, slug string) error {
+func (m *mockNotificationRepo) MarkAllRead(_ context.Context, slug string, audiences []workspace.NotificationAudience) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.items {
-		if m.items[i].CustomerSlug == slug {
+		if m.items[i].CustomerSlug == slug && inAudiences(&m.items[i], audiences) {
 			m.items[i].Read = true
 		}
 	}
 	return nil
 }
+
+// member is a signed-in caller the tests' services resolve to "acme".
+var member = workspace.NotificationCaller{ID: "u1", SignIn: true}
 
 func TestNotificationService(t *testing.T) {
 	newSvc := func() (*workspace.NotificationService, *mockNotificationRepo) {
@@ -109,7 +119,7 @@ func TestNotificationService(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		list, err := svc.List(ctx, "u1")
+		list, err := svc.List(ctx, member)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,29 +135,29 @@ func TestNotificationService(t *testing.T) {
 			t.Fatalf("want default type info, got %q", list[0].Type)
 		}
 
-		n, err := svc.UnreadCount(ctx, "u1")
+		n, err := svc.UnreadCount(ctx, member)
 		if err != nil || n != 2 {
 			t.Fatalf("want 2 unread, got %d (err %v)", n, err)
 		}
 
-		if err := svc.MarkRead(ctx, "u1", list[0].ID); err != nil {
+		if err := svc.MarkRead(ctx, member, list[0].ID); err != nil {
 			t.Fatal(err)
 		}
-		if n, _ := svc.UnreadCount(ctx, "u1"); n != 1 {
+		if n, _ := svc.UnreadCount(ctx, member); n != 1 {
 			t.Fatalf("want 1 unread after mark, got %d", n)
 		}
 
-		if err := svc.MarkAllRead(ctx, "u1"); err != nil {
+		if err := svc.MarkAllRead(ctx, member); err != nil {
 			t.Fatal(err)
 		}
-		if n, _ := svc.UnreadCount(ctx, "u1"); n != 0 {
+		if n, _ := svc.UnreadCount(ctx, member); n != 0 {
 			t.Fatalf("want 0 unread after mark-all, got %d", n)
 		}
 	})
 
 	t.Run("mark-read unknown id is not found", func(t *testing.T) {
 		svc, _ := newSvc()
-		err := svc.MarkRead(context.Background(), "u1", "nope")
+		err := svc.MarkRead(context.Background(), member, "nope")
 		if !errors.Is(err, workspace.ErrNotificationNotFound) {
 			t.Fatalf("want ErrNotificationNotFound, got %v", err)
 		}
@@ -156,7 +166,7 @@ func TestNotificationService(t *testing.T) {
 	t.Run("subscribe receives live notifications", func(t *testing.T) {
 		svc, _ := newSvc()
 		ctx := context.Background()
-		ch, cancel, err := svc.Subscribe(ctx, "u1")
+		ch, cancel, err := svc.Subscribe(ctx, member)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +215,7 @@ func TestNotify_Publisher(t *testing.T) {
 			Broker:        broker,
 			Publisher:     pub,
 		}
-		ch, cancel := broker.Subscribe("acme")
+		ch, cancel := broker.Subscribe("acme", workspace.NotificationView{})
 		defer cancel()
 
 		if err := svc.Notify(ctx, workspace.Notification{CustomerSlug: "acme", Title: "hi"}); err != nil {
@@ -233,7 +243,7 @@ func TestNotify_Publisher(t *testing.T) {
 			Broker:        broker,
 			Publisher:     pub,
 		}
-		ch, cancel := broker.Subscribe("acme")
+		ch, cancel := broker.Subscribe("acme", workspace.NotificationView{})
 		defer cancel()
 
 		err := svc.Notify(ctx, workspace.Notification{CustomerSlug: "acme", Title: "fallback"})
@@ -253,7 +263,7 @@ func TestNotify_Publisher(t *testing.T) {
 
 func TestNotificationBroker_CancelStopsDelivery(t *testing.T) {
 	b := workspace.NewNotificationBroker()
-	ch, cancel := b.Subscribe("acme")
+	ch, cancel := b.Subscribe("acme", workspace.NotificationView{})
 	cancel()
 	// Channel is closed after cancel; a receive returns the zero value, !ok.
 	if _, ok := <-ch; ok {
@@ -266,7 +276,7 @@ func TestNotificationBroker_CancelStopsDelivery(t *testing.T) {
 func TestNotificationService_NotifyOnce(t *testing.T) {
 	repo := &mockNotificationRepo{}
 	broker := workspace.NewNotificationBroker()
-	ch, cancel := broker.Subscribe("acme")
+	ch, cancel := broker.Subscribe("acme", workspace.NotificationView{})
 	defer cancel()
 	svc := &workspace.NotificationService{Notifications: repo, Broker: broker}
 	ctx := context.Background()

@@ -18,6 +18,7 @@ func TestEncodeNotification_RoundTrip(t *testing.T) {
 		Title:        `Pipeline "sales" failed`,
 		Body:         "boom: connection refused",
 		Link:         "/pipelines?pipeline=p1",
+		Audience:     workspace.AudienceAdmins,
 		Read:         false,
 		CreatedAt:    time.Unix(1_700_000_000, 0).UTC(),
 	}

@@ -23,11 +23,11 @@ func (s *NotificationServer) ListNotifications(ctx context.Context, _ *connect.R
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	list, err := s.Service.List(ctx, callerID)
+	list, err := s.Service.List(ctx, notificationCaller(ctx, callerID))
 	if err != nil {
 		return nil, notificationError(err)
 	}
-	unread, err := s.Service.UnreadCount(ctx, callerID)
+	unread, err := s.Service.UnreadCount(ctx, notificationCaller(ctx, callerID))
 	if err != nil {
 		return nil, notificationError(err)
 	}
@@ -47,7 +47,7 @@ func (s *NotificationServer) GetUnreadCount(ctx context.Context, _ *connect.Requ
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	unread, err := s.Service.UnreadCount(ctx, callerID)
+	unread, err := s.Service.UnreadCount(ctx, notificationCaller(ctx, callerID))
 	if err != nil {
 		return nil, notificationError(err)
 	}
@@ -62,7 +62,7 @@ func (s *NotificationServer) MarkRead(ctx context.Context, req *connect.Request[
 	if req.Msg.Id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	if err := s.Service.MarkRead(ctx, callerID, req.Msg.Id); err != nil {
+	if err := s.Service.MarkRead(ctx, notificationCaller(ctx, callerID), req.Msg.Id); err != nil {
 		return nil, notificationError(err)
 	}
 	return connect.NewResponse(&notificationv1.MarkReadResponse{}), nil
@@ -73,7 +73,7 @@ func (s *NotificationServer) MarkAllRead(ctx context.Context, _ *connect.Request
 	if callerID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	if err := s.Service.MarkAllRead(ctx, callerID); err != nil {
+	if err := s.Service.MarkAllRead(ctx, notificationCaller(ctx, callerID)); err != nil {
 		return nil, notificationError(err)
 	}
 	return connect.NewResponse(&notificationv1.MarkAllReadResponse{}), nil
@@ -85,13 +85,26 @@ func (s *NotificationServer) StreamNotifications(ctx context.Context, _ *connect
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	ch, cancel, err := s.Service.Subscribe(ctx, callerID)
+	caller := notificationCaller(ctx, callerID)
+	ch, cancel, err := s.Service.Subscribe(ctx, caller)
 	if err != nil {
 		return notificationError(err)
 	}
 	defer cancel()
 
-	return pumpNotifications(ctx, ch, streamHeartbeatInterval, stream.Send)
+	visible := func(n *workspace.Notification) bool { return s.Service.Visible(ctx, caller, n) }
+	return pumpNotifications(ctx, ch, streamHeartbeatInterval, visible, stream.Send)
+}
+
+// notificationCaller is who the call acts as and whether it is a person's
+// own sign-in: a call made with an access token, or through MCP (an OAuth
+// token for /mcp included), is not, so it sees the members' notifications
+// only (workspace.AudienceAdmins).
+func notificationCaller(ctx context.Context, callerID core.UserID) workspace.NotificationCaller {
+	return workspace.NotificationCaller{
+		ID:     callerID,
+		SignIn: AccessTokenFromContext(ctx) == nil && !workspace.IsAgentCall(ctx),
+	}
 }
 
 // streamHeartbeatInterval is the gap between StreamNotifications keep-alive
@@ -102,7 +115,8 @@ const streamHeartbeatInterval = 25 * time.Second
 // pumpNotifications drives the StreamNotifications send loop: an immediate
 // heartbeat on connect, a heartbeat every interval while idle, and real
 // notifications as they arrive off ch. It returns nil when ctx is cancelled or
-// ch closes, and the send error otherwise.
+// ch closes, and the send error otherwise. A notification visible refuses is
+// skipped (an administrator demoted while the stream is open).
 //
 // The heartbeats are load-bearing: an idle server-stream that flushes no bytes
 // trips the Envoy route timeout and Cloudflare's ~100s proxy timeout, which
@@ -110,7 +124,9 @@ const streamHeartbeatInterval = 25 * time.Second
 // header, as a spurious CORS error). The initial frame also flushes the
 // response headers right away so the client's stream actually opens. Clients
 // skip frames with heartbeat=true.
-func pumpNotifications(ctx context.Context, ch <-chan workspace.Notification, interval time.Duration, send func(*notificationv1.Notification) error) error {
+func pumpNotifications(ctx context.Context, ch <-chan workspace.Notification, interval time.Duration,
+	visible func(*workspace.Notification) bool, send func(*notificationv1.Notification) error,
+) error {
 	if err := send(&notificationv1.Notification{Heartbeat: true}); err != nil {
 		return err
 	}
@@ -129,11 +145,21 @@ func pumpNotifications(ctx context.Context, ch <-chan workspace.Notification, in
 			if !ok {
 				return nil
 			}
-			if err := send(notificationToPB(&n)); err != nil {
+			if err := sendVisible(&n, visible, send); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// sendVisible sends n unless visible (when set) refuses it.
+func sendVisible(n *workspace.Notification, visible func(*workspace.Notification) bool,
+	send func(*notificationv1.Notification) error,
+) error {
+	if visible != nil && !visible(n) {
+		return nil
+	}
+	return send(notificationToPB(n))
 }
 
 // notificationError maps notification-specific domain errors onto Connect codes.

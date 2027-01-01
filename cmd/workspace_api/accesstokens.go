@@ -82,12 +82,13 @@ func advertiseAccessTokens(doc *server.WorkspaceBootstrap, tokens *server.Access
 	}
 }
 
-// startTokenExpiryReminder reminds the workspace, in its bell, 14 and 3 days
-// before a workspace-owned token expires, while the token service is served
-// (tokens non-nil): such a token is usually held by a machine nobody watches
+// startTokenExpiryReminder reminds the workspace's administrators, in the
+// bell and through the failure webhook (alerts), 14 and 3 days before a
+// workspace-owned token expires, while the token service is served (tokens
+// non-nil): such a token is usually held by a machine nobody watches
 // (docs/mcp.md § "Tokens the workspace owns").
 func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenServer, slug string,
-	store workspace.AccessTokenStore, bell workspace.OnceNotifier, logger *slog.Logger,
+	store workspace.AccessTokenStore, bell workspace.OnceNotifier, alerts workspace.TokenExpiryAlerter, logger *slog.Logger,
 ) {
 	if tokens == nil {
 		return
@@ -97,6 +98,6 @@ func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenSer
 		logger.Warn("TOKEN_EXPIRY_REMINDER_INTERVAL is not positive: no reminder before a workspace-owned token expires")
 		return
 	}
-	r := &workspace.TokenExpiryReminder{Slug: slug, Tokens: store, Notifications: bell, Logger: logger}
+	r := &workspace.TokenExpiryReminder{Slug: slug, Tokens: store, Notifications: bell, Alerts: alerts, Logger: logger}
 	go r.Run(ctx, interval)
 }

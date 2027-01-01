@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -25,8 +26,55 @@ type Notification struct {
 	Title        string
 	Body         string
 	Link         string // optional Console route name to deep-link to
-	Read         bool
-	CreatedAt    time.Time
+	// Audience is who sees it; empty is AudienceMembers.
+	Audience  NotificationAudience
+	Read      bool
+	CreatedAt time.Time
+}
+
+// NotificationAudience is who in the workspace a notification is for. The
+// read state is the workspace's, not a person's: one administrator marking an
+// administrators' notification read marks it read for all of them.
+type NotificationAudience string
+
+const (
+	// AudienceMembers: every member, and every client acting for one (an
+	// access token, an MCP agent). The default.
+	AudienceMembers NotificationAudience = "members"
+	// AudienceAdmins: workspace administrators signed in as themselves
+	// (LookupRole says RoleAdmin). A call made with an access token or
+	// through MCP never sees one, whoever owns the token: a token has no
+	// role (README § "Workspace administrators"), so what only an
+	// administrator may read stays out of its reach. While the directory
+	// cannot be asked, an administrator sees only the members' ones.
+	AudienceAdmins NotificationAudience = "admins"
+)
+
+// orDefault is a as stored: empty is AudienceMembers.
+func (a NotificationAudience) orDefault() NotificationAudience {
+	if a == "" {
+		return AudienceMembers
+	}
+	return a
+}
+
+// NotificationView is what one caller sees of the workspace's notifications:
+// the audiences it belongs to. The zero value sees the members' ones only.
+type NotificationView struct {
+	Admins bool
+}
+
+// Audiences lists the audiences v sees, the shape the repository filters by.
+func (v NotificationView) Audiences() []NotificationAudience {
+	if v.Admins {
+		return []NotificationAudience{AudienceMembers, AudienceAdmins}
+	}
+	return []NotificationAudience{AudienceMembers}
+}
+
+// Sees reports whether v sees n.
+func (v NotificationView) Sees(n *Notification) bool {
+	return n.Audience.orDefault() == AudienceMembers || v.Admins
 }
 
 // NotificationRepository persists notifications.
@@ -37,15 +85,18 @@ type NotificationRepository interface {
 	// populating n.CreatedAt, unless a notification with that id exists;
 	// created reports whether this call inserted it.
 	CreateNotificationOnce(ctx context.Context, n *Notification) (created bool, err error)
-	// ListNotifications returns the tenant's notifications, newest first, capped at limit.
-	ListNotifications(ctx context.Context, customerSlug string, limit int) ([]Notification, error)
-	// UnreadCount returns the number of unread notifications for the tenant.
-	UnreadCount(ctx context.Context, customerSlug string) (int, error)
-	// MarkRead marks one notification read, scoped to the tenant; returns
-	// ErrNotificationNotFound if it doesn't exist for that tenant.
-	MarkRead(ctx context.Context, customerSlug, id string) error
-	// MarkAllRead marks all of the tenant's notifications read.
-	MarkAllRead(ctx context.Context, customerSlug string) error
+	// ListNotifications returns the tenant's notifications for the given
+	// audiences, newest first, capped at limit.
+	ListNotifications(ctx context.Context, customerSlug string, audiences []NotificationAudience, limit int) ([]Notification, error)
+	// UnreadCount returns the number of the tenant's unread notifications
+	// for the given audiences.
+	UnreadCount(ctx context.Context, customerSlug string, audiences []NotificationAudience) (int, error)
+	// MarkRead marks one notification read, scoped to the tenant and the
+	// audiences; returns ErrNotificationNotFound if none of them has it.
+	MarkRead(ctx context.Context, customerSlug string, audiences []NotificationAudience, id string) error
+	// MarkAllRead marks all of the tenant's notifications for the given
+	// audiences read.
+	MarkAllRead(ctx context.Context, customerSlug string, audiences []NotificationAudience) error
 }
 
 // Notifier is the producer-side interface used by other services (e.g. pipeline
@@ -76,7 +127,8 @@ type NotificationBroker struct {
 }
 
 type subscriber struct {
-	ch chan Notification
+	ch   chan Notification
+	view NotificationView
 }
 
 // NewNotificationBroker returns an empty broker.
@@ -84,12 +136,13 @@ func NewNotificationBroker() *NotificationBroker {
 	return &NotificationBroker{subs: make(map[string]map[*subscriber]struct{})}
 }
 
-// Subscribe registers a live subscriber for a tenant. The returned channel
-// receives notifications until the returned cancel func is called. Sends are
-// non-blocking: a slow consumer drops messages rather than stalling producers
-// (the persisted list backfills anything missed on reconnect).
-func (b *NotificationBroker) Subscribe(customerSlug string) (<-chan Notification, func()) {
-	s := &subscriber{ch: make(chan Notification, 16)}
+// Subscribe registers a live subscriber for a tenant that sees what view
+// sees. The returned channel receives notifications until the returned cancel
+// func is called. Sends are non-blocking: a slow consumer drops messages
+// rather than stalling producers (the persisted list backfills anything missed
+// on reconnect).
+func (b *NotificationBroker) Subscribe(customerSlug string, view NotificationView) (<-chan Notification, func()) {
+	s := &subscriber{ch: make(chan Notification, 16), view: view}
 	b.mu.Lock()
 	if b.subs[customerSlug] == nil {
 		b.subs[customerSlug] = make(map[*subscriber]struct{})
@@ -113,13 +166,17 @@ func (b *NotificationBroker) Subscribe(customerSlug string) (<-chan Notification
 	return s.ch, cancel
 }
 
-// Broadcast delivers n to every live subscriber of its tenant (non-blocking).
+// Broadcast delivers n to every live subscriber of its tenant whose view
+// sees it (non-blocking).
 // Called both by the local Notify fallback and by the cross-replica listener
 // when a NOTIFY payload arrives from Postgres.
 func (b *NotificationBroker) Broadcast(n Notification) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for s := range b.subs[n.CustomerSlug] {
+		if !s.view.Sees(&n) {
+			continue
+		}
 		select {
 		case s.ch <- n:
 		default: // drop for slow consumers; list view backfills
@@ -137,59 +194,109 @@ type NotificationService struct {
 	// replica's listener; when nil (tests, single-replica), Notify falls back
 	// to delivering straight into the local broker.
 	Publisher NotificationPublisher
+	// Members is the workspace's member directory (LookupRole): who sees
+	// the administrators' notifications. Nil: nobody does.
+	Members MemberDirectory
+	Logger  *slog.Logger
+}
+
+// NotificationCaller is who asks for notifications: the subject the call
+// acts as, and whether it is that person's own sign-in. An access token's
+// call, or an MCP call, is not (SignIn false), whoever owns the token.
+type NotificationCaller struct {
+	ID     core.UserID
+	SignIn bool
+}
+
+// View is what c sees: the administrators' notifications too exactly when c
+// is a person signed in as themselves whom the directory calls an
+// administrator. A token principal, a member, a non-member and a directory
+// that cannot be asked all see the members' notifications only.
+func (s *NotificationService) View(ctx context.Context, c NotificationCaller) NotificationView {
+	if !c.SignIn || c.ID.IsTokenPrincipal() || s.Members == nil {
+		return NotificationView{}
+	}
+	role, _, _ := LookupRole(ctx, s.Members, s.Logger, c.ID)
+	return NotificationView{Admins: role == RoleAdmin}
 }
 
 // defaultListLimit caps the bell's history load.
 const defaultListLimit = 50
 
-// List returns the caller's tenant's recent notifications, newest first.
-func (s *NotificationService) List(ctx context.Context, callerID core.UserID) ([]Notification, error) {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// List returns the caller's tenant's recent notifications that the caller
+// sees, newest first.
+func (s *NotificationService) List(ctx context.Context, c NotificationCaller) ([]Notification, error) {
+	slug, view, err := s.resolve(ctx, c)
 	if err != nil {
-		return nil, fmt.Errorf("get workspace: %w", err)
+		return nil, err
 	}
-	return s.Notifications.ListNotifications(ctx, ws.Slug, defaultListLimit)
+	return s.Notifications.ListNotifications(ctx, slug, view.Audiences(), defaultListLimit)
 }
 
-// UnreadCount returns the caller's tenant's unread notification count.
-func (s *NotificationService) UnreadCount(ctx context.Context, callerID core.UserID) (int, error) {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// UnreadCount returns how many of the notifications the caller sees are
+// unread.
+func (s *NotificationService) UnreadCount(ctx context.Context, c NotificationCaller) (int, error) {
+	slug, view, err := s.resolve(ctx, c)
 	if err != nil {
-		return 0, fmt.Errorf("get workspace: %w", err)
+		return 0, err
 	}
-	return s.Notifications.UnreadCount(ctx, ws.Slug)
+	return s.Notifications.UnreadCount(ctx, slug, view.Audiences())
 }
 
-// MarkRead marks one of the caller's notifications read.
-func (s *NotificationService) MarkRead(ctx context.Context, callerID core.UserID, id string) error {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// MarkRead marks one of the notifications the caller sees read; one it does
+// not see is ErrNotificationNotFound.
+func (s *NotificationService) MarkRead(ctx context.Context, c NotificationCaller, id string) error {
+	slug, view, err := s.resolve(ctx, c)
 	if err != nil {
-		return fmt.Errorf("get workspace: %w", err)
+		return err
 	}
-	return s.Notifications.MarkRead(ctx, ws.Slug, id)
+	return s.Notifications.MarkRead(ctx, slug, view.Audiences(), id)
 }
 
-// MarkAllRead marks all of the caller's notifications read.
-func (s *NotificationService) MarkAllRead(ctx context.Context, callerID core.UserID) error {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// MarkAllRead marks all of the notifications the caller sees read, and no
+// others.
+func (s *NotificationService) MarkAllRead(ctx context.Context, c NotificationCaller) error {
+	slug, view, err := s.resolve(ctx, c)
 	if err != nil {
-		return fmt.Errorf("get workspace: %w", err)
+		return err
 	}
-	return s.Notifications.MarkAllRead(ctx, ws.Slug)
+	return s.Notifications.MarkAllRead(ctx, slug, view.Audiences())
 }
 
-// Subscribe resolves the caller to a tenant and returns a live channel of that
-// tenant's notifications plus a cancel func. Used by the streaming RPC.
-func (s *NotificationService) Subscribe(ctx context.Context, callerID core.UserID) (<-chan Notification, func(), error) {
-	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, callerID)
+// resolve finds the caller's tenant and what the caller sees of it.
+func (s *NotificationService) resolve(ctx context.Context, c NotificationCaller) (string, NotificationView, error) {
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, c.ID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get workspace: %w", err)
+		return "", NotificationView{}, fmt.Errorf("get workspace: %w", err)
+	}
+	return ws.Slug, s.View(ctx, c), nil
+}
+
+// Subscribe resolves the caller to a tenant and returns a live channel of the
+// tenant's notifications the caller sees, plus a cancel func. Used by the
+// streaming RPC. The view is taken once, at subscribe time; a stream that
+// outlives an administrator's demotion is held to it by Visible.
+func (s *NotificationService) Subscribe(ctx context.Context, c NotificationCaller) (<-chan Notification, func(), error) {
+	slug, view, err := s.resolve(ctx, c)
+	if err != nil {
+		return nil, nil, err
 	}
 	if s.Broker == nil {
 		return nil, nil, fmt.Errorf("broker not configured")
 	}
-	ch, cancel := s.Broker.Subscribe(ws.Slug)
+	ch, cancel := s.Broker.Subscribe(slug, view)
 	return ch, countedUnsubscribe(ctx, cancel), nil
+}
+
+// Visible reports whether c still sees n, asked again for an
+// administrators' notification (the directory caches its answer briefly), so
+// a long-lived stream stops carrying them once c is no longer an
+// administrator.
+func (s *NotificationService) Visible(ctx context.Context, c NotificationCaller, n *Notification) bool {
+	if n.Audience.orDefault() == AudienceMembers {
+		return true
+	}
+	return s.View(ctx, c).Sees(n)
 }
 
 // countedUnsubscribe tracks the live stream count around the broker's cancel.
@@ -227,6 +334,7 @@ func (s *NotificationService) Notify(ctx context.Context, n Notification) error 
 	if n.Type == "" {
 		n.Type = "info"
 	}
+	n.Audience = n.Audience.orDefault()
 	if err := s.Notifications.CreateNotification(ctx, &n); err != nil {
 		return fmt.Errorf("create notification: %w", err)
 	}
@@ -244,6 +352,7 @@ func (s *NotificationService) NotifyOnce(ctx context.Context, n Notification) (b
 	if n.Type == "" {
 		n.Type = "info"
 	}
+	n.Audience = n.Audience.orDefault()
 	created, err := s.Notifications.CreateNotificationOnce(ctx, &n)
 	if err != nil {
 		return false, fmt.Errorf("create notification: %w", err)

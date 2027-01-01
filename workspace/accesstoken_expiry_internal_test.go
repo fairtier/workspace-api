@@ -47,6 +47,17 @@ func (b *onceBell) NotifyOnce(_ context.Context, n Notification) (bool, error) {
 	return true, nil
 }
 
+// recordingAlerts is a TokenExpiryAlerter that keeps what it was sent.
+type recordingAlerts struct {
+	sent []TokenExpiry
+	err  error
+}
+
+func (a *recordingAlerts) AlertTokenExpiry(_ context.Context, e TokenExpiry) error {
+	a.sent = append(a.sent, e)
+	return a.err
+}
+
 const day = 24 * time.Hour
 
 func TestTokenExpiryReminder(t *testing.T) {
@@ -69,8 +80,9 @@ func TestTokenExpiryReminder(t *testing.T) {
 
 	store := &expiryTokens{tokens: []AccessToken{year, week, short, person, gone, other}}
 	bell := &onceBell{}
+	alerts := &recordingAlerts{}
 	now := start
-	r := &TokenExpiryReminder{Slug: "acme", Tokens: store, Notifications: bell, now: func() time.Time { return now }}
+	r := &TokenExpiryReminder{Slug: "acme", Tokens: store, Notifications: bell, Alerts: alerts, now: func() time.Time { return now }}
 
 	at := func(when time.Time) []string {
 		now = when
@@ -87,7 +99,7 @@ func TestTokenExpiryReminder(t *testing.T) {
 		t.Fatalf("right after minting: %v, want nothing", got)
 	}
 	// The week token lives past 3 days only; the short one past neither.
-	if got := at(week.ExpiresAt.Add(-3 * day)); len(got) != 1 || got[0] != `Workspace token "ci week" expires in 3 days` {
+	if got := at(week.ExpiresAt.Add(-3 * day)); len(got) != 1 || got[0] != `Workspace token "ci week" (ftw_abcdefgh…) expires in 3 days` {
 		t.Fatalf("3 days before the week token expires: %v", got)
 	}
 	if got := at(week.ExpiresAt.Add(-time.Hour)); len(got) != 0 {
@@ -96,22 +108,56 @@ func TestTokenExpiryReminder(t *testing.T) {
 	if got := at(week.ExpiresAt.Add(time.Hour)); len(got) != 0 {
 		t.Fatalf("after expiry: %v, want nothing", got)
 	}
-	if got := at(year.ExpiresAt.Add(-14*day + time.Minute)); len(got) != 1 || got[0] != `Workspace token "ci year" expires in 14 days` {
+	if got := at(year.ExpiresAt.Add(-14*day + time.Minute)); len(got) != 1 || got[0] != `Workspace token "ci year" (ftw_abcdefgh…) expires in 14 days` {
 		t.Fatalf("14 days before the year token expires: %v", got)
 	}
 	if got := at(year.ExpiresAt.Add(-5 * day)); len(got) != 0 {
 		t.Fatalf("between the thresholds: %v, want nothing", got)
 	}
-	if got := at(year.ExpiresAt.Add(-20 * time.Hour)); len(got) != 1 || got[0] != `Workspace token "ci year" expires in 1 day` {
+	if got := at(year.ExpiresAt.Add(-20 * time.Hour)); len(got) != 1 || got[0] != `Workspace token "ci year" (ftw_abcdefgh…) expires in 1 day` {
 		t.Fatalf("inside the last day: %v", got)
 	}
 	for _, n := range bell.sent {
-		if n.CustomerSlug != "acme" || n.Link != "agents" || n.Type != "info" || strings.Contains(n.Body, "ftw_") {
-			t.Errorf("notification %+v: want the acme bell, the agents page and no token prefix", n)
+		if n.CustomerSlug != "acme" || n.Link != "agents" || n.Type != "info" || n.Audience != AudienceAdmins ||
+			!strings.Contains(n.Body, "(ftw_abcdefgh…)") {
+			t.Errorf("notification %+v: want the acme administrators, the agents page and the token's prefix", n)
 		}
 	}
 	if len(bell.sent) != 3 {
 		t.Fatalf("raised %d reminders, want 3 (no person's, revoked or other workspace's token)", len(bell.sent))
+	}
+	// Each reminder raised is alerted once, with what names the token; a
+	// pass that raised nothing sends nothing.
+	if len(alerts.sent) != 3 {
+		t.Fatalf("sent %d alerts, want one per reminder raised (3)", len(alerts.sent))
+	}
+	first := alerts.sent[0]
+	if first.CustomerSlug != "acme" || first.TokenID != "week" || first.Name != "ci week" ||
+		first.Prefix != "ftw_abcdefgh" || !first.ExpiresAt.Equal(week.ExpiresAt) || !first.At.Equal(week.ExpiresAt.Add(-3*day)) {
+		t.Fatalf("first alert %+v", first)
+	}
+}
+
+// An alert that cannot be sent does not undo the reminder: it is raised, and
+// not alerted or raised again by the next pass.
+func TestTokenExpiryReminder_AlertFailure(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	tok := AccessToken{
+		ID: "t", CustomerSlug: "acme", OwnerKind: TokenOwnedByWorkspace, Name: "ci", Prefix: "ftw_x",
+		CreatedAt: start, ExpiresAt: start.Add(30 * day),
+	}
+	now := tok.ExpiresAt.Add(-day)
+	bell := &onceBell{}
+	alerts := &recordingAlerts{err: errors.New("receiver down")}
+	r := &TokenExpiryReminder{
+		Slug: "acme", Tokens: &expiryTokens{tokens: []AccessToken{tok}}, Notifications: bell, Alerts: alerts,
+		now: func() time.Time { return now },
+	}
+	if n := r.RemindOnce(context.Background()); n != 1 || len(alerts.sent) != 1 {
+		t.Fatalf("raised %d, alerted %d: want 1 and 1", n, len(alerts.sent))
+	}
+	if n := r.RemindOnce(context.Background()); n != 0 || len(alerts.sent) != 1 {
+		t.Fatalf("second pass: raised %d, alerted %d: want nothing more", n, len(alerts.sent))
 	}
 }
 

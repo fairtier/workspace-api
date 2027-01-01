@@ -87,8 +87,10 @@ self-hostable — see [README.md](./README.md) for the layout and configuration.
 
 Who is a workspace administrator is one lookup, `workspace.LookupRole`
 (`workspace/member_role.go`), against one directory instance (and cache):
-every administrator-only check and the audit trail's administrator view go
-through it,
+every administrator-only check, the audit trail's administrator view and the
+notifications meant for administrators (`workspace.AudienceAdmins`, never
+shown to an access token or an MCP call; README § "Notifications: who sees
+which") go through it,
 and `member.v1.MemberService/WhoAmI` (always served, sign-ins only) returns
 its answer so the Console offers an action exactly to those allowed it —
 never add an administrator check that asks the directory another way

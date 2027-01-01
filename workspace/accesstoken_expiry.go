@@ -19,8 +19,11 @@ var TokenExpiryThresholds = []time.Duration{14 * 24 * time.Hour, 3 * 24 * time.H
 // threshold across restarts and replicas: the insert is the claim.
 var tokenExpiryNamespace = uuid.MustParse("6f1d7c2a-3b4e-5f60-8a9b-0c1d2e3f4a5b")
 
-// TokenExpiryReminder raises a notification before a workspace-owned
-// access token expires. A person's token needs no reminder from the
+// TokenExpiryReminder raises a notification for the workspace's
+// administrators (AudienceAdmins) before a workspace-owned access token
+// expires, and sends the same reminder to the workspace's alert channel
+// (Alerts: the failure webhook, when an administrator has set one), since a
+// bell nobody opens reaches nobody. A person's token needs no reminder from the
 // workspace: its owner sees its expiry on the AI agents page and replaces it
 // themselves. A workspace-owned one is usually held by a machine (a CI job, an
 // IaC run) that nobody looks at until it fails, so its expiry is the outage
@@ -30,13 +33,17 @@ var tokenExpiryNamespace = uuid.MustParse("6f1d7c2a-3b4e-5f60-8a9b-0c1d2e3f4a5b"
 // and only for a threshold it lived past: a token minted for a week never
 // hears "14 days". When a pass finds several thresholds crossed (the process
 // was down), it raises the nearest one only. A revoked or expired token gets
-// none.
+// none. The alert is sent by the pass that raised the notification, so it
+// is sent once too; a receiver that is down costs that alert, as for a
+// failed run.
 type TokenExpiryReminder struct {
 	Slug          string
 	Tokens        AccessTokenStore
 	Notifications OnceNotifier
-	Logger        *slog.Logger
-	now           func() time.Time
+	// Alerts is the out-of-band channel; nil sends nothing out.
+	Alerts TokenExpiryAlerter
+	Logger *slog.Logger
+	now    func() time.Time
 }
 
 // OnceNotifier raises a notification whose id the caller chose, unless one
@@ -102,11 +109,23 @@ func (r *TokenExpiryReminder) remind(ctx context.Context, t *AccessToken, now ti
 		// bell's list still shows it.
 		r.warn(ctx, "token expiry reminder: notify", err, "token_id", t.ID, "stored", created)
 	}
-	if created && r.Logger != nil {
+	if !created {
+		return false
+	}
+	if r.Logger != nil {
 		r.Logger.InfoContext(ctx, "token expiry reminder raised", "token_id", t.ID,
 			"expires_at", t.ExpiresAt, "threshold_days", int(threshold/(24*time.Hour)))
 	}
-	return created
+	if r.Alerts != nil {
+		e := TokenExpiry{
+			CustomerSlug: t.CustomerSlug, TokenID: t.ID, Name: t.Name, Prefix: t.Prefix,
+			ExpiresAt: t.ExpiresAt, At: now,
+		}
+		if err := r.Alerts.AlertTokenExpiry(ctx, e); err != nil && ctx.Err() == nil {
+			r.warn(ctx, "token expiry reminder: alert", err, "token_id", t.ID)
+		}
+	}
+	return true
 }
 
 // tokenExpiryThresholdDue picks the nearest threshold t has crossed at now,
@@ -127,26 +146,22 @@ func tokenExpiryThresholdDue(t *AccessToken, now time.Time) (time.Duration, bool
 	return due, found
 }
 
-// tokenExpiryNotification is the reminder for t at threshold. The bell is
-// the workspace's, seen by every member, so it names the token but not its
-// prefix (only administrators list a workspace-owned token); the text says
-// who can act.
+// tokenExpiryNotification is the reminder for t at threshold. Only
+// administrators see it (AudienceAdmins), the same people who list a
+// workspace-owned token, so it names the token as the AI agents page does:
+// its name and its prefix.
 func tokenExpiryNotification(t *AccessToken, threshold time.Duration, now time.Time) Notification {
-	days := int((t.ExpiresAt.Sub(now) + 24*time.Hour - 1) / (24 * time.Hour))
-	when := "in 1 day"
-	if days != 1 {
-		when = fmt.Sprintf("in %d days", days)
-	}
+	when := expiresIn(t.ExpiresAt, now)
 	return Notification{
 		ID:           tokenExpiryReminderID(t.ID, threshold),
 		CustomerSlug: t.CustomerSlug,
 		Type:         "info",
-		Title:        fmt.Sprintf("Workspace token %q expires %s", t.Name, when),
-		Body: fmt.Sprintf("The workspace-owned access token %q expires on %s. "+
+		Audience:     AudienceAdmins,
+		Title:        fmt.Sprintf("Workspace token %q (%s…) expires %s", t.Name, t.Prefix, when),
+		Body: fmt.Sprintf("The workspace-owned access token %q (%s…) expires on %s. "+
 			"Whatever uses it, such as a CI job, stops working then. "+
-			"A workspace administrator can create a replacement on the AI agents page, "+
-			"move the job to it and revoke this one.",
-			t.Name, t.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")),
+			"Create a replacement on the AI agents page, move the job to it and revoke this one.",
+			t.Name, t.Prefix, t.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")),
 		Link: "agents",
 	}
 }

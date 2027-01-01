@@ -433,7 +433,7 @@ func (f cronField) valueStepError(lo string, a int, step string) error {
 		last = 6
 	}
 	if a >= last {
-		return errors.New("a step follows * or a range, not a single value (the worker and the Console read this one as different days): write the values as a list")
+		return errors.New("a step follows * or a range, not a single value: write the value itself, or a list of values")
 	}
 	return fmt.Errorf("a step follows * or a range, not a single value: write %s-%d/%s", lo, last, step)
 }

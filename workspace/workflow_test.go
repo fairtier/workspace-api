@@ -532,7 +532,7 @@ func TestValidateCronSchedule(t *testing.T) {
 	disagree := map[string]string{
 		"0 0 */3 * *,1": "* already means every value",
 		"* * *,1 * *":   "* already means every value",
-		"0 0 * * 7/2":   "read this one as different days): write the values as a list",
+		"0 0 * * 7/2":   "not a single value: write the value itself, or a list of values",
 		"0 0 * * 1/2":   "write 1-6/2",
 		"0 0 * * FRİ":   `"frİ" is not a number`,
 		"5/10 * * * *":  "write 5-59/10",

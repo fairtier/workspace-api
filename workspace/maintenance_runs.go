@@ -232,11 +232,16 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// Orphan growth: a line when the orphan bytes the sweep found rose in each
-// of the last orphanGrowthRuns runs that counted them, by at least
-// orphanGrowthMinBytes and orphanGrowthMinFraction overall. Small steps are
-// what every compaction leaves until the sweep (or its age floor) catches
-// up; a backlog that keeps climbing is not.
+// Orphan growth: a line when the orphan bytes a sweep left in the bucket
+// rose in each of the last orphanGrowthRuns runs that counted them, by at
+// least orphanGrowthMinBytes and orphanGrowthMinFraction overall. What a run
+// leaves is what it found less what it deleted (orphanBytesLeft): in dry-run
+// that is everything it found; in delete mode only what the per-table cap
+// held back or a delete missed. Found bytes alone are no backlog in delete
+// mode: one night can find and delete gigabytes (a snapshot expiry releasing
+// a replaced copy of a table) and leave nothing. Small steps are what every
+// compaction leaves until the sweep (or its age floor) catches up; a backlog
+// that keeps climbing is not.
 const (
 	orphanGrowthRuns        = 3
 	orphanGrowthMinBytes    = 100 << 20
@@ -304,21 +309,35 @@ func (m MaintenanceStatus) orphanGrowth() string {
 	}
 	// counted is newest first.
 	for i := 0; i+1 < len(counted); i++ {
-		if counted[i].OrphanBytesFound <= counted[i+1].OrphanBytesFound {
+		if counted[i].orphanBytesLeft() <= counted[i+1].orphanBytesLeft() {
 			return ""
 		}
 	}
-	newest, oldest := counted[0].OrphanBytesFound, counted[len(counted)-1].OrphanBytesFound
+	newest, oldest := counted[0].orphanBytesLeft(), counted[len(counted)-1].orphanBytesLeft()
 	grew := newest - oldest
 	if grew < orphanGrowthMinBytes || float64(grew) < orphanGrowthMinFraction*float64(oldest) {
 		return ""
 	}
-	line := fmt.Sprintf("maintenance: unreferenced files in the bucket grew from %d MiB to %d MiB over the last %d runs",
-		oldest>>20, newest>>20, len(counted))
 	if counted[0].OrphanSweepMode == "dry-run" {
-		return line + " (the orphan sweep only counts them: it is in dry-run mode)"
+		return fmt.Sprintf("maintenance: unreferenced files in the bucket grew from %d MiB to %d MiB over the last %d runs "+
+			"(the orphan sweep only counts them: it is in dry-run mode)", oldest>>20, newest>>20, len(counted))
 	}
-	return line + " (the orphan sweep deletes them, but not as fast as they appear)"
+	return fmt.Sprintf("maintenance: unreferenced files the orphan sweep left in the bucket grew from %d MiB to %d MiB over the last %d runs "+
+		"(it deletes them, but not as fast as they appear)", oldest>>20, newest>>20, len(counted))
+}
+
+// orphanBytesLeft is the orphan bytes the run left in the bucket: all it
+// found in dry-run, the share of the found files it did not delete in delete
+// mode. A report carries no deleted bytes, so the share is by file count.
+func (r MaintenanceRun) orphanBytesLeft() int64 {
+	if r.OrphanSweepMode != "delete" {
+		return r.OrphanBytesFound
+	}
+	if r.OrphanFilesFound <= 0 || r.OrphanFilesDeleted >= r.OrphanFilesFound {
+		return 0
+	}
+	left := r.OrphanFilesFound - r.OrphanFilesDeleted
+	return int64(float64(r.OrphanBytesFound) * float64(left) / float64(r.OrphanFilesFound))
 }
 
 // sweepMissedATable: a table the sweep did not count (its load or its sweep

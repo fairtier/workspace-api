@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/fairtier/workspace-api/server"
 	"github.com/fairtier/workspace-api/workspace"
@@ -78,4 +80,18 @@ func advertiseAccessTokens(doc *server.WorkspaceBootstrap, tokens *server.Access
 	if tokens != nil {
 		doc.AdvertiseAccessTokens()
 	}
+}
+
+// startTokenExpiryReminder reminds the workspace, in its bell, 14 and 3 days
+// before a workspace-owned token expires, while the token service is served
+// (tokens non-nil): such a token is usually held by a machine nobody watches
+// (docs/mcp.md § "Tokens the workspace owns").
+func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenServer, slug string,
+	store workspace.AccessTokenStore, bell workspace.OnceNotifier, logger *slog.Logger,
+) {
+	if tokens == nil {
+		return
+	}
+	r := &workspace.TokenExpiryReminder{Slug: slug, Tokens: store, Notifications: bell, Logger: logger}
+	go r.Run(ctx, loadDurationEnv("TOKEN_EXPIRY_REMINDER_INTERVAL", time.Hour))
 }

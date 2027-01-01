@@ -1,0 +1,168 @@
+package workspace
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// TokenExpiryThresholds are how long before a workspace-owned token expires
+// the workspace is reminded: 14 days (time to plan the replacement) and 3
+// days (the last call), longest first.
+var TokenExpiryThresholds = []time.Duration{14 * 24 * time.Hour, 3 * 24 * time.Hour}
+
+// tokenExpiryNamespace makes each reminder's notification id from its token
+// and threshold (uuid v5), so the reminder is raised once per token and
+// threshold across restarts and replicas: the insert is the claim.
+var tokenExpiryNamespace = uuid.MustParse("6f1d7c2a-3b4e-5f60-8a9b-0c1d2e3f4a5b")
+
+// TokenExpiryReminder raises a notification before a workspace-owned
+// access token expires. A person's token needs no reminder from the
+// workspace: its owner sees its expiry on the AI agents page and replaces it
+// themselves. A workspace-owned one is usually held by a machine (a CI job, an
+// IaC run) that nobody looks at until it fails, so its expiry is the outage
+// nobody sees coming (docs/mcp.md § "Tokens the workspace owns").
+//
+// Each token gets at most one reminder per threshold (TokenExpiryThresholds),
+// and only for a threshold it lived past: a token minted for a week never
+// hears "14 days". When a pass finds several thresholds crossed (the process
+// was down), it raises the nearest one only. A revoked or expired token gets
+// none.
+type TokenExpiryReminder struct {
+	Slug          string
+	Tokens        AccessTokenStore
+	Notifications OnceNotifier
+	Logger        *slog.Logger
+	now           func() time.Time
+}
+
+// OnceNotifier raises a notification whose id the caller chose, unless one
+// with that id already exists; raised reports whether this call created it.
+type OnceNotifier interface {
+	NotifyOnce(ctx context.Context, n Notification) (raised bool, err error)
+}
+
+var _ OnceNotifier = (*NotificationService)(nil)
+
+func (r *TokenExpiryReminder) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+// Run checks every interval until ctx ends, starting at once.
+func (r *TokenExpiryReminder) Run(ctx context.Context, interval time.Duration) {
+	if r == nil || r.Tokens == nil || r.Notifications == nil || interval <= 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		r.RemindOnce(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// RemindOnce runs one pass and reports how many reminders it raised.
+func (r *TokenExpiryReminder) RemindOnce(ctx context.Context) int {
+	tokens, err := r.Tokens.ListWorkspaceAccessTokens(ctx, r.Slug)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.warn(ctx, "token expiry reminder: list tokens", err)
+		}
+		return 0
+	}
+	now := r.clock()
+	raised := 0
+	for i := range tokens {
+		if r.remind(ctx, &tokens[i], now) {
+			raised++
+		}
+	}
+	return raised
+}
+
+// remind raises t's due reminder, if any, and reports whether this call did.
+func (r *TokenExpiryReminder) remind(ctx context.Context, t *AccessToken, now time.Time) bool {
+	threshold, due := tokenExpiryThresholdDue(t, now)
+	if !due {
+		return false
+	}
+	created, err := r.Notifications.NotifyOnce(ctx, tokenExpiryNotification(t, threshold, now))
+	if err != nil {
+		if ctx.Err() == nil {
+			r.warn(ctx, "token expiry reminder: notify", err, "token_id", t.ID)
+		}
+		return false
+	}
+	if created && r.Logger != nil {
+		r.Logger.InfoContext(ctx, "token expiry reminder raised", "token_id", t.ID,
+			"expires_at", t.ExpiresAt, "threshold_days", int(threshold/(24*time.Hour)))
+	}
+	return created
+}
+
+// tokenExpiryThresholdDue picks the nearest threshold t has crossed at now,
+// if any: workspace-owned, not revoked, not yet expired, and minted for longer
+// than that threshold.
+func tokenExpiryThresholdDue(t *AccessToken, now time.Time) (time.Duration, bool) {
+	if !t.WorkspaceOwned() || t.RevokedAt != nil || !now.Before(t.ExpiresAt) {
+		return 0, false
+	}
+	left := t.ExpiresAt.Sub(now)
+	var due time.Duration
+	found := false
+	for _, th := range TokenExpiryThresholds {
+		if left <= th && t.ExpiresAt.Sub(t.CreatedAt) > th && (!found || th < due) {
+			due, found = th, true
+		}
+	}
+	return due, found
+}
+
+// tokenExpiryNotification is the reminder for t at threshold. The bell is
+// the workspace's, seen by every member; the text says who can act.
+func tokenExpiryNotification(t *AccessToken, threshold time.Duration, now time.Time) Notification {
+	days := int((t.ExpiresAt.Sub(now) + 24*time.Hour - 1) / (24 * time.Hour))
+	when := "in 1 day"
+	if days != 1 {
+		when = fmt.Sprintf("in %d days", days)
+	}
+	return Notification{
+		ID:           tokenExpiryReminderID(t.ID, threshold),
+		CustomerSlug: t.CustomerSlug,
+		Type:         "info",
+		Title:        fmt.Sprintf("Workspace token %q expires %s", t.Name, when),
+		Body: fmt.Sprintf("The workspace-owned access token %q (%s…) expires on %s. "+
+			"Whatever uses it, such as a CI job, stops working then. "+
+			"A workspace administrator can create a replacement on the AI agents page, "+
+			"move the job to it and revoke this one.",
+			t.Name, t.Prefix, t.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")),
+		Link: "agents",
+	}
+}
+
+// tokenExpiryReminderID is the reminder's notification id: the same token
+// and threshold always give the same id.
+func tokenExpiryReminderID(tokenID string, threshold time.Duration) string {
+	return uuid.NewSHA1(tokenExpiryNamespace,
+		fmt.Appendf(nil, "access-token-expiry:%s:%d", tokenID, int64(threshold/time.Hour))).String()
+}
+
+func (r *TokenExpiryReminder) warn(ctx context.Context, msg string, err error, args ...any) {
+	if r.Logger == nil {
+		return
+	}
+	if err != nil {
+		args = append(args, "err", err)
+	}
+	r.Logger.WarnContext(ctx, msg, args...)
+}

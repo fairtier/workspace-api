@@ -27,6 +27,20 @@ func (m *mockNotificationRepo) CreateNotification(_ context.Context, n *workspac
 	return nil
 }
 
+func (m *mockNotificationRepo) CreateNotificationOnce(_ context.Context, n *workspace.Notification) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, have := range m.items {
+		if have.ID == n.ID {
+			return false, nil
+		}
+	}
+	m.seq++
+	n.CreatedAt = time.Unix(int64(m.seq), 0)
+	m.items = append(m.items, *n)
+	return true, nil
+}
+
 func (m *mockNotificationRepo) ListNotifications(_ context.Context, slug string, limit int) ([]workspace.Notification, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -244,5 +258,43 @@ func TestNotificationBroker_CancelStopsDelivery(t *testing.T) {
 	// Channel is closed after cancel; a receive returns the zero value, !ok.
 	if _, ok := <-ch; ok {
 		t.Fatal("channel should be closed after cancel")
+	}
+}
+
+// NotifyOnce persists and pushes a notification the first time its id is
+// seen, and only then.
+func TestNotificationService_NotifyOnce(t *testing.T) {
+	repo := &mockNotificationRepo{}
+	broker := workspace.NewNotificationBroker()
+	ch, cancel := broker.Subscribe("acme")
+	defer cancel()
+	svc := &workspace.NotificationService{Notifications: repo, Broker: broker}
+	ctx := context.Background()
+	n := workspace.Notification{ID: "6f1d7c2a-0000-5000-8000-000000000001", CustomerSlug: "acme", Title: "once"}
+
+	if raised, err := svc.NotifyOnce(ctx, n); err != nil || !raised {
+		t.Fatalf("first: raised=%v err=%v", raised, err)
+	}
+	if raised, err := svc.NotifyOnce(ctx, n); err != nil || raised {
+		t.Fatalf("second: raised=%v err=%v, want not raised", raised, err)
+	}
+	if len(repo.items) != 1 || repo.items[0].Type != "info" {
+		t.Fatalf("stored %+v, want one info notification", repo.items)
+	}
+	select {
+	case got := <-ch:
+		if got.ID != n.ID {
+			t.Fatalf("pushed %q", got.ID)
+		}
+	default:
+		t.Fatal("nothing pushed")
+	}
+	select {
+	case got := <-ch:
+		t.Fatalf("pushed twice: %+v", got)
+	default:
+	}
+	if _, err := svc.NotifyOnce(ctx, workspace.Notification{CustomerSlug: "acme"}); err == nil {
+		t.Fatal("no id: want an error")
 	}
 }

@@ -788,6 +788,18 @@ curl -sS https://<your-workspace-api-host>/access_token.v1.AccessTokenService/Cr
 Because it survives the person, it is the credential to rotate on a
 schedule and to keep out of anything a departing person can still read.
 
+**It reminds before it expires.** The machine holding it usually fails
+silently on the day it expires, so the workspace raises a notification in its
+bell 14 days and again 3 days before: the token's name and prefix, the expiry
+time, and that an administrator can create the replacement on the AI agents
+page (the notification links there). Each reminder is raised once per token,
+whatever restarts in between, and only for a threshold the token lived past (a
+token minted for a week gets the 3-day one only); after a long outage only the
+nearest is raised. A revoked or expired token gets none, and neither does a
+person's own token, whose owner sees its expiry on the same page. The bell is
+the workspace's, so every member sees the reminder; only an administrator can
+act on it.
+
 ### Administering access tokens
 
 A workspace administrator sees every token of the workspace — owner, name,

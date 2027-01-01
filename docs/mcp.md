@@ -768,7 +768,7 @@ file's header. The lookup is one more catalog listing per call, as much as a
 
 The AI drafting assists (the SQL draft and the dbt and Rill drafts' schema
 context) describe up to 20 tables per draft through the same check, batched
-(`server.QuerySchemaSource.Describe`, since 0.114.0): one lookup for all the
+(`server.QuerySchemaSource.Describe`, since 0.115.0): one lookup for all the
 chosen tables, then at most four statements of `DESCRIBE`s, run in parallel,
 for those the catalog lists. A draft costs the engine the listing plus those
 (at most six statements, plus the SQL draft's `EXPLAIN`), not a lookup and a

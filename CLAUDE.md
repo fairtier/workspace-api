@@ -102,9 +102,12 @@ user-facing handlers as tools to a person's own agent; see
 authenticates with tokens: never make tokens depend on MCP again (a
 self-hoster's Terraform provider needs them without it). Workspace access tokens (`ftw_…`) carry
 `workspace:read`/`workspace:write`, accepted by `/mcp` only, or
-`workspace:manage` alone, accepted by the ConnectRPC services only
-(`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
-**allowlist of single procedures** (`server.accessTokenRPCs`), and it must never hold
+`workspace:manage` alone or `workspace:inspect` alone, accepted by the
+ConnectRPC services only (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
+**allowlist of single procedures** (`server.accessTokenRPCs`); an inspect
+token gets only its `RateRead` entries plus `ListTables`/`DescribeTable`
+(`server.accessTokenInspectRPCs`, derived by class: never file a write,
+trigger or `ExecuteQuery` as `RateRead`). The allowlist must never hold
 `AccessTokenService`, `LakekeeperUserService`, `MemberService` (or anything
 else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOAuthClient`, `AlertWebhookService`,
 `PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the

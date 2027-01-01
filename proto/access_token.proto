@@ -16,8 +16,13 @@ option go_package = "github.com/fairtier/workspace-api/proto/access_token/v1;acc
 //     and only this API's ConnectRPC services accept it, as the bearer
 //     ("Authorization: Bearer ftw_..."). It includes deleting. /mcp refuses
 //     it.
+//   - "workspace:inspect" is the read-only half of manage (a plan on a pull
+//     request, a refresh, an import): this API only, and only the reads a
+//     manage token may make, plus QueryService.ListTables and
+//     QueryService.DescribeTable. No write, no trigger and no SQL
+//     (QueryService.ExecuteQuery is refused). /mcp refuses it.
 //
-// A manage token is still refused by every RPC of this service, by
+// A manage or inspect token is still refused by every RPC of this service, by
 // LakekeeperUserService, by BoxRepoService.SetPushMirror, by
 // OAuthClientService.SetOAuthClient and by the assist services, with
 // PERMISSION_DENIED. Every RPC here therefore requires an ordinary interactive
@@ -83,9 +88,10 @@ message CreateAccessTokenRequest {
   // at most 100 characters.
   string name = 1;
   // Scopes to grant: "workspace:read" and/or "workspace:write" (for /mcp), or
-  // "workspace:manage" alone (for this API). Required (at least one).
-  // "workspace:write" implies "workspace:read"; "workspace:manage" cannot be
-  // combined with either.
+  // "workspace:manage" alone or "workspace:inspect" alone (for this API).
+  // Required (at least one). "workspace:write" implies "workspace:read";
+  // "workspace:manage" and "workspace:inspect" combine with no other scope,
+  // each other included.
   repeated string scopes = 2;
   // Lifetime in days. 0 means the default (90); the maximum is 365.
   int32 expires_in_days = 3;

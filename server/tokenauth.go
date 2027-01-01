@@ -20,17 +20,23 @@ import (
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
+	"github.com/fairtier/workspace-api/proto/query/v1/queryv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
 // Machine access to the ConnectRPC API: a workspace access token (ftw_…) with
-// the workspace:manage scope, for a script, a CI job or an IaC run. The rule it
-// keeps is the one that kept every access token off this API before: a leaked
-// token must not be able to mint its successors, revoke anything, or grant
-// anyone access. So:
+// the workspace:manage scope, for a script, a CI job or an IaC run, or with
+// workspace:inspect, its read-only half (a plan on a pull request, a refresh,
+// an import). The rule it keeps is the one that kept every access token off
+// this API before: a leaked token must not be able to mint its successors,
+// revoke anything, or grant anyone access. So:
 //
-//   - Only workspace:manage is accepted here. An agent's token (read, write)
-//     is refused; it belongs to /mcp, which in turn refuses manage.
+//   - Only workspace:manage and workspace:inspect are accepted here. An
+//     agent's token (read, write) is refused; it belongs to /mcp, which in
+//     turn refuses both.
+//   - An inspect token may call only the reads of the manage allowlist
+//     (accessTokenInspectRPCs), so it changes nothing, starts nothing and
+//     runs no SQL.
 //   - What a manage token may call is an allowlist of single procedures
 //     (accessTokenRPCs), so an RPC added later is refused until someone
 //     decides otherwise.
@@ -144,6 +150,38 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 	"/machine.v1.MachineService/GetMachineStatus": workspace.RateRead,
 }
 
+// accessTokenInspectQueries are the RateQuery entries of accessTokenRPCs a
+// workspace:inspect token may call too: the catalog's table list and a
+// table's columns, which return names and columns, never rows, and take no
+// SQL from the caller (DescribeTable quotes the name it is given). Never
+// ExecuteQuery: its SQL is read-write.
+var accessTokenInspectQueries = []string{
+	queryv1connect.QueryServiceListTablesProcedure,
+	queryv1connect.QueryServiceDescribeTableProcedure,
+}
+
+// accessTokenInspectRPCs is what a workspace:inspect token may call: every
+// RateRead entry of accessTokenRPCs, and accessTokenInspectQueries. Derived,
+// not listed, so a read a manage token gains is an inspect token's too, and
+// nothing else ever is: a new write, trigger or SQL entry stays off it by its
+// class. TestAccessTokenInspectRPCs_OnlyReads holds the classes to their
+// names.
+var accessTokenInspectRPCs = func() map[string]bool {
+	out := map[string]bool{}
+	for p, class := range accessTokenRPCs {
+		if class == workspace.RateRead {
+			out[p] = true
+		}
+	}
+	for _, p := range accessTokenInspectQueries {
+		if accessTokenRPCs[p] == "" {
+			panic("accessTokenInspectQueries names " + p + ", which is not on accessTokenRPCs")
+		}
+		out[p] = true
+	}
+	return out
+}()
+
 // accessTokenRefused names what a manage token is refused on purpose, for the
 // test that every mounted RPC is classified. It is not consulted at runtime:
 // anything off accessTokenRPCs is refused whether or not it is listed here.
@@ -188,9 +226,15 @@ func procedureMatches(list []string, procedure string) bool {
 }
 
 // AccessTokenMayCall reports whether a workspace:manage token may call the
-// procedure ("/<service>/<method>").
+// procedure ("/<service>/<method>"). Nothing off it accepts any access token.
 func AccessTokenMayCall(procedure string) bool {
 	return accessTokenRPCs[procedure] != ""
+}
+
+// InspectTokenMayCall reports whether a workspace:inspect token may call the
+// procedure: a subset of AccessTokenMayCall.
+func InspectTokenMayCall(procedure string) bool {
+	return accessTokenInspectRPCs[procedure]
 }
 
 type accessTokenKey struct{}
@@ -228,7 +272,8 @@ func refuseAccessToken(ctx context.Context, h http.Header) error {
 // NewWorkspaceAuthInterceptor authenticates the workspace plane's public
 // ConnectRPC services: a person's sign-in token exactly as
 // core.NewAuthInterceptor does, or, when tokens is non-nil, a workspace access
-// token with the workspace:manage scope on an RPC accessTokenRPCs allows. A
+// token with the workspace:manage scope on an RPC accessTokenRPCs allows, or
+// with workspace:inspect on one accessTokenInspectRPCs allows. A
 // nil tokens refuses every access token, as before access tokens were
 // accepted here. A token's calls spend its rate budget in limits (by the
 // class accessTokenRPCs gives the procedure); a sign-in's never do. A nil
@@ -328,9 +373,16 @@ func (i workspaceAuthInterceptor) authenticate(ctx context.Context, secret, proc
 		// discard a token that may be good.
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("access token verification is unavailable"))
 	}
-	if !t.HasScope(workspace.ScopeWorkspaceManage) {
+	switch {
+	case t.HasScope(workspace.ScopeWorkspaceManage):
+	case t.HasScope(workspace.ScopeWorkspaceInspect):
+		if !InspectTokenMayCall(procedure) {
+			return nil, connect.NewError(connect.CodePermissionDenied,
+				errors.New("a workspace:inspect token only reads; this call needs a workspace:manage token"))
+		}
+	default:
 		return nil, connect.NewError(connect.CodePermissionDenied,
-			errors.New("this access token is for /mcp; the API accepts only tokens with the workspace:manage scope"))
+			errors.New("this access token is for /mcp; the API accepts only tokens with the workspace:manage or workspace:inspect scope"))
 	}
 	if err := i.limits.Allow(ctx, workspace.AccessTokenRateCaller(t, workspace.RateSurfaceAPI), accessTokenRPCs[procedure]); err != nil {
 		return nil, RateLimitedConnectError(err)

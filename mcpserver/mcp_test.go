@@ -769,11 +769,13 @@ func TestMCP_Unauthenticated(t *testing.T) {
 		t.Fatal(err)
 	}
 	manage, _ := env.mintPAT(t, workspace.ScopeWorkspaceManage)
+	inspect, _ := env.mintPAT(t, workspace.ScopeWorkspaceInspect)
 	_, sign := testJWKS(t) // a key the server does not trust
 	for name, token := range map[string]string{
 		// A machine's API token is never an agent's: refused, not served
 		// with no tools.
 		"manage PAT":    manage,
+		"inspect PAT":   inspect,
 		"none":          "",
 		"garbage":       "garbage",
 		"unknown PAT":   "ftw_" + strings.Repeat("ab", 32),

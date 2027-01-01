@@ -123,6 +123,10 @@ func verifyPAT(ctx context.Context, pats PATAuthenticator, token string) (*auth.
 	if t.HasScope(workspace.ScopeWorkspaceManage) {
 		return nil, fmt.Errorf("%w: a workspace:manage token is for the API, not /mcp; create a workspace:read or workspace:write token", auth.ErrInvalidToken)
 	}
+	// So is an inspect token: read-only does not make it an agent's.
+	if t.HasScope(workspace.ScopeWorkspaceInspect) {
+		return nil, fmt.Errorf("%w: a workspace:inspect token is for the API, not /mcp; create a workspace:read or workspace:write token", auth.ErrInvalidToken)
+	}
 	// Principal: the owner for a person's token, the token's own
 	// principal for a workspace-owned one.
 	caller := Caller{

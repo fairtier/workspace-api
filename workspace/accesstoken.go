@@ -26,20 +26,31 @@ import (
 //   - workspace:manage is for a machine (a script, CI, an IaC run), and only
 //     the ConnectRPC API accepts it — never /mcp, and never the RPCs that
 //     manage tokens, users or roles, or that hand the workspace's data or
-//     identity to somewhere else (server.accessTokenRPCs lists them).
+//     identity to somewhere else (server.accessTokenRPCs lists them);
+//   - workspace:inspect is manage's read-only half (a plan on a pull
+//     request, a refresh, an import, a monitor): the ConnectRPC API only,
+//     and only the reads of that allowlist plus the catalog's table list
+//     and table descriptions. No write, no trigger and no SQL.
 //
 // Either way no token can mint, revoke or grant: that takes a person's
 // interactive sign-in.
 
 // Access token scopes. Write implies read: a token that may trigger a
 // pipeline but not look at it would be useless to the agent holding it.
-// Manage stands alone: a token carries it or the agent scopes, never both, so
-// that the one credential is never valid on both surfaces.
+// Manage and inspect each stand alone: a token carries one of them or the
+// agent scopes, never two of the three, so that the one credential is never
+// valid on both surfaces, and an API token is checked against one scope's
+// list only. Manage does not imply inspect: each API scope is checked for
+// what it is.
 const (
-	ScopeWorkspaceRead   = "workspace:read"
-	ScopeWorkspaceWrite  = "workspace:write"
-	ScopeWorkspaceManage = "workspace:manage"
+	ScopeWorkspaceRead    = "workspace:read"
+	ScopeWorkspaceWrite   = "workspace:write"
+	ScopeWorkspaceManage  = "workspace:manage"
+	ScopeWorkspaceInspect = "workspace:inspect"
 )
+
+// scopeChoices is what an unknown or missing scope's error offers.
+const scopeChoices = "workspace:read, workspace:write, workspace:manage or workspace:inspect"
 
 // AccessTokenPrefix marks a workspace access token's plaintext. It makes a
 // leaked token recognizable to secret scanners, and lets a verifier route a
@@ -605,30 +616,37 @@ func validateAccessTokenInput(in CreateAccessTokenInput) (string, []string, time
 
 func normalizeScopes(in []string) ([]string, error) {
 	if len(in) == 0 {
-		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "at least one scope is required (workspace:read, workspace:write or workspace:manage)"}
+		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "at least one scope is required (" + scopeChoices + ")"}
 	}
-	write, manage, agent := false, false, false
+	has := map[string]bool{}
 	for _, s := range in {
 		switch s {
-		case ScopeWorkspaceRead:
-			agent = true
-		case ScopeWorkspaceWrite:
-			agent, write = true, true
-		case ScopeWorkspaceManage:
-			manage = true
+		case ScopeWorkspaceRead, ScopeWorkspaceWrite, ScopeWorkspaceManage, ScopeWorkspaceInspect:
+			has[s] = true
 		default:
-			return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: fmt.Sprintf("unknown scope %q (want workspace:read, workspace:write or workspace:manage)", s)}
+			return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: fmt.Sprintf("unknown scope %q (want %s)", s, scopeChoices)}
 		}
 	}
-	if manage && agent {
-		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "workspace:manage cannot be combined with workspace:read or workspace:write: a token is either for the API or for /mcp"}
-	}
-	if manage {
+	return canonicalScopes(has)
+}
+
+// canonicalScopes is a set of known scopes as a token stores it, or why the
+// set is not one a token may carry.
+func canonicalScopes(has map[string]bool) ([]string, error) {
+	manage, inspect := has[ScopeWorkspaceManage], has[ScopeWorkspaceInspect]
+	agent := has[ScopeWorkspaceRead] || has[ScopeWorkspaceWrite]
+	switch {
+	case manage && inspect:
+		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "workspace:manage and workspace:inspect cannot be combined: a token for the API is either read-only or not"}
+	case (manage || inspect) && agent:
+		return nil, &ErrInvalidSourceConfig{Field: "scopes", Msg: "workspace:manage and workspace:inspect cannot be combined with workspace:read or workspace:write: a token is either for the API or for /mcp"}
+	case manage:
 		return []string{ScopeWorkspaceManage}, nil
-	}
-	// Write implies read, and storing the implication explicitly keeps every
-	// reader of the column honest without knowing the rule.
-	if write {
+	case inspect:
+		return []string{ScopeWorkspaceInspect}, nil
+	case has[ScopeWorkspaceWrite]:
+		// Write implies read, and storing the implication explicitly keeps
+		// every reader of the column honest without knowing the rule.
 		return []string{ScopeWorkspaceRead, ScopeWorkspaceWrite}, nil
 	}
 	return []string{ScopeWorkspaceRead}, nil

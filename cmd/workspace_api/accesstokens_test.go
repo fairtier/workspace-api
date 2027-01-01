@@ -153,6 +153,20 @@ func TestAccessTokensWithAndWithoutMCP(t *testing.T) {
 			if err := listPipelines(pipelines, agent); connect.CodeOf(err) != connect.CodePermissionDenied {
 				t.Errorf("read token on the API = %v, want PermissionDenied", err)
 			}
+			// An inspect token reads on the API, writes nothing, and is
+			// not an agent's.
+			_, inspect, err := srv.Service.CreateWorkspaceAccessToken(ctx, admin, workspace.CreateAccessTokenInput{Name: "plan", Scopes: []string{workspace.ScopeWorkspaceInspect}})
+			if err != nil {
+				t.Fatalf("admin mints an inspect token: %v", err)
+			}
+			if err := listPipelines(pipelines, inspect); connect.CodeOf(err) != connect.CodeUnimplemented {
+				t.Errorf("inspect token: ListPipelines = %v, want admitted (Unimplemented)", err)
+			}
+			create := connect.NewRequest(&pipelinev1.CreatePipelineRequest{})
+			create.Header().Set("Authorization", "Bearer "+inspect)
+			if _, err := pipelines.CreatePipeline(ctx, create); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Errorf("inspect token: CreatePipeline = %v, want PermissionDenied", err)
+			}
 			// No token manages tokens.
 			req := connect.NewRequest(&accesstokenv1.ListAccessTokensRequest{})
 			req.Header().Set("Authorization", "Bearer "+owned)

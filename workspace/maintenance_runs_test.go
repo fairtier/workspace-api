@@ -228,13 +228,96 @@ func TestMachineStatus_MaintenanceAttention(t *testing.T) {
 	if got := (MaintenanceStatus{Runs: []MaintenanceRun{runAt(10, MaintenanceRunSuccess, 900), missed, runAt(58, MaintenanceRunSuccess, 500)}}).orphanGrowth(); got != "" {
 		t.Errorf("growth across a failed sweep: %q", got)
 	}
-	// Armed and still growing says so.
-	armed := []MaintenanceRun{runAt(10, MaintenanceRunSuccess, 900), runAt(34, MaintenanceRunSuccess, 700), runAt(58, MaintenanceRunSuccess, 500)}
+	// Armed and leaving more behind each run says so. 1000 files found per
+	// run, of 1000 MiB; the deletes fall behind: 100, 300, 500 MiB left, oldest first.
+	armed := []MaintenanceRun{armedRun(10, 1000, 500), armedRun(34, 1000, 700), armedRun(58, 1000, 900)}
 	for i := range armed {
-		armed[i].OrphanSweepMode = "delete"
+		armed[i].OrphanBytesFound = 1000 << 20
 	}
-	if got := (MaintenanceStatus{Runs: armed}).orphanGrowth(); !strings.Contains(got, "deletes them, but not as fast") {
-		t.Errorf("armed growth: %q", got)
+	want := "maintenance: unreferenced files the orphan sweep left in the bucket grew from 100 MiB to 500 MiB over the last 3 runs (it deletes them, but not as fast as they appear)"
+	if got := (MaintenanceStatus{Runs: armed}).orphanGrowth(); got != want {
+		t.Errorf("armed growth = %q\nwant           %q", got, want)
+	}
+}
+
+// armedRun is a delete-mode run that found files orphans and deleted
+// deleted of them.
+func armedRun(hoursAgo int, files, deleted int64) MaintenanceRun {
+	r := runAt(hoursAgo, MaintenanceRunSuccess, 0)
+	r.OrphanSweepMode = "delete"
+	r.OrphanFilesFound, r.OrphanFilesDeleted = files, deleted
+	return r
+}
+
+// An armed sweep that deletes everything it finds leaves no backlog, however
+// much it found: a snapshot expiry that releases a replaced copy of a table
+// is found and deleted in one night. The failed runs in between count
+// nothing and are passed over.
+func TestMachineStatus_ArmedSweepThatKeepsUpIsNoBacklog(t *testing.T) {
+	newest := armedRun(10, 868, 868)
+	newest.OrphanBytesFound = 1_572_896_394
+	failedLoad := runAt(23, MaintenanceRunFailed, 0)
+	failedLoad.OrphanSweepMode = "delete"
+	failedAuth := runAt(24, MaintenanceRunFailed, 0)
+	failedAuth.OrphanSweepMode = "delete"
+	small := armedRun(34, 5, 5)
+	small.OrphanBytesFound = 14_000
+	runs := []MaintenanceRun{newest, failedLoad, failedAuth, small, armedRun(58, 0, 0)}
+	if got := (MaintenanceStatus{Runs: runs}).attention(); len(got) != 0 {
+		t.Errorf("attention = %q, want none", got)
+	}
+
+	// The same numbers in dry-run are a backlog: nothing was deleted.
+	for i := range runs {
+		runs[i].OrphanSweepMode = "dry-run"
+	}
+	if got := (MaintenanceStatus{Runs: runs}).orphanGrowth(); !strings.Contains(got, "it is in dry-run mode") {
+		t.Errorf("dry-run growth: %q", got)
+	}
+}
+
+func TestMaintenanceRun_OrphanBytesLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		mode                  string
+		files, deleted, bytes int64
+		want                  int64
+	}{
+		{"dry-run leaves all it found", "dry-run", 10, 0, 1000, 1000},
+		{"delete that kept up leaves nothing", "delete", 10, 10, 1000, 0},
+		{"delete held back by the cap leaves the rest", "delete", 10, 4, 1000, 600},
+		{"nothing found", "delete", 0, 0, 0, 0},
+		{"more deleted than found (a malformed report) is nothing", "delete", 3, 4, 300, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := MaintenanceRun{OrphanSweepMode: tc.mode, OrphanFilesFound: tc.files, OrphanFilesDeleted: tc.deleted, OrphanBytesFound: tc.bytes}
+			if got := r.orphanBytesLeft(); got != tc.want {
+				t.Errorf("orphanBytesLeft = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// The cap is per table, so what is left is worked out per table: a table whose
+// replaced copy was deleted in full lends no bytes to another table's capped
+// small files.
+func TestMaintenanceRun_OrphanBytesLeftIsPerTable(t *testing.T) {
+	r := MaintenanceRun{
+		OrphanSweepMode:  "delete",
+		OrphanFilesFound: 868 + 1500, OrphanFilesDeleted: 868 + 1000,
+		OrphanBytesFound: 1500<<20 + 1500*10<<10,
+		Tables: []MaintenanceTable{
+			{Name: "raw.trips", OrphanFiles: 868, OrphanFilesDeleted: 868, OrphanBytes: 1500 << 20},
+			{Name: "raw.events", OrphanFiles: 1500, OrphanFilesDeleted: 1000, OrphanBytes: 1500 * 10 << 10},
+		},
+	}
+	if got, want := r.orphanBytesLeft(), int64(500*10<<10); got != want {
+		t.Errorf("orphanBytesLeft = %d, want %d", got, want)
+	}
+	// A report that omits tables has only its totals to go by.
+	r.TablesOmitted = 1
+	if got := r.orphanBytesLeft(); got <= 300<<20 {
+		t.Errorf("orphanBytesLeft from totals = %d, want the pooled estimate", got)
 	}
 }
 

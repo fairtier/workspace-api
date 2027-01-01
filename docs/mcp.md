@@ -28,7 +28,7 @@ A workspace, as the tools describe it to the agent:
 
 | Tool | Scope | What it does |
 | --- | --- | --- |
-| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), a pipeline's `last_run_warnings` (the first five, each text ≤ 300 chars, redacted, and `last_run_warning_count`), plus an `attention` list (failed last runs; pipelines whose last run had warnings, by code and up to five resources each, "its tables may be incomplete"; workflows whose last run had steps with warnings, by step count and up to five codes (their items carry `last_run_warned_steps` and `last_run_warning_codes`); enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full, a last maintenance run that failed or had failed operations, orphan bytes that grew over the last three runs), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)) and how long one statement may run (`statement_timeout_seconds`, [the statement time limit](#statement-time-limit)). |
+| `workspace_status` | read | One-call overview: every pipeline, transformation and workflow with enabled, schedule, last run status/time and one line of the failed run's error naming its cause (≤ 300 chars, redacted), a pipeline's `last_run_warnings` (the first five, each text ≤ 300 chars, redacted, and `last_run_warning_count`), plus an `attention` list (failed last runs; pipelines whose last run had warnings, by code and up to five resources each, "its tables may be incomplete"; workflows whose last run had steps with warnings, by step count and up to five codes (their items carry `last_run_warned_steps` and `last_run_warning_codes`); enabled schedules that never ran; and [the machine's own lines](#machine-status-read-never-act): no backup in 36 h, a failed backup or maintenance run, an Argo CD application not `Synced`/`Healthy`, memory under 10% available, disk over 90% full, a last maintenance run that failed or had failed operations, orphan bytes the sweep left behind that grew over the last three runs that counted them), the server's `now`, and `agent_sql`: what keeps `run_query` read-only right now (`engine`, `guard_only`, `refused` or `unknown`; see [read-only SQL](#read-only-sql)) and how long one statement may run (`statement_timeout_seconds`, [the statement time limit](#statement-time-limit)). |
 | `list_tables` | read | Every table, as namespace + name. |
 | `describe_table` | read | One table's columns and types. |
 | `run_query` | read | One read-only SQL statement; at most 1000 rows / ~256 KB. See [read-only SQL](#read-only-sql). |
@@ -497,9 +497,18 @@ newest 100 runs. The status shows the newest five, each with only its
 tables that have a problem (an operation failed, compaction cannot run on
 the table, or the orphan sweep refused it; at most 20). They add attention
 lines when the newest run failed or was partial, and when the orphan bytes
-the sweep found rose in each of the last three runs that counted them, by at
-least 100 MiB and 10% in all (a run whose sweep refused a table, or failed on one,
-counts that table as zero, so it ends the comparison). Writing a report is not an action
+the sweep left in the bucket rose in each of the last three runs that counted
+them (a failed run, one with the sweep off, or one that does not say its mode,
+counts nothing and is passed over), by at least 100 MiB and 10% in all (a run whose sweep refused a table,
+or failed on one, counts that table as zero, so it ends the comparison). What a
+run left is everything it found in `dry-run`; in `delete` mode it is the found
+files it did not delete (the per-table cap, or a delete that failed), worked
+out per table as that share of the table's found bytes by file count, since a
+report carries no deleted bytes (a report that omits tables falls back to its
+totals). Files younger than the sweep's age floor, or kept unexamined, are in
+neither count. Found bytes alone are no backlog in `delete` mode: a snapshot expiry
+that releases a replaced copy of a table makes one night find and delete
+gigabytes and leave nothing, and that adds no line. Writing a report is not an action
 on the machine: it is the job telling the API what it already did.
 
 One read answers every caller for 30 seconds, and concurrent callers wait for

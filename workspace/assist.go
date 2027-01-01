@@ -116,10 +116,10 @@ type ColumnSchema struct {
 // the tenant's own DuckFlight engine binding.
 type SchemaSource interface {
 	Tables(ctx context.Context, callerID core.UserID) ([]TableRef, error)
-	// Describe answers the columns of each ref the catalog lists, in a fixed
-	// number of engine round trips however many refs there are. A ref it
-	// could not describe, or that the catalog does not list, is absent from
-	// the map; an error means none could be described.
+	// Describe answers the columns of each ref the catalog lists, normally in
+	// a fixed number of engine round trips however many refs there are. A ref
+	// it could not describe, that has no columns, or that the catalog does not
+	// list, is absent from the map; an error means none could be described.
 	Describe(ctx context.Context, callerID core.UserID, refs []TableRef) (map[TableRef][]ColumnSchema, error)
 	// Explain runs EXPLAIN <sql> as a cheap validity check; the returned error
 	// carries the engine's own message (nil = the statement binds).

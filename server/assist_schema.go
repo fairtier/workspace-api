@@ -35,11 +35,13 @@ func (q *QuerySchemaSource) Tables(ctx context.Context, _ core.UserID) ([]worksp
 	return out, nil
 }
 
-// Describe describes refs in two engine statements, however many there are:
-// one catalog lookup for all of them (the fence DescribeTable uses: only a
-// table or view the catalog lists is described, by its full name as the
-// catalog spells it, so a ref's text never reaches DESCRIBE), then one
-// statement of DESCRIBEs, which force the lazy Iceberg bind.
+// Describe describes refs in a fixed number of engine statements, however
+// many there are: one catalog lookup for all of them (the fence DescribeTable
+// uses: only a table or view the catalog lists is described, by its full name
+// as the catalog spells it, so a ref's text never reaches DESCRIBE), then at
+// most describeStatements statements of DESCRIBEs, in parallel, which force
+// the lazy Iceberg bind. Only a statement that fails because a table does not
+// bind costs more: its tables are then described one by one.
 func (q *QuerySchemaSource) Describe(ctx context.Context, _ core.UserID, refs []workspace.TableRef) (map[workspace.TableRef][]workspace.ColumnSchema, error) {
 	names := make([]tableName, len(refs))
 	for i, r := range refs {

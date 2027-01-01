@@ -340,33 +340,80 @@ func describedColumn(name, typ, nullable any) *queryv1.ColumnSchema {
 	return &queryv1.ColumnSchema{Name: n, Type: t, Nullable: strings.EqualFold(null, "YES")}
 }
 
-// describeManyConcurrency bounds the one-by-one DESCRIBEs describeMany falls
-// back to.
-const describeManyConcurrency = 4
+// describeStatements is how many statements describeMany splits its refs
+// over, run in parallel: DuckDB binds the DESCRIBEs of one statement one after
+// another (17 Iceberg tables took 11 s on a small machine), so one statement
+// for 20 tables would be as slow as the old one-by-one path without its
+// parallelism. It also bounds the one-by-one DESCRIBEs a failed statement
+// falls back to.
+const describeStatements = 4
 
-// describeMany describes catalog entries in one statement: a UNION ALL of
-// DESCRIBE subqueries, each of which forces the lazy Iceberg bind as a plain
-// DESCRIBE does (verified on DuckDB 2.0.1 against a Lakekeeper catalog). The
-// answer holds each ref's columns at its index, in column order. If that
-// statement fails for a reason other than time (one table that does not bind
-// fails all of it), each ref is described on its own, and one that fails
-// again is left out: nil at its index.
+// describeMany describes catalog entries in at most describeStatements
+// statements, run in parallel, each a UNION ALL of DESCRIBE subqueries; a
+// DESCRIBE subquery forces the lazy Iceberg bind as a plain DESCRIBE does
+// (checked on a DuckFlight over a Lakekeeper catalog: the real columns, not
+// the placeholder). The answer holds each ref's columns at its index, in
+// column order. When a statement fails because one of its tables does not
+// bind (which fails the whole statement), each of its refs is described on
+// its own, and one that fails again is left out: nil at its index. A failure
+// that one-by-one statements would only repeat (a timeout, the engine
+// unreachable or refusing the caller) is the answer instead.
 func (s *QueryServer) describeMany(ctx context.Context, refs []catalogRef) ([][]*queryv1.ColumnSchema, error) {
+	out := make([][]*queryv1.ColumnSchema, len(refs))
 	if len(refs) == 0 {
-		return nil, nil
-	}
-	out, err := s.describeBatch(ctx, refs)
-	if err == nil {
 		return out, nil
 	}
-	if ctx.Err() != nil || connect.CodeOf(err) == connect.CodeDeadlineExceeded {
-		// Out of time: one by one would only take longer.
-		return nil, err
+	size := (len(refs) + describeStatements - 1) / describeStatements
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for start := 0; start < len(refs); start += size {
+		chunk := refs[start:min(start+size, len(refs))]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cols, err := s.describeBatch(ctx, chunk)
+			if err != nil && !repeatsOneByOne(ctx, err) {
+				cols, err = s.describeEach(ctx, chunk), nil
+			}
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			copy(out[start:], cols)
+		}()
 	}
-	return s.describeEach(ctx, refs), nil
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
 }
 
-// describeBatch is describeMany's one statement.
+// repeatsOneByOne reports whether a failed describeBatch would fail the same
+// way table by table, so that falling back would only cost time.
+func repeatsOneByOne(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeDeadlineExceeded, connect.CodeCanceled, connect.CodeUnavailable,
+		connect.CodeUnauthenticated, connect.CodePermissionDenied,
+		connect.CodeFailedPrecondition, connect.CodeResourceExhausted:
+		return true
+	default:
+		return false
+	}
+}
+
+// describeBatch is one of describeMany's statements. row_number() OVER ()
+// numbers each DESCRIBE's rows in the order DuckDB returns them, which is
+// column order (held for 6000-column tables at 16 threads on DuckDB 2.0.1);
+// the ORDER BY keeps that order through the UNION ALL.
 func (s *QueryServer) describeBatch(ctx context.Context, refs []catalogRef) ([][]*queryv1.ColumnSchema, error) {
 	parts := make([]string, len(refs))
 	for i, ref := range refs {
@@ -391,7 +438,7 @@ func (s *QueryServer) describeBatch(ctx context.Context, refs []catalogRef) ([][
 func (s *QueryServer) describeEach(ctx context.Context, refs []catalogRef) [][]*queryv1.ColumnSchema {
 	out := make([][]*queryv1.ColumnSchema, len(refs))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, describeManyConcurrency)
+	sem := make(chan struct{}, describeStatements)
 	for i, ref := range refs {
 		wg.Add(1)
 		sem <- struct{}{}

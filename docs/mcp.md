@@ -766,12 +766,15 @@ file's header. The lookup is one more catalog listing per call, as much as a
 The AI drafting assists (the SQL draft and the dbt and Rill drafts' schema
 context) describe up to 20 tables per draft through the same check, batched
 (`server.QuerySchemaSource.Describe`, since 0.114.0): one lookup for all the
-chosen tables and one statement of `DESCRIBE`s for those the catalog lists,
-so a draft costs the engine the listing plus those two statements (plus the
-draft's `EXPLAIN`), not a lookup and a `DESCRIBE` per table (41 statements
-before). When that statement fails for a reason other than time, one table
-that does not bind, each table is described on its own once; one that fails
-again is listed by name only.
+chosen tables, then at most four statements of `DESCRIBE`s, run in parallel,
+for those the catalog lists. A draft costs the engine the listing plus those
+(at most six statements, plus the SQL draft's `EXPLAIN`), not a lookup and a
+`DESCRIBE` per table (41 statements before). DuckDB binds the `DESCRIBE`s of
+one statement one after another, hence four and not one. When a statement
+fails because one of its tables does not bind (which fails the whole
+statement), each of its tables is described on its own once; one that fails
+again is listed by name only. A timeout, or an engine that is unreachable or
+refuses the caller, is not retried table by table.
 
 ### Access tokens without MCP
 

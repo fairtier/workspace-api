@@ -26,8 +26,9 @@ type catalogEngine struct {
 	tables map[string]bool // "raw.t00"
 	calls  map[string]int  // kind -> statements
 	sqls   []string
-	// failBatch fails the batched DESCRIBE with this error; failOne fails
-	// the single DESCRIBE of this table name.
+	// failBatch fails a batched DESCRIBE with this error: every one, or with
+	// failOne set the one holding that table. failOne also fails the single
+	// DESCRIBE of that table.
 	failBatch error
 	failOne   string
 }
@@ -41,10 +42,9 @@ func newCatalogEngine(n int) *catalogEngine {
 }
 
 var (
-	lookupValueRe  = regexp.MustCompile(`\('(\d+)', '((?:[^']|'')*)', '((?:[^']|'')*)'\)`)
-	lookupSingleRe = regexp.MustCompile(`lower\(table_schema\) = lower\('((?:[^']|'')*)'\) AND lower\(table_name\) = lower\('((?:[^']|'')*)'\)`)
-	batchPartRe    = regexp.MustCompile(`SELECT (\d+) AS i, row_number\(\) OVER \(\) AS k, column_name, column_type, "null" FROM \(DESCRIBE "lake"\."([^"]*)"\."([^"]*)"\)`)
-	describeOneRe  = regexp.MustCompile(`^DESCRIBE "lake"\."([^"]*)"\."([^"]*)"$`)
+	lookupValueRe = regexp.MustCompile(`\('(\d+)', '((?:[^']|'')*)', '((?:[^']|'')*)'\)`)
+	batchPartRe   = regexp.MustCompile(`SELECT (\d+) AS i, row_number\(\) OVER \(\) AS k, column_name, column_type, "null" FROM \(DESCRIBE "lake"\."([^"]*)"\."([^"]*)"\)`)
+	describeOneRe = regexp.MustCompile(`^DESCRIBE "lake"\."([^"]*)"\."([^"]*)"$`)
 )
 
 func (e *catalogEngine) executor() *mockExecutor {
@@ -70,17 +70,9 @@ func (e *catalogEngine) executor() *mockExecutor {
 				}
 			}
 			return res, nil
-		case strings.HasPrefix(sql, "SELECT table_catalog, table_schema, table_name FROM information_schema.tables"):
-			// The one-table lookup of releases before the batched one.
-			e.calls["lookup"]++
-			m := lookupSingleRe.FindStringSubmatch(sql)
-			if m == nil || !e.tables[m[1]+"."+m[2]] {
-				return &duckflight.Result{}, nil
-			}
-			return &duckflight.Result{Rows: [][]any{{"lake", m[1], m[2]}}}, nil
 		case strings.HasPrefix(sql, `SELECT CAST(i AS VARCHAR), column_name`):
 			e.calls["describe"]++
-			if e.failBatch != nil {
+			if e.failBatch != nil && (e.failOne == "" || strings.Contains(sql, `"`+e.failOne+`"`)) {
 				return nil, e.failBatch
 			}
 			res := &duckflight.Result{}
@@ -122,9 +114,10 @@ func (d *recordingSQLDrafter) DraftSql(_ context.Context, _, _, schemaContext st
 
 // A SQL draft describes up to 20 tables. Through the real QuerySchemaSource
 // and QueryServer, the whole draft costs a fixed number of engine
-// statements: the listing, one catalog lookup for the chosen tables and one
-// statement of DESCRIBEs, then the EXPLAIN of the draft. (Before the batched
-// lookup it cost 1 + 20 lookups + 20 DESCRIBEs = 41 catalog statements.)
+// statements: the listing, one catalog lookup for the chosen tables and at
+// most describeStatements statements of DESCRIBEs, then the EXPLAIN of the
+// draft. (Before the batched lookup it cost 1 + 20 lookups + 20 DESCRIBEs =
+// 41 catalog statements.)
 func TestDraftSqlCostsAFixedNumberOfEngineStatements(t *testing.T) {
 	for _, n := range []int{1, 20, 25, 200} {
 		t.Run(fmt.Sprintf("%d tables", n), func(t *testing.T) {
@@ -139,8 +132,8 @@ func TestDraftSqlCostsAFixedNumberOfEngineStatements(t *testing.T) {
 				t.Fatalf("DraftSql: %v", err)
 			}
 			t.Logf("engine statements: %v", engine.calls)
-			if got := engine.catalogCalls(); got != 3 {
-				t.Errorf("catalog statements = %d (%v), want 3", got, engine.calls)
+			if got, want := engine.catalogCalls(), 2+min(n, describeStatements); got != want {
+				t.Errorf("catalog statements = %d (%v), want %d", got, engine.calls, want)
 			}
 			if engine.calls["explain"] != 1 {
 				t.Errorf("EXPLAIN statements = %d, want 1", engine.calls["explain"])
@@ -198,23 +191,41 @@ func TestQuerySchemaSourceDescribeNothingListedSendsNoDescribe(t *testing.T) {
 	}
 }
 
-// One table that does not bind fails the batched statement; each table is
-// then described on its own, and only the one that fails again is missing.
+// One table that does not bind fails its batched statement; each table of
+// that statement is then described on its own, and only the one that fails
+// again is missing. The other statements are not repeated.
 func TestQuerySchemaSourceDescribeFallsBackTableByTable(t *testing.T) {
-	engine := newCatalogEngine(3)
+	engine := newCatalogEngine(8)
 	engine.failBatch = status.Error(codes.InvalidArgument, "cannot bind raw.t01")
 	engine.failOne = "t01"
 	src := &QuerySchemaSource{Query: queryServer(engine.executor())}
-	refs := []workspace.TableRef{{Namespace: "raw", Name: "t00"}, {Namespace: "raw", Name: "t01"}, {Namespace: "raw", Name: "t02"}}
+	var refs []workspace.TableRef
+	for i := range 8 {
+		refs = append(refs, workspace.TableRef{Namespace: "raw", Name: fmt.Sprintf("t%02d", i)})
+	}
 	got, err := src.Describe(authedCtx(), "user-1", refs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[refs[0]] == nil || got[refs[2]] == nil {
-		t.Errorf("described %v, want raw.t00 and raw.t02", got)
+	if len(got) != 7 || got[refs[1]] != nil {
+		t.Errorf("described %d tables (%v), want all but raw.t01", len(got), got)
 	}
-	if engine.calls["describe"] != 1+3 {
-		t.Errorf("describe statements = %d, want the batch and then 3", engine.calls["describe"])
+	if engine.calls["describe"] != describeStatements+2 {
+		t.Errorf("describe statements = %d, want %d batches and then the failed one's 2 tables", engine.calls["describe"], describeStatements)
+	}
+}
+
+// Statements one by one would fail the same way: not tried.
+func TestQuerySchemaSourceDescribeNoFallbackOnUnavailable(t *testing.T) {
+	engine := newCatalogEngine(2)
+	engine.failBatch = status.Error(codes.Unavailable, "engine gone")
+	src := &QuerySchemaSource{Query: queryServer(engine.executor())}
+	refs := []workspace.TableRef{{Namespace: "raw", Name: "t00"}, {Namespace: "raw", Name: "t01"}}
+	if _, err := src.Describe(authedCtx(), "user-1", refs); err == nil {
+		t.Fatal("want an error")
+	}
+	if engine.calls["describe"] != 2 {
+		t.Errorf("describe statements = %d, want only the 2 batches", engine.calls["describe"])
 	}
 }
 
@@ -227,7 +238,7 @@ func TestQuerySchemaSourceDescribeNoFallbackOnTimeout(t *testing.T) {
 	if _, err := src.Describe(authedCtx(), "user-1", refs); connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		t.Fatalf("err = %v, want deadline_exceeded", err)
 	}
-	if engine.calls["describe"] != 1 {
-		t.Errorf("describe statements = %d, want only the batch", engine.calls["describe"])
+	if engine.calls["describe"] != 2 {
+		t.Errorf("describe statements = %d, want only the 2 batches", engine.calls["describe"])
 	}
 }

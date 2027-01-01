@@ -28,14 +28,17 @@ const maxNotifyPayload = 7000
 // mirrors the fields the stream frame needs so a listening replica can rebuild
 // the workspace.Notification without re-querying.
 type notificationPayload struct {
-	ID           string    `json:"id"`
-	CustomerSlug string    `json:"customer_slug"`
-	Type         string    `json:"type"`
-	Title        string    `json:"title"`
-	Body         string    `json:"body"`
-	Link         string    `json:"link"`
-	Read         bool      `json:"read"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string `json:"id"`
+	CustomerSlug string `json:"customer_slug"`
+	Type         string `json:"type"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	Link         string `json:"link"`
+	// Audience is absent from a payload an older replica sent: the
+	// members', which is all that release raised.
+	Audience  string    `json:"audience,omitempty"`
+	Read      bool      `json:"read"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func toPayload(n workspace.Notification) notificationPayload {
@@ -46,6 +49,7 @@ func toPayload(n workspace.Notification) notificationPayload {
 		Title:        n.Title,
 		Body:         n.Body,
 		Link:         n.Link,
+		Audience:     string(n.Audience),
 		Read:         n.Read,
 		CreatedAt:    n.CreatedAt,
 	}
@@ -59,6 +63,7 @@ func (p notificationPayload) toDomain() workspace.Notification {
 		Title:        p.Title,
 		Body:         p.Body,
 		Link:         p.Link,
+		Audience:     workspace.NotificationAudience(p.Audience),
 		Read:         p.Read,
 		CreatedAt:    p.CreatedAt,
 	}

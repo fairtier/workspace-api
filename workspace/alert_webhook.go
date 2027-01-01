@@ -268,6 +268,55 @@ func (s *AlertWebhookService) AlertRunFailure(ctx context.Context, f RunFailure)
 	return nil
 }
 
+// TokenExpiry is a workspace-owned access token about to expire, as the
+// workspace's alert channel announces it (TokenExpiryReminder).
+type TokenExpiry struct {
+	CustomerSlug string
+	TokenID      string
+	Name         string
+	// Prefix is the token's public prefix, what the AI agents page shows.
+	Prefix    string
+	ExpiresAt time.Time
+	// At is when the reminder was raised.
+	At time.Time
+}
+
+// TokenExpiryAlerter sends the reminder before a workspace-owned token
+// expires out of the workspace, to where an administrator has said
+// something needing attention should go.
+type TokenExpiryAlerter interface {
+	AlertTokenExpiry(ctx context.Context, e TokenExpiry) error
+}
+
+var _ TokenExpiryAlerter = (*AlertWebhookService)(nil)
+
+// AlertTokenExpiry sends e to the workspace's webhook, if one is set, as its
+// own event ("access_token.expiring"), so a receiver that wants only failed
+// runs can drop it. Nothing is sent, and nil returned, when none is.
+func (s *AlertWebhookService) AlertTokenExpiry(ctx context.Context, e TokenExpiry) error {
+	if s.available() != nil {
+		return nil
+	}
+	w, err := s.Store.GetAlertWebhook(ctx, e.CustomerSlug)
+	if errors.Is(err, ErrAlertWebhookNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failure webhook: %w", err)
+	}
+	if e.At.IsZero() {
+		e.At = s.now()
+	}
+	body, err := json.Marshal(webhookTokenExpiryPayload(e, s.ConsoleURL))
+	if err != nil {
+		return fmt.Errorf("marshal token expiry webhook: %w", err)
+	}
+	if _, err := s.Poster.PostWebhook(ctx, w.URL, body); err != nil {
+		return fmt.Errorf("failure webhook (%s): %w", w.Origin(), err)
+	}
+	return nil
+}
+
 // WebhookPayload is the JSON body the failure webhook receives. text is
 // what Slack-compatible incoming webhooks show as the message; the other
 // fields are for a receiver of one's own. Fields are added, never renamed
@@ -275,7 +324,8 @@ func (s *AlertWebhookService) AlertRunFailure(ctx context.Context, f RunFailure)
 type WebhookPayload struct {
 	// Text is a one-paragraph message: what failed, where, why, and a link.
 	Text string `json:"text"`
-	// Event is "run.failed", or "test" for a Send test.
+	// Event is "run.failed", "access_token.expiring", or "test" for a Send
+	// test.
 	Event string `json:"event"`
 	// Workspace is the workspace's slug.
 	Workspace   string `json:"workspace"`
@@ -288,15 +338,60 @@ type WebhookPayload struct {
 	// cause's line (AlertErrorText).
 	Error      string `json:"error,omitempty"`
 	FailedStep string `json:"failed_step,omitempty"`
-	// URL opens the resource's run history in the Console.
+	// TokenPrefix and ExpiresAt (RFC 3339) are an expiring access token's.
+	TokenPrefix string `json:"token_prefix,omitempty"`
+	ExpiresAt   string `json:"expires_at,omitempty"`
+	// URL opens the resource's run history in the Console (for a token,
+	// the AI agents page).
 	URL        string `json:"url,omitempty"`
 	OccurredAt string `json:"occurred_at"`
 }
 
 const (
-	webhookEventFailed = "run.failed"
-	webhookEventTest   = "test"
+	webhookEventFailed        = "run.failed"
+	webhookEventTokenExpiring = "access_token.expiring"
+	webhookEventTest          = "test"
 )
+
+// webhookKindAccessToken is the kind of an access token's event.
+const webhookKindAccessToken = "access_token"
+
+// tokenAgentsPath is the Console page that lists the workspace's tokens.
+const tokenAgentsPath = "/agents"
+
+func webhookTokenExpiryPayload(e TokenExpiry, consoleURL string) WebhookPayload {
+	p := WebhookPayload{
+		Event:       webhookEventTokenExpiring,
+		Workspace:   e.CustomerSlug,
+		Kind:        webhookKindAccessToken,
+		ID:          e.TokenID,
+		Name:        e.Name,
+		TokenPrefix: e.Prefix,
+		ExpiresAt:   e.ExpiresAt.UTC().Format(time.RFC3339),
+		OccurredAt:  e.At.UTC().Format(time.RFC3339),
+	}
+	if consoleURL != "" {
+		p.URL = strings.TrimSuffix(consoleURL, "/") + tokenAgentsPath
+	}
+	text := fmt.Sprintf("Workspace access token %q (%s…) in workspace %s expires %s, on %s. "+
+		"Whatever uses it, such as a CI job, stops working then: create a replacement, move the job to it and revoke this one.",
+		e.Name, e.Prefix, e.CustomerSlug, expiresIn(e.ExpiresAt, e.At), e.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
+	if p.URL != "" {
+		text += "\n" + p.URL
+	}
+	p.Text = slackEscape(text)
+	return p
+}
+
+// expiresIn says how far at is from expiresAt in whole days, rounded up:
+// "in 3 days", "in 1 day".
+func expiresIn(expiresAt, at time.Time) string {
+	days := int((expiresAt.Sub(at) + 24*time.Hour - 1) / (24 * time.Hour))
+	if days == 1 {
+		return "in 1 day"
+	}
+	return fmt.Sprintf("in %d days", days)
+}
 
 func webhookFailurePayload(f RunFailure, consoleURL string) WebhookPayload {
 	p := WebhookPayload{

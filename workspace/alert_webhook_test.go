@@ -387,3 +387,38 @@ func TestFanOutAlerts(t *testing.T) {
 		t.Errorf("relay got %d, webhook got %d; want one each (one sender's failure stops neither)", len(relay.got), len(hook.got))
 	}
 }
+
+// The reminder before a workspace-owned token expires goes to the webhook as
+// an event of its own, naming the token by its name and prefix.
+func TestAlertWebhook_TokenExpiryIsPosted(t *testing.T) {
+	r := newReceiver(t)
+	hook, _ := newWebhookService(r.srv.URL)
+	at := time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC)
+	err := hook.AlertTokenExpiry(context.Background(), workspace.TokenExpiry{
+		CustomerSlug: "acme", TokenID: "tok-1", Name: "github <deploy>", Prefix: "ftw_abcd1234",
+		ExpiresAt: at.Add(3 * 24 * time.Hour), At: at,
+	})
+	if err != nil {
+		t.Fatalf("AlertTokenExpiry() error = %v", err)
+	}
+	p := onlyPayload(t, r)
+	if p.Event != "access_token.expiring" || p.Kind != "access_token" || p.Workspace != "acme" ||
+		p.ID != "tok-1" || p.Name != "github <deploy>" || p.TokenPrefix != "ftw_abcd1234" ||
+		p.ExpiresAt != "2027-03-04T09:00:00Z" || p.OccurredAt != "2027-03-01T09:00:00Z" ||
+		p.RunID != "" || p.Error != "" {
+		t.Errorf("payload = %+v", p)
+	}
+	if p.URL != "https://console.example.com/agents" {
+		t.Errorf("url = %q", p.URL)
+	}
+	want := `Workspace access token "github &lt;deploy&gt;" (ftw_abcd1234…) in workspace acme expires in 3 days, on 2027-03-04 09:00 UTC.`
+	if !strings.HasPrefix(p.Text, want) || !strings.HasSuffix(p.Text, "\n"+p.URL) {
+		t.Errorf("text = %q, want it to start %q and end with the url", p.Text, want)
+	}
+
+	// None set: nothing sent, no error.
+	quiet, _ := newWebhookService("")
+	if err := quiet.AlertTokenExpiry(context.Background(), workspace.TokenExpiry{CustomerSlug: "acme"}); err != nil {
+		t.Fatalf("no webhook: error = %v", err)
+	}
+}

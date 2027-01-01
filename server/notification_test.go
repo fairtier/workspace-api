@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fairtier/workspace-api/core"
 	notificationv1 "github.com/fairtier/workspace-api/proto/notification/v1"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -98,4 +99,25 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("condition not met within deadline")
+}
+
+// A sign-in is the only caller that may see the administrators'
+// notifications: a call made with an access token, the caller's own or the
+// workspace's, or through MCP, is not a sign-in.
+func TestNotificationCaller(t *testing.T) {
+	ctx := core.ContextWithUserID(context.Background(), "user-1")
+	if c := notificationCaller(ctx, "user-1"); !c.SignIn || c.ID != "user-1" {
+		t.Fatalf("sign-in: %+v", c)
+	}
+	own := &workspace.AccessToken{ID: "t1", UserSub: "user-1", OwnerKind: workspace.TokenOwnedByPerson}
+	if c := notificationCaller(ContextWithAccessToken(ctx, own), "user-1"); c.SignIn {
+		t.Fatalf("a person's token: %+v, want no sign-in", c)
+	}
+	ws := &workspace.AccessToken{ID: "t2", UserSub: "user-1", OwnerKind: workspace.TokenOwnedByWorkspace}
+	if c := notificationCaller(ContextWithAccessToken(ctx, ws), ws.Principal()); c.SignIn {
+		t.Fatalf("a workspace-owned token: %+v, want no sign-in", c)
+	}
+	if c := notificationCaller(workspace.ContextWithAgentCall(ctx), "user-1"); c.SignIn {
+		t.Fatalf("an MCP call: %+v, want no sign-in", c)
+	}
 }

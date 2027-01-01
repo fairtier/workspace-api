@@ -45,7 +45,7 @@ A workspace, as the tools describe it to the agent:
 | `read_repo_file` | read | One file's content and blob sha (files up to 256 KB); for a pipeline's definition file also its pipeline's id and version; with `proposal`, as on that proposal's branch. Credential files (`*.age`) are refused. |
 | `get_repo_file_status` | read | Whether the workspace's Rill loaded a `rill` file (path + its blob sha; for a proposal's file, once a person merged it), with Rill's own messages and lines when it did not; waits up to 20 s. See [docs/dashboards.md](./dashboards.md). |
 | `get_file_schema` | read | The JSON Schema of a pipeline, transformation or workflow file (`kind`), the one the workspace checks the file against; read it before `write_repo_file` writes a `transformations/*.yaml` or `workflows/*.yaml`. README § "Definition file schemas". |
-| `list_notifications` | read | Recent notifications and the unread count. |
+| `list_notifications` | read | Recent notifications and the unread count: those every member sees, never the administrators' ones. |
 | `list_changes` | read | Who changed what and when: the audit trail's changes, newest first (§ Audit). |
 | `machine_status` | read | The machine the workspace runs on: its backups in the bucket (count, newest time and size), its nightly `box-backup` and `iceberg-maintenance` jobs (last start, last success, whether the last run failed), each Argo CD application's sync and health status, synced revision and conditions (≤ 300 chars, redacted), the revision the machine is pinned to, memory, memory/I-O pressure and disk, and the maintenance job's own reports of its newest five runs (status, counts, orphan files and bytes with the sweep's mode, the tables with a problem). A part it may not read says so (`unknown: "not permitted"`). See [machine status](#machine-status-read-never-act). |
 | `trigger_pipeline` | write | Queue a run of an **enabled** pipeline now (a run already queued or running is returned instead); a disabled one is refused ([no new data flow](#no-new-data-flow-from-an-agent)). |
@@ -833,16 +833,28 @@ Because it survives the person, it is the credential to rotate on a
 schedule and to keep out of anything a departing person can still read.
 
 **It reminds before it expires.** The machine holding it usually fails
-silently on the day it expires, so the workspace raises a notification in its
-bell 14 days and again 3 days before: the token's name (not its prefix), the expiry
-time, and that an administrator can create the replacement on the AI agents
-page (the notification links there). Each reminder is raised once per token,
-whatever restarts in between, and only for a threshold the token lived past (a
-token minted for a week gets the 3-day one only); after a long outage only the
-nearest is raised. A revoked or expired token gets none, and neither does a
-person's own token, whose owner sees its expiry on the same page. The bell is
-the workspace's, so every member sees the reminder; only an administrator can
-act on it.
+silently on the day it expires, so the workspace reminds its administrators
+14 days and again 3 days before, in two places:
+
+- **The bell, for administrators only.** A notification whose audience is the
+  administrators (README § "Notifications: who sees which"): the token's name
+  and prefix, the expiry time, and that the replacement is made on the AI agents
+  page (the notification links there). Members do not see it, and neither
+  does any access token or MCP agent, an administrator's own included, since
+  a token may not list a workspace-owned token either.
+- **The failure webhook**, when an administrator has set one: an
+  `"event": "access_token.expiring"` message with the same name, prefix and
+  expiry (README § "Failure alerts"), so a reminder reaches the channel
+  someone reads rather than a bell nobody opens. A receiver that wants only
+  failed runs drops it by its `event`.
+
+Each reminder is raised once per token, whatever restarts in between, and only
+for a threshold the token lived past (a token minted for a week gets the 3-day
+one only); after a long outage only the nearest is raised. The webhook message
+is sent by the pass that raised the notification, so it too is sent once; a
+receiver that is down then costs that message, as for a failed run. A revoked
+or expired token gets none, and neither does a person's own token, whose owner
+sees its expiry on the same page.
 
 ### Administering access tokens
 

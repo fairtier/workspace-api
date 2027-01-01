@@ -409,6 +409,10 @@ func run() error {
 	// Only an administrator adds, changes, removes or rotates a catalog
 	// service account: its credentials go to whoever does.
 	lakekeeperUserSvc.Members = pipelineSvc.Members
+	// Who sees the administrators' notifications (workspace.AudienceAdmins):
+	// the same one lookup as every administrator-only action.
+	notificationSvc.Members = pipelineSvc.Members
+	notificationSvc.Logger = logger
 	// Out-of-band failure alerts, beside the in-app notification: the
 	// workspace's own failure webhook (set in the Console by an
 	// administrator; nothing is sent while none is set) and, on a hosted
@@ -595,7 +599,7 @@ func run() error {
 		// sweep (a row left by a closed popup holds a live refresh token).
 		go workspace.SweepExpiredGrants(ctx, repo, loadDurationEnv("OAUTH_GRANT_SWEEP_INTERVAL", time.Hour), logger)
 	}
-	startTokenExpiryReminder(ctx, accessTokenServer, ws.Slug, repo, notificationSvc, logger)
+	startTokenExpiryReminder(ctx, sweeps, accessTokenServer, ws.Slug, repo, notificationSvc, alertWebhookSvc, logger)
 
 	corsHandler := wrapPublicHandler(mux, corsAllowedOrigins(), logger)
 
@@ -646,7 +650,7 @@ func waitSweeps(logger *slog.Logger, sweeps *sync.WaitGroup) {
 	select {
 	case <-stopped:
 	case <-time.After(sweepStopTimeout):
-		logger.Warn("stuck-run sweeps still running at shutdown; their alerts may be lost")
+		logger.Warn("background sweeps (stuck runs, token expiry reminder) still running at shutdown; their alerts may be lost")
 	}
 }
 

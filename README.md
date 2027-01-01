@@ -139,7 +139,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts on every procedure (the maintenance job's, below, gets its run report alone). Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
 | `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only, and that procedure is its alone. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. Since 0.89.0 the worker's application may no longer send the report (`PERMISSION_DENIED`; 0.75.0–0.88.x took it and logged "deprecated: the maintenance run report was sent with the worker's Casdoor application"). So a job that reports with the worker's client — iceberg-maintenance 0.14.0 or later (the first that reports) under a GitOps tree before workspace-gitops `97499a6` (PR #127), whose CronJob gives it `dlt-worker-oidc` — has its reports refused (they wait in the job's outbox and are retried with each run); its catalog work is unaffected. Move the job to its own client (the tree from `97499a6` on reads `iceberg-maintenance-oidc`) before upgrading. Images before 0.14.0 send no report. |
-| `ACCESS_TOKENS_ENABLED` | | `true` serves the access-token API (`access_token.v1.AccessTokenService`) and lets the ConnectRPC API accept `workspace:manage` and `workspace:inspect` access tokens, for scripts, CI and the Terraform provider, with or without MCP ([docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp)). The bootstrap document says so in `capabilities.access_tokens`. Off by default; `MCP_ENABLED=true` turns it on whatever this says. Since 0.89.0. While it is served, the workspace's bell reminds everyone 14 and 3 days before a workspace-owned token expires ([docs/mcp.md](./docs/mcp.md#tokens-the-workspace-owns)); `TOKEN_EXPIRY_REMINDER_INTERVAL` (default `1h`) sets how often that is checked. |
+| `ACCESS_TOKENS_ENABLED` | | `true` serves the access-token API (`access_token.v1.AccessTokenService`) and lets the ConnectRPC API accept `workspace:manage` and `workspace:inspect` access tokens, for scripts, CI and the Terraform provider, with or without MCP ([docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp)). The bootstrap document says so in `capabilities.access_tokens`. Off by default; `MCP_ENABLED=true` turns it on whatever this says. Since 0.89.0. While it is served, the workspace reminds its administrators 14 and 3 days before a workspace-owned token expires, in the bell and through the failure webhook ([docs/mcp.md](./docs/mcp.md#tokens-the-workspace-owns)); `TOKEN_EXPIRY_REMINDER_INTERVAL` (default `1h`) sets how often that is checked. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp`, and with it the access-token API it authenticates with (as `ACCESS_TOKENS_ENABLED=true`). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
@@ -822,8 +822,9 @@ own. Fields are added, never renamed or removed.
 }
 ```
 
-- `event`: `run.failed`, or `test` for a Send test (which carries only
-  `text`, `event`, `workspace` and `occurred_at`).
+- `event`: `run.failed`, `access_token.expiring` (below), or `test` for a
+  Send test (which carries only `text`, `event`, `workspace` and
+  `occurred_at`). A receiver that wants only failed runs keeps `run.failed`.
 - `kind`: `pipeline`, `transformation` or `workflow`; `id`, `name` (the
   immutable slug) and `display_name` name the resource, `run_id` the run.
 - `error`: the run's error with the credentials of any URL in it redacted
@@ -839,6 +840,64 @@ own. Fields are added, never renamed or removed.
 
 A workflow alerts once, on its transition into failed; its failed step's own
 pipeline or transformation run alerts too, as in the app.
+
+**A workspace-owned token about to expire** (docs/mcp.md § "Tokens the
+workspace owns") goes to the same webhook, 14 and 3 days before, once per
+token and threshold, beside the administrators' notification in the bell:
+
+```json
+{
+  "text": "Workspace access token \"github deploy\" (ftw_ab12cd34…) in workspace acme expires in 3 days, on 2027-03-04 09:00 UTC. Whatever uses it, such as a CI job, stops working then: create a replacement, move the job to it and revoke this one.\nhttps://console.example.com/agents",
+  "event": "access_token.expiring",
+  "workspace": "acme",
+  "kind": "access_token",
+  "id": "9b2e…",
+  "name": "github deploy",
+  "token_prefix": "ftw_ab12cd34",
+  "expires_at": "2027-03-04T09:00:00Z",
+  "url": "https://console.example.com/agents",
+  "occurred_at": "2027-03-01T09:00:00Z"
+}
+```
+
+- `id`, `name` and `token_prefix` name the token as the AI agents page shows
+  it; the prefix is its public start, never the secret. `expires_at` is when
+  it stops working.
+- `url`: the AI agents page, where an administrator makes the replacement;
+  absent when `CORS_ALLOWED_ORIGINS` is unset.
+
+### Notifications: who sees which
+
+Every notification has an audience (`notifications.audience`, migration
+000037):
+
+| Audience | Who sees it | Raised for |
+|---|---|---|
+| `members` (the default) | every member, and every client acting for one: an access token, an MCP agent | everything else: runs, mirror passes, snapshots |
+| `admins` | workspace administrators signed in as themselves (§ "Workspace administrators") | a workspace-owned token about to expire |
+
+`ListNotifications`, `GetUnreadCount`, `MarkRead`, `MarkAllRead` and the live
+`StreamNotifications` all apply it, asking `workspace.LookupRole` like every
+administrator-only action: a member neither lists, counts nor marks an
+administrators' notification (its id answers `NOT_FOUND`), and a member's
+mark-all leaves it unread. A call made with an access token, a person's own or
+the workspace's, or through MCP (`list_notifications`) sees the members' ones
+only, whoever owns the token: a token has no role. While Casdoor cannot be
+asked (`ROLE_UNKNOWN`), an administrator sees the members' ones only, until it
+answers; the live stream asks again for each administrators' notification
+(through the directory's 30-second cache), so a stream opened during an
+outage, or before a promotion or a demotion, follows the current answer. A
+deployment with no member directory has no administrators: the reminder then
+reaches only the failure webhook. The read state stays the workspace's: one
+administrator marking an administrators' notification read marks it read for
+the others. The wire is unchanged: a client shows what it is given.
+
+Upgrading from 0.107.x-0.109.x: a token reminder such a release already raised
+keeps its row, seen by every member, and the same threshold is not raised or
+sent to the webhook again; the next threshold is for administrators. Several
+replicas upgraded one by one: until every replica runs 0.110, an older one pushes an
+administrators' notification live to every stream it serves (the list and the
+count are right); the workspace-gitops chart runs one replica, replaced whole.
 
 ### Workspace administrators: who sees an administrator action
 
@@ -1811,6 +1870,17 @@ therefore means running the newer releases' **down** migrations first, newest
 first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
+
+0.110.0 (notifications get an audience, and the reminder before a
+workspace-owned token expires is for administrators only and goes to the
+failure webhook too; § "Notifications: who sees which") adds
+`000037_notification_audience`: rolling back to 0.109.x is one down migration,
+then the older binary. The down deletes the administrators' notifications
+first, since the older release shows every row to every member and these name a
+workspace-owned token's prefix, then drops the column; the members' ones stay.
+The older release raises its own reminder again at its next pass, to every
+member and without the prefix. A binary-only rollback refuses to start
+(`no migration found for version 37`).
 
 0.104.0 (every push is a row of its own, `git_push_events`, and the trail's
 readers list every pusher of a commit; § "The audit trail") adds

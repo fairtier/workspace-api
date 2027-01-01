@@ -175,7 +175,7 @@ func writeRepoFile(ctx context.Context, b Backends, in writeRepoFileIn) (writeRe
 	return out, nil
 }
 
-const listNotificationsDesc = `List the workspace's recent notifications, newest first: pipeline and transformation failures, completed loads and other events the Console shows in its bell, with the unread count. A quick way to see what went wrong recently.`
+const listNotificationsDesc = `List the workspace's recent notifications, newest first: pipeline and transformation failures, completed loads and other events the Console shows in its bell, with the unread count. A quick way to see what went wrong recently. It lists what every member of the workspace sees; notifications meant for its administrators only are not included.`
 
 // proposalOut is a proposal write's result: where the change waits.
 func proposalOut(out writeRepoFileOut, m *boxrepov1.PutFileResponse) writeRepoFileOut {

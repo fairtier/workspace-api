@@ -34,7 +34,7 @@ func TestCreateNotificationOnce(t *testing.T) {
 	if err != nil || created {
 		t.Fatalf("second: created=%v err=%v, want not created", created, err)
 	}
-	list, err := repo.ListNotifications(ctx, "notify-once-test", 10)
+	list, err := repo.ListNotifications(ctx, "notify-once-test", []workspace.NotificationAudience{workspace.AudienceMembers}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

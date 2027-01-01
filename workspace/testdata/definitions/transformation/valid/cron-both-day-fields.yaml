@@ -1,0 +1,3 @@
+display_name: Marts
+schedule: '0 0 1,15 * mon'
+enabled: true

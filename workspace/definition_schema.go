@@ -305,10 +305,10 @@ func dltNameSchema() *jsonschema.Schema {
 }
 
 // cronPattern is ValidateCronSchedule as a pattern, from the same field
-// table: five fields of "*", values, ranges, lists and steps, values as
-// strconv.Atoi reads them (a "+" and leading zeros pass) or a field's names
-// in any case. That a range's start is not after its end is checked by the
-// validator alone.
+// table: five fields, each a bare "*" or a list of "*/step", values and
+// ranges with an optional step, values as digits (leading zeros pass, a sign
+// does not) or a field's names in any case. That a range's start is not after
+// its end is checked by the validator alone.
 func cronPattern() string {
 	fields := make([]string, len(cronFields))
 	for i, f := range cronFields {
@@ -316,13 +316,14 @@ func cronPattern() string {
 		for n := f.min; n <= f.max; n++ {
 			vals = append(vals, strconv.Itoa(n))
 		}
-		value := `(\+?0*(` + strings.Join(vals, "|") + `)`
+		value := `(0*(` + strings.Join(vals, "|") + `)`
 		for _, n := range f.names {
 			value += "|" + caseless(n)
 		}
 		value += ")"
-		item := `(\*|` + value + `(-` + value + `)?)(/\+?0*[1-9][0-9]*)?`
-		fields[i] = item + `(,` + item + `)*`
+		step := `/0*[1-9][0-9]*`
+		item := `(\*` + step + `|` + value + `(-` + value + `(` + step + `)?)?)`
+		fields[i] = `(\*|` + item + `(,` + item + `)*)`
 	}
 	// [ \t], not \s: RE2's \s is ASCII and ECMA's is Unicode, and the
 	// validator takes spaces and tabs only (isOddCronSpace).
@@ -360,7 +361,7 @@ func pipelineFileSchema() *jsonschema.Schema {
 		Type: "string", MinLength: ptr(1),
 		Description: "The namespace the tables are written to.",
 	}
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: manual only.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): a bare * or a list of */N, values and ranges with an optional /N, no @shortcuts (both day fields restricted: a day matching either runs); the spaces and tabs around it are dropped. Empty or absent: manual only.")
 	s.Properties["write_disposition"] = &jsonschema.Schema{
 		Type: "string", Enum: enumOf("append", "replace", "merge"),
 		Description: "How a run writes its rows; absent means append, and is stored and read as append.",
@@ -593,7 +594,7 @@ func transformationFileSchema() *jsonschema.Schema {
 		Description: "The dbt project's https:// git URL; empty or absent: the workspace's own transformations repository.",
 	}
 	describe(prop(s, "repo_ref"), "The branch, tag or commit to run; main when empty.")
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: on its trigger or manually.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): a bare * or a list of */N, values and ranges with an optional /N, no @shortcuts (both day fields restricted: a day matching either runs); the spaces and tabs around it are dropped. Empty or absent: on its trigger or manually.")
 	s.Properties["trigger_after_pipeline"] = &jsonschema.Schema{
 		Type: "string", Pattern: `^$|` + labelPattern,
 		Description: "The name of the pipeline whose successful run starts this transformation.",
@@ -622,7 +623,7 @@ func workflowFileSchema() *jsonschema.Schema {
 	s.Required = []string{"steps"}
 	displayNameSchema(prop(s, "display_name"))
 	prop(s, "description").MaxLength = ptr(maxWorkflowDescription)
-	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): *, values, ranges, lists and steps, no @shortcuts; the spaces and tabs around it are dropped. Empty or absent: manual only.")
+	s.Properties["schedule"] = cronSchema("A five-field cron expression (UTC): a bare * or a list of */N, values and ranges with an optional /N, no @shortcuts (both day fields restricted: a day matching either runs); the spaces and tabs around it are dropped. Empty or absent: manual only.")
 	describe(prop(s, "enabled"), "Whether the schedule runs; true when absent.")
 	steps := describe(prop(s, "steps"), "The steps, in order; each runs one pipeline or one transformation, at most once.")
 	steps.Types, steps.Type = nil, "array" // required: null is no steps

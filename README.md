@@ -250,26 +250,24 @@ render. What the schema says:
   them (`repo_ref: "1.0"`). `null` is the same as leaving out an optional
   list or map (not a required one, and not `incremental`, which the worker
   reads as a mapping when it is there). A schedule holds plain spaces and tabs only.
-- **Schedules are five-field cron expressions** (UTC) in all three kinds:
-  `*`, values, ranges, lists and steps, month and weekday names in any case,
-  no `@daily` shortcuts and no seconds field (`ValidateCronSchedule`, the
-  rule the Console's cron editor keeps). The schema carries it as a pattern;
-  a range that runs backwards (`6-2`) is refused by the validator alone. A
-  file the pattern refuses is refused with the validator's reason (an
-  `@daily` with the five-field expression to write instead, `0 0 * * *`),
-  not the pattern's "does not have the expected form" (0.92.0). An
-  API save, an adopted edit, an import and a move are held to it alike.
-  dlt-worker 0.40.0 and later hold every schedule to the same rule (the
-  published pattern), so a file refused for its schedule does not run there
-  either.
+- **Schedules are five-field cron expressions** (UTC) in all three kinds,
+  held to one rule, § "One schedule rule" below: `*`, values, ranges, lists
+  and steps, month and weekday names in any case, no `@daily` shortcuts and
+  no seconds field (`ValidateCronSchedule`). The schema carries it as a
+  pattern; a range that runs backwards (`6-2`) is refused by the validator
+  alone. A file the pattern refuses is refused with the validator's reason
+  (an `@daily` with the five-field expression to write instead, `0 0 * * *`),
+  not the pattern's "does not have the expected form" (0.92.0). An API save,
+  an adopted edit, an import and a move are held to it alike. dlt-worker
+  0.40.0 and later hold every schedule to the same rule (the published
+  pattern), so a file refused for its schedule does not run there either.
   Pipelines' and transformations' schedules were not checked before
   (workflows' always were): a row saved then with a schedule only the
   worker's croniter reads kept running until dlt-worker 0.40.0, which stops
   firing it (pipeline file, transformation or workflow alike); its next save
-  must fix it, a
-  save that only disables it (the MCP `update_pipeline` with `enabled:
-  false`) included. Spaces and tabs around a schedule are trimmed, and a
-  blank one is none.
+  must fix it, a save that only disables it (the MCP `update_pipeline` with
+  `enabled: false`) included. Spaces and tabs around a schedule are trimmed,
+  and a blank one is none.
 - Names are names: `connection:`, `trigger_after_pipeline:` and a workflow
   step name the resource by its name (a lowercase DNS label), never an id or
   a display name. `id:` and `name:` are gone (release B stopped writing them,
@@ -298,6 +296,65 @@ renders passes; a hand-written one that carries an unknown key, `id:`,
 `name:` or a name in another form needs that line changed. The message says
 which (`the file has an id: line …: remove it`, `primary_key is not a
 sql_database setting, and the worker never reads it: remove it`).
+
+### One schedule rule
+
+A schedule has three readers: this service, which checks it when it is saved;
+dlt-worker, which fires it with croniter; and the Console, which previews its
+next runs (`src/lib/cron.ts`) and says it in words. They agree because this
+service refuses, at every save, every form on which they read different
+times; the Console refuses the same forms before it sends a save, and the
+worker holds every schedule to the published pattern rather than to what
+croniter would take. The rule (`ValidateCronSchedule`, `cronPattern`):
+
+- Five fields (minute, hour, day of month, month, day of week), UTC. Each is
+  a bare `*`, or a comma list of items: `*/N`, a value, or a range `a-b` with
+  an optional `/N`. Values are digits (leading zeros are fine: `05`) or, for
+  months and weekdays, the three-letter names in any case of ASCII letters.
+  Fields are separated by spaces and tabs only. Day of week takes
+  `0`-`7`, both `0` and `7` being Sunday, also inside a range (`5-7`).
+- Refused since 0.108.0, because the readers disagree on them:
+  - **a `*` inside a list** (`*,1`): croniter reads the field as `*`, the
+    Console as a restriction, so `0 0 */3 * *,1` fired every third day and
+    previewed as every day. `*` already means every value; write it alone.
+  - **a step after a single value** (`7/2`, `5/10`): croniter ends it at the
+    field's last value, the Console ended a weekday one at 7 (Sunday), so
+    `3/1` was Wednesday to Saturday in one and to Sunday in the other, and
+    croniter fired `7/2` on Tuesday, Thursday, Saturday and Sunday; classic
+    cron does not take the form at all. Write the range: `5-59/10`, `1-6/2`
+    (the refusal suggests the range ending a day of week at 6, which is what
+    croniter fired for `1/2`).
+  - **a signed number** (`+5`, `*/+5`): the Console never took it. Write `5`.
+  - `@daily`-style shortcuts and a seconds field were refused before.
+- **Both day fields restricted** (anything but a bare `*` in each, `*/N`
+  included): a day runs when it matches **either** field. `0 0 1,15 * mon`
+  runs on the 1st, the 15th and every Monday; `0 0 */10 * 1` on the 1st,
+  11th, 21st and 31st and every Monday. croniter (8) and the Console's preview
+  both read it so. When the rule was made their next runs (40 from each of
+  three dates) were compared, as a one-off check, on some 10,000 random
+  schedules of this rule, about 2,000 of them with both day fields
+  restricted, with no difference, while the three forms above accounted for
+  every difference found; the Console's and dlt-worker's cron tests hold one
+  table of next runs that keeps the two together. So it is kept, not
+  refused.
+  It is *not* what Vixie cron does when a day field starts with `*`: that one
+  requires both (crontab.guru describes that reading), so a schedule copied
+  from a system crontab may fire on more days here. The Console says "or"
+  between the two in its sentence, and its next runs show the days.
+- `*/1` is `*` to all three readers, in a day field too (the worker hands
+  croniter `*`: croniter 8 would otherwise count it as a restriction).
+- A range that runs backwards (`6-2`) is refused, by the validator alone (the
+  pattern cannot state it: `definitionSchemaGaps`).
+
+A schedule saved before its form was refused stays stored: reading a row is
+not saving it, so nothing fails to load and nothing is rewritten. The refusal
+applies on its next save, which must fix it (a save that only disables it
+included), as for the display-name rule. Until then the worker does not fire
+it (from the dlt-worker release that vendors this rule's pattern; it logs
+why, and a pipeline file with such a schedule is skipped whole, as any file
+refused for its schedule), MCP `workspace_status` lists it under `attention`
+while it is enabled, and the Console refuses it in the edit form (its
+lists show it as written, with the reason on hover).
 
 ### Pipeline names and the name dlt gets
 

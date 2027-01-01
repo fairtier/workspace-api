@@ -13,7 +13,7 @@
 # and removes them, volumes included.
 set -euo pipefail
 
-IMAGE=${DLT_WORKER_IMAGE:-ghcr.io/fairtier/dlt-worker:0.43.0}
+IMAGE=${DLT_WORKER_IMAGE:-ghcr.io/fairtier/dlt-worker:0.44.1}
 HERE=$(cd "$(dirname "$0")" && pwd)
 DRAFTS=$(cd "${1:-$HERE/../../llm/testdata/transformation_drafts}" && pwd)
 shift || true

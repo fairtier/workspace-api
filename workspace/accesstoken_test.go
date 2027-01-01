@@ -177,6 +177,53 @@ func TestCreateAccessToken_ManageStandsAlone(t *testing.T) {
 	}
 }
 
+// An inspect token carries inspect alone: it is not manage, not an agent's
+// scope, and combines with neither.
+func TestCreateAccessToken_InspectStandsAlone(t *testing.T) {
+	svc, _, _ := newPATService(t)
+	ctx := context.Background()
+	tok, _, err := svc.CreateAccessToken(ctx, patAlice, CreateAccessTokenInput{
+		Name: "terraform plan", Scopes: []string{ScopeWorkspaceInspect, ScopeWorkspaceInspect},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{ScopeWorkspaceInspect}; !slices.Equal(tok.Scopes, want) {
+		t.Errorf("scopes = %v, want %v", tok.Scopes, want)
+	}
+	for _, s := range []string{ScopeWorkspaceRead, ScopeWorkspaceWrite, ScopeWorkspaceManage} {
+		if tok.HasScope(s) {
+			t.Errorf("an inspect token reads as %s", s)
+		}
+	}
+	manage, _, err := svc.CreateAccessToken(ctx, patAlice, CreateAccessTokenInput{Name: "terraform", Scopes: []string{ScopeWorkspaceManage}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manage.HasScope(ScopeWorkspaceInspect) {
+		t.Error("a manage token reads as inspect")
+	}
+	for _, scopes := range [][]string{
+		{ScopeWorkspaceInspect, ScopeWorkspaceManage},
+		{ScopeWorkspaceInspect, ScopeWorkspaceRead},
+		{ScopeWorkspaceInspect, ScopeWorkspaceWrite},
+	} {
+		_, _, err := svc.CreateAccessToken(ctx, patAlice, CreateAccessTokenInput{Name: "x", Scopes: scopes})
+		var invalid *ErrInvalidSourceConfig
+		if !errors.As(err, &invalid) || invalid.Field != "scopes" {
+			t.Errorf("scopes %v: err = %v, want a scopes validation error", scopes, err)
+		}
+	}
+	// The workspace's own tokens follow the same rule.
+	wsTok, _, err := svc.CreateWorkspaceAccessToken(ctx, patAdmin, CreateAccessTokenInput{Name: "ci plan", Scopes: []string{ScopeWorkspaceInspect}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(wsTok.Scopes, []string{ScopeWorkspaceInspect}) {
+		t.Errorf("workspace token scopes = %v", wsTok.Scopes)
+	}
+}
+
 func TestCreateAccessToken_RejectsServiceAccounts(t *testing.T) {
 	svc, _, _ := newPATService(t)
 	_, _, err := svc.CreateAccessToken(context.Background(), "admin/dlt-worker", CreateAccessTokenInput{Name: "n", Scopes: []string{ScopeWorkspaceRead}})

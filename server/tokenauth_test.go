@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	pipelineassistv1 "github.com/fairtier/workspace-api/proto/pipeline_assist/v1"
+	"github.com/fairtier/workspace-api/proto/query/v1/queryv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -396,6 +398,101 @@ func TestAccessTokenRPCs_EveryRPCClassified(t *testing.T) {
 	} {
 		if AccessTokenMayCall(p) {
 			t.Errorf("%s is allowed for a token", p)
+		}
+	}
+}
+
+// An inspect token reads through the API as its owner, and is refused, before
+// any handler runs, on everything that writes, triggers, runs SQL or is off
+// the manage allowlist altogether.
+func TestWorkspaceAuth_InspectTokenOnlyReads(t *testing.T) {
+	env := newTokenAuthEnv(t, true)
+	ctx := context.Background()
+	tok, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceInspect)
+
+	pipelines := pipelinev1connect.NewPipelineServiceClient(env.client, env.url)
+	_, err := pipelines.ListPipelines(ctx, withBearer(&pipelinev1.ListPipelinesRequest{}, secret))
+	wantCode(t, "ListPipelines with an inspect token", err, 0)
+	if env.seen.user != "customer-acme/alice" || env.seen.token == nil || env.seen.token.ID != tok.ID {
+		t.Errorf("handler ran as %q with token %+v, want alice's token %s", env.seen.user, env.seen.token, tok.ID)
+	}
+	repos := boxrepov1connect.NewBoxRepoServiceClient(env.client, env.url)
+	_, err = repos.GetPushMirror(ctx, withBearer(&boxrepov1.GetPushMirrorRequest{Repo: "rill"}, secret))
+	wantCode(t, "GetPushMirror with an inspect token", err, 0)
+	stream, err := notificationv1connect.NewNotificationServiceClient(env.client, env.url).
+		StreamNotifications(ctx, withBearer(&notificationv1.StreamNotificationsRequest{}, secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stream.Receive() {
+	}
+	wantCode(t, "StreamNotifications with an inspect token", stream.Err(), 0)
+	reached := env.seen.calls
+
+	// Writes, triggers and deletes: on the manage allowlist, not inspect's.
+	// The handlers behind them are Unimplemented, so reaching one would
+	// answer UNIMPLEMENTED, not PERMISSION_DENIED.
+	_, err = pipelines.CreatePipeline(ctx, withBearer(&pipelinev1.CreatePipelineRequest{}, secret))
+	wantCode(t, "CreatePipeline", err, connect.CodePermissionDenied)
+	_, err = pipelines.DeletePipeline(ctx, withBearer(&pipelinev1.DeletePipelineRequest{}, secret))
+	wantCode(t, "DeletePipeline", err, connect.CodePermissionDenied)
+	_, err = pipelines.TriggerPipeline(ctx, withBearer(&pipelinev1.TriggerPipelineRequest{}, secret))
+	wantCode(t, "TriggerPipeline", err, connect.CodePermissionDenied)
+	_, err = repos.PutFile(ctx, withBearer(&boxrepov1.PutFileRequest{}, secret))
+	wantCode(t, "PutFile", err, connect.CodePermissionDenied)
+	// Off every token's list.
+	_, err = repos.SetPushMirror(ctx, withBearer(&boxrepov1.SetPushMirrorRequest{Repo: "rill", RemoteUrl: "https://example.test/x.git"}, secret))
+	wantCode(t, "SetPushMirror", err, connect.CodePermissionDenied)
+	_, err = accesstokenv1connect.NewAccessTokenServiceClient(env.client, env.url).
+		CreateAccessToken(ctx, withBearer(&accesstokenv1.CreateAccessTokenRequest{Name: "next", Scopes: []string{workspace.ScopeWorkspaceManage}}, secret))
+	wantCode(t, "CreateAccessToken", err, connect.CodePermissionDenied)
+
+	if env.seen.calls != reached {
+		t.Errorf("a refused inspect call reached a handler (%d calls, want %d)", env.seen.calls, reached)
+	}
+}
+
+// An inspect token may call exactly the reads of the manage allowlist plus
+// the two catalog reads, and the classes hold to the names: a procedure
+// that reads by its name (Get, List, Describe, Stream) is what inspect gets,
+// so a write misfiled as RateRead would show up here.
+func TestAccessTokenInspectRPCs_OnlyReads(t *testing.T) {
+	reads := regexp.MustCompile(`/(Get|List|Describe|Stream)[A-Z][A-Za-z]*$`)
+	for p, class := range accessTokenRPCs {
+		want := class == workspace.RateRead || slices.Contains(accessTokenInspectQueries, p)
+		if got := InspectTokenMayCall(p); got != want {
+			t.Errorf("InspectTokenMayCall(%s) = %v, want %v (class %s)", p, got, want, class)
+		}
+		if InspectTokenMayCall(p) && !reads.MatchString(p) {
+			t.Errorf("%s is on the inspect list but is not named as a read: check its rate class", p)
+		}
+	}
+	for _, p := range []string{
+		queryv1connect.QueryServiceListTablesProcedure,
+		queryv1connect.QueryServiceDescribeTableProcedure,
+		pipelinev1connect.PipelineServiceGetPipelineProcedure,
+		pipelinev1connect.PipelineServiceListPipelinesProcedure,
+	} {
+		if !InspectTokenMayCall(p) {
+			t.Errorf("%s is refused for an inspect token", p)
+		}
+	}
+	for _, p := range []string{
+		queryv1connect.QueryServiceExecuteQueryProcedure,
+		pipelinev1connect.PipelineServiceTestSourceConnectionProcedure,
+		pipelinev1connect.PipelineServiceUpdatePipelineProcedure,
+		boxrepov1connect.BoxRepoServiceSyncPushMirrorProcedure,
+		boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
+		accesstokenv1connect.AccessTokenServiceListAccessTokensProcedure,
+		"/member.v1.MemberService/WhoAmI",
+	} {
+		if InspectTokenMayCall(p) {
+			t.Errorf("%s is allowed for an inspect token", p)
+		}
+	}
+	for p := range accessTokenInspectRPCs {
+		if !AccessTokenMayCall(p) {
+			t.Errorf("%s is on the inspect list but not the manage allowlist", p)
 		}
 	}
 }

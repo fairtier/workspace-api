@@ -257,7 +257,7 @@ looks at what the agent drafted and enables it in the Console.
 *The boundary is the endpoint.* `/mcp` accepts a `workspace:read` or
 `workspace:write` access token, or an OAuth token issued for the MCP
 resource; the ConnectRPC API accepts neither (only a Console sign-in or a
-`workspace:manage` token, see [tokens for the API](#tokens-for-the-api-workspacemanage)).
+`workspace:manage` or `workspace:inspect` token, see [tokens for the API](#tokens-for-the-api-workspacemanage)).
 So the MCP server marks every call it makes as an agent's
 (`workspace.ContextWithAgentCall`, a context value no client can set), and
 the pipeline, workflow and repository services check that mark. A Console
@@ -460,7 +460,7 @@ evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 ### Machine status: read, never act
 
 `machine_status` (and `machine.v1.MachineService/GetMachineStatus`, which the
-Console and a `workspace:manage` token call too) answers the questions an
+Console and a `workspace:manage` or `workspace:inspect` token call too) answers the questions an
 operator used to answer over SSH: did last night's backup run, did
 maintenance, is everything Argo CD manages synced and healthy, which
 workspace-gitops revision is the machine pinned to, is it short of memory or
@@ -606,11 +606,12 @@ issues **access tokens**: `ftw_` followed by 64 hex characters.
 
 - A token acts as the person who created it, within its scopes:
   `workspace:read`, or `workspace:write` (which includes read), for an agent;
-  or `workspace:manage` alone, for a machine.
+  or `workspace:manage` alone, for a machine; or `workspace:inspect` alone,
+  for a machine that only reads (a `terraform plan` on a pull request).
 - It expires: 90 days by default, at most 365.
 - Only its SHA-256 is stored. The token itself is shown once, at creation.
 - Its scope decides where it works. A read or write token is accepted by
-  `/mcp` **only**; a manage token by the ConnectRPC API **only**
+  `/mcp` **only**; a manage or inspect token by the ConnectRPC API **only**
   ([below](#tokens-for-the-api-workspacemanage)). No token can call the API
   that creates and revokes tokens, which keeps requiring a normal sign-in, so
   a leaked token cannot create a successor or revoke anything.
@@ -684,7 +685,8 @@ stays refused until someone adds it. Never on it:
 | `PipelineService.PurgePipeline` | It destroys the run history a delete keeps, and only a workspace administrator may: a person's act. Deleting (archiving) a pipeline is allowed. |
 | `AssistService`, `PipelineAssistService` | They spend inference that the workspace's host may pay for, and a machine has no use for a draft. |
 
-A read or write token on the API gets `PERMISSION_DENIED` too, and any token
+A read or write token on the API gets `PERMISSION_DENIED` too (an inspect
+token is the API's read-only one, [below](#tokens-that-only-read-workspaceinspect)), and any token
 is `UNAUTHENTICATED` while the token service is off (neither
 `ACCESS_TOKENS_ENABLED` nor `MCP_ENABLED`). The plain-HTTP endpoints
 (file upload, the Google consent start) accept a sign-in only. A manage token
@@ -700,6 +702,45 @@ owner's own sign-in that lasts for months.
 What a manage token changes is recorded as its owner's work, as the Console's
 writes are; nothing yet names the token in a commit, and its `last_used_at` is
 the only trace of which token it was.
+
+### Tokens that only read (`workspace:inspect`)
+
+A job that only looks (`terraform plan` or `tofu plan` on a pull request,
+a refresh, an `import`, the Terraform provider's zero-diff check, a monitor)
+should not hold a credential that can delete. `workspace:inspect` is the
+read-only half of manage: create the token with
+`"scopes": ["workspace:inspect"]`, and use it exactly like a manage token, as
+the bearer on the ConnectRPC API.
+
+- **What it may call:** every read on the manage allowlist (its `RateRead`
+  entries: the `Get*`, `List*` and `Stream*` RPCs of pipelines,
+  transformations, workflows, connections, warehouses, snapshots,
+  notifications, repository files, the push mirror and OAuth client
+  settings, dashboards' change status, the audit trail and the machine's
+  status), plus `QueryService.ListTables` and `QueryService.DescribeTable`,
+  which read the catalog and spend the query budget. It is derived from the
+  manage allowlist by class (`server.accessTokenInspectRPCs`), so a read
+  added there is an inspect token's too and nothing else ever is.
+- **What it may not:** anything that writes, deletes, triggers or tests
+  (`Create*`, `Update*`, `Delete*`, `Trigger*`, `Set*Enabled`, `PutFile`,
+  `MarkRead`, `TestSourceConnection`, `SyncPushMirror`, …), and
+  `QueryService.ExecuteQuery`, whose SQL is read-write. Those answer
+  `PERMISSION_DENIED` before any handler runs; so does everything a manage
+  token is refused ([above](#tokens-for-the-api-workspacemanage)).
+- **It stands alone.** It combines with no other scope: not with
+  `workspace:manage` (an API token is read-only or it is not), and not with
+  the agent scopes. `/mcp` refuses it with `401` like a manage token:
+  read-only does not make it an agent's credential, and an agent reads with
+  `workspace:read`.
+- Everything else is a manage token's rule: it acts as its owner (or as
+  itself, when [the workspace owns it](#tokens-the-workspace-owns)), its owner
+  must still be a member, it spends the same [rate budgets](#rate-limits),
+  and its calls are in the audit trail under the token.
+
+Both kinds can be created by a person or owned by the workspace; the Console
+offers both on the AI agents page. Reading is not harmless: an inspect token
+reads every definition the Console shows (never a stored credential, which no
+read returns), so treat it as a long-lived read credential.
 
 ### Access tokens without MCP
 
@@ -1096,7 +1137,8 @@ disabled person. That is the only Casdoor version it was tried with.
 ## Rate limits
 
 Every call an agent's or a machine's credential makes spends a budget: each
-MCP tool call, and each ConnectRPC call with a `workspace:manage` token. A
+MCP tool call, and each ConnectRPC call with a `workspace:manage` or
+`workspace:inspect` token. A
 person signed in to the Console is never limited. The budgets are token
 buckets, one per credential and **class**:
 

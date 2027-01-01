@@ -33,7 +33,8 @@ services that run against a single data workspace:
   [docs/mcp.md](./docs/mcp.md).
 - **Access tokens** — the same tokens, with the `workspace:manage` scope, let
   a script, CI or an IaC tool (the Terraform provider) call the ConnectRPC
-  API. A switch of their own (`ACCESS_TOKENS_ENABLED`), so a workspace
+  API; with `workspace:inspect`, its read-only half, they only read (a
+  `terraform plan` on a pull request). A switch of their own (`ACCESS_TOKENS_ENABLED`), so a workspace
   without MCP has them too; MCP turns them on as well, since `/mcp`
   authenticates with them. Off by default; see
   [docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp).
@@ -138,7 +139,7 @@ HTTP under their own `FILEDROP_MAX_BYTES`.
 | `INTERNAL_PORT` | | Port for the worker-facing API. Defaults to `8081`. |
 | `INTERNAL_WORKER_APP` | | The Casdoor application of the pipeline worker: the only one whose tokens the worker-facing API accepts on every procedure (the maintenance job's, below, gets its run report alone). Defaults to `dlt-worker`. Every application of the workspace's Casdoor can get a token its issuer signs, data-platform users handed out for your own dbt or Rill included, and the worker-facing API serves pipeline and git credentials. |
 | `INTERNAL_MAINTENANCE_APP` | | The Casdoor application of the nightly iceberg-maintenance job: its tokens are accepted on the internal port for `machine.v1.MaintenanceReportService/ReportMaintenanceRun` only, and that procedure is its alone. Defaults to `iceberg-maintenance`; must differ from `INTERNAL_WORKER_APP`, or the service does not start. Since 0.89.0 the worker's application may no longer send the report (`PERMISSION_DENIED`; 0.75.0–0.88.x took it and logged "deprecated: the maintenance run report was sent with the worker's Casdoor application"). So a job that reports with the worker's client — iceberg-maintenance 0.14.0 or later (the first that reports) under a GitOps tree before workspace-gitops `97499a6` (PR #127), whose CronJob gives it `dlt-worker-oidc` — has its reports refused (they wait in the job's outbox and are retried with each run); its catalog work is unaffected. Move the job to its own client (the tree from `97499a6` on reads `iceberg-maintenance-oidc`) before upgrading. Images before 0.14.0 send no report. |
-| `ACCESS_TOKENS_ENABLED` | | `true` serves the access-token API (`access_token.v1.AccessTokenService`) and lets the ConnectRPC API accept `workspace:manage` access tokens, for scripts, CI and the Terraform provider, with or without MCP ([docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp)). The bootstrap document says so in `capabilities.access_tokens`. Off by default; `MCP_ENABLED=true` turns it on whatever this says. Since 0.89.0. While it is served, the workspace's bell reminds everyone 14 and 3 days before a workspace-owned token expires ([docs/mcp.md](./docs/mcp.md#tokens-the-workspace-owns)); `TOKEN_EXPIRY_REMINDER_INTERVAL` (default `1h`) sets how often that is checked. |
+| `ACCESS_TOKENS_ENABLED` | | `true` serves the access-token API (`access_token.v1.AccessTokenService`) and lets the ConnectRPC API accept `workspace:manage` and `workspace:inspect` access tokens, for scripts, CI and the Terraform provider, with or without MCP ([docs/mcp.md](./docs/mcp.md#access-tokens-without-mcp)). The bootstrap document says so in `capabilities.access_tokens`. Off by default; `MCP_ENABLED=true` turns it on whatever this says. Since 0.89.0. While it is served, the workspace's bell reminds everyone 14 and 3 days before a workspace-owned token expires ([docs/mcp.md](./docs/mcp.md#tokens-the-workspace-owns)); `TOKEN_EXPIRY_REMINDER_INTERVAL` (default `1h`) sets how often that is checked. |
 | `MCP_ENABLED` | | `true` serves the MCP endpoint at `/mcp`, and with it the access-token API it authenticates with (as `ACCESS_TOKENS_ENABLED=true`). Off by default — read the threat model in [docs/mcp.md](./docs/mcp.md) first. |
 | `WORKSPACE_API_URL` | | This API's public base URL, from which the MCP resource identifier (`<url>/mcp`) is derived. Defaults to `https://api.<WORKSPACE_CUSTOMER_DOMAIN>`. |
 | `MCP_OAUTH_ALLOWED_CLIENTS` | | The OAuth client IDs whose tokens `/mcp` accepts (the token's `azp`), e.g. `https://claude.ai/oauth/mcp-oauth-client-metadata` for the claude.ai client registered on the workspace's Casdoor. Required for OAuth sign-in. |
@@ -1517,7 +1518,7 @@ and checks that none of it lands in the trail.
 Who sees what: a workspace administrator (Casdoor's `isAdmin`) sees every
 event. Any other member sees the `change` and `system` events and their own,
 the events of their tokens included; an access token with `workspace:manage`
-sees the `change` and `system` events and its own. `list_changes` lists
+or `workspace:inspect` sees the `change` and `system` events and its own. `list_changes` lists
 `change` and `system` events only.
 
 **What it does not cover.** The guarantee is about changes made through

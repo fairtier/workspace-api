@@ -1338,7 +1338,11 @@ directory DuckDB still admits is its own spill directory (DuckFlight's
 README, "Known gaps"). In `guard_only` mode a name like `data.csv` therefore
 reaches the engine unchecked; the locked main instance refuses the file
 there too, and only a DuckFlight with `UNRESTRICTED_ENGINE`, with
-`MCP_REQUIRE_READONLY_ENGINE=false` on this side, would read it. What a read-only session can
+`MCP_REQUIRE_READONLY_ENGINE=false` on this side, would read it. The same
+guard classifies Console statements for the audit trail (a statement it
+passes is not recorded), so a Console `SELECT * FROM data.csv` is not
+recorded either: the locked main instance refuses the file, and on an
+`UNRESTRICTED_ENGINE` the Console reads files by design. What a read-only session can
 still do is read every table — the same as the person's Console — and
 consume resources up to DuckFlight's limits; see DuckFlight's README,
 "Read-only sessions" and "Security".

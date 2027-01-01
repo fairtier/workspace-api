@@ -163,6 +163,14 @@ func checkToken(toks []token, i int) error {
 // check resolves such a name on the instance the statement runs on and
 // refuses it only when it names no table (DuckFlight 0.6.6), and both its
 // instances refuse local files below that.
+//
+// This guard has a second user: the audit trail's classifier
+// (IsReadOnlySQL in cmd/workspace_api), which does not record a Console
+// statement that passes it. A Console `SELECT * FROM data.csv` therefore goes
+// unrecorded like any other read. It runs on DuckFlight's main instance,
+// which has no read-only check but refuses local files since 0.6.0; only a
+// DuckFlight with UNRESTRICTED_ENGINE would read the file, unrecorded, and
+// that instance reads any file a read-write client names anyway.
 func checkTableReferences(toks []token) error {
 	clauses := []string{""} // one entry per parenthesis depth
 	for i := range toks {

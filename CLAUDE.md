@@ -110,8 +110,9 @@ ConnectRPC services only (`server.NewWorkspaceAuthInterceptor`). What a manage t
 token gets only what an IaC plan reads: Get/List of pipelines,
 transformations, workflows, connections and warehouses, plus
 `ListTables`/`DescribeTable` (package `inspectscope`, its own allowlist and
-a leaf importing only the standard library, which depguard keeps so, because
-clients such as the Terraform provider's fake server import it; every read on the manage list must be on it or on
+a leaf importing only the standard library, kept so by depguard because
+clients such as the Terraform provider's fake import it; every read on the
+manage list must be on it or on
 `accessTokenInspectRefused`, which `TestAccessTokenInspectRPCs_EveryReadDecided`
 enforces). `DescribeTable` describes only a table the catalog lists, by its
 full name, never a replacement-scanned file path. The allowlist must never hold

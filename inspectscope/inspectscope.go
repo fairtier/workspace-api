@@ -5,7 +5,7 @@
 // open one.
 //
 // The server enforces this list (server.InspectTokenMayCall). It is a package
-// of its own, importing nothing, so that a client or a test double can follow
+// of its own, importing only the standard library, so that a client or a test double can follow
 // the server's list from the released module instead of a copy.
 package inspectscope
 

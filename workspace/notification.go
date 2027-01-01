@@ -33,6 +33,10 @@ type Notification struct {
 type NotificationRepository interface {
 	// CreateNotification inserts n, populating n.ID and n.CreatedAt.
 	CreateNotification(ctx context.Context, n *Notification) error
+	// CreateNotificationOnce inserts n under the id the caller set in n.ID,
+	// populating n.CreatedAt, unless a notification with that id exists;
+	// created reports whether this call inserted it.
+	CreateNotificationOnce(ctx context.Context, n *Notification) (created bool, err error)
 	// ListNotifications returns the tenant's notifications, newest first, capped at limit.
 	ListNotifications(ctx context.Context, customerSlug string, limit int) ([]Notification, error)
 	// UnreadCount returns the number of unread notifications for the tenant.
@@ -226,6 +230,32 @@ func (s *NotificationService) Notify(ctx context.Context, n Notification) error 
 	if err := s.Notifications.CreateNotification(ctx, &n); err != nil {
 		return fmt.Errorf("create notification: %w", err)
 	}
+	return s.deliver(ctx, n)
+}
+
+// NotifyOnce is Notify for a notification whose id the caller chose (n.ID,
+// a UUID): it is persisted and pushed only if no notification with that id
+// exists yet, so a producer that may run again (a periodic check, a second
+// replica) raises it exactly once. raised reports whether this call did.
+func (s *NotificationService) NotifyOnce(ctx context.Context, n Notification) (bool, error) {
+	if n.ID == "" {
+		return false, errors.New("notify once: no notification id")
+	}
+	if n.Type == "" {
+		n.Type = "info"
+	}
+	created, err := s.Notifications.CreateNotificationOnce(ctx, &n)
+	if err != nil {
+		return false, fmt.Errorf("create notification: %w", err)
+	}
+	if !created {
+		return false, nil
+	}
+	return true, s.deliver(ctx, n)
+}
+
+// deliver counts a persisted notification and pushes it live.
+func (s *NotificationService) deliver(ctx context.Context, n Notification) error {
 	// Counted on persistence, not on delivery: the row is what the bell shows,
 	// and the live push is a best-effort optimisation on top of it.
 	notificationsPublished.Add(ctx, 1, metric.WithAttributes(attrNotificationTyp.String(n.Type)))

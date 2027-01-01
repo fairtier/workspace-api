@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/fairtier/workspace-api/workspace"
@@ -18,6 +20,23 @@ func (r *Repository) CreateNotification(ctx context.Context, n *workspace.Notifi
 		return fmt.Errorf("postgres: create notification: %w", err)
 	}
 	return nil
+}
+
+func (r *Repository) CreateNotificationOnce(ctx context.Context, n *workspace.Notification) (bool, error) {
+	err := r.DB.QueryRowContext(ctx,
+		`INSERT INTO notifications (id, customer_slug, type, title, body, link, read)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (id) DO NOTHING
+		 RETURNING created_at`,
+		n.ID, n.CustomerSlug, n.Type, n.Title, n.Body, n.Link, n.Read,
+	).Scan(&n.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("postgres: create notification once: %w", err)
+	}
+	return true, nil
 }
 
 func (r *Repository) ListNotifications(ctx context.Context, customerSlug string, limit int) ([]workspace.Notification, error) {

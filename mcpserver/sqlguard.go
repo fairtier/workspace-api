@@ -14,10 +14,10 @@ import (
 // It is defence in depth, NOT a security boundary. It works on tokens, not on
 // DuckDB's grammar, so it is conservative where it cannot be sure (a column
 // literally named "load" must be double-quoted), and a construct it does not
-// know about may still get through. The engine it guards does not restrict
-// itself: DuckFlight leaves enable_external_access on and attaches the
-// Iceberg catalog read-write under a credential that can write. The real fix
-// is a read-only DuckFlight session for this caller (see docs/mcp.md).
+// know about may still get through. The boundary is the engine when
+// DuckFlight gives this caller a read-only session (agent_sql "engine"); in
+// "guard_only" mode this guard is the only layer (docs/mcp.md, "Read-only
+// SQL").
 func CheckReadOnlySQL(sql string) error {
 	toks, err := lexSQL(sql)
 	if err != nil {
@@ -148,41 +148,165 @@ func checkToken(toks []token, i int) error {
 	return nil
 }
 
-// checkTableReferences refuses a string literal — or a quoted name that looks
-// like a path — in a table position: DuckDB scans `FROM 'file.csv'`,
-// `FROM 's3://bucket/x.parquet'` and `SUMMARIZE 'https://…'` as files.
+// checkTableReferences refuses a file in a table position: a string literal,
+// or a quoted name that looks like a path (DuckDB scans `FROM 'file.csv'`,
+// `FROM 's3://bucket/x.parquet'` and `SUMMARIZE 'https://…'` as files), in
+// any part of a qualified name (`dir."f.csv"`), and a qualified name that
+// DuckDB joins into a file name when no table of that name binds: `FROM
+// data.csv` is schema "data", table "csv" and reads ./data.csv.
 func checkTableReferences(toks []token) error {
 	clauses := []string{""} // one entry per parenthesis depth
-	for i, t := range toks {
-		clauses = trackClause(clauses, t)
-		if !pathLike(t) || i == 0 {
+	for i := range toks {
+		clauses = trackClause(clauses, toks, i)
+		if i == 0 || !inTablePosition(toks, i, clauses) {
 			continue
 		}
-		prev := toks[i-1]
-		inFromList := prev.isPunct(",") && clauses[len(clauses)-1] == "FROM"
-		if (prev.kind == tokIdent && in(tableKeywords, prev.text)) || inFromList {
-			return reject("reading files or URLs is not allowed: query tables through the catalog")
+		if err := checkTableReference(toks, i); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func trackClause(clauses []string, t token) []string {
+// callClause marks a parenthesis depth opened by one of the SQL-standard
+// special forms whose arguments take a FROM keyword (`EXTRACT(year FROM ts)`,
+// `TRIM(BOTH FROM s)`): there FROM names a column, not a table, until a
+// SELECT starts a subquery. It is an allowlist on purpose: a "(" after any
+// other word keeps the ordinary clause tracking, so a word this guard does
+// not know (`AS MATERIALIZED (FROM …)`) cannot hide a query from it.
+const callClause = "CALL"
+
+// fromArgumentForms are the functions whose arguments use FROM as a keyword.
+var fromArgumentForms = setOf("EXTRACT", "TRIM", "SUBSTRING", "OVERLAY", "POSITION")
+
+// inTablePosition reports whether toks[i] names a table: it follows a table
+// keyword, a comma in a FROM list, or a "(" opened in a FROM clause
+// (`FROM ('x.csv' CROSS JOIN t)`). The FROM among a special form's arguments
+// (callClause) and the FROM of IS [NOT] DISTINCT FROM are not table keywords.
+func inTablePosition(toks []token, i int, clauses []string) bool {
+	prev, clause := toks[i-1], clauses[len(clauses)-1]
+	switch {
+	case prev.kind == tokIdent && in(tableKeywords, prev.text):
+		if prev.text != "FROM" {
+			return true
+		}
+		if i >= 2 && toks[i-2].kind == tokIdent && toks[i-2].text == "DISTINCT" {
+			return false
+		}
+		// FROM right after the form's "(" is a FROM-first subquery.
+		return clause != callClause || toks[i-2].isPunct("(")
+	case prev.isPunct(","):
+		return clause == "FROM"
+	case prev.isPunct("("):
+		return clause == "FROM"
+	}
+	return false
+}
+
+// checkTableReference checks the table reference starting at toks[i].
+func checkTableReference(toks []token, i int) error {
+	const noFiles = "reading files or URLs is not allowed: query tables through the catalog"
+	if toks[i].kind == tokString {
+		return reject(noFiles)
+	}
+	parts := qualifiedName(toks, i)
+	for _, p := range parts {
+		if pathLike(p) {
+			return reject(noFiles)
+		}
+	}
+	if namesFile(parts) {
+		return reject("reading files is not allowed: a qualified name ending in a file type (csv, parquet, json, …) is read as a file; query tables through the catalog")
+	}
+	return nil
+}
+
+// qualifiedName returns the parts of the dotted name starting at toks[i]
+// (`lake.ns.t` is three), or none when no name starts there.
+func qualifiedName(toks []token, i int) []token {
+	var parts []token
+	for j := i; j < len(toks) && toks[j].isName(); j += 2 {
+		parts = append(parts, toks[j])
+		if j+2 >= len(toks) || !toks[j+1].isPunct(".") {
+			break
+		}
+	}
+	return parts
+}
+
+// namesFile reports whether DuckDB would read a qualified table name as a
+// file when no table of that name binds: it joins the parts with "." and
+// picks a reader by the file type at the end (the last part, or the one
+// before a compression suffix: `f.csv.gz`). A single part needs a "." to be
+// a file name, which pathLike already refuses. The lists are a superset of
+// what DuckDB 2.0.1 matches (it strips only .gz and .zst). The price: a real table named
+// like a file type (table "json" in namespace "raw") cannot be queried by its
+// qualified name, quoted or not. DuckFlight's read-only parser check refuses
+// the same names, and its engine refuses local files below both.
+func namesFile(parts []token) bool {
+	if len(parts) < 2 {
+		return false
+	}
+	last := strings.ToLower(parts[len(parts)-1].text)
+	if in(compressionSuffixes, last) && len(parts) > 2 {
+		last = strings.ToLower(parts[len(parts)-2].text)
+	}
+	return in(fileSuffixes, last) || in(compressionSuffixes, last)
+}
+
+// fileSuffixes are the file types a DuckDB replacement scan reads, built in
+// or by an extension (DuckDB 2.0.1); review them with forbiddenFunctions on
+// a DuckDB upgrade of the engine.
+var fileSuffixes = setOf(
+	"csv", "tsv", "parquet", "json", "jsonl", "ndjson", "geojson",
+	"avro", "arrow", "ipc", "feather", "xlsx", "xls",
+	"duckdb", "ddb", "db", "sqlite", "sqlite3",
+	"shp", "gpkg", "fgb", "kml", "gml", "orc", "vortex", "lance", "txt",
+)
+
+// compressionSuffixes wrap a file type (`f.csv.gz`).
+var compressionSuffixes = setOf("gz", "gzip", "zst", "zstd", "bz2", "xz", "lz4", "snappy")
+
+func trackClause(clauses []string, toks []token, i int) []string {
+	t := toks[i]
+	cur := &clauses[len(clauses)-1]
 	switch {
 	case t.isPunct("("):
-		return append(clauses, "")
+		return append(clauses, openedClause(toks, i, *cur))
 	case t.isPunct(")"):
 		if len(clauses) > 1 {
 			return clauses[:len(clauses)-1]
 		}
 	case t.kind == tokIdent && in(clauseKeywords, t.text):
+		if *cur == callClause && t.text != "SELECT" {
+			break // an argument's keyword: EXTRACT(x FROM y), ORDER BY in an aggregate
+		}
 		c := t.text
 		if c == "JOIN" {
 			c = "FROM"
 		}
-		clauses[len(clauses)-1] = c
+		*cur = c
 	}
 	return clauses
+}
+
+// openedClause is the clause a "(" at toks[i] starts in, inside cur.
+func openedClause(toks []token, i int, cur string) string {
+	switch {
+	case i > 0 && opensCall(toks[i-1]):
+		return callClause
+	case cur == "FROM":
+		// A table expression, `FROM (a CROSS JOIN b)`, until a SELECT makes
+		// it a subquery.
+		return "FROM"
+	}
+	return ""
+}
+
+// opensCall reports whether a "(" after prev starts the arguments of a
+// form in fromArgumentForms.
+func opensCall(prev token) bool {
+	return prev.kind == tokIdent && in(fromArgumentForms, prev.text)
 }
 
 // pathLike reports whether a token in a table position would be read as a

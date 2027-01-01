@@ -43,6 +43,25 @@ func TestCheckReadOnlySQL_Allows(t *testing.T) {
 		"SELECT CASE WHEN x THEN 1 ELSE 0 END FROM lake.s.t",
 		"SELECT $1",
 		"SELECT * FROM lake.s.\"Order Lines\"",
+		// Names like a file type are fine where DuckDB does not make a path
+		// of them: one part, a namespace, a column.
+		"SELECT * FROM csv",
+		"SELECT * FROM lake.db.orders",
+		"SELECT t.csv FROM lake.s.t",
+		"SELECT * FROM lake.s.t AS json",
+		"SELECT * FROM information_schema.tables",
+		"SELECT * FROM sales.orders",
+		// FROM as an argument's keyword or in IS DISTINCT FROM names a
+		// column, not a table.
+		"SELECT TRIM(BOTH FROM d.json) FROM lake.s.d",
+		"SELECT EXTRACT(year FROM e.db) FROM lake.s.e",
+		"SELECT substring(x FROM 2) FROM lake.s.t",
+		"SELECT * FROM lake.s.a WHERE a.x IS DISTINCT FROM a.csv",
+		"SELECT * FROM lake.s.a WHERE a.x IS NOT DISTINCT FROM a.csv",
+		"SELECT * FROM (SELECT 1 AS a) sub",
+		"SELECT * FROM (lake.s.a CROSS JOIN lake.s.b)",
+		"SELECT * FROM lake.s.t AS x (a, b)",
+		"SELECT * FROM lake.s.a JOIN lake.s.b USING (id)",
 	}
 	for _, sql := range allowed {
 		if err := CheckReadOnlySQL(sql); err != nil {
@@ -127,6 +146,45 @@ func TestCheckReadOnlySQL_Rejects(t *testing.T) {
 		{"quoted path in from", `SELECT * FROM "data.csv"`},
 		{"dollar-quoted path", "SELECT * FROM $$/etc/passwd$$"},
 		{"escape-string path", `SELECT * FROM E'/etc/passwd'`},
+		// DuckDB joins a qualified name that binds to no table into a path:
+		// `data.csv` is schema "data", table "csv", and reads ./data.csv.
+		{"dotted file name", "SELECT * FROM data.csv"},
+		{"dotted file name, from-first", "FROM data.parquet"},
+		{"dotted file name, quoted parts", `SELECT * FROM "data"."csv"`},
+		{"dotted file name, spaced", "SELECT * FROM data . csv"},
+		{"dotted file name, three parts", "SELECT * FROM a.b.json"},
+		{"dotted file name, compressed", "SELECT * FROM f.csv.gz"},
+		{"dotted file name, upper case", "SELECT * FROM DATA.CSV"},
+		{"dotted database file", "SELECT * FROM x.duckdb"},
+		{"dotted file name in join", "SELECT * FROM lake.s.t JOIN data.csv USING (id)"},
+		{"dotted file name as second table", "SELECT * FROM lake.s.t, data.csv"},
+		{"dotted file name in subquery", "SELECT * FROM (SELECT * FROM data.csv)"},
+		{"describe dotted file name", "DESCRIBE data.csv"},
+		{"summarize dotted file name", "SUMMARIZE data.csv"},
+		{"quoted part with a dot", `SELECT * FROM dir."f.csv"`},
+		{"quoted part with a slash", `SELECT * FROM lake."a/b"`},
+		{"path in a middle part of a long name", `FROM a."csv?".b.c`},
+		// A "(" in a FROM clause opens a table expression.
+		{"file literal in a parenthesised join", "SELECT * FROM ('/etc/x.json' CROSS JOIN lake.s.t)"},
+		{"quoted path in a parenthesised join", `SELECT * FROM ("/etc/x.json" CROSS JOIN lake.s.t)`},
+		{"dotted file name in a parenthesised join", "SELECT * FROM (data.csv CROSS JOIN lake.s.t)"},
+		{"dotted file name in a nested parenthesised join", "SELECT * FROM ((data.csv CROSS JOIN lake.s.t))"},
+		// A subquery inside a call is still a subquery.
+		{"file in a subquery in a call", "SELECT coalesce((SELECT a FROM data.csv), 1)"},
+		{"file in an array subquery", "SELECT ARRAY(SELECT a FROM data.csv)"},
+		{"file in a from-first subquery in a call", "SELECT f(FROM data.csv)"},
+		{"file in a from-first subquery in extract", "SELECT EXTRACT(FROM data.csv)"},
+		{"file in a select inside a call", "SELECT f(SELECT a FROM data.csv)"},
+		// A "(" after a word the guard does not know is not a call.
+		{"materialized cte, second table", "WITH x AS MATERIALIZED (FROM (SELECT 1 z), '/etc/x.json') SELECT * FROM x"},
+		{"materialized cte, parenthesised join", "WITH x AS MATERIALIZED (FROM ('s3://b/x.parquet' CROSS JOIN lake.s.t)) SELECT * FROM x"},
+		{"materialized cte, nested with", "WITH x AS MATERIALIZED (WITH y AS (SELECT 1) FROM '/etc/x.json') SELECT * FROM x"},
+		{"not materialized cte, dotted file", "WITH x AS NOT MATERIALIZED (FROM (SELECT 1 z), data.csv) SELECT * FROM x"},
+		{"subquery after between", "SELECT 1 WHERE 1 BETWEEN (WITH y AS (SELECT 1) FROM '/etc/x.json') AND 5"},
+		{"subquery after like", "SELECT 1 WHERE 'x' LIKE (WITH y AS (SELECT 1) FROM data.csv)"},
+		{"subquery in count distinct", "SELECT count(DISTINCT (WITH y AS (SELECT 1) FROM 's3://b/x.parquet'))"},
+		{"subquery inside extract", "SELECT EXTRACT(year FROM (FROM data.csv))"},
+		{"subquery inside trim", "SELECT TRIM(BOTH FROM (SELECT a FROM lake.s.t, data.csv))"},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {

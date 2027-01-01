@@ -310,7 +310,8 @@ croniter would take. The rule (`ValidateCronSchedule`, `cronPattern`):
 - Five fields (minute, hour, day of month, month, day of week), UTC. Each is
   a bare `*`, or a comma list of items: `*/N`, a value, or a range `a-b` with
   an optional `/N`. Values are digits (leading zeros are fine: `05`) or, for
-  months and weekdays, the three-letter names in any case. Day of week takes
+  months and weekdays, the three-letter names in any case of ASCII letters.
+  Fields are separated by spaces and tabs only. Day of week takes
   `0`-`7`, both `0` and `7` being Sunday, also inside a range (`5-7`).
 - Refused since 0.108.0, because the readers disagree on them:
   - **a `*` inside a list** (`*,1`): croniter reads the field as `*`, the
@@ -318,18 +319,24 @@ croniter would take. The rule (`ValidateCronSchedule`, `cronPattern`):
     previewed as every day. `*` already means every value; write it alone.
   - **a step after a single value** (`7/2`, `5/10`): croniter ends it at the
     field's last value, the Console ended a weekday one at 7 (Sunday), so
-    `3/1` was Wednesday to Saturday in one and to Sunday in the other; classic
-    cron does not take the form at all. Write the range: `5-59/10`.
+    `3/1` was Wednesday to Saturday in one and to Sunday in the other, and
+    croniter fired `7/2` on Tuesday, Thursday, Saturday and Sunday; classic
+    cron does not take the form at all. Write the range: `5-59/10`, `1-6/2`
+    (the refusal suggests the range ending a day of week at 6, which is what
+    croniter fired for `1/2`).
   - **a signed number** (`+5`, `*/+5`): the Console never took it. Write `5`.
   - `@daily`-style shortcuts and a seconds field were refused before.
 - **Both day fields restricted** (anything but a bare `*` in each, `*/N`
   included): a day runs when it matches **either** field. `0 0 1,15 * mon`
   runs on the 1st, the 15th and every Monday; `0 0 */10 * 1` on the 1st,
   11th, 21st and 31st and every Monday. croniter (8) and the Console's preview
-  both read it so: their next runs (40 from each of three dates) were
-  compared on some 10,000 random schedules of this rule, about 2,000 of them
-  with both day fields restricted, with no difference, while the three forms
-  above accounted for every difference found. So it is kept, not refused.
+  both read it so. When the rule was made their next runs (40 from each of
+  three dates) were compared, as a one-off check, on some 10,000 random
+  schedules of this rule, about 2,000 of them with both day fields
+  restricted, with no difference, while the three forms above accounted for
+  every difference found; the Console's and dlt-worker's cron tests hold one
+  table of next runs that keeps the two together. So it is kept, not
+  refused.
   It is *not* what Vixie cron does when a day field starts with `*`: that one
   requires both (crontab.guru describes that reading), so a schedule copied
   from a system crontab may fire on more days here. The Console says "or"
@@ -346,7 +353,8 @@ included), as for the display-name rule. Until then the worker does not fire
 it (from the dlt-worker release that vendors this rule's pattern; it logs
 why, and a pipeline file with such a schedule is skipped whole, as any file
 refused for its schedule), MCP `workspace_status` lists it under `attention`
-while it is enabled, and the Console shows the schedule as not valid.
+while it is enabled, and the Console refuses it in the edit form (its
+lists show it as written, with the reason on hover).
 
 ### Pipeline names and the name dlt gets
 

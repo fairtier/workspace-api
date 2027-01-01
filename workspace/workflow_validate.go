@@ -373,7 +373,7 @@ func (f cronField) validate(part string) error {
 		if item == "*" && len(items) > 1 {
 			return errors.New("* already means every value, so it stands alone: write * or drop it from the list")
 		}
-		if err := f.validateItem(strings.ToLower(item)); err != nil {
+		if err := f.validateItem(asciiLower(item)); err != nil {
 			return err
 		}
 	}
@@ -409,7 +409,7 @@ func (f cronField) validateItem(item string) error {
 	}
 	if !isRange {
 		if hasStep {
-			return fmt.Errorf("a step follows * or a range, not a single value: write %s-%d/%s", lo, f.max, step)
+			return f.valueStepError(lo, a, step)
 		}
 		return nil
 	}
@@ -421,6 +421,33 @@ func (f cronField) validateItem(item string) error {
 		return errors.New("range start is after its end")
 	}
 	return nil
+}
+
+// valueStepError says what to write for "a/step". The worker and the
+// Console read the form as different days of the week, so the range it
+// suggests is the one classic cron would mean, ending a day of week at 6
+// (Saturday): "1/2" was Monday, Wednesday and Friday to croniter.
+func (f cronField) valueStepError(lo string, a int, step string) error {
+	last := f.max
+	if f.name == "day of week" {
+		last = 6
+	}
+	if a >= last {
+		return errors.New("a step follows * or a range, not a single value (the worker and the Console read this one as different days): write the values as a list")
+	}
+	return fmt.Errorf("a step follows * or a range, not a single value: write %s-%d/%s", lo, last, step)
+}
+
+// asciiLower lowers A-Z only: strings.ToLower also maps letters such as "İ"
+// to ASCII ones, which the published pattern, the worker and the Console
+// refuse ("FRİ" is not "fri" to them).
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s)
 }
 
 // plainNumber reads s as digits only: strconv.Atoi also takes a sign, which

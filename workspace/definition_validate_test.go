@@ -65,6 +65,7 @@ func TestCronPattern_AgreesWithTheValidator(t *testing.T) {
 		"*/20,5 0 1 * *", "0 0 1,15 * mon", "0 0 */10 * 1-7/2", "0 0 * * 5-7", "0 0 1-31/02 * *",
 		"0 0 */3 * *,1", "* * *,1 * *", "*,*/5 * * * *", "0 0 * * 7/2", "5/10 * * * *", "jan/2 * * * *",
 		"+5 * * * *", "*/+5 * * * *", "0 0 1-+3 * *", "*/0 * * * *", "-1 * * * *", "0 0 * * 8",
+		"0 0 * * FRİ", "0 0 * * FRI", "0 0 * * 1/2",
 	} {
 		if got, want := re.MatchString(s), ValidateCronSchedule(trimSchedule(s)) == nil; got != want {
 			t.Errorf("%q: pattern takes it = %v, validator takes it = %v", s, got, want)

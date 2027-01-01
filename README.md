@@ -884,11 +884,20 @@ mark-all leaves it unread. A call made with an access token, a person's own or
 the workspace's, or through MCP (`list_notifications`) sees the members' ones
 only, whoever owns the token: a token has no role. While Casdoor cannot be
 asked (`ROLE_UNKNOWN`), an administrator sees the members' ones only, until it
-answers. A stream open when its administrator is demoted stops carrying the
-administrators' notifications (asked again per notification, through the
-directory's 30-second cache). The read state stays the workspace's: one
+answers; the live stream asks again for each administrators' notification
+(through the directory's 30-second cache), so a stream opened during an
+outage, or before a promotion or a demotion, follows the current answer. A
+deployment with no member directory has no administrators: the reminder then
+reaches only the failure webhook. The read state stays the workspace's: one
 administrator marking an administrators' notification read marks it read for
 the others. The wire is unchanged: a client shows what it is given.
+
+Upgrading from 0.107.x: a token reminder 0.107 already raised keeps its row,
+seen by every member, and the same threshold is not raised or sent to the
+webhook again; the next threshold is for administrators. Several replicas
+upgraded one by one: until every replica runs 0.108, an older one pushes an
+administrators' notification live to every stream it serves (the list and the
+count are right); the workspace-gitops chart runs one replica, replaced whole.
 
 ### Workspace administrators: who sees an administrator action
 

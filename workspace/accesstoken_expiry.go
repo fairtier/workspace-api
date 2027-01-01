@@ -14,6 +14,10 @@ import (
 // days (the last call), longest first.
 var TokenExpiryThresholds = []time.Duration{14 * 24 * time.Hour, 3 * 24 * time.Hour}
 
+// tokenExpiryAlertTimeout bounds one reminder's alert beyond its sender's
+// own bound (about 10s for the webhook), as AlertQueue does for a run's.
+const tokenExpiryAlertTimeout = 30 * time.Second
+
 // tokenExpiryNamespace makes each reminder's notification id from its token
 // and threshold (uuid v5), so the reminder is raised once per token and
 // threshold across restarts and replicas: the insert is the claim.
@@ -121,9 +125,13 @@ func (r *TokenExpiryReminder) remind(ctx context.Context, t *AccessToken, now ti
 			CustomerSlug: t.CustomerSlug, TokenID: t.ID, Name: t.Name, Prefix: t.Prefix,
 			ExpiresAt: t.ExpiresAt, At: now,
 		}
-		if err := r.Alerts.AlertTokenExpiry(ctx, e); err != nil && ctx.Err() == nil {
-			r.warn(ctx, "token expiry reminder: alert", err, "token_id", t.ID)
+		// Detached and bounded: the notification row is the claim, so an
+		// alert cut short by shutdown would never be sent by a later pass.
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenExpiryAlertTimeout)
+		if err := r.Alerts.AlertTokenExpiry(actx, e); err != nil {
+			r.warn(ctx, "token expiry reminder: alert not delivered", err, "token_id", t.ID)
 		}
+		cancel()
 	}
 	return true
 }

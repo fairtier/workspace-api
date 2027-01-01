@@ -213,7 +213,7 @@ type NotificationCaller struct {
 // administrator. A token principal, a member, a non-member and a directory
 // that cannot be asked all see the members' notifications only.
 func (s *NotificationService) View(ctx context.Context, c NotificationCaller) NotificationView {
-	if !c.SignIn || c.ID.IsTokenPrincipal() || s.Members == nil {
+	if !s.mayBeAdmin(c) {
 		return NotificationView{}
 	}
 	role, _, _ := LookupRole(ctx, s.Members, s.Logger, c.ID)
@@ -222,6 +222,12 @@ func (s *NotificationService) View(ctx context.Context, c NotificationCaller) No
 
 // defaultListLimit caps the bell's history load.
 const defaultListLimit = 50
+
+// mayBeAdmin reports whether c could be an administrator at all: a person's
+// own sign-in, with a directory to ask.
+func (s *NotificationService) mayBeAdmin(c NotificationCaller) bool {
+	return c.SignIn && !c.ID.IsTokenPrincipal() && s.Members != nil
+}
 
 // List returns the caller's tenant's recent notifications that the caller
 // sees, newest first.
@@ -273,25 +279,29 @@ func (s *NotificationService) resolve(ctx context.Context, c NotificationCaller)
 }
 
 // Subscribe resolves the caller to a tenant and returns a live channel of the
-// tenant's notifications the caller sees, plus a cancel func. Used by the
-// streaming RPC. The view is taken once, at subscribe time; a stream that
-// outlives an administrator's demotion is held to it by Visible.
+// tenant's notifications the caller may see, plus a cancel func. Used by the
+// streaming RPC. A caller who could ever be an administrator (a person's own
+// sign-in, with a directory configured) is subscribed to the administrators'
+// notifications too, whatever the directory says now, and the consumer MUST
+// pass every notification through Visible before delivering it: the role is
+// asked per notification, so a stream opened during a directory outage, or
+// before a promotion or a demotion, follows the directory's current answer.
 func (s *NotificationService) Subscribe(ctx context.Context, c NotificationCaller) (<-chan Notification, func(), error) {
-	slug, view, err := s.resolve(ctx, c)
+	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, c.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("get workspace: %w", err)
 	}
 	if s.Broker == nil {
 		return nil, nil, fmt.Errorf("broker not configured")
 	}
-	ch, cancel := s.Broker.Subscribe(slug, view)
+	view := NotificationView{Admins: s.mayBeAdmin(c)}
+	ch, cancel := s.Broker.Subscribe(ws.Slug, view)
 	return ch, countedUnsubscribe(ctx, cancel), nil
 }
 
-// Visible reports whether c still sees n, asked again for an
-// administrators' notification (the directory caches its answer briefly), so
-// a long-lived stream stops carrying them once c is no longer an
-// administrator.
+// Visible reports whether c sees n now, asked again for an administrators'
+// notification (the directory caches its answer briefly), so a long-lived
+// stream follows promotions, demotions and the end of an outage.
 func (s *NotificationService) Visible(ctx context.Context, c NotificationCaller, n *Notification) bool {
 	if n.Audience.orDefault() == AudienceMembers {
 		return true

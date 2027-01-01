@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/fairtier/workspace-api/core"
 )
@@ -16,11 +15,10 @@ import (
 const (
 	// maxSchemaContextBytes caps the schema block appended to the prompt.
 	maxSchemaContextBytes = 8 * 1024
-	// maxDescribedTables caps how many tables get column detail (each DESCRIBE
-	// is one engine round trip that also forces the iceberg bind).
+	// maxDescribedTables caps how many tables get column detail (all of them
+	// are described in one SchemaSource.Describe, but each still costs the
+	// engine an Iceberg bind, and the prompt the bytes).
 	maxDescribedTables = 20
-	// describeConcurrency bounds the parallel DESCRIBEs.
-	describeConcurrency = 4
 	// maxCurrentSQLBytes truncates the editor's current SQL in the prompt.
 	maxCurrentSQLBytes = 16 * 1024
 )
@@ -93,8 +91,11 @@ func validateSqlDraft(draft *SqlDraft) error {
 // buildSchemaContext renders the prompt's schema block: every table name
 // (cheap — one constant query), plus column detail for at most
 // maxDescribedTables tables, preferring those whose name matches a prompt
-// token. Column detail is per-table best-effort — a failed DESCRIBE degrades
-// that table to name-only rather than failing the draft.
+// token, all described in one SchemaSource.Describe (a fixed number of engine
+// round trips: on a small machine each catalog lookup is a Lakekeeper round
+// trip and can take seconds). Column detail is best-effort — a table that
+// could not be described is listed by name only rather than failing the
+// draft.
 func (s *AssistService) buildSchemaContext(ctx context.Context, callerID core.UserID, prompt string) (string, error) {
 	tables, err := s.Schema.Tables(ctx, callerID)
 	if err != nil {
@@ -180,27 +181,16 @@ func promptTokens(prompt string) []string {
 	return out
 }
 
-// describeAll runs the DESCRIBEs with bounded concurrency, each best-effort.
+// describeAll describes the targets in one SchemaSource.Describe,
+// best-effort: a failure leaves every table name-only rather than failing the
+// draft.
 func (s *AssistService) describeAll(ctx context.Context, callerID core.UserID, targets []TableRef) map[TableRef][]ColumnSchema {
-	out := make(map[TableRef][]ColumnSchema, len(targets))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, describeConcurrency)
-	for _, t := range targets {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			cols, err := s.Schema.Columns(ctx, callerID, t)
-			if err != nil {
-				return // name-only for this table
-			}
-			mu.Lock()
-			out[t] = cols
-			mu.Unlock()
-		}()
+	if len(targets) == 0 {
+		return nil
 	}
-	wg.Wait()
+	out, err := s.Schema.Describe(ctx, callerID, targets)
+	if err != nil {
+		return nil
+	}
 	return out
 }

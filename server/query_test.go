@@ -50,16 +50,16 @@ func provisionedCustomer() *workspace.Workspace {
 	}
 }
 
-// catalogLookup answers DescribeTable's catalog lookup (catalogTableSQL)
+// catalogLookup answers DescribeTable's catalog lookup (catalogTablesSQL)
 // with the table raw.orders in catalog, or with no row when catalog is
 // empty; other SQL goes to next.
 func catalogLookup(catalog string, next func(sql string, maxRows int) (*duckflight.Result, error)) *mockExecutor {
 	return &mockExecutor{execute: func(_ context.Context, _, _, sql string, maxRows int) (*duckflight.Result, error) {
-		if strings.HasPrefix(sql, "SELECT table_catalog, table_schema, table_name FROM information_schema.tables") {
+		if strings.HasPrefix(sql, "SELECT r.i, t.table_catalog, t.table_schema, t.table_name FROM ") {
 			if catalog == "" {
 				return &duckflight.Result{}, nil
 			}
-			return &duckflight.Result{Rows: [][]any{{catalog, "raw", "orders"}}}, nil
+			return &duckflight.Result{Rows: [][]any{{"0", catalog, "raw", "orders"}}}, nil
 		}
 		return next(sql, maxRows)
 	}}
@@ -239,8 +239,8 @@ func TestDescribeTableEscapesIdentifiers(t *testing.T) {
 	var sqls []string
 	exec := &mockExecutor{execute: func(_ context.Context, _, _, sql string, _ int) (*duckflight.Result, error) {
 		sqls = append(sqls, sql)
-		if strings.HasPrefix(sql, "SELECT table_catalog") {
-			return &duckflight.Result{Rows: [][]any{{`la"ke`, `ra"w`, `orders'"; DROP TABLE x; --`}}}, nil
+		if strings.HasPrefix(sql, "SELECT r.i") {
+			return &duckflight.Result{Rows: [][]any{{"0", `la"ke`, `ra"w`, `orders'"; DROP TABLE x; --`}}}, nil
 		}
 		// DESCRIBE returns 6 columns: column_name, column_type, null, key,
 		// default, extra. Only the first three are read.
@@ -261,7 +261,7 @@ func TestDescribeTableEscapesIdentifiers(t *testing.T) {
 	// DESCRIBE forces the lazy Iceberg bind on the catalog entry found, by
 	// its full name, with each identifier's double quotes doubled.
 	want := []string{
-		`SELECT table_catalog, table_schema, table_name FROM information_schema.tables WHERE table_catalog NOT IN ('system', 'temp') AND lower(table_schema) = lower('ra"w') AND lower(table_name) = lower('orders''"; DROP TABLE x; --') ORDER BY table_catalog = current_database() DESC, (table_schema = 'ra"w' AND table_name = 'orders''"; DROP TABLE x; --') DESC, table_catalog, table_schema, table_name LIMIT 1`,
+		`SELECT r.i, t.table_catalog, t.table_schema, t.table_name FROM (VALUES ('0', 'ra"w', 'orders''"; DROP TABLE x; --')) AS r(i, s, n) JOIN information_schema.tables AS t ON lower(t.table_schema) = lower(r.s) AND lower(t.table_name) = lower(r.n) WHERE t.table_catalog NOT IN ('system', 'temp') QUALIFY row_number() OVER (PARTITION BY r.i ORDER BY t.table_catalog = current_database() DESC, (t.table_schema = r.s AND t.table_name = r.n) DESC, t.table_catalog, t.table_schema, t.table_name) = 1`,
 		`DESCRIBE "la""ke"."ra""w"."orders'""; DROP TABLE x; --"`,
 	}
 	if !slices.Equal(sqls, want) {
@@ -311,8 +311,8 @@ func TestDescribeTableUsesTheCatalogsSpelling(t *testing.T) {
 	var sqls []string
 	exec := &mockExecutor{execute: func(_ context.Context, _, _, sql string, _ int) (*duckflight.Result, error) {
 		sqls = append(sqls, sql)
-		if strings.HasPrefix(sql, "SELECT table_catalog") {
-			return &duckflight.Result{Rows: [][]any{{"lake", "Sales", "Orders"}}}, nil
+		if strings.HasPrefix(sql, "SELECT r.i") {
+			return &duckflight.Result{Rows: [][]any{{"0", "lake", "Sales", "Orders"}}}, nil
 		}
 		return &duckflight.Result{Rows: [][]any{{"id", "BIGINT", "YES", nil, nil, nil}}}, nil
 	}}
@@ -320,7 +320,7 @@ func TestDescribeTableUsesTheCatalogsSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sqls) != 2 || !strings.Contains(sqls[0], "lower(table_schema) = lower('sales')") || sqls[1] != `DESCRIBE "lake"."Sales"."Orders"` {
+	if len(sqls) != 2 || !strings.Contains(sqls[0], "(VALUES ('0', 'sales', 'orders'))") || sqls[1] != `DESCRIBE "lake"."Sales"."Orders"` {
 		t.Errorf("sql = %q", sqls)
 	}
 }

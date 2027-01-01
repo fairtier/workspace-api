@@ -763,6 +763,16 @@ the parts into a file path, so that `"<dir>/f"."csv"` would describe a local
 file's header. The lookup is one more catalog listing per call, as much as a
 `ListTables`.
 
+The AI drafting assists (the SQL draft and the dbt and Rill drafts' schema
+context) describe up to 20 tables per draft through the same check, batched
+(`server.QuerySchemaSource.Describe`, since 0.114.0): one lookup for all the
+chosen tables and one statement of `DESCRIBE`s for those the catalog lists,
+so a draft costs the engine the listing plus those two statements (plus the
+draft's `EXPLAIN`), not a lookup and a `DESCRIBE` per table (41 statements
+before). When that statement fails for a reason other than time, one table
+that does not bind, each table is described on its own once; one that fails
+again is listed by name only.
+
 ### Access tokens without MCP
 
 Tokens are a workspace capability of their own, not a part of MCP: a

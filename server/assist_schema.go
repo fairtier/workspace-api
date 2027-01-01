@@ -35,20 +35,47 @@ func (q *QuerySchemaSource) Tables(ctx context.Context, _ core.UserID) ([]worksp
 	return out, nil
 }
 
-// Columns describes one table (DESCRIBE — forces the iceberg bind).
-func (q *QuerySchemaSource) Columns(ctx context.Context, _ core.UserID, ref workspace.TableRef) ([]workspace.ColumnSchema, error) {
-	resp, err := q.Query.DescribeTable(ctx, connect.NewRequest(&queryv1.DescribeTableRequest{
-		Namespace: ref.Namespace,
-		Name:      ref.Name,
-	}))
+// Describe describes refs in two engine statements, however many there are:
+// one catalog lookup for all of them (the fence DescribeTable uses: only a
+// table or view the catalog lists is described, by its full name as the
+// catalog spells it, so a ref's text never reaches DESCRIBE), then one
+// statement of DESCRIBEs, which force the lazy Iceberg bind.
+func (q *QuerySchemaSource) Describe(ctx context.Context, _ core.UserID, refs []workspace.TableRef) (map[workspace.TableRef][]workspace.ColumnSchema, error) {
+	names := make([]tableName, len(refs))
+	for i, r := range refs {
+		names[i] = tableName{namespace: r.Namespace, name: r.Name}
+	}
+	found, err := q.Query.catalogTables(ctx, names)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]workspace.ColumnSchema, 0, len(resp.Msg.Columns))
-	for _, c := range resp.Msg.Columns {
-		out = append(out, workspace.ColumnSchema{Name: c.Name, Type: c.Type, Nullable: c.Nullable})
+	var listed []catalogRef
+	var listedRefs []workspace.TableRef
+	for i, f := range found {
+		if f != (catalogRef{}) {
+			listed = append(listed, f)
+			listedRefs = append(listedRefs, refs[i])
+		}
+	}
+	described, err := q.Query.describeMany(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[workspace.TableRef][]workspace.ColumnSchema, len(listed))
+	for i, cols := range described {
+		if len(cols) > 0 {
+			out[listedRefs[i]] = columnSchemas(cols)
+		}
 	}
 	return out, nil
+}
+
+func columnSchemas(cols []*queryv1.ColumnSchema) []workspace.ColumnSchema {
+	out := make([]workspace.ColumnSchema, 0, len(cols))
+	for _, c := range cols {
+		out = append(out, workspace.ColumnSchema{Name: c.Name, Type: c.Type, Nullable: c.Nullable})
+	}
+	return out
 }
 
 // Explain plans the statement without executing it. The one guard of our own:

@@ -1577,7 +1577,8 @@ and checks that none of it lands in the trail.
 Who sees what: a workspace administrator (Casdoor's `isAdmin`) sees every
 event. Any other member sees the `change` and `system` events and their own,
 the events of their tokens included; an access token with `workspace:manage`
-or `workspace:inspect` sees the `change` and `system` events and its own. `list_changes` lists
+sees the `change` and `system` events and its own (a `workspace:inspect`
+token cannot read the trail). `list_changes` lists
 `change` and `system` events only.
 
 **What it does not cover.** The guarantee is about changes made through

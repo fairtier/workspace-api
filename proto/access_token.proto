@@ -16,15 +16,20 @@ option go_package = "github.com/fairtier/workspace-api/proto/access_token/v1;acc
 //     and only this API's ConnectRPC services accept it, as the bearer
 //     ("Authorization: Bearer ftw_..."). It includes deleting. /mcp refuses
 //     it.
-//   - "workspace:inspect" is the read-only half of manage (a plan on a pull
-//     request, a refresh, an import): this API only, and only the reads a
-//     manage token may make, plus QueryService.ListTables and
-//     QueryService.DescribeTable. No write, no trigger and no SQL
-//     (QueryService.ExecuteQuery is refused). /mcp refuses it.
+//   - "workspace:inspect" is for a machine that only plans (terraform plan
+//     on a pull request, a refresh, an import): this API only, and only
+//     Get and List of pipelines, transformations, workflows, connections
+//     and warehouses, plus QueryService.ListTables and
+//     QueryService.DescribeTable. No write, no trigger, no SQL
+//     (QueryService.ExecuteQuery), and none of the other reads (repository
+//     files, the audit trail, notifications, run history, machine status).
+//     /mcp refuses it.
 //
-// A manage or inspect token is still refused by every RPC of this service, by
-// LakekeeperUserService, by BoxRepoService.SetPushMirror, by
-// OAuthClientService.SetOAuthClient and by the assist services, with
+// A manage or inspect token is still refused by every RPC of this service,
+// by LakekeeperUserService, AlertWebhookService, MemberService,
+// MaintenanceReportService, AssistService and PipelineAssistService, by
+// BoxRepoService.SetPushMirror, OAuthClientService.SetOAuthClient and
+// PipelineService.PurgePipeline, and by the worker's RPCs, with
 // PERMISSION_DENIED. Every RPC here therefore requires an ordinary interactive
 // sign-in token, so a leaked access token can neither mint a successor nor
 // revoke the owner's other tokens.

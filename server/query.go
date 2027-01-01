@@ -218,6 +218,16 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 	if req.Msg.Namespace == "" || req.Msg.Name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("namespace and name are required"))
 	}
+	// The pair must name a table the catalog lists (the ListTables source)
+	// before anything is described. DESCRIBE of a name DuckDB cannot bind
+	// falls back to a replacement scan, which joins the parts into a file
+	// path: DESCRIBE "dir/f"."csv" would read the header of a local file,
+	// fully qualified names included. A catalog entry binds as a table, so
+	// describing the entry found, by its full name, reaches no file.
+	catalog, err := s.tableCatalog(ctx, req.Msg.Namespace, req.Msg.Name)
+	if err != nil {
+		return nil, err
+	}
 	// DESCRIBE — not information_schema.columns — because the box attaches the
 	// Iceberg (Lakekeeper) catalog with DuckDB's iceberg extension, which binds
 	// tables *lazily*: until a table is first referenced, its catalog entry is a
@@ -226,8 +236,8 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 	// Iceberg schema. Identifiers reach an identifier position here, so the
 	// injection surface is the double-quote (doubled by escapeIdentifier).
 	sql := fmt.Sprintf(
-		`DESCRIBE "%s"."%s"`,
-		escapeIdentifier(req.Msg.Namespace), escapeIdentifier(req.Msg.Name),
+		`DESCRIBE "%s"."%s"."%s"`,
+		escapeIdentifier(catalog), escapeIdentifier(req.Msg.Namespace), escapeIdentifier(req.Msg.Name),
 	)
 	res, err := s.executeWhole(ctx, sql)
 	if err != nil {
@@ -249,6 +259,34 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 		})
 	}
 	return connect.NewResponse(resp), nil
+}
+
+// tableCatalogSQL finds the catalog holding schema.table among those
+// ListTables lists, preferring the default catalog (where an unqualified
+// name resolves) when several hold it. %s are string literals, each escaped
+// by escapeLiteral.
+const tableCatalogSQL = `SELECT table_catalog FROM information_schema.tables WHERE table_catalog NOT IN ('system', 'temp') AND table_schema = '%s' AND table_name = '%s' ORDER BY table_catalog = current_database() DESC, table_catalog LIMIT 1`
+
+// tableCatalog returns the catalog of the table namespace.name as the
+// catalog lists it, or NOT_FOUND when it lists none: whatever is not a
+// listed table is never described.
+func (s *QueryServer) tableCatalog(ctx context.Context, namespace, name string) (string, error) {
+	res, err := s.executeWhole(ctx, fmt.Sprintf(tableCatalogSQL, escapeLiteral(namespace), escapeLiteral(name)))
+	if err != nil {
+		return "", err
+	}
+	if len(res.Rows) == 1 && len(res.Rows[0]) == 1 {
+		if c, ok := res.Rows[0][0].(string); ok && c != "" {
+			return c, nil
+		}
+	}
+	return "", connect.NewError(connect.CodeNotFound, fmt.Errorf("no table %s.%s in the catalog", namespace, name))
+}
+
+// escapeLiteral makes s safe inside a single-quoted SQL string literal
+// (DuckDB's standard strings: no backslash escapes).
+func escapeLiteral(s string) string {
+	return strings.ReplaceAll(s, `'`, `''`)
 }
 
 // escapeIdentifier makes s safe inside a double-quoted SQL identifier.

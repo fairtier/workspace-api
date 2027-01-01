@@ -15,8 +15,8 @@ option go_package = "github.com/fairtier/workspace-api/proto/machine/v1;machinev
 // part with an unknown_reason ("not permitted", "not found", "not on
 // Kubernetes", "unavailable") instead of failing the call.
 //
-// Requires a person's sign-in or a workspace:manage or workspace:inspect
-// access token (public port only).
+// Requires a person's sign-in or a workspace:manage access token (public
+// port only).
 service MachineService {
   // GetMachineStatus reads every part now. It takes up to a few seconds
   // (one bucket listing and a few calls to the cluster's API), each part

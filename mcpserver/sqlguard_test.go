@@ -43,6 +43,14 @@ func TestCheckReadOnlySQL_Allows(t *testing.T) {
 		"SELECT CASE WHEN x THEN 1 ELSE 0 END FROM lake.s.t",
 		"SELECT $1",
 		"SELECT * FROM lake.s.\"Order Lines\"",
+		// Names like a file type are fine where DuckDB does not make a path
+		// of them: one part, a namespace, a column.
+		"SELECT * FROM csv",
+		"SELECT * FROM lake.db.orders",
+		"SELECT t.csv FROM lake.s.t",
+		"SELECT * FROM lake.s.t AS json",
+		"SELECT * FROM information_schema.tables",
+		"SELECT * FROM sales.orders",
 	}
 	for _, sql := range allowed {
 		if err := CheckReadOnlySQL(sql); err != nil {
@@ -127,6 +135,23 @@ func TestCheckReadOnlySQL_Rejects(t *testing.T) {
 		{"quoted path in from", `SELECT * FROM "data.csv"`},
 		{"dollar-quoted path", "SELECT * FROM $$/etc/passwd$$"},
 		{"escape-string path", `SELECT * FROM E'/etc/passwd'`},
+		// DuckDB joins a qualified name that binds to no table into a path:
+		// `data.csv` is schema "data", table "csv", and reads ./data.csv.
+		{"dotted file name", "SELECT * FROM data.csv"},
+		{"dotted file name, from-first", "FROM data.parquet"},
+		{"dotted file name, quoted parts", `SELECT * FROM "data"."csv"`},
+		{"dotted file name, spaced", "SELECT * FROM data . csv"},
+		{"dotted file name, three parts", "SELECT * FROM a.b.json"},
+		{"dotted file name, compressed", "SELECT * FROM f.csv.gz"},
+		{"dotted file name, upper case", "SELECT * FROM DATA.CSV"},
+		{"dotted database file", "SELECT * FROM x.duckdb"},
+		{"dotted file name in join", "SELECT * FROM lake.s.t JOIN data.csv USING (id)"},
+		{"dotted file name as second table", "SELECT * FROM lake.s.t, data.csv"},
+		{"dotted file name in subquery", "SELECT * FROM (SELECT * FROM data.csv)"},
+		{"describe dotted file name", "DESCRIBE data.csv"},
+		{"summarize dotted file name", "SUMMARIZE data.csv"},
+		{"quoted part with a dot", `SELECT * FROM dir."f.csv"`},
+		{"quoted part with a slash", `SELECT * FROM lake."a/b"`},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {

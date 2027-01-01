@@ -14,10 +14,8 @@ import (
 // It is defence in depth, NOT a security boundary. It works on tokens, not on
 // DuckDB's grammar, so it is conservative where it cannot be sure (a column
 // literally named "load" must be double-quoted), and a construct it does not
-// know about may still get through. The engine it guards does not restrict
-// itself: DuckFlight leaves enable_external_access on and attaches the
-// Iceberg catalog read-write under a credential that can write. The real fix
-// is a read-only DuckFlight session for this caller (see docs/mcp.md).
+// know about may still get through. The boundary is the engine: DuckFlight's
+// read-only session for this caller (see docs/mcp.md, "Read-only SQL").
 func CheckReadOnlySQL(sql string) error {
 	toks, err := lexSQL(sql)
 	if err != nil {
@@ -148,24 +146,97 @@ func checkToken(toks []token, i int) error {
 	return nil
 }
 
-// checkTableReferences refuses a string literal — or a quoted name that looks
-// like a path — in a table position: DuckDB scans `FROM 'file.csv'`,
-// `FROM 's3://bucket/x.parquet'` and `SUMMARIZE 'https://…'` as files.
+// checkTableReferences refuses a file in a table position: a string literal,
+// or a quoted name that looks like a path (DuckDB scans `FROM 'file.csv'`,
+// `FROM 's3://bucket/x.parquet'` and `SUMMARIZE 'https://…'` as files), in
+// any part of a qualified name (`dir."f.csv"`), and a qualified name that
+// DuckDB joins into a file name when no table of that name binds: `FROM
+// data.csv` is schema "data", table "csv" and reads ./data.csv.
 func checkTableReferences(toks []token) error {
 	clauses := []string{""} // one entry per parenthesis depth
 	for i, t := range toks {
 		clauses = trackClause(clauses, t)
-		if !pathLike(t) || i == 0 {
+		if i == 0 || !inTablePosition(toks[i-1], clauses[len(clauses)-1]) {
 			continue
 		}
-		prev := toks[i-1]
-		inFromList := prev.isPunct(",") && clauses[len(clauses)-1] == "FROM"
-		if (prev.kind == tokIdent && in(tableKeywords, prev.text)) || inFromList {
-			return reject("reading files or URLs is not allowed: query tables through the catalog")
+		if err := checkTableReference(toks, i); err != nil {
+			return err
 		}
 	}
 	return nil
 }
+
+// inTablePosition reports whether the token after prev names a table: it
+// follows a table keyword, or a comma in a FROM list.
+func inTablePosition(prev token, clause string) bool {
+	if prev.kind == tokIdent && in(tableKeywords, prev.text) {
+		return true
+	}
+	return prev.isPunct(",") && clause == "FROM"
+}
+
+// checkTableReference checks the table reference starting at toks[i].
+func checkTableReference(toks []token, i int) error {
+	const noFiles = "reading files or URLs is not allowed: query tables through the catalog"
+	if toks[i].kind == tokString {
+		return reject(noFiles)
+	}
+	parts := qualifiedName(toks, i)
+	for _, p := range parts {
+		if pathLike(p) {
+			return reject(noFiles)
+		}
+	}
+	if namesFile(parts) {
+		return reject("reading files is not allowed: a qualified name ending in a file type (csv, parquet, json, …) is read as a file; query tables through the catalog")
+	}
+	return nil
+}
+
+// qualifiedName returns the parts of the dotted name starting at toks[i]
+// (`lake.ns.t` is three), or none when no name starts there.
+func qualifiedName(toks []token, i int) []token {
+	var parts []token
+	for j := i; j < len(toks) && toks[j].isName(); j += 2 {
+		parts = append(parts, toks[j])
+		if j+2 >= len(toks) || !toks[j+1].isPunct(".") {
+			break
+		}
+	}
+	return parts
+}
+
+// namesFile reports whether DuckDB would read a qualified table name as a
+// file when no table of that name binds: it joins the parts with "." and
+// picks a reader by the file type at the end (the last part, or the one
+// before a compression suffix: `f.csv.gz`). A single part needs a "." to be
+// a file name, which pathLike already refuses. The price: a real table named
+// like a file type (table "json" in namespace "raw") cannot be queried by its
+// qualified name, quoted or not. DuckFlight's read-only parser check refuses
+// the same names, and its engine refuses local files below both.
+func namesFile(parts []token) bool {
+	if len(parts) < 2 {
+		return false
+	}
+	last := strings.ToLower(parts[len(parts)-1].text)
+	if in(compressionSuffixes, last) && len(parts) > 2 {
+		last = strings.ToLower(parts[len(parts)-2].text)
+	}
+	return in(fileSuffixes, last) || in(compressionSuffixes, last)
+}
+
+// fileSuffixes are the file types a DuckDB replacement scan reads, built in
+// or by an extension (DuckDB 2.0.1); review them with forbiddenFunctions on
+// a DuckDB upgrade of the engine.
+var fileSuffixes = setOf(
+	"csv", "tsv", "parquet", "json", "jsonl", "ndjson", "geojson",
+	"avro", "arrow", "ipc", "feather", "xlsx", "xls",
+	"duckdb", "ddb", "db", "sqlite", "sqlite3",
+	"shp", "gpkg", "fgb", "kml", "gml", "orc", "vortex", "lance", "txt",
+)
+
+// compressionSuffixes wrap a file type (`f.csv.gz`).
+var compressionSuffixes = setOf("gz", "gzip", "zst", "zstd", "bz2", "xz", "lz4", "snappy")
 
 func trackClause(clauses []string, t token) []string {
 	switch {

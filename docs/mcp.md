@@ -1302,7 +1302,10 @@ no write or state keyword anywhere (`INSERT`, `COPY`, `ATTACH`, `SET`, `LOAD`, �
 — which also catches `WITH … INSERT` and `EXPLAIN ANALYZE DELETE`); no file, URL
 or secret readers (`read_*`, `*_scan`, `glob`, `query`, `getenv`,
 `current_setting`, `duckdb_secrets`, …); no file path in a table position
-(`FROM 'x.csv'`). It is conservative — a column named like a keyword must be
+(`FROM 'x.csv'`, `FROM dir."f.csv"`), and no qualified name DuckDB would join
+into one (`FROM data.csv` is schema `data`, table `csv`, and reads the file
+`data.csv` when no such table binds; since 0.112.0, so a table named after a
+file type, `raw.json`, cannot be queried by its qualified name). It is conservative — a column named like a keyword must be
 double-quoted, and outside strings, quoted names and comments it accepts no
 non-ASCII character but letters and digits (DuckDB reads Unicode white space
 as a separator, so `INSERT` + no-break space + `INTO` is an insert) — but it
@@ -1317,7 +1320,15 @@ by DuckDB's own parser against a SELECT-only allowlist. A statement that slips
 past the lexical guard cannot write a table, read a local file or the
 process environment, reach the network, load an extension or change a
 setting there; the engine refuses it (`permission_denied`, with DuckFlight's
-reason, returned to the agent as the tool error). What a read-only session can
+reason, returned to the agent as the tool error). Measured on DuckFlight 0.6.4 (DuckDB 2.0.1) with a file
+`data.csv` in the server's working directory: `SELECT * FROM data.csv` and
+`SELECT * FROM dir."f.csv"` are refused as file reads by both DuckFlight
+instances (`Cannot access file … disabled by configuration`), as they were before
+either guard refused these names: neither the agents' nor the Console's
+statements reached such a file on an engine that is locked down (the main instance
+since DuckFlight 0.6.0; `UNRESTRICTED_ENGINE` turns that off). The one local
+directory DuckDB still admits is its own spill directory (DuckFlight's
+README, "Known gaps"). What a read-only session can
 still do is read every table — the same as the person's Console — and
 consume resources up to DuckFlight's limits; see DuckFlight's README,
 "Read-only sessions" and "Security".

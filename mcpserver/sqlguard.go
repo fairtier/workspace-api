@@ -168,24 +168,21 @@ func checkTableReferences(toks []token) error {
 	return nil
 }
 
-// callClause marks a parenthesis depth opened by a function call, where FROM
-// is an argument's keyword (`EXTRACT(year FROM ts)`, `TRIM(BOTH FROM s)`),
-// not a table's, until a SELECT starts a subquery there.
+// callClause marks a parenthesis depth opened by one of the SQL-standard
+// special forms whose arguments take a FROM keyword (`EXTRACT(year FROM ts)`,
+// `TRIM(BOTH FROM s)`): there FROM names a column, not a table, until a
+// SELECT starts a subquery. It is an allowlist on purpose: a "(" after any
+// other word keeps the ordinary clause tracking, so a word this guard does
+// not know (`AS MATERIALIZED (FROM …)`) cannot hide a query from it.
 const callClause = "CALL"
 
-// notCallOpeners are the words a "(" may follow without being a call.
-var notCallOpeners = setOf(
-	"FROM", "JOIN", "SELECT", "WHERE", "HAVING", "ON", "USING", "AS", "IN",
-	"EXISTS", "ANY", "ALL", "SOME", "ARRAY", "AND", "OR", "NOT", "WITH",
-	"UNION", "EXCEPT", "INTERSECT", "VALUES", "LATERAL", "OVER", "BY",
-	"THEN", "ELSE", "WHEN", "CASE", "RETURNING", "TABLE", "DESCRIBE",
-	"SUMMARIZE", "SHOW", "EXPLAIN", "QUALIFY", "LIMIT", "OFFSET",
-)
+// fromArgumentForms are the functions whose arguments use FROM as a keyword.
+var fromArgumentForms = setOf("EXTRACT", "TRIM", "SUBSTRING", "OVERLAY", "POSITION")
 
 // inTablePosition reports whether toks[i] names a table: it follows a table
 // keyword, a comma in a FROM list, or a "(" opened in a FROM clause
-// (`FROM ('x.csv' CROSS JOIN t)`). A FROM among a call's arguments and the
-// FROM of IS [NOT] DISTINCT FROM are not table keywords.
+// (`FROM ('x.csv' CROSS JOIN t)`). The FROM among a special form's arguments
+// (callClause) and the FROM of IS [NOT] DISTINCT FROM are not table keywords.
 func inTablePosition(toks []token, i int, clauses []string) bool {
 	prev, clause := toks[i-1], clauses[len(clauses)-1]
 	switch {
@@ -196,7 +193,7 @@ func inTablePosition(toks []token, i int, clauses []string) bool {
 		if i >= 2 && toks[i-2].kind == tokIdent && toks[i-2].text == "DISTINCT" {
 			return false
 		}
-		// FROM right after a call's "(" is a FROM-first subquery.
+		// FROM right after the form's "(" is a FROM-first subquery.
 		return clause != callClause || toks[i-2].isPunct("(")
 	case prev.isPunct(","):
 		return clause == "FROM"
@@ -306,15 +303,10 @@ func openedClause(toks []token, i int, cur string) string {
 	return ""
 }
 
-// opensCall reports whether a "(" after prev starts a function's arguments.
+// opensCall reports whether a "(" after prev starts the arguments of a
+// form in fromArgumentForms.
 func opensCall(prev token) bool {
-	switch prev.kind {
-	case tokQuotedIdent:
-		return true
-	case tokIdent:
-		return !in(notCallOpeners, prev.text)
-	}
-	return false
+	return prev.kind == tokIdent && in(fromArgumentForms, prev.text)
 }
 
 // pathLike reports whether a token in a table position would be read as a

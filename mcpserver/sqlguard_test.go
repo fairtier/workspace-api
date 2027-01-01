@@ -173,7 +173,18 @@ func TestCheckReadOnlySQL_Rejects(t *testing.T) {
 		{"file in a subquery in a call", "SELECT coalesce((SELECT a FROM data.csv), 1)"},
 		{"file in an array subquery", "SELECT ARRAY(SELECT a FROM data.csv)"},
 		{"file in a from-first subquery in a call", "SELECT f(FROM data.csv)"},
+		{"file in a from-first subquery in extract", "SELECT EXTRACT(FROM data.csv)"},
 		{"file in a select inside a call", "SELECT f(SELECT a FROM data.csv)"},
+		// A "(" after a word the guard does not know is not a call.
+		{"materialized cte, second table", "WITH x AS MATERIALIZED (FROM (SELECT 1 z), '/etc/x.json') SELECT * FROM x"},
+		{"materialized cte, parenthesised join", "WITH x AS MATERIALIZED (FROM ('s3://b/x.parquet' CROSS JOIN lake.s.t)) SELECT * FROM x"},
+		{"materialized cte, nested with", "WITH x AS MATERIALIZED (WITH y AS (SELECT 1) FROM '/etc/x.json') SELECT * FROM x"},
+		{"not materialized cte, dotted file", "WITH x AS NOT MATERIALIZED (FROM (SELECT 1 z), data.csv) SELECT * FROM x"},
+		{"subquery after between", "SELECT 1 WHERE 1 BETWEEN (WITH y AS (SELECT 1) FROM '/etc/x.json') AND 5"},
+		{"subquery after like", "SELECT 1 WHERE 'x' LIKE (WITH y AS (SELECT 1) FROM data.csv)"},
+		{"subquery in count distinct", "SELECT count(DISTINCT (WITH y AS (SELECT 1) FROM 's3://b/x.parquet'))"},
+		{"subquery inside extract", "SELECT EXTRACT(year FROM (FROM data.csv))"},
+		{"subquery inside trim", "SELECT TRIM(BOTH FROM (SELECT a FROM lake.s.t, data.csv))"},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {

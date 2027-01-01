@@ -138,8 +138,9 @@ the run `running` until one of the two ends it. A sweep that fails a run
 read one run by its id, so a step run's `pipeline_run_id` /
 `transformation_run_id` opens that exact run (a run of an archived pipeline
 included). Another workspace's run, or no run, is `NotFound`. Over an access
-token they are served to `workspace:manage` and `workspace:inspect` tokens,
-like the other run reads.
+token they are served to `workspace:manage` tokens, like the other run reads
+(not to `workspace:inspect` tokens, which call no run RPC; `GetWorkflow`
+still carries a workflow's recent runs).
 
 `CreateWorkflow` creates the workflow enabled unless the request sets the
 optional `enabled` to false. `SetWorkflowEnabled{id, enabled}` flips the flag

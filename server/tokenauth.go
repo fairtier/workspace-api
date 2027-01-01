@@ -20,7 +20,6 @@ import (
 	"github.com/fairtier/workspace-api/proto/oauthclient/v1/oauthclientv1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	"github.com/fairtier/workspace-api/proto/pipeline_assist/v1/pipelineassistv1connect"
-	"github.com/fairtier/workspace-api/proto/query/v1/queryv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
 
@@ -34,9 +33,13 @@ import (
 //   - Only workspace:manage and workspace:inspect are accepted here. An
 //     agent's token (read, write) is refused; it belongs to /mcp, which in
 //     turn refuses both.
-//   - An inspect token may call only the reads of the manage allowlist
-//     (accessTokenInspectRPCs), so it changes nothing, starts nothing and
-//     runs no SQL.
+//   - An inspect token may call only what an IaC plan, refresh or import
+//     reads (accessTokenInspectRPCs, its own allowlist): the definitions of
+//     the resources managed as code and the catalog's table names and
+//     columns. It changes nothing, starts nothing and runs no SQL, and it
+//     does not call the RPCs that read the repositories, the audit trail,
+//     notifications, runs or the machine's status. (A resource's Get still
+//     answers with its recent runs, as part of the resource.)
 //   - What a manage token may call is an allowlist of single procedures
 //     (accessTokenRPCs), so an RPC added later is refused until someone
 //     decides otherwise.
@@ -150,37 +153,73 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 	"/machine.v1.MachineService/GetMachineStatus": workspace.RateRead,
 }
 
-// accessTokenInspectQueries are the RateQuery entries of accessTokenRPCs a
-// workspace:inspect token may call too: the catalog's table list and a
-// table's columns, which return names and columns, never rows, and take no
-// SQL from the caller (DescribeTable quotes the name it is given). Never
-// ExecuteQuery: its SQL is read-write.
-var accessTokenInspectQueries = []string{
-	queryv1connect.QueryServiceListTablesProcedure,
-	queryv1connect.QueryServiceDescribeTableProcedure,
+// accessTokenInspectRPCs is what a workspace:inspect token may call: what
+// terraform plan, refresh and import (terraform-provider-fairtier and its
+// zero-diff check) read, and no more, since its holder is typically a pull
+// request's CI, code from anyone who may open one. A list of its own, not
+// derived from the manage list's classes: every read on that list is a
+// decision (TestAccessTokenInspectRPCs_EveryReadDecided fails on one that is
+// neither here nor on accessTokenInspectRefused). Every entry must be on
+// accessTokenRPCs too, which spends its rate class.
+var accessTokenInspectRPCs = map[string]bool{
+	// The resources managed as code, by name and by list.
+	"/pipeline.v1.PipelineService/GetPipeline":                     true,
+	"/pipeline.v1.PipelineService/ListPipelines":                   true,
+	"/transformation.v1.TransformationService/GetTransformation":   true,
+	"/transformation.v1.TransformationService/ListTransformations": true,
+	"/workflow.v1.WorkflowService/GetWorkflow":                     true,
+	"/workflow.v1.WorkflowService/ListWorkflows":                   true,
+	"/connection.v1.ConnectionService/GetConnection":               true,
+	"/connection.v1.ConnectionService/ListConnections":             true,
+	"/warehouse.v1.WarehouseService/GetWarehouse":                  true,
+	"/warehouse.v1.WarehouseService/ListWarehouses":                true,
+	// The catalog's table names and a table's columns (the query budget):
+	// a data source a configuration may read. Never rows; DescribeTable
+	// describes only what the catalog lists. Not ExecuteQuery: its SQL is
+	// read-write.
+	"/query.v1.QueryService/ListTables":    true,
+	"/query.v1.QueryService/DescribeTable": true,
 }
 
-// accessTokenInspectRPCs is what a workspace:inspect token may call: every
-// RateRead entry of accessTokenRPCs, and accessTokenInspectQueries. Derived,
-// not listed, so a read a manage token gains is an inspect token's too, and
-// nothing else ever is: a new write, trigger or SQL entry stays off it by its
-// class. TestAccessTokenInspectRPCs_OnlyReads holds the classes to their
-// names.
-var accessTokenInspectRPCs = func() map[string]bool {
-	out := map[string]bool{}
-	for p, class := range accessTokenRPCs {
-		if class == workspace.RateRead {
-			out[p] = true
-		}
-	}
-	for _, p := range accessTokenInspectQueries {
-		if accessTokenRPCs[p] == "" {
-			panic("accessTokenInspectQueries names " + p + ", which is not on accessTokenRPCs")
-		}
-		out[p] = true
-	}
-	return out
-}()
+// accessTokenInspectRefused names the reads on accessTokenRPCs an inspect
+// token is refused on purpose, for TestAccessTokenInspectRPCs_EveryReadDecided.
+// Not consulted at runtime: anything off accessTokenInspectRPCs is refused.
+var accessTokenInspectRefused = []string{
+	// Repository contents and history, and where a repository is mirrored
+	// (its URL and user): a plan reads definitions through their RPCs, not
+	// the files, which also hold code and history the plan has no use for.
+	"/boxrepo.v1.BoxRepoService/ListFiles",
+	"/boxrepo.v1.BoxRepoService/GetFile",
+	"/boxrepo.v1.BoxRepoService/ListFileHistory",
+	"/boxrepo.v1.BoxRepoService/GetFileAtRef",
+	"/boxrepo.v1.BoxRepoService/GetPushMirror",
+	// Who did what, from where: people's names, user agents and addresses.
+	"/audit.v1.AuditService/ListAuditEvents",
+	"/audit.v1.AuditService/GetAuditEvent",
+	// Failures and their errors as they happen.
+	"/notification.v1.NotificationService/GetUnreadCount",
+	"/notification.v1.NotificationService/ListNotifications",
+	"/notification.v1.NotificationService/StreamNotifications",
+	// Operations, not configuration: run history, source tests, versions,
+	// dependants, uploads, snapshots, the machine.
+	"/pipeline.v1.PipelineService/GetPipelineRun",
+	"/pipeline.v1.PipelineService/GetSourceTest",
+	"/pipeline.v1.PipelineService/ListPipelineDependants",
+	"/pipeline.v1.PipelineService/ListPipelineVersions",
+	"/pipeline.v1.PipelineService/ListUploadedFiles",
+	"/transformation.v1.TransformationService/GetTransformationRun",
+	"/transformation.v1.TransformationService/ListTransformationDependants",
+	"/workflow.v1.WorkflowService/ListWorkflowRuns",
+	"/snapshot.v1.SnapshotService/ListSnapshots",
+	"/machine.v1.MachineService/GetMachineStatus",
+	"/dashboard.v1.DashboardService/GetChangeStatus",
+	"/demo.v1.DemoService/GetDemoStatus",
+	// The OAuth application Google pipelines sign in through: not a
+	// resource managed as code.
+	"/oauthclient.v1.OAuthClientService/GetOAuthClient",
+	// SQL, read-write.
+	"/query.v1.QueryService/ExecuteQuery",
+}
 
 // accessTokenRefused names what a manage token is refused on purpose, for the
 // test that every mounted RPC is classified. It is not consulted at runtime:
@@ -378,7 +417,7 @@ func (i workspaceAuthInterceptor) authenticate(ctx context.Context, secret, proc
 	case t.HasScope(workspace.ScopeWorkspaceInspect):
 		if !InspectTokenMayCall(procedure) {
 			return nil, connect.NewError(connect.CodePermissionDenied,
-				errors.New("a workspace:inspect token only reads; this call needs a workspace:manage token"))
+				errors.New("a workspace:inspect token may not call this: it reads only what a plan reads (the managed resources and the catalog's tables)"))
 		}
 	default:
 		return nil, connect.NewError(connect.CodePermissionDenied,

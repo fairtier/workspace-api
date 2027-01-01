@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -419,18 +421,21 @@ func TestWorkspaceAuth_InspectTokenOnlyReads(t *testing.T) {
 	if env.seen.user != "customer-acme/alice" || env.seen.token == nil || env.seen.token.ID != tok.ID {
 		t.Errorf("handler ran as %q with token %+v, want alice's token %s", env.seen.user, env.seen.token, tok.ID)
 	}
+	reached := env.seen.calls
+
+	// Reads a plan has no use for: on the manage allowlist, not inspect's.
+	// Their handlers here record a call, so reaching one would show.
 	repos := boxrepov1connect.NewBoxRepoServiceClient(env.client, env.url)
 	_, err = repos.GetPushMirror(ctx, withBearer(&boxrepov1.GetPushMirrorRequest{Repo: "rill"}, secret))
-	wantCode(t, "GetPushMirror with an inspect token", err, 0)
+	wantCode(t, "GetPushMirror", err, connect.CodePermissionDenied)
 	stream, err := notificationv1connect.NewNotificationServiceClient(env.client, env.url).
 		StreamNotifications(ctx, withBearer(&notificationv1.StreamNotificationsRequest{}, secret))
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		for stream.Receive() {
+		}
+		err = stream.Err()
 	}
-	for stream.Receive() {
-	}
-	wantCode(t, "StreamNotifications with an inspect token", stream.Err(), 0)
-	reached := env.seen.calls
+	wantCode(t, "StreamNotifications", err, connect.CodePermissionDenied)
 
 	// Writes, triggers and deletes: on the manage allowlist, not inspect's.
 	// The handlers behind them are Unimplemented, so reaching one would
@@ -487,36 +492,66 @@ func TestWorkspaceAuth_InspectTokenRateBudget(t *testing.T) {
 	wantCode(t, "DescribeTable over the query budget", err, connect.CodeResourceExhausted)
 }
 
-// An inspect token may call exactly the reads of the manage allowlist plus
-// the two catalog reads, and the classes hold to the names: a procedure
-// that reads by its name (Get, List, Describe, Stream) is what inspect gets,
-// so a write misfiled as RateRead would show up here.
-func TestAccessTokenInspectRPCs_OnlyReads(t *testing.T) {
-	reads := regexp.MustCompile(`/(Get|List|Describe|Stream)[A-Z][A-Za-z]*$`)
+// Every read and query on the manage allowlist is decided for an inspect
+// token: on its allowlist or refused on purpose, never both, so a read added
+// for manage later fails here until someone decides whether a pull request's
+// plan may have it. Writes and triggers are never on it, and everything on
+// it is named as a read and is on the manage allowlist (which spends its
+// rate class).
+func TestAccessTokenInspectRPCs_EveryReadDecided(t *testing.T) {
+	reads := regexp.MustCompile(`/(Get|List|Describe)[A-Z][A-Za-z]*$`)
 	for p, class := range accessTokenRPCs {
-		want := class == workspace.RateRead || slices.Contains(accessTokenInspectQueries, p)
-		if got := InspectTokenMayCall(p); got != want {
-			t.Errorf("InspectTokenMayCall(%s) = %v, want %v (class %s)", p, got, want, class)
-		}
-		if InspectTokenMayCall(p) && !reads.MatchString(p) {
-			t.Errorf("%s is on the inspect list but is not named as a read: check its rate class", p)
+		allowed, refused := InspectTokenMayCall(p), slices.Contains(accessTokenInspectRefused, p)
+		switch {
+		case class != workspace.RateRead && class != workspace.RateQuery:
+			if allowed || refused {
+				t.Errorf("%s (class %s) is on an inspect list; writes and triggers never are", p, class)
+			}
+		case allowed && refused:
+			t.Errorf("%s is both allowed and refused for an inspect token", p)
+		case !allowed && !refused:
+			t.Errorf("%s (class %s) is undecided for an inspect token: add it to accessTokenInspectRPCs or accessTokenInspectRefused", p, class)
 		}
 	}
+	for p := range accessTokenInspectRPCs {
+		if !AccessTokenMayCall(p) {
+			t.Errorf("%s is on the inspect list but not the manage allowlist", p)
+		}
+		if !reads.MatchString(p) {
+			t.Errorf("%s is on the inspect list but is not named as a read", p)
+		}
+	}
+	for _, p := range accessTokenInspectRefused {
+		if !AccessTokenMayCall(p) {
+			t.Errorf("accessTokenInspectRefused names %s, which is not on the manage allowlist", p)
+		}
+	}
+	// What terraform-provider-fairtier reads, and the catalog.
 	for _, p := range []string{
-		queryv1connect.QueryServiceListTablesProcedure,
-		queryv1connect.QueryServiceDescribeTableProcedure,
 		pipelinev1connect.PipelineServiceGetPipelineProcedure,
 		pipelinev1connect.PipelineServiceListPipelinesProcedure,
+		"/transformation.v1.TransformationService/GetTransformation",
+		"/workflow.v1.WorkflowService/ListWorkflows",
+		"/connection.v1.ConnectionService/GetConnection",
+		"/warehouse.v1.WarehouseService/ListWarehouses",
+		queryv1connect.QueryServiceListTablesProcedure,
+		queryv1connect.QueryServiceDescribeTableProcedure,
 	} {
 		if !InspectTokenMayCall(p) {
 			t.Errorf("%s is refused for an inspect token", p)
 		}
 	}
+	// What a plan has no use for, and never a write or SQL.
 	for _, p := range []string{
 		queryv1connect.QueryServiceExecuteQueryProcedure,
+		boxrepov1connect.BoxRepoServiceGetFileProcedure,
+		boxrepov1connect.BoxRepoServiceGetPushMirrorProcedure,
+		"/audit.v1.AuditService/ListAuditEvents",
+		"/notification.v1.NotificationService/StreamNotifications",
+		"/machine.v1.MachineService/GetMachineStatus",
+		"/workflow.v1.WorkflowService/ListWorkflowRuns",
 		pipelinev1connect.PipelineServiceTestSourceConnectionProcedure,
 		pipelinev1connect.PipelineServiceUpdatePipelineProcedure,
-		boxrepov1connect.BoxRepoServiceSyncPushMirrorProcedure,
 		boxrepov1connect.BoxRepoServiceSetPushMirrorProcedure,
 		accesstokenv1connect.AccessTokenServiceListAccessTokensProcedure,
 		"/member.v1.MemberService/WhoAmI",
@@ -525,9 +560,55 @@ func TestAccessTokenInspectRPCs_OnlyReads(t *testing.T) {
 			t.Errorf("%s is allowed for an inspect token", p)
 		}
 	}
-	for p := range accessTokenInspectRPCs {
-		if !AccessTokenMayCall(p) {
-			t.Errorf("%s is on the inspect list but not the manage allowlist", p)
+}
+
+// access_token.proto tells clients what no token may call: its comment on
+// AccessTokenService names, as whole words, every service and RPC on
+// accessTokenRefused, so the published comment cannot fall behind the code.
+// The worker's RPCs, refused to every caller of the public port, are named
+// as a group, and listed here by name so a new refused RPC is not exempt by
+// accident.
+func TestAccessTokenRefused_NamedInTheProto(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "proto", "access_token.proto"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	end := strings.Index(src, "\nservice AccessTokenService")
+	if end < 0 {
+		t.Fatal("no AccessTokenService in access_token.proto")
+	}
+	var comment []string
+	for _, line := range strings.Split(src[:end], "\n") {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(line), "//"); ok {
+			comment = append(comment, c)
+		}
+	}
+	text := strings.Join(strings.Fields(strings.Join(comment, " ")), " ")
+	if !strings.Contains(text, "the worker's RPCs") {
+		t.Error(`the AccessTokenService comment does not mention "the worker's RPCs"`)
+	}
+	worker := []string{
+		"/pipeline.v1.PipelineService/GetPendingSourceTests",
+		"/pipeline.v1.PipelineService/GetPipelineConfigs",
+		"/pipeline.v1.PipelineService/ReportPipelineRun",
+		"/pipeline.v1.PipelineService/ReportSourceTest",
+		"/transformation.v1.TransformationService/GetTransformationConfigs",
+		"/transformation.v1.TransformationService/ReportTransformationRun",
+		"/workflow.v1.WorkflowService/GetWorkflowConfigs",
+		"/workflow.v1.WorkflowService/ReportWorkflowRun",
+	}
+	for _, p := range accessTokenRefused {
+		if slices.Contains(worker, p) {
+			continue
+		}
+		parts := strings.Split(strings.Trim(p, "/"), "/")
+		name := parts[0][strings.LastIndex(parts[0], ".")+1:]
+		if len(parts) == 2 && parts[1] != "" {
+			name += "." + parts[1]
+		}
+		if !regexp.MustCompile(`(^|[^\w.])` + regexp.QuoteMeta(name) + `([^\w.]|$)`).MatchString(text) {
+			t.Errorf("the AccessTokenService comment does not name %s, which no token may call (%s)", name, p)
 		}
 	}
 }

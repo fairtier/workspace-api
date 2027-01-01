@@ -460,7 +460,7 @@ evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 ### Machine status: read, never act
 
 `machine_status` (and `machine.v1.MachineService/GetMachineStatus`, which the
-Console and a `workspace:manage` or `workspace:inspect` token call too) answers the questions an
+Console and a `workspace:manage` token call too) answers the questions an
 operator used to answer over SSH: did last night's backup run, did
 maintenance, is everything Argo CD manages synced and healthy, which
 workspace-gitops revision is the machine pinned to, is it short of memory or
@@ -705,28 +705,39 @@ the only trace of which token it was.
 
 ### Tokens that only read (`workspace:inspect`)
 
-A job that only looks (`terraform plan` or `tofu plan` on a pull request,
-a refresh, an `import`, the Terraform provider's zero-diff check, a monitor)
-should not hold a credential that can delete. `workspace:inspect` is the
-read-only half of manage: create the token with
-`"scopes": ["workspace:inspect"]`, and use it exactly like a manage token, as
-the bearer on the ConnectRPC API.
+A job that only plans (`terraform plan` or `tofu plan` on a pull request, a
+refresh, an `import`, the Terraform provider's zero-diff check) should not
+hold a credential that can delete, and its holder is often less trusted than
+the one that applies: a pull request's CI runs code from anyone who may open
+one. `workspace:inspect` reads what such a job reads and nothing more. Create
+the token with `"scopes": ["workspace:inspect"]`, and use it like a manage
+token, as the bearer on the ConnectRPC API. Since 0.111.0 as described here;
+0.109.0 and 0.110.0 let it make every read a manage token may make.
 
-- **What it may call:** every read on the manage allowlist (its `RateRead`
-  entries: the `Get*`, `List*` and `Stream*` RPCs of pipelines,
-  transformations, workflows, connections, warehouses, snapshots,
-  notifications, repository files, the push mirror and OAuth client
-  settings, dashboards' change status, the audit trail and the machine's
-  status), plus `QueryService.ListTables` and `QueryService.DescribeTable`,
-  which read table names and columns, not rows, and spend the query budget. It is derived from the
-  manage allowlist by class (`server.accessTokenInspectRPCs`), so a read
-  added there is an inspect token's too and nothing else ever is.
-- **What it may not:** anything that writes, deletes, triggers or tests
-  (`Create*`, `Update*`, `Delete*`, `Trigger*`, `Set*Enabled`, `PutFile`,
-  `MarkRead`, `TestSourceConnection`, `SyncPushMirror`, …), and
-  `QueryService.ExecuteQuery`, whose SQL is read-write. Those answer
-  `PERMISSION_DENIED` before any handler runs; so does everything a manage
-  token is refused ([above](#tokens-for-the-api-workspacemanage)).
+- **What it may call** (`server.accessTokenInspectRPCs`, an allowlist of its
+  own):
+
+  | Service | RPCs |
+  |---|---|
+  | `PipelineService` | `GetPipeline`, `ListPipelines` |
+  | `TransformationService` | `GetTransformation`, `ListTransformations` |
+  | `WorkflowService` | `GetWorkflow`, `ListWorkflows` |
+  | `ConnectionService` | `GetConnection`, `ListConnections` |
+  | `WarehouseService` | `GetWarehouse`, `ListWarehouses` |
+  | `QueryService` | `ListTables`, `DescribeTable` (table names and columns, never rows; the query budget) |
+
+- **What it may not:** anything that writes, deletes, triggers or tests;
+  `QueryService.ExecuteQuery`, whose SQL is read-write; and the other reads
+  a manage token may make: repository files and their history, the push
+  mirror, the audit trail, notifications, the run RPCs (`GetPipelineRun`,
+  `GetTransformationRun`, `ListWorkflowRuns`; a resource's `Get` still
+  answers with its recent runs and their errors, as the resource), source tests,
+  pipeline versions and dependants, uploads, snapshots, the OAuth client,
+  dashboards' change status and the machine's status. All of it answers
+  `PERMISSION_DENIED` before any handler runs, as does everything a manage
+  token is refused ([above](#tokens-for-the-api-workspacemanage)). A read
+  added to the manage allowlist later is not an inspect token's until
+  someone decides it should be (`TestAccessTokenInspectRPCs_EveryReadDecided`).
 - **It stands alone.** It combines with no other scope: not with
   `workspace:manage` (an API token is read-only or it is not), and not with
   the agent scopes. `/mcp` refuses it with `401` like a manage token:
@@ -740,10 +751,17 @@ the bearer on the ConnectRPC API.
   are, as `access` events). Everything an inspect token can call is a read,
   so its `last_used_at` is the only trace of its use.
 
-Both kinds can be created by a person or owned by the workspace. Reading is
-not harmless: an inspect token reads what its owner can read through those
-RPCs (repository files and their history, the audit trail's change events,
-the machine's status), so treat it as a long-lived read credential.
+Both kinds can be created by a person or owned by the workspace. An inspect
+token still reads every definition of the resources above, so keep it in a
+secret store like any other token.
+
+`DescribeTable`, for every caller, describes only a table or view the
+catalog lists (what `ListTables` returns), matched case-insensitively and
+described by its full name as the catalog spells it; anything else answers `NOT_FOUND` (since 0.111.0). Without that check
+DuckDB would resolve a name it cannot bind by a replacement scan, joining
+the parts into a file path, so that `"<dir>/f"."csv"` would describe a local
+file's header. The lookup is one more catalog listing per call, as much as a
+`ListTables`.
 
 ### Access tokens without MCP
 

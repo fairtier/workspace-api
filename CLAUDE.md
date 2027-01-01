@@ -107,9 +107,13 @@ self-hoster's Terraform provider needs them without it). Workspace access tokens
 `workspace:manage` alone or `workspace:inspect` alone, accepted by the
 ConnectRPC services only (`server.NewWorkspaceAuthInterceptor`). What a manage token may call is an
 **allowlist of single procedures** (`server.accessTokenRPCs`); an inspect
-token gets only its `RateRead` entries plus `ListTables`/`DescribeTable`
-(`server.accessTokenInspectRPCs`, derived by class: never file a write,
-trigger or `ExecuteQuery` as `RateRead`). The allowlist must never hold
+token gets only what an IaC plan reads: Get/List of pipelines,
+transformations, workflows, connections and warehouses, plus
+`ListTables`/`DescribeTable` (`server.accessTokenInspectRPCs`, its own
+allowlist; every read on the manage list must be on it or on
+`accessTokenInspectRefused`, which `TestAccessTokenInspectRPCs_EveryReadDecided`
+enforces). `DescribeTable` describes only a table the catalog lists, by its
+full name, never a replacement-scanned file path. The allowlist must never hold
 `AccessTokenService`, `LakekeeperUserService`, `MemberService` (or anything
 else that reads or manages users, roles or credentials), `SetPushMirror`, `SetOAuthClient`, `AlertWebhookService`,
 `PurgePipeline`, the assist services or the worker RPCs — otherwise a leaked token mints its own successors or hands the

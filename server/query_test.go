@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -47,6 +48,21 @@ func provisionedCustomer() *workspace.Workspace {
 		DuckFlightURL:       "https://duckflight.customer-acme.example.com",
 		DuckFlightAuthToken: "tok-1",
 	}
+}
+
+// catalogLookup answers DescribeTable's catalog lookup (catalogTableSQL)
+// with the table raw.orders in catalog, or with no row when catalog is
+// empty; other SQL goes to next.
+func catalogLookup(catalog string, next func(sql string, maxRows int) (*duckflight.Result, error)) *mockExecutor {
+	return &mockExecutor{execute: func(_ context.Context, _, _, sql string, maxRows int) (*duckflight.Result, error) {
+		if strings.HasPrefix(sql, "SELECT table_catalog, table_schema, table_name FROM information_schema.tables") {
+			if catalog == "" {
+				return &duckflight.Result{}, nil
+			}
+			return &duckflight.Result{Rows: [][]any{{catalog, "raw", "orders"}}}, nil
+		}
+		return next(sql, maxRows)
+	}}
 }
 
 func queryServer(exec *mockExecutor) *QueryServer {
@@ -194,7 +210,7 @@ func TestCatalogListingsAreWholeOrAnError(t *testing.T) {
 	for name, call := range calls {
 		for _, available := range []int{maxMaxRows + 10, maxCatalogRows + 1} {
 			t.Run(fmt.Sprintf("%s/%d", name, available), func(t *testing.T) {
-				exec := &mockExecutor{execute: func(_ context.Context, _, _, _ string, maxRows int) (*duckflight.Result, error) {
+				exec := catalogLookup("lake", func(_ string, maxRows int) (*duckflight.Result, error) {
 					row := []any{"a", "b", "YES"}
 					if name == "ListTables" {
 						row = row[:2]
@@ -203,7 +219,7 @@ func TestCatalogListingsAreWholeOrAnError(t *testing.T) {
 						Rows:      slices.Repeat([][]any{row}, min(available, maxRows)),
 						Truncated: available > maxRows,
 					}, nil
-				}}
+				})
 				n, err := call(queryServer(exec))
 				if available > maxCatalogRows {
 					if connect.CodeOf(err) != connect.CodeResourceExhausted {
@@ -220,9 +236,12 @@ func TestCatalogListingsAreWholeOrAnError(t *testing.T) {
 }
 
 func TestDescribeTableEscapesIdentifiers(t *testing.T) {
-	var gotSQL string
+	var sqls []string
 	exec := &mockExecutor{execute: func(_ context.Context, _, _, sql string, _ int) (*duckflight.Result, error) {
-		gotSQL = sql
+		sqls = append(sqls, sql)
+		if strings.HasPrefix(sql, "SELECT table_catalog") {
+			return &duckflight.Result{Rows: [][]any{{`la"ke`, `ra"w`, `orders'"; DROP TABLE x; --`}}}, nil
+		}
 		// DESCRIBE returns 6 columns: column_name, column_type, null, key,
 		// default, extra. Only the first three are read.
 		return &duckflight.Result{Rows: [][]any{
@@ -233,16 +252,20 @@ func TestDescribeTableEscapesIdentifiers(t *testing.T) {
 	s := queryServer(exec)
 	resp, err := s.DescribeTable(authedCtx(), connect.NewRequest(&queryv1.DescribeTableRequest{
 		Namespace: `ra"w`,
-		Name:      `orders"; DROP TABLE x; --`,
+		Name:      `orders'"; DROP TABLE x; --`,
 	}))
 	if err != nil {
 		t.Fatalf("DescribeTable: %v", err)
 	}
-	// DESCRIBE forces the lazy Iceberg bind so real columns are returned; the
-	// double-quote in each identifier is doubled, neutralizing the injection.
-	want := `DESCRIBE "ra""w"."orders""; DROP TABLE x; --"`
-	if gotSQL != want {
-		t.Errorf("sql = %q\nwant  %q", gotSQL, want)
+	// The lookup takes the pair as string literals, single quotes doubled;
+	// DESCRIBE forces the lazy Iceberg bind on the catalog entry found, by
+	// its full name, with each identifier's double quotes doubled.
+	want := []string{
+		`SELECT table_catalog, table_schema, table_name FROM information_schema.tables WHERE table_catalog NOT IN ('system', 'temp') AND lower(table_schema) = lower('ra"w') AND lower(table_name) = lower('orders''"; DROP TABLE x; --') ORDER BY table_catalog = current_database() DESC, (table_schema = 'ra"w' AND table_name = 'orders''"; DROP TABLE x; --') DESC, table_catalog, table_schema, table_name LIMIT 1`,
+		`DESCRIBE "la""ke"."ra""w"."orders'""; DROP TABLE x; --"`,
+	}
+	if !slices.Equal(sqls, want) {
+		t.Errorf("sql = %q\nwant  %q", sqls, want)
 	}
 	if len(resp.Msg.Columns) != 2 {
 		t.Fatalf("columns = %d, want 2", len(resp.Msg.Columns))
@@ -252,6 +275,53 @@ func TestDescribeTableEscapesIdentifiers(t *testing.T) {
 	}
 	if c := resp.Msg.Columns[1]; c.Name != "name" || c.Type != "VARCHAR" || c.Nullable {
 		t.Errorf("column[1] = %v", c)
+	}
+}
+
+// A pair the catalog does not list is never described: DuckDB would resolve
+// DESCRIBE "<dir>/f"."csv" by a replacement scan to the local file
+// <dir>/f.csv and answer its header (verified with DuckDB 2.0.1), so the
+// only statement sent is the lookup, and the answer is NOT_FOUND.
+func TestDescribeTableRefusesWhatTheCatalogDoesNotList(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"/var/lib/workspace/f", "csv"},
+		{"dir/f", "csv"},
+		{"raw", "orders"},
+		{"memory.dir/f", "csv"},
+	} {
+		var sqls []string
+		exec := catalogLookup("", func(sql string, _ int) (*duckflight.Result, error) {
+			sqls = append(sqls, sql)
+			return &duckflight.Result{Rows: [][]any{{"secret_col", "BIGINT", "YES", nil, nil, nil}}}, nil
+		})
+		_, err := queryServer(exec).DescribeTable(authedCtx(), connect.NewRequest(&queryv1.DescribeTableRequest{Namespace: pair[0], Name: pair[1]}))
+		if connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("%q.%q: err = %v, want not_found", pair[0], pair[1], err)
+		}
+		if len(sqls) != 0 {
+			t.Errorf("%q.%q: sent %q after the lookup found nothing", pair[0], pair[1], sqls)
+		}
+	}
+}
+
+// DuckDB resolves identifiers case-insensitively, so a caller's spelling
+// finds the table (matched by lower()), and DESCRIBE names it as the
+// catalog spells it: the caller's text never reaches the statement.
+func TestDescribeTableUsesTheCatalogsSpelling(t *testing.T) {
+	var sqls []string
+	exec := &mockExecutor{execute: func(_ context.Context, _, _, sql string, _ int) (*duckflight.Result, error) {
+		sqls = append(sqls, sql)
+		if strings.HasPrefix(sql, "SELECT table_catalog") {
+			return &duckflight.Result{Rows: [][]any{{"lake", "Sales", "Orders"}}}, nil
+		}
+		return &duckflight.Result{Rows: [][]any{{"id", "BIGINT", "YES", nil, nil, nil}}}, nil
+	}}
+	_, err := queryServer(exec).DescribeTable(authedCtx(), connect.NewRequest(&queryv1.DescribeTableRequest{Namespace: "sales", Name: "orders"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sqls) != 2 || !strings.Contains(sqls[0], "lower(table_schema) = lower('sales')") || sqls[1] != `DESCRIBE "lake"."Sales"."Orders"` {
+		t.Errorf("sql = %q", sqls)
 	}
 }
 

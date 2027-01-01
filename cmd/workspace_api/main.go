@@ -650,7 +650,7 @@ func waitSweeps(logger *slog.Logger, sweeps *sync.WaitGroup) {
 	select {
 	case <-stopped:
 	case <-time.After(sweepStopTimeout):
-		logger.Warn("stuck-run sweeps still running at shutdown; their alerts may be lost")
+		logger.Warn("background sweeps (stuck runs, token expiry reminder) still running at shutdown; their alerts may be lost")
 	}
 }
 

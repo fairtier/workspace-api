@@ -892,10 +892,10 @@ reaches only the failure webhook. The read state stays the workspace's: one
 administrator marking an administrators' notification read marks it read for
 the others. The wire is unchanged: a client shows what it is given.
 
-Upgrading from 0.107.x: a token reminder 0.107 already raised keeps its row,
-seen by every member, and the same threshold is not raised or sent to the
-webhook again; the next threshold is for administrators. Several replicas
-upgraded one by one: until every replica runs 0.108, an older one pushes an
+Upgrading from 0.107.x-0.109.x: a token reminder such a release already raised
+keeps its row, seen by every member, and the same threshold is not raised or
+sent to the webhook again; the next threshold is for administrators. Several
+replicas upgraded one by one: until every replica runs 0.110, an older one pushes an
 administrators' notification live to every stream it serves (the list and the
 count are right); the workspace-gitops chart runs one replica, replaced whole.
 
@@ -1871,10 +1871,10 @@ first, with the newer release's `postgres/migrations/` directory (for
 example with the golang-migrate CLI: `migrate -path postgres/migrations
 -database "$PG_DSN" down <count>`), then starting the older binary.
 
-0.108.0 (notifications get an audience, and the reminder before a
+0.110.0 (notifications get an audience, and the reminder before a
 workspace-owned token expires is for administrators only and goes to the
 failure webhook too; § "Notifications: who sees which") adds
-`000037_notification_audience`: rolling back to 0.107.x is one down migration,
+`000037_notification_audience`: rolling back to 0.109.x is one down migration,
 then the older binary. The down deletes the administrators' notifications
 first, since the older release shows every row to every member and these name a
 workspace-owned token's prefix, then drops the column; the members' ones stay.

@@ -151,9 +151,18 @@ func checkToken(toks []token, i int) error {
 // checkTableReferences refuses a file in a table position: a string literal,
 // or a quoted name that looks like a path (DuckDB scans `FROM 'file.csv'`,
 // `FROM 's3://bucket/x.parquet'` and `SUMMARIZE 'https://…'` as files), in
-// any part of a qualified name (`dir."f.csv"`), and a qualified name that
-// DuckDB joins into a file name when no table of that name binds: `FROM
-// data.csv` is schema "data", table "csv" and reads ./data.csv.
+// any part of a qualified name (`dir."f.csv"`).
+//
+// What it does not refuse, on purpose: a plain qualified name that ends in a
+// file type. `FROM data.csv` is schema "data", table "csv", and DuckDB reads
+// the file ./data.csv only when no such table binds; but dlt names tables
+// after resources, so `raw.json` is as likely a real table, and only the
+// catalog can tell the two apart. This guard has no catalog of its own (a
+// listing here would see neither the catalog names nor the search path the
+// engine binds with), so the decision is DuckFlight's: its read-only parser
+// check resolves such a name on the instance the statement runs on and
+// refuses it only when it names no table (DuckFlight 0.6.6), and both its
+// instances refuse local files below that.
 func checkTableReferences(toks []token) error {
 	clauses := []string{""} // one entry per parenthesis depth
 	for i := range toks {
@@ -215,9 +224,6 @@ func checkTableReference(toks []token, i int) error {
 			return reject(noFiles)
 		}
 	}
-	if namesFile(parts) {
-		return reject("reading files is not allowed: a qualified name ending in a file type (csv, parquet, json, …) is read as a file; query tables through the catalog")
-	}
 	return nil
 }
 
@@ -233,39 +239,6 @@ func qualifiedName(toks []token, i int) []token {
 	}
 	return parts
 }
-
-// namesFile reports whether DuckDB would read a qualified table name as a
-// file when no table of that name binds: it joins the parts with "." and
-// picks a reader by the file type at the end (the last part, or the one
-// before a compression suffix: `f.csv.gz`). A single part needs a "." to be
-// a file name, which pathLike already refuses. The lists are a superset of
-// what DuckDB 2.0.1 matches (it strips only .gz and .zst). The price: a real table named
-// like a file type (table "json" in namespace "raw") cannot be queried by its
-// qualified name, quoted or not. DuckFlight's read-only parser check refuses
-// the same names, and its engine refuses local files below both.
-func namesFile(parts []token) bool {
-	if len(parts) < 2 {
-		return false
-	}
-	last := strings.ToLower(parts[len(parts)-1].text)
-	if in(compressionSuffixes, last) && len(parts) > 2 {
-		last = strings.ToLower(parts[len(parts)-2].text)
-	}
-	return in(fileSuffixes, last) || in(compressionSuffixes, last)
-}
-
-// fileSuffixes are the file types a DuckDB replacement scan reads, built in
-// or by an extension (DuckDB 2.0.1); review them with forbiddenFunctions on
-// a DuckDB upgrade of the engine.
-var fileSuffixes = setOf(
-	"csv", "tsv", "parquet", "json", "jsonl", "ndjson", "geojson",
-	"avro", "arrow", "ipc", "feather", "xlsx", "xls",
-	"duckdb", "ddb", "db", "sqlite", "sqlite3",
-	"shp", "gpkg", "fgb", "kml", "gml", "orc", "vortex", "lance", "txt",
-)
-
-// compressionSuffixes wrap a file type (`f.csv.gz`).
-var compressionSuffixes = setOf("gz", "gzip", "zst", "zstd", "bz2", "xz", "lz4", "snappy")
 
 func trackClause(clauses []string, toks []token, i int) []string {
 	t := toks[i]

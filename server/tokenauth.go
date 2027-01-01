@@ -152,7 +152,8 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 
 // accessTokenInspectQueries are the RateQuery entries of accessTokenRPCs a
 // workspace:inspect token may call too: the catalog's table list and a
-// table's columns, which read metadata and run no caller's SQL. Never
+// table's columns, which return names and columns, never rows, and take no
+// SQL from the caller (DescribeTable quotes the name it is given). Never
 // ExecuteQuery: its SQL is read-write.
 var accessTokenInspectQueries = []string{
 	queryv1connect.QueryServiceListTablesProcedure,

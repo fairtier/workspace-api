@@ -36,6 +36,7 @@ import (
 	pipelinev1 "github.com/fairtier/workspace-api/proto/pipeline/v1"
 	"github.com/fairtier/workspace-api/proto/pipeline/v1/pipelinev1connect"
 	pipelineassistv1 "github.com/fairtier/workspace-api/proto/pipeline_assist/v1"
+	queryv1 "github.com/fairtier/workspace-api/proto/query/v1"
 	"github.com/fairtier/workspace-api/proto/query/v1/queryv1connect"
 	"github.com/fairtier/workspace-api/workspace"
 )
@@ -134,6 +135,8 @@ func newLimitedTokenAuthEnv(t *testing.T, withTokens bool, limits *workspace.Tok
 	mux.Handle(lakekeeperuserv1connect.NewLakekeeperUserServiceHandler(&LakekeeperUserServer{}, opts))
 	mux.Handle(oauthclientv1connect.NewOAuthClientServiceHandler(&OAuthClientServer{}, opts))
 	mux.Handle(assistv1connect.NewAssistServiceHandler(assistv1connect.UnimplementedAssistServiceHandler{}, opts))
+	// Unimplemented: a call the interceptor admits answers UNIMPLEMENTED.
+	mux.Handle(queryv1connect.NewQueryServiceHandler(queryv1connect.UnimplementedQueryServiceHandler{}, opts))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &tokenAuthEnv{
@@ -450,6 +453,38 @@ func TestWorkspaceAuth_InspectTokenOnlyReads(t *testing.T) {
 	if env.seen.calls != reached {
 		t.Errorf("a refused inspect call reached a handler (%d calls, want %d)", env.seen.calls, reached)
 	}
+
+	// The catalog reads are admitted; SQL is not.
+	queries := queryv1connect.NewQueryServiceClient(env.client, env.url)
+	_, err = queries.ListTables(ctx, withBearer(&queryv1.ListTablesRequest{}, secret))
+	wantCode(t, "ListTables", err, connect.CodeUnimplemented)
+	_, err = queries.DescribeTable(ctx, withBearer(&queryv1.DescribeTableRequest{}, secret))
+	wantCode(t, "DescribeTable", err, connect.CodeUnimplemented)
+	_, err = queries.ExecuteQuery(ctx, withBearer(&queryv1.ExecuteQueryRequest{Sql: "SELECT 1"}, secret))
+	wantCode(t, "ExecuteQuery", err, connect.CodePermissionDenied)
+}
+
+// An inspect token's admitted query-class call spends the query budget, and
+// a call refused for its scope spends nothing.
+func TestWorkspaceAuth_InspectTokenRateBudget(t *testing.T) {
+	limits := workspace.NewTokenRateLimiter(workspace.TokenRateLimits{
+		Budgets: map[workspace.RateClass]workspace.RateBudget{workspace.RateQuery: {PerMinute: 1, Burst: 1}},
+	}, nil)
+	env := newLimitedTokenAuthEnv(t, true, limits)
+	ctx := context.Background()
+	_, secret := env.mint(t, "customer-acme/alice", workspace.ScopeWorkspaceInspect)
+	queries := queryv1connect.NewQueryServiceClient(env.client, env.url)
+
+	// Refused calls first: if they spent the budget, the admitted one after
+	// them would be limited.
+	for range 3 {
+		_, err := queries.ExecuteQuery(ctx, withBearer(&queryv1.ExecuteQueryRequest{Sql: "SELECT 1"}, secret))
+		wantCode(t, "ExecuteQuery", err, connect.CodePermissionDenied)
+	}
+	_, err := queries.ListTables(ctx, withBearer(&queryv1.ListTablesRequest{}, secret))
+	wantCode(t, "first ListTables", err, connect.CodeUnimplemented)
+	_, err = queries.DescribeTable(ctx, withBearer(&queryv1.DescribeTableRequest{}, secret))
+	wantCode(t, "DescribeTable over the query budget", err, connect.CodeResourceExhausted)
 }
 
 // An inspect token may call exactly the reads of the manage allowlist plus

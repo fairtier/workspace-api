@@ -718,7 +718,7 @@ the bearer on the ConnectRPC API.
   notifications, repository files, the push mirror and OAuth client
   settings, dashboards' change status, the audit trail and the machine's
   status), plus `QueryService.ListTables` and `QueryService.DescribeTable`,
-  which read the catalog and spend the query budget. It is derived from the
+  which read table names and columns, not rows, and spend the query budget. It is derived from the
   manage allowlist by class (`server.accessTokenInspectRPCs`), so a read
   added there is an inspect token's too and nothing else ever is.
 - **What it may not:** anything that writes, deletes, triggers or tests
@@ -734,13 +734,16 @@ the bearer on the ConnectRPC API.
   `workspace:read`.
 - Everything else is a manage token's rule: it acts as its owner (or as
   itself, when [the workspace owns it](#tokens-the-workspace-owns)), its owner
-  must still be a member, it spends the same [rate budgets](#rate-limits),
-  and its calls are in the audit trail under the token.
+  must still be a member, and it spends the same [rate budgets](#rate-limits).
+- **Its reads leave no audit event.** The trail records changes, and reads
+  over the API are not recorded for any caller (only an agent's MCP calls
+  are, as `access` events). Everything an inspect token can call is a read,
+  so its `last_used_at` is the only trace of its use.
 
-Both kinds can be created by a person or owned by the workspace; the Console
-offers both on the AI agents page. Reading is not harmless: an inspect token
-reads every definition the Console shows (never a stored credential, which no
-read returns), so treat it as a long-lived read credential.
+Both kinds can be created by a person or owned by the workspace. Reading is
+not harmless: an inspect token reads what its owner can read through those
+RPCs (repository files and their history, the audit trail's change events,
+the machine's status), so treat it as a long-lived read credential.
 
 ### Access tokens without MCP
 

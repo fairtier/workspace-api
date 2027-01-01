@@ -279,13 +279,14 @@ func (s *NotificationService) resolve(ctx context.Context, c NotificationCaller)
 }
 
 // Subscribe resolves the caller to a tenant and returns a live channel of the
-// tenant's notifications the caller may see, plus a cancel func. Used by the
-// streaming RPC. A caller who could ever be an administrator (a person's own
-// sign-in, with a directory configured) is subscribed to the administrators'
-// notifications too, whatever the directory says now, and the consumer MUST
-// pass every notification through Visible before delivering it: the role is
-// asked per notification, so a stream opened during a directory outage, or
-// before a promotion or a demotion, follows the directory's current answer.
+// tenant's notifications the caller sees, plus a cancel func. Used by the
+// streaming RPC. The channel is already filtered: a caller who can never be
+// an administrator (a token, an MCP call, no directory) is subscribed to the
+// members' notifications only, and for a person's own sign-in each
+// administrators' notification is passed through Visible before it is put on
+// the channel, so the stream follows the directory's current answer (a
+// stream opened during an outage, or before a promotion or a demotion) and
+// no consumer can skip the check.
 func (s *NotificationService) Subscribe(ctx context.Context, c NotificationCaller) (<-chan Notification, func(), error) {
 	ws, err := s.Workspaces.GetWorkspaceByUser(ctx, c.ID)
 	if err != nil {
@@ -294,9 +295,26 @@ func (s *NotificationService) Subscribe(ctx context.Context, c NotificationCalle
 	if s.Broker == nil {
 		return nil, nil, fmt.Errorf("broker not configured")
 	}
-	view := NotificationView{Admins: s.mayBeAdmin(c)}
-	ch, cancel := s.Broker.Subscribe(ws.Slug, view)
-	return ch, countedUnsubscribe(ctx, cancel), nil
+	if !s.mayBeAdmin(c) {
+		ch, cancel := s.Broker.Subscribe(ws.Slug, NotificationView{})
+		return ch, countedUnsubscribe(ctx, cancel), nil
+	}
+	raw, cancel := s.Broker.Subscribe(ws.Slug, NotificationView{Admins: true})
+	out := make(chan Notification, cap(raw))
+	// The broker closes raw on cancel, which ends this and closes out.
+	go func() {
+		defer close(out)
+		for n := range raw {
+			if !s.Visible(ctx, c, &n) {
+				continue
+			}
+			select {
+			case out <- n:
+			default: // a slow consumer drops it, as the broker does
+			}
+		}
+	}()
+	return out, countedUnsubscribe(ctx, cancel), nil
 }
 
 // Visible reports whether c sees n now, asked again for an administrators'

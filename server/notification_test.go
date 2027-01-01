@@ -32,7 +32,7 @@ func TestPumpNotificationsHeartbeat(t *testing.T) {
 
 	sendErr := make(chan error, 1)
 	go func() {
-		sendErr <- pumpNotifications(ctx, ch, 20*time.Millisecond, nil, func(n *notificationv1.Notification) error {
+		sendErr <- pumpNotifications(ctx, ch, 20*time.Millisecond, func(n *notificationv1.Notification) error {
 			mu.Lock()
 			sent = append(sent, n)
 			mu.Unlock()
@@ -81,7 +81,7 @@ func TestPumpNotificationsHeartbeat(t *testing.T) {
 func TestPumpNotificationsSendError(t *testing.T) {
 	ch := make(chan workspace.Notification)
 	boom := errors.New("client gone")
-	err := pumpNotifications(context.Background(), ch, time.Hour, nil, func(*notificationv1.Notification) error {
+	err := pumpNotifications(context.Background(), ch, time.Hour, func(*notificationv1.Notification) error {
 		return boom // fails on the very first (heartbeat) send
 	})
 	if !errors.Is(err, boom) {
@@ -119,24 +119,5 @@ func TestNotificationCaller(t *testing.T) {
 	}
 	if c := notificationCaller(workspace.ContextWithAgentCall(ctx), "user-1"); c.SignIn {
 		t.Fatalf("an MCP call: %+v, want no sign-in", c)
-	}
-}
-
-// The stream skips a notification the caller no longer sees.
-func TestPumpNotificationsSkipsInvisible(t *testing.T) {
-	ch := make(chan workspace.Notification, 2)
-	ch <- workspace.Notification{ID: "hidden", Audience: workspace.AudienceAdmins}
-	ch <- workspace.Notification{ID: "shown"}
-	close(ch)
-	var ids []string
-	visible := func(n *workspace.Notification) bool { return n.Audience != workspace.AudienceAdmins }
-	err := pumpNotifications(context.Background(), ch, time.Hour, visible, func(n *notificationv1.Notification) error {
-		if !n.Heartbeat {
-			ids = append(ids, n.Id)
-		}
-		return nil
-	})
-	if err != nil || len(ids) != 1 || ids[0] != "shown" {
-		t.Fatalf("sent %v (%v), want only the visible one", ids, err)
 	}
 }

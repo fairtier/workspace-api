@@ -85,15 +85,14 @@ func (s *NotificationServer) StreamNotifications(ctx context.Context, _ *connect
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
 
-	caller := notificationCaller(ctx, callerID)
-	ch, cancel, err := s.Service.Subscribe(ctx, caller)
+	// Subscribe filters by what the caller sees (workspace.AudienceAdmins).
+	ch, cancel, err := s.Service.Subscribe(ctx, notificationCaller(ctx, callerID))
 	if err != nil {
 		return notificationError(err)
 	}
 	defer cancel()
 
-	visible := func(n *workspace.Notification) bool { return s.Service.Visible(ctx, caller, n) }
-	return pumpNotifications(ctx, ch, streamHeartbeatInterval, visible, stream.Send)
+	return pumpNotifications(ctx, ch, streamHeartbeatInterval, stream.Send)
 }
 
 // notificationCaller is who the call acts as and whether it is a person's
@@ -115,8 +114,7 @@ const streamHeartbeatInterval = 25 * time.Second
 // pumpNotifications drives the StreamNotifications send loop: an immediate
 // heartbeat on connect, a heartbeat every interval while idle, and real
 // notifications as they arrive off ch. It returns nil when ctx is cancelled or
-// ch closes, and the send error otherwise. A notification visible refuses is
-// skipped (an administrator demoted while the stream is open).
+// ch closes, and the send error otherwise.
 //
 // The heartbeats are load-bearing: an idle server-stream that flushes no bytes
 // trips the Envoy route timeout and Cloudflare's ~100s proxy timeout, which
@@ -125,7 +123,7 @@ const streamHeartbeatInterval = 25 * time.Second
 // response headers right away so the client's stream actually opens. Clients
 // skip frames with heartbeat=true.
 func pumpNotifications(ctx context.Context, ch <-chan workspace.Notification, interval time.Duration,
-	visible func(*workspace.Notification) bool, send func(*notificationv1.Notification) error,
+	send func(*notificationv1.Notification) error,
 ) error {
 	if err := send(&notificationv1.Notification{Heartbeat: true}); err != nil {
 		return err
@@ -145,21 +143,11 @@ func pumpNotifications(ctx context.Context, ch <-chan workspace.Notification, in
 			if !ok {
 				return nil
 			}
-			if err := sendVisible(&n, visible, send); err != nil {
+			if err := send(notificationToPB(&n)); err != nil {
 				return err
 			}
 		}
 	}
-}
-
-// sendVisible sends n unless visible (when set) refuses it.
-func sendVisible(n *workspace.Notification, visible func(*workspace.Notification) bool,
-	send func(*notificationv1.Notification) error,
-) error {
-	if visible != nil && !visible(n) {
-		return nil
-	}
-	return send(notificationToPB(n))
 }
 
 // notificationError maps notification-specific domain errors onto Connect codes.

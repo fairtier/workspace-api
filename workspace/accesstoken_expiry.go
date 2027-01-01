@@ -14,9 +14,9 @@ import (
 // days (the last call), longest first.
 var TokenExpiryThresholds = []time.Duration{14 * 24 * time.Hour, 3 * 24 * time.Hour}
 
-// tokenExpiryAlertTimeout bounds one reminder's alert beyond its sender's
-// own bound (about 10s for the webhook), as AlertQueue does for a run's.
-const tokenExpiryAlertTimeout = 30 * time.Second
+// tokenExpiryAlertTimeout bounds one reminder's alert just past its sender's
+// own bound (about 10s for the webhook).
+const tokenExpiryAlertTimeout = 12 * time.Second
 
 // tokenExpiryNamespace makes each reminder's notification id from its token
 // and threshold (uuid v5), so the reminder is raised once per token and

@@ -127,11 +127,11 @@ func TestNotificationAudience_MarkRead(t *testing.T) {
 	}
 }
 
-// The live push, as the stream delivers it (Subscribe, then Visible for
-// each): an administrators' notification reaches an administrator only; a
-// token's stream is never subscribed to one; and the role is asked per
-// notification, so a stream opened during an outage, or before a demotion,
-// follows the directory's current answer.
+// The live push, as Subscribe's channel carries it (already filtered, so no
+// consumer can skip the check): an administrators' notification reaches an
+// administrator only, and the role is asked per notification, so a stream
+// opened during an outage, or before a demotion, follows the directory's
+// current answer.
 func TestNotificationAudience_LivePush(t *testing.T) {
 	ctx := context.Background()
 	admin := workspace.NotificationCaller{ID: bellAdmin, SignIn: true}
@@ -155,15 +155,15 @@ func TestNotificationAudience_LivePush(t *testing.T) {
 	tokenCh, cancelT := subscribe(token)
 	defer cancelT()
 
-	// delivered is what a stream sends of one notification raised now.
-	delivered := func(n workspace.Notification, c workspace.NotificationCaller, ch <-chan workspace.Notification) bool {
+	// delivered reports whether the channel carries n, raised just before.
+	delivered := func(n workspace.Notification, _ workspace.NotificationCaller, ch <-chan workspace.Notification) bool {
 		t.Helper()
 		select {
 		case got := <-ch:
 			if got.Title != n.Title {
 				t.Fatalf("stream got %q, want %q", got.Title, n.Title)
 			}
-			return svc.Visible(ctx, c, &got)
+			return true
 		case <-time.After(100 * time.Millisecond):
 			return false
 		}

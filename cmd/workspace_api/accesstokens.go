@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fairtier/workspace-api/server"
@@ -87,7 +88,10 @@ func advertiseAccessTokens(doc *server.WorkspaceBootstrap, tokens *server.Access
 // workspace-owned token expires, while the token service is served (tokens
 // non-nil): such a token is usually held by a machine nobody watches
 // (docs/mcp.md § "Tokens the workspace owns").
-func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenServer, slug string,
+//
+// It runs in sweeps, so shutdown waits for a pass's alert (sweepStopTimeout)
+// as for a stuck-run sweep's.
+func startTokenExpiryReminder(ctx context.Context, sweeps *sync.WaitGroup, tokens *server.AccessTokenServer, slug string,
 	store workspace.AccessTokenStore, bell workspace.OnceNotifier, alerts workspace.TokenExpiryAlerter, logger *slog.Logger,
 ) {
 	if tokens == nil {
@@ -99,5 +103,5 @@ func startTokenExpiryReminder(ctx context.Context, tokens *server.AccessTokenSer
 		return
 	}
 	r := &workspace.TokenExpiryReminder{Slug: slug, Tokens: store, Notifications: bell, Alerts: alerts, Logger: logger}
-	go r.Run(ctx, interval)
+	sweeps.Go(func() { r.Run(ctx, interval) })
 }

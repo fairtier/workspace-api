@@ -599,7 +599,7 @@ func run() error {
 		// sweep (a row left by a closed popup holds a live refresh token).
 		go workspace.SweepExpiredGrants(ctx, repo, loadDurationEnv("OAUTH_GRANT_SWEEP_INTERVAL", time.Hour), logger)
 	}
-	startTokenExpiryReminder(ctx, accessTokenServer, ws.Slug, repo, notificationSvc, alertWebhookSvc, logger)
+	startTokenExpiryReminder(ctx, sweeps, accessTokenServer, ws.Slug, repo, notificationSvc, alertWebhookSvc, logger)
 
 	corsHandler := wrapPublicHandler(mux, corsAllowedOrigins(), logger)
 

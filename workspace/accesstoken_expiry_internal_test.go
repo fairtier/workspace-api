@@ -49,12 +49,14 @@ func (b *onceBell) NotifyOnce(_ context.Context, n Notification) (bool, error) {
 
 // recordingAlerts is a TokenExpiryAlerter that keeps what it was sent.
 type recordingAlerts struct {
-	sent []TokenExpiry
-	err  error
+	sent    []TokenExpiry
+	ctxErrs []error
+	err     error
 }
 
-func (a *recordingAlerts) AlertTokenExpiry(_ context.Context, e TokenExpiry) error {
+func (a *recordingAlerts) AlertTokenExpiry(ctx context.Context, e TokenExpiry) error {
 	a.sent = append(a.sent, e)
+	a.ctxErrs = append(a.ctxErrs, ctx.Err())
 	return a.err
 }
 
@@ -213,5 +215,26 @@ func TestTokenExpiryReminder_Failures(t *testing.T) {
 	bell.fail = false
 	if n := r.RemindOnce(context.Background()); n != 1 {
 		t.Fatalf("next pass: raised %d, want 1", n)
+	}
+}
+
+// The row is the claim, so the alert of a reminder raised as shutdown
+// cancels the pass is still sent, under a context of its own.
+func TestTokenExpiryReminder_AlertOutlivesCancel(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	tok := AccessToken{
+		ID: "t", CustomerSlug: "acme", OwnerKind: TokenOwnedByWorkspace, Name: "ci", Prefix: "ftw_x",
+		CreatedAt: start, ExpiresAt: start.Add(30 * day),
+	}
+	now := tok.ExpiresAt.Add(-day)
+	alerts := &recordingAlerts{}
+	r := &TokenExpiryReminder{
+		Slug: "acme", Tokens: &expiryTokens{tokens: []AccessToken{tok}}, Notifications: &onceBell{}, Alerts: alerts,
+		now: func() time.Time { return now },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if n := r.RemindOnce(ctx); n != 1 || len(alerts.sent) != 1 || alerts.ctxErrs[0] != nil {
+		t.Fatalf("raised %d, alerted %d, alert ctx err %v: want 1, 1, a live context", n, len(alerts.sent), alerts.ctxErrs)
 	}
 }

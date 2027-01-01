@@ -42,26 +42,36 @@ func (m *mockExplainer) ExplainError(_ context.Context, contextText string) (*wo
 }
 
 type mockSchemaSource struct {
-	mu         sync.Mutex
-	tables     []workspace.TableRef
-	tablesErr  error
-	columns    map[workspace.TableRef][]workspace.ColumnSchema
-	described  []workspace.TableRef
-	explainErr error
+	mu        sync.Mutex
+	tables    []workspace.TableRef
+	tablesErr error
+	columns   map[workspace.TableRef][]workspace.ColumnSchema
+	described []workspace.TableRef
+	// describeCalls counts Describe calls: a draft makes at most one.
+	describeCalls int
+	describeErr   error
+	explainErr    error
 }
 
 func (m *mockSchemaSource) Tables(context.Context, core.UserID) ([]workspace.TableRef, error) {
 	return m.tables, m.tablesErr
 }
 
-func (m *mockSchemaSource) Columns(_ context.Context, _ core.UserID, ref workspace.TableRef) ([]workspace.ColumnSchema, error) {
+func (m *mockSchemaSource) Describe(_ context.Context, _ core.UserID, refs []workspace.TableRef) (map[workspace.TableRef][]workspace.ColumnSchema, error) {
 	m.mu.Lock()
-	m.described = append(m.described, ref)
-	m.mu.Unlock()
-	if cols, ok := m.columns[ref]; ok {
-		return cols, nil
+	defer m.mu.Unlock()
+	m.describeCalls++
+	m.described = append(m.described, refs...)
+	if m.describeErr != nil {
+		return nil, m.describeErr
 	}
-	return nil, errors.New("describe failed")
+	out := map[workspace.TableRef][]workspace.ColumnSchema{}
+	for _, ref := range refs {
+		if cols, ok := m.columns[ref]; ok {
+			out[ref] = cols
+		}
+	}
+	return out, nil
 }
 
 func (m *mockSchemaSource) Explain(context.Context, core.UserID, string) error {
@@ -144,6 +154,23 @@ func TestAssistService_DraftSql(t *testing.T) {
 		}
 	})
 
+	t.Run("a describe error leaves every table name-only", func(t *testing.T) {
+		drafter := &mockSqlDrafter{draft: &workspace.SqlDraft{SQL: "SELECT 1"}}
+		schema := &mockSchemaSource{
+			tables:      []workspace.TableRef{orders},
+			columns:     map[workspace.TableRef][]workspace.ColumnSchema{orders: {{Name: "id", Type: "BIGINT"}}},
+			describeErr: errors.New("engine down"),
+		}
+		svc := sqlAssistService(drafter, schema)
+
+		if _, err := svc.DraftSql(context.Background(), "u1", "orders", ""); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(drafter.gotSchema, "- marts.orders\n") || strings.Contains(drafter.gotSchema, "BIGINT") {
+			t.Errorf("want marts.orders by name only: %q", drafter.gotSchema)
+		}
+	})
+
 	t.Run("cannot-answer: explicit refusal passes through, skipping EXPLAIN", func(t *testing.T) {
 		drafter := &mockSqlDrafter{draft: &workspace.SqlDraft{NoRelevantData: true, Notes: "The warehouse has no CRM data; ingest it first."}}
 		schema := &mockSchemaSource{
@@ -210,6 +237,9 @@ func TestAssistService_DraftSql(t *testing.T) {
 		}
 		if len(schema.described) > 20 {
 			t.Errorf("described %d tables, cap is 20", len(schema.described))
+		}
+		if schema.describeCalls != 1 {
+			t.Errorf("Describe called %d times, want once for the whole draft", schema.describeCalls)
 		}
 	})
 

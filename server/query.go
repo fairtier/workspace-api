@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -234,42 +236,29 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 	// tables *lazily*: until a table is first referenced, its catalog entry is a
 	// placeholder single column `__ UNKNOWN`, and information_schema faithfully
 	// reports that placeholder. DESCRIBE forces the bind, reading the real
-	// Iceberg schema. Identifiers reach an identifier position here, so the
-	// injection surface is the double-quote (doubled by escapeIdentifier).
-	sql := fmt.Sprintf(
-		`DESCRIBE "%s"."%s"."%s"`,
-		escapeIdentifier(ref.catalog), escapeIdentifier(ref.schema), escapeIdentifier(ref.name),
-	)
-	res, err := s.executeWhole(ctx, sql)
+	// Iceberg schema.
+	cols, err := s.describeRef(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	// DESCRIBE columns: column_name, column_type, null, key, default, extra.
-	resp := &queryv1.DescribeTableResponse{}
-	for _, row := range res.Rows {
-		if len(row) < 3 {
-			continue
-		}
-		name, _ := row[0].(string)
-		typ, _ := row[1].(string)
-		nullable, _ := row[2].(string)
-		resp.Columns = append(resp.Columns, &queryv1.ColumnSchema{
-			Name:     name,
-			Type:     typ,
-			Nullable: strings.EqualFold(nullable, "YES"),
-		})
-	}
+	resp := &queryv1.DescribeTableResponse{Columns: cols}
 	return connect.NewResponse(resp), nil
 }
 
-// catalogTableSQL finds schema.table among the tables and views ListTables
-// lists, matched case-insensitively (lower(), which folds more than
-// DuckDB's ASCII-only resolution: a wider match, still only ever a listed
-// table), and answers the catalog's own spelling. When several match it prefers the
+// catalogTablesSQL finds each requested schema.table among the tables and
+// views ListTables lists, matched case-insensitively (lower(), which folds more
+// than DuckDB's ASCII-only resolution: a wider match, still only ever a listed
+// table), and answers the catalog's own spelling, one row per request found,
+// keyed by the request's index. When several match one request it prefers the
 // default catalog (where an unqualified name resolves), then the exact
-// spelling. Each %s is a string literal escaped by escapeLiteral: schema,
-// table, schema, table.
-const catalogTableSQL = `SELECT table_catalog, table_schema, table_name FROM information_schema.tables WHERE table_catalog NOT IN ('system', 'temp') AND lower(table_schema) = lower('%s') AND lower(table_name) = lower('%s') ORDER BY table_catalog = current_database() DESC, (table_schema = '%s' AND table_name = '%s') DESC, table_catalog, table_schema, table_name LIMIT 1`
+// spelling. One statement for any number of requests: each lookup lists the
+// whole catalog, which on an Iceberg catalog is a round trip to it. The %s is
+// the VALUES list of requests, each ('<index>', '<schema>', '<table>') with
+// the strings escaped by escapeLiteral.
+const catalogTablesSQL = `SELECT r.i, t.table_catalog, t.table_schema, t.table_name FROM (VALUES %s) AS r(i, s, n) JOIN information_schema.tables AS t ON lower(t.table_schema) = lower(r.s) AND lower(t.table_name) = lower(r.n) WHERE t.table_catalog NOT IN ('system', 'temp') QUALIFY row_number() OVER (PARTITION BY r.i ORDER BY t.table_catalog = current_database() DESC, (t.table_schema = r.s AND t.table_name = r.n) DESC, t.table_catalog, t.table_schema, t.table_name) = 1`
+
+// tableName is a table as a caller names it: untrusted text.
+type tableName struct{ namespace, name string }
 
 // catalogRef is a table as the catalog names it.
 type catalogRef struct{ catalog, schema, name string }
@@ -278,20 +267,209 @@ type catalogRef struct{ catalog, schema, name string }
 // NOT_FOUND when it lists none: whatever is not a listed table or view is
 // never described.
 func (s *QueryServer) catalogTable(ctx context.Context, namespace, name string) (catalogRef, error) {
-	ns, n := escapeLiteral(namespace), escapeLiteral(name)
-	res, err := s.executeWhole(ctx, fmt.Sprintf(catalogTableSQL, ns, n, ns, n))
+	refs, err := s.catalogTables(ctx, []tableName{{namespace: namespace, name: name}})
 	if err != nil {
 		return catalogRef{}, err
 	}
-	if len(res.Rows) == 1 && len(res.Rows[0]) == 3 {
-		c, _ := res.Rows[0][0].(string)
-		sc, _ := res.Rows[0][1].(string)
-		t, _ := res.Rows[0][2].(string)
+	if refs[0] == (catalogRef{}) {
+		return catalogRef{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no table %s.%s in the catalog", namespace, name))
+	}
+	return refs[0], nil
+}
+
+// catalogTables looks up every name in one statement (catalogTablesSQL) and
+// returns, at each name's index, the table as the catalog lists it, or the
+// zero catalogRef when it lists none.
+func (s *QueryServer) catalogTables(ctx context.Context, names []tableName) ([]catalogRef, error) {
+	out := make([]catalogRef, len(names))
+	if len(names) == 0 {
+		return out, nil
+	}
+	values := make([]string, len(names))
+	for i, n := range names {
+		values[i] = fmt.Sprintf("('%d', '%s', '%s')", i, escapeLiteral(n.namespace), escapeLiteral(n.name))
+	}
+	res, err := s.executeWhole(ctx, fmt.Sprintf(catalogTablesSQL, strings.Join(values, ", ")))
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range res.Rows {
+		i, ok := rowIndex(row, 4, len(names))
+		if !ok {
+			continue
+		}
+		c, _ := row[1].(string)
+		sc, _ := row[2].(string)
+		t, _ := row[3].(string)
 		if c != "" && sc != "" && t != "" {
-			return catalogRef{catalog: c, schema: sc, name: t}, nil
+			out[i] = catalogRef{catalog: c, schema: sc, name: t}
 		}
 	}
-	return catalogRef{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no table %s.%s in the catalog", namespace, name))
+	return out, nil
+}
+
+// describeSQL is DESCRIBE of one catalog entry by its full name.
+// Identifiers reach an identifier position, so the injection surface is the
+// double-quote (doubled by escapeIdentifier).
+func describeSQL(ref catalogRef) string {
+	return fmt.Sprintf(`DESCRIBE "%s"."%s"."%s"`,
+		escapeIdentifier(ref.catalog), escapeIdentifier(ref.schema), escapeIdentifier(ref.name))
+}
+
+// describeRef describes one catalog entry.
+func (s *QueryServer) describeRef(ctx context.Context, ref catalogRef) ([]*queryv1.ColumnSchema, error) {
+	res, err := s.executeWhole(ctx, describeSQL(ref))
+	if err != nil {
+		return nil, err
+	}
+	// DESCRIBE columns: column_name, column_type, null, key, default, extra.
+	var out []*queryv1.ColumnSchema
+	for _, row := range res.Rows {
+		if len(row) < 3 {
+			continue
+		}
+		out = append(out, describedColumn(row[0], row[1], row[2]))
+	}
+	return out, nil
+}
+
+func describedColumn(name, typ, nullable any) *queryv1.ColumnSchema {
+	n, _ := name.(string)
+	t, _ := typ.(string)
+	null, _ := nullable.(string)
+	return &queryv1.ColumnSchema{Name: n, Type: t, Nullable: strings.EqualFold(null, "YES")}
+}
+
+// describeStatements is how many statements describeMany splits its refs
+// over, run in parallel: DuckDB binds the DESCRIBEs of one statement one after
+// another (17 Iceberg tables took 11 s on a small machine), so one statement
+// for 20 tables would be as slow as the old one-by-one path without its
+// parallelism. It is also the most statements describeMany has in flight on
+// its fallback: each statement's tables are then described one after another.
+const describeStatements = 4
+
+// describeChunk is how many refs each of describeMany's statements holds.
+func describeChunk(n int) int {
+	return (n + describeStatements - 1) / describeStatements
+}
+
+// describeMany describes catalog entries in at most describeStatements
+// statements, run in parallel, each a UNION ALL of DESCRIBE subqueries; a
+// DESCRIBE subquery forces the lazy Iceberg bind as a plain DESCRIBE does
+// (checked on a DuckFlight over a Lakekeeper catalog: the real columns, not
+// the placeholder). The answer holds each ref's columns at its index, in
+// column order, and nil for a ref that could not be described. When a
+// statement fails because one of its tables does not bind (which fails the
+// whole statement), each of its refs is described on its own. When it fails
+// in a way one-by-one statements would only repeat (a timeout, the engine
+// unreachable), its refs are left nil. The error is an answer only when every
+// statement failed.
+func (s *QueryServer) describeMany(ctx context.Context, refs []catalogRef) ([][]*queryv1.ColumnSchema, error) {
+	out := make([][]*queryv1.ColumnSchema, len(refs))
+	if len(refs) == 0 {
+		return out, nil
+	}
+	size := describeChunk(len(refs))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	statements, failed := 0, 0
+	for start := 0; start < len(refs); start += size {
+		statements++
+		chunk := refs[start:min(start+size, len(refs))]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cols, err := s.describeBatch(ctx, chunk)
+			if err != nil && !repeatsOneByOne(ctx, err) {
+				cols, err = s.describeEach(ctx, chunk), nil
+			}
+			if err != nil {
+				mu.Lock()
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			copy(out[start:], cols)
+		}()
+	}
+	wg.Wait()
+	if failed == statements {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+// repeatsOneByOne reports whether a failed describeBatch would fail the same
+// way table by table, so that falling back would only cost time.
+func repeatsOneByOne(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeDeadlineExceeded, connect.CodeCanceled, connect.CodeUnavailable,
+		connect.CodeUnauthenticated, connect.CodeFailedPrecondition:
+		return true
+	default:
+		return false
+	}
+}
+
+// describeBatch is one of describeMany's statements. row_number() OVER ()
+// numbers each DESCRIBE's rows in the order DuckDB returns them, which is
+// column order (held for 6000-column tables at 16 threads on DuckDB 2.0.1);
+// the ORDER BY keeps that order through the UNION ALL.
+func (s *QueryServer) describeBatch(ctx context.Context, refs []catalogRef) ([][]*queryv1.ColumnSchema, error) {
+	parts := make([]string, len(refs))
+	for i, ref := range refs {
+		parts[i] = fmt.Sprintf(`SELECT %d AS i, row_number() OVER () AS k, column_name, column_type, "null" FROM (%s)`, i, describeSQL(ref))
+	}
+	sql := `SELECT CAST(i AS VARCHAR), column_name, column_type, "null" FROM (` + strings.Join(parts, " UNION ALL ") + `) ORDER BY i, k`
+	res, err := s.executeWhole(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]*queryv1.ColumnSchema, len(refs))
+	for _, row := range res.Rows {
+		if i, ok := rowIndex(row, 4, len(refs)); ok {
+			out[i] = append(out[i], describedColumn(row[1], row[2], row[3]))
+		}
+	}
+	return out, nil
+}
+
+// describeEach is describeMany's fallback for one statement's refs: each on
+// its own, one after another (the other statements run alongside), a failure
+// left nil.
+func (s *QueryServer) describeEach(ctx context.Context, refs []catalogRef) [][]*queryv1.ColumnSchema {
+	out := make([][]*queryv1.ColumnSchema, len(refs))
+	for i, ref := range refs {
+		if ctx.Err() != nil {
+			break
+		}
+		if cols, err := s.describeRef(ctx, ref); err == nil {
+			out[i] = cols
+		}
+	}
+	return out
+}
+
+// rowIndex reads the request index a batched statement answers first, as a
+// string, in a row of width columns; ok is false for a row that does not
+// answer one of n requests.
+func rowIndex(row []any, width, n int) (int, bool) {
+	if len(row) != width {
+		return 0, false
+	}
+	idx, _ := row[0].(string)
+	i, err := strconv.Atoi(idx)
+	if err != nil || i < 0 || i >= n {
+		return 0, false
+	}
+	return i, true
 }
 
 // escapeLiteral makes s safe inside a single-quoted SQL string literal

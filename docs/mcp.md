@@ -766,6 +766,20 @@ the parts into a file path, so that `"<dir>/f"."csv"` would describe a local
 file's header. The lookup is one more catalog listing per call, as much as a
 `ListTables`.
 
+The AI drafting assists (the SQL draft and the dbt and Rill drafts' schema
+context) describe up to 20 tables per draft through the same check, batched
+(`server.QuerySchemaSource.Describe`, since 0.114.0): one lookup for all the
+chosen tables, then at most four statements of `DESCRIBE`s, run in parallel,
+for those the catalog lists. A draft costs the engine the listing plus those
+(at most six statements, plus the SQL draft's `EXPLAIN`), not a lookup and a
+`DESCRIBE` per table (41 statements before). DuckDB binds the `DESCRIBE`s of
+one statement one after another, hence four and not one. When a statement
+fails because one of its tables does not bind (which fails the whole
+statement), each of its tables is described on its own once; one that fails
+again is listed by name only. A statement that times out, or finds the
+engine unreachable, is not retried table by table: its tables are listed by
+name only, and the other statements' tables keep their columns.
+
 ### Access tokens without MCP
 
 Tokens are a workspace capability of their own, not a part of MCP: a

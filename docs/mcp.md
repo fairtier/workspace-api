@@ -714,8 +714,11 @@ the token with `"scopes": ["workspace:inspect"]`, and use it like a manage
 token, as the bearer on the ConnectRPC API. Since 0.111.0 as described here;
 0.109.0 and 0.110.0 let it make every read a manage token may make.
 
-- **What it may call** (`server.accessTokenInspectRPCs`, an allowlist of its
-  own):
+- **What it may call** (the Go package
+  `github.com/fairtier/workspace-api/inspectscope`, an allowlist of its own;
+  `inspectscope.Allows` and `inspectscope.Procedures` are what the server
+  checks, and a client or test double can import them from a release
+  instead of copying the list, since 0.114.0):
 
   | Service | RPCs |
   |---|---|

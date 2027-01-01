@@ -29,7 +29,7 @@ import (
 //     identity to somewhere else (server.accessTokenRPCs lists them);
 //   - workspace:inspect is for a machine that only plans (terraform plan on
 //     a pull request, a refresh, an import): the ConnectRPC API only, and
-//     only what such a plan reads (server.accessTokenInspectRPCs). No
+//     only what such a plan reads (inspectscope). No
 //     write, no trigger and no SQL.
 //
 // Either way no token can mint, revoke or grant: that takes a person's

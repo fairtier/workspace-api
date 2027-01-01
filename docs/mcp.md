@@ -756,9 +756,8 @@ token still reads every definition of the resources above, so keep it in a
 secret store like any other token.
 
 `DescribeTable`, for every caller, describes only a table or view the
-catalog lists (what `ListTables` returns), matched case-insensitively as
-DuckDB resolves names and described by its full name as the catalog spells
-it; anything else answers `NOT_FOUND` (since 0.111.0). Without that check
+catalog lists (what `ListTables` returns), matched case-insensitively and
+described by its full name as the catalog spells it; anything else answers `NOT_FOUND` (since 0.111.0). Without that check
 DuckDB would resolve a name it cannot bind by a replacement scan, joining
 the parts into a file path, so that `"<dir>/f"."csv"` would describe a local
 file's header. The lookup is one more catalog listing per call, as much as a

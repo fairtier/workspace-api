@@ -263,8 +263,9 @@ func (s *QueryServer) DescribeTable(ctx context.Context, req *connect.Request[qu
 }
 
 // catalogTableSQL finds schema.table among the tables and views ListTables
-// lists, matched as DuckDB resolves identifiers (case-insensitively), and
-// answers the catalog's own spelling. When several match it prefers the
+// lists, matched case-insensitively (lower(), which folds more than
+// DuckDB's ASCII-only resolution: a wider match, still only ever a listed
+// table), and answers the catalog's own spelling. When several match it prefers the
 // default catalog (where an unqualified name resolves), then the exact
 // spelling. Each %s is a string literal escaped by escapeLiteral: schema,
 // table, schema, table.

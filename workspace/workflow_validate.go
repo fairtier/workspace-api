@@ -332,9 +332,14 @@ var cronFields = []cronField{
 
 // ValidateCronSchedule accepts an empty schedule (manual only) or a standard
 // five-field cron expression whose fields are "*", values, ranges, lists and
-// steps ("*/15", "1-5", "mon,wed,fri"). That is a deliberate subset of what
-// the worker's croniter parses, matching what the Console's cron editor
-// accepts — @macros such as "@daily" are refused like there.
+// steps ("*/15", "1-5", "1-31/2", "mon,wed,fri"). That is a deliberate subset
+// of what the worker's croniter parses: the forms on which the three readers
+// of a schedule (this check, the worker's croniter and the Console's preview)
+// read the same times, README § "One schedule rule". So @macros such as
+// "@daily" are refused, and so are three forms the readers disagree on: a
+// "*" inside a list ("*,1", which croniter reads as "*" and the Console as a
+// restriction), a step after a single value ("7/2", which croniter and the
+// Console end at different days), and a number with a sign ("+5").
 func ValidateCronSchedule(schedule string) error {
 	if schedule == "" {
 		return nil
@@ -353,10 +358,23 @@ func ValidateCronSchedule(schedule string) error {
 		return fmt.Errorf("schedule must be a five-field cron expression, got %d fields", len(parts))
 	}
 	for i, part := range parts {
-		for item := range strings.SplitSeq(part, ",") {
-			if err := cronFields[i].validateItem(strings.ToLower(item)); err != nil {
-				return fmt.Errorf("schedule %s field %q: %w", cronFields[i].name, part, err)
-			}
+		if err := cronFields[i].validate(part); err != nil {
+			return fmt.Errorf("schedule %s field %q: %w", cronFields[i].name, part, err)
+		}
+	}
+	return nil
+}
+
+// validate checks one field: a bare "*", or a list of items none of which
+// is "*" (croniter reads "*,1" as "*", the Console as a restriction).
+func (f cronField) validate(part string) error {
+	items := strings.Split(part, ",")
+	for _, item := range items {
+		if item == "*" && len(items) > 1 {
+			return errors.New("* already means every value, so it stands alone: write * or drop it from the list")
+		}
+		if err := f.validateItem(strings.ToLower(item)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -368,12 +386,16 @@ func isOddCronSpace(r rune) bool {
 	return unicode.IsSpace(r) && r != ' ' && r != '\t'
 }
 
-// validateItem checks one list item: base ("*", "n", "a-b") with an optional
-// "/step".
+// validateItem checks one list item: "*" or "*/step", a value, or a range
+// "a-b" with an optional "/step". A step after a single value ("5/10") is
+// refused: croniter ends it at the field's last value and the Console at 7 for
+// a day of week ("3/1" is Wednesday to Saturday to one, to Sunday to the
+// other), and classic cron does not take it at all; the range says the same
+// thing unambiguously.
 func (f cronField) validateItem(item string) error {
 	base, step, hasStep := strings.Cut(item, "/")
 	if hasStep {
-		if n, err := strconv.Atoi(step); err != nil || n < 1 {
+		if n, err := plainNumber(step); err != nil || n < 1 {
 			return errors.New("step must be a positive number")
 		}
 	}
@@ -386,6 +408,9 @@ func (f cronField) validateItem(item string) error {
 		return err
 	}
 	if !isRange {
+		if hasStep {
+			return fmt.Errorf("a step follows * or a range, not a single value: write %s-%d/%s", lo, f.max, step)
+		}
 		return nil
 	}
 	b, err := f.value(hi)
@@ -398,13 +423,22 @@ func (f cronField) validateItem(item string) error {
 	return nil
 }
 
+// plainNumber reads s as digits only: strconv.Atoi also takes a sign, which
+// the Console's cron editor refuses ("+5").
+func plainNumber(s string) (int, error) {
+	if s == "" || strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' }) {
+		return 0, fmt.Errorf("%q is not a number", s)
+	}
+	return strconv.Atoi(s)
+}
+
 func (f cronField) value(s string) (int, error) {
 	for i, n := range f.names {
 		if s == n {
 			return f.min + i, nil
 		}
 	}
-	n, err := strconv.Atoi(s)
+	n, err := plainNumber(s)
 	if err != nil {
 		return 0, fmt.Errorf("%q is not a number", s)
 	}

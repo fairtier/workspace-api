@@ -37,14 +37,12 @@ Rules enforced on create/update: name required; 1–20 steps; each step's kind
 is `pipeline` or `transformation` and its `ref_id` a UUID of that kind that
 exists **in the same workspace** (a missing and a foreign target are
 indistinguishable); no target twice; the schedule is empty or a five-field
-cron expression (UTC) of values, ranges, lists, steps and month/day names;
+cron expression (UTC) of values, ranges, lists, steps and month/day names,
+held to the rule every schedule has (README § "One schedule rule": no
+`@daily` shortcuts, the error naming the five-field equivalent, and none of
+the forms the worker's croniter and the Console read differently);
 a step's `retries` is 0–5, its `retry_delay_seconds` 0–3600 and its
 `on_failure` empty (= `stop`), `stop` or `continue`.
-`@daily`-style shortcuts are **refused** (the error names the five-field
-equivalent): the worker's `croniter` would accept them, but the Console's
-cron editor rejects them for every schedule — pipelines and transformations
-included — and could not display one. Pipelines and transformations get no
-server-side cron check at all.
 
 Violations come back as `InvalidArgument` with one `FieldViolation` whose
 `field` is the offending input: `name`, `steps` (none, or more than 20),

@@ -15,7 +15,7 @@ import (
 	"github.com/fairtier/workspace-api/workspace"
 )
 
-const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings: the first five, with last_run_warning_count the total; get_pipeline has them all). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only) and workflows whose last run had steps with warnings (last_run_warned_steps, with the first five codes in last_run_warning_codes; get_workflow shows the steps), enabled schedules that have never run, and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
+const workspaceStatusDesc = `Answer "what is broken or stale right now?" in one call: every pipeline, transformation and workflow with whether it is enabled, its schedule (empty = manual only), its last run's status and time, when that run failed its error message (shortened), and for a pipeline that run's warnings (last_run_warnings: the first five, with last_run_warning_count the total; get_pipeline has them all). attention lists what most likely needs a look: failed last runs, pipelines whose last run succeeded with warnings (their tables may be incomplete: "paginator_fallback" means a resource loaded a single page only) and workflows whose last run had steps with warnings (last_run_warned_steps, with the first five codes in last_run_warning_codes; get_workflow shows the steps), enabled schedules that have never run, enabled schedules of a form no longer accepted (the worker does not fire them; the next save must fix them), and the machine's own trouble (no backup in 36h, a failed backup or maintenance run, an Argo CD application not Synced and Healthy, memory under 10% available, disk over 90% full; details in machine_status). Compare last_run_at with now and the schedule to spot stale data (a run stuck in "pending" for minutes means the worker is not picking work up). Start here, then drill in with get_pipeline / get_transformation / get_workflow. agent_sql says what keeps run_query read-only: "engine" (the query engine's read-only session, behind this server's statement check), "guard_only" (this server's statement check alone), or "refused" (run_query is unavailable until the engine has read-only sessions); its statement_timeout_seconds is how long one query may run before it is cancelled.`
 
 // statusErrorLen caps each error message in workspace_status: enough to
 // recognise the failure, short enough that a workspace with many failing
@@ -115,7 +115,26 @@ func (st *statusBuilder) add(items []statusItem, kind string, it statusItem, las
 	case it.Enabled && it.Schedule != "" && it.LastRunAt == "":
 		st.attention = append(st.attention, fmt.Sprintf("%s %q (%s): scheduled %q but has never run", kind, it.Name, it.ID, it.Schedule))
 	}
+	if msg := refusedSchedule(kind, it); msg != "" {
+		st.attention = append(st.attention, msg)
+	}
 	return append(items, it)
+}
+
+// refusedSchedule is the attention line of an enabled item whose stored
+// schedule has a form refused since it was saved, or "": it stays stored,
+// but the worker does not fire it and its next save must fix it (README §
+// "One schedule rule").
+func refusedSchedule(kind string, it statusItem) string {
+	if !it.Enabled || it.Schedule == "" {
+		return ""
+	}
+	err := workspace.ValidateCronSchedule(it.Schedule)
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %q (%s): its schedule is no longer accepted (%v); it does not run on schedule until it is saved with one that is",
+		kind, it.Name, it.ID, err)
 }
 
 func (st *statusBuilder) pipelines(ctx context.Context, b PipelineBackend) ([]statusItem, error) {

@@ -507,7 +507,15 @@ func TestWorkflowService_DuplicateName(t *testing.T) {
 }
 
 func TestValidateCronSchedule(t *testing.T) {
-	valid := []string{"", "0 * * * *", "*/15 2-4 1,15 jan-mar mon-fri", "0 0 * * 7", "5 4 * * sun"}
+	valid := []string{
+		"", "0 * * * *", "*/15 2-4 1,15 jan-mar mon-fri", "0 0 * * 7", "5 4 * * sun",
+		// The demo's schedules.
+		"0 0 */6 * *", "0 0 1 * *", "0 5 1 * *",
+		// Both day fields restricted: a day matching either runs (README § "One schedule rule").
+		"0 0 1,15 * mon", "0 0 */10 * 1-7/2",
+		// Leading zeros, a step in a list, ranges through 7.
+		"05 00 01 * *", "*/20,5 0 1 * *", "0 0 * * 5-7", "0 0 1-31/2 * *",
+	}
 	for _, s := range valid {
 		if err := workspace.ValidateCronSchedule(s); err != nil {
 			t.Errorf("ValidateCronSchedule(%q) = %v, want nil", s, err)
@@ -517,6 +525,23 @@ func TestValidateCronSchedule(t *testing.T) {
 	for _, s := range invalid {
 		if err := workspace.ValidateCronSchedule(s); err == nil {
 			t.Errorf("ValidateCronSchedule(%q) = nil, want error", s)
+		}
+	}
+	// The forms the worker's croniter and the Console's preview read
+	// differently are refused with what to write instead.
+	disagree := map[string]string{
+		"0 0 */3 * *,1": "* already means every value",
+		"* * *,1 * *":   "* already means every value",
+		"0 0 * * 7/2":   "a step follows * or a range, not a single value: write 7-7/2",
+		"5/10 * * * *":  "write 5-59/10",
+		"+5 * * * *":    `"+5" is not a number`,
+		"*/+5 * * * *":  "step must be a positive number",
+		"0 0 1-+3 * *":  `"+3" is not a number`,
+	}
+	for s, want := range disagree {
+		err := workspace.ValidateCronSchedule(s)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateCronSchedule(%q) = %v, want an error containing %q", s, err, want)
 		}
 	}
 }

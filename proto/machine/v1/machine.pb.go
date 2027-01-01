@@ -515,8 +515,8 @@ type GetMachineStatusResponse struct {
 	// maintenance run failed, an application is not Synced and Healthy, less
 	// than 10% of memory is available, or the disk is more than 90% full; the
 	// last maintenance run reported a failure, or the orphan files the sweep
-	// left behind (found and not deleted) grew run over run. A part that is
-	// unknown adds no line.
+	// left behind (found and not deleted; in delete mode estimated per table
+	// by file count) grew run over run. A part that is unknown adds no line.
 	Attention []string      `protobuf:"bytes,2,rep,name=attention,proto3" json:"attention,omitempty"`
 	Backups   *BackupStatus `protobuf:"bytes,3,opt,name=backups,proto3" json:"backups,omitempty"`
 	// The machine's nightly jobs: box-backup and iceberg-maintenance.

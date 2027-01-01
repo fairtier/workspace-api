@@ -232,12 +232,13 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// Orphan growth: a line when the orphan bytes a sweep left in the bucket
+// Orphan growth: a line when the found orphan bytes a sweep did not delete
 // rose in each of the last orphanGrowthRuns runs that counted them, by at
 // least orphanGrowthMinBytes and orphanGrowthMinFraction overall. What a run
 // leaves is what it found less what it deleted (orphanBytesLeft): in dry-run
 // that is everything it found; in delete mode only what the per-table cap
-// held back or a delete missed. Found bytes alone are no backlog in delete
+// held back or a delete missed. (Files younger than the sweep's age floor, or
+// kept unexamined, are in neither count.) Found bytes alone are no backlog in delete
 // mode: one night can find and delete gigabytes (a snapshot expiry releasing
 // a replaced copy of a table) and leave nothing. Small steps are what every
 // compaction leaves until the sweep (or its age floor) catches up; a backlog
@@ -326,18 +327,34 @@ func (m MaintenanceStatus) orphanGrowth() string {
 		"(it deletes them, but not as fast as they appear)", oldest>>20, newest>>20, len(counted))
 }
 
-// orphanBytesLeft is the orphan bytes the run left in the bucket: all it
-// found in dry-run, the share of the found files it did not delete in delete
-// mode. A report carries no deleted bytes, so the share is by file count.
+// orphanBytesLeft is what the run's sweep found and did not delete: all it
+// found in dry-run; in delete mode, per table, the share of the table's found
+// bytes its undeleted files make up by count (a report carries no deleted
+// bytes). Per table because the deletion cap is per table and orphan sizes
+// differ between tables by orders of magnitude: one table's replaced copy,
+// deleted in full, must not lend its bytes to another table's capped small
+// files. A report that omits tables falls back to the run's totals.
 func (r MaintenanceRun) orphanBytesLeft() int64 {
 	if r.OrphanSweepMode != "delete" {
 		return r.OrphanBytesFound
 	}
-	if r.OrphanFilesFound <= 0 || r.OrphanFilesDeleted >= r.OrphanFilesFound {
+	if r.TablesOmitted > 0 || len(r.Tables) == 0 {
+		return bytesNotDeleted(r.OrphanFilesFound, r.OrphanFilesDeleted, r.OrphanBytesFound)
+	}
+	var left int64
+	for _, t := range r.Tables {
+		left += bytesNotDeleted(t.OrphanFiles, t.OrphanFilesDeleted, t.OrphanBytes)
+	}
+	return left
+}
+
+// bytesNotDeleted is bytes' share for the found files not deleted. More
+// deleted than found is a malformed report, and counts as nothing left.
+func bytesNotDeleted(found, deleted, bytes int64) int64 {
+	if found <= 0 || deleted >= found {
 		return 0
 	}
-	left := r.OrphanFilesFound - r.OrphanFilesDeleted
-	return int64(float64(r.OrphanBytesFound) * float64(left) / float64(r.OrphanFilesFound))
+	return int64(float64(bytes) * float64(found-deleted) / float64(found))
 }
 
 // sweepMissedATable: a table the sweep did not count (its load or its sweep

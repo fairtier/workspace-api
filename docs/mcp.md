@@ -498,13 +498,15 @@ tables that have a problem (an operation failed, compaction cannot run on
 the table, or the orphan sweep refused it; at most 20). They add attention
 lines when the newest run failed or was partial, and when the orphan bytes
 the sweep left in the bucket rose in each of the last three runs that counted
-them (a failed run, or one with the sweep off, counts nothing and is passed
-over), by at least 100 MiB and 10% in all (a run whose sweep refused a table,
+them (a failed run, one with the sweep off, or one that does not say its mode,
+counts nothing and is passed over), by at least 100 MiB and 10% in all (a run whose sweep refused a table,
 or failed on one, counts that table as zero, so it ends the comparison). What a
 run left is everything it found in `dry-run`; in `delete` mode it is the found
-files it did not delete (the per-table cap, or a delete that failed), as a
-share of the found bytes by file count, since a report carries no deleted
-bytes. Found bytes alone are no backlog in `delete` mode: a snapshot expiry
+files it did not delete (the per-table cap, or a delete that failed), worked
+out per table as that share of the table's found bytes by file count, since a
+report carries no deleted bytes (a report that omits tables falls back to its
+totals). Files younger than the sweep's age floor, or kept unexamined, are in
+neither count. Found bytes alone are no backlog in `delete` mode: a snapshot expiry
 that releases a replaced copy of a table makes one night find and delete
 gigabytes and leave nothing, and that adds no line. Writing a report is not an action
 on the machine: it is the job telling the API what it already did.

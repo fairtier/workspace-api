@@ -287,7 +287,7 @@ func TestMaintenanceRun_OrphanBytesLeft(t *testing.T) {
 		{"delete that kept up leaves nothing", "delete", 10, 10, 1000, 0},
 		{"delete held back by the cap leaves the rest", "delete", 10, 4, 1000, 600},
 		{"nothing found", "delete", 0, 0, 0, 0},
-		{"more deleted than found (a file already gone) is nothing", "delete", 3, 4, 300, 0},
+		{"more deleted than found (a malformed report) is nothing", "delete", 3, 4, 300, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := MaintenanceRun{OrphanSweepMode: tc.mode, OrphanFilesFound: tc.files, OrphanFilesDeleted: tc.deleted, OrphanBytesFound: tc.bytes}
@@ -295,6 +295,29 @@ func TestMaintenanceRun_OrphanBytesLeft(t *testing.T) {
 				t.Errorf("orphanBytesLeft = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// The cap is per table, so what is left is worked out per table: a table whose
+// replaced copy was deleted in full lends no bytes to another table's capped
+// small files.
+func TestMaintenanceRun_OrphanBytesLeftIsPerTable(t *testing.T) {
+	r := MaintenanceRun{
+		OrphanSweepMode:  "delete",
+		OrphanFilesFound: 868 + 1500, OrphanFilesDeleted: 868 + 1000,
+		OrphanBytesFound: 1500<<20 + 1500*10<<10,
+		Tables: []MaintenanceTable{
+			{Name: "raw.trips", OrphanFiles: 868, OrphanFilesDeleted: 868, OrphanBytes: 1500 << 20},
+			{Name: "raw.events", OrphanFiles: 1500, OrphanFilesDeleted: 1000, OrphanBytes: 1500 * 10 << 10},
+		},
+	}
+	if got, want := r.orphanBytesLeft(), int64(500*10<<10); got != want {
+		t.Errorf("orphanBytesLeft = %d, want %d", got, want)
+	}
+	// A report that omits tables has only its totals to go by.
+	r.TablesOmitted = 1
+	if got := r.orphanBytesLeft(); got <= 300<<20 {
+		t.Errorf("orphanBytesLeft from totals = %d, want the pooled estimate", got)
 	}
 }
 

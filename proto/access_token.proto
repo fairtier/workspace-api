@@ -22,8 +22,9 @@ option go_package = "github.com/fairtier/workspace-api/proto/access_token/v1;acc
 //     and warehouses, plus QueryService.ListTables and
 //     QueryService.DescribeTable. No write, no trigger, no SQL
 //     (QueryService.ExecuteQuery), and none of the other reads (repository
-//     files, the audit trail, notifications, run history, machine status).
-//     /mcp refuses it.
+//     files, the audit trail, notifications, the run RPCs such as
+//     GetPipelineRun and ListWorkflowRuns, machine status); a resource's Get
+//     still carries its recent runs. /mcp refuses it.
 //
 // A manage or inspect token is still refused by every RPC of this service,
 // by LakekeeperUserService, AlertWebhookService, MemberService,

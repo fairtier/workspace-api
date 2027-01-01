@@ -460,7 +460,7 @@ evaluate cron: an agent judges staleness from `last_run_at`, `schedule` and
 ### Machine status: read, never act
 
 `machine_status` (and `machine.v1.MachineService/GetMachineStatus`, which the
-Console and a `workspace:manage` or `workspace:inspect` token call too) answers the questions an
+Console and a `workspace:manage` token call too) answers the questions an
 operator used to answer over SSH: did last night's backup run, did
 maintenance, is everything Argo CD manages synced and healthy, which
 workspace-gitops revision is the machine pinned to, is it short of memory or
@@ -712,7 +712,7 @@ the one that applies: a pull request's CI runs code from anyone who may open
 one. `workspace:inspect` reads what such a job reads and nothing more. Create
 the token with `"scopes": ["workspace:inspect"]`, and use it like a manage
 token, as the bearer on the ConnectRPC API. Since 0.111.0 as described here;
-0.109.0 let it make every read a manage token may make.
+0.109.0 and 0.110.0 let it make every read a manage token may make.
 
 - **What it may call** (`server.accessTokenInspectRPCs`, an allowlist of its
   own):
@@ -729,7 +729,9 @@ token, as the bearer on the ConnectRPC API. Since 0.111.0 as described here;
 - **What it may not:** anything that writes, deletes, triggers or tests;
   `QueryService.ExecuteQuery`, whose SQL is read-write; and the other reads
   a manage token may make: repository files and their history, the push
-  mirror, the audit trail, notifications, run history, source tests,
+  mirror, the audit trail, notifications, the run RPCs (`GetPipelineRun`,
+  `GetTransformationRun`, `ListWorkflowRuns`; a resource's `Get` still
+  answers with its recent runs and their errors, as the resource), source tests,
   pipeline versions and dependants, uploads, snapshots, the OAuth client,
   dashboards' change status and the machine's status. All of it answers
   `PERMISSION_DENIED` before any handler runs, as does everything a manage
@@ -753,11 +755,14 @@ Both kinds can be created by a person or owned by the workspace. An inspect
 token still reads every definition of the resources above, so keep it in a
 secret store like any other token.
 
-`DescribeTable`, for every caller, describes only a table the catalog lists
-(what `ListTables` returns), by its full catalog name; anything else answers
-`NOT_FOUND`. Without that check DuckDB would resolve a name it cannot bind
-by a replacement scan, joining the parts into a file path, so that
-`"<dir>/f"."csv"` would describe a local file's header (since 0.111.0).
+`DescribeTable`, for every caller, describes only a table or view the
+catalog lists (what `ListTables` returns), matched case-insensitively as
+DuckDB resolves names and described by its full name as the catalog spells
+it; anything else answers `NOT_FOUND` (since 0.111.0). Without that check
+DuckDB would resolve a name it cannot bind by a replacement scan, joining
+the parts into a file path, so that `"<dir>/f"."csv"` would describe a local
+file's header. The lookup is one more catalog listing per call, as much as a
+`ListTables`.
 
 ### Access tokens without MCP
 

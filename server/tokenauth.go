@@ -36,9 +36,10 @@ import (
 //   - An inspect token may call only what an IaC plan, refresh or import
 //     reads (accessTokenInspectRPCs, its own allowlist): the definitions of
 //     the resources managed as code and the catalog's table names and
-//     columns. It changes nothing, starts nothing, runs no SQL, and does not
-//     read the repositories, the audit trail, notifications, run history or
-//     the machine's status.
+//     columns. It changes nothing, starts nothing and runs no SQL, and it
+//     does not call the RPCs that read the repositories, the audit trail,
+//     notifications, runs or the machine's status. (A resource's Get still
+//     answers with its recent runs, as part of the resource.)
 //   - What a manage token may call is an allowlist of single procedures
 //     (accessTokenRPCs), so an RPC added later is refused until someone
 //     decides otherwise.
@@ -416,7 +417,7 @@ func (i workspaceAuthInterceptor) authenticate(ctx context.Context, secret, proc
 	case t.HasScope(workspace.ScopeWorkspaceInspect):
 		if !InspectTokenMayCall(procedure) {
 			return nil, connect.NewError(connect.CodePermissionDenied,
-				errors.New("a workspace:inspect token only reads; this call needs a workspace:manage token"))
+				errors.New("a workspace:inspect token may not call this: it reads only what a plan reads (the managed resources and the catalog's tables)"))
 		}
 	default:
 		return nil, connect.NewError(connect.CodePermissionDenied,

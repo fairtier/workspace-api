@@ -27,10 +27,10 @@ import (
 //     the ConnectRPC API accepts it — never /mcp, and never the RPCs that
 //     manage tokens, users or roles, or that hand the workspace's data or
 //     identity to somewhere else (server.accessTokenRPCs lists them);
-//   - workspace:inspect is manage's read-only half (a plan on a pull
-//     request, a refresh, an import, a monitor): the ConnectRPC API only,
-//     and only the reads of that allowlist plus the catalog's table list
-//     and table descriptions. No write, no trigger and no SQL.
+//   - workspace:inspect is for a machine that only plans (terraform plan on
+//     a pull request, a refresh, an import): the ConnectRPC API only, and
+//     only what such a plan reads (server.accessTokenInspectRPCs). No
+//     write, no trigger and no SQL.
 //
 // Either way no token can mint, revoke or grant: that takes a person's
 // interactive sign-in.

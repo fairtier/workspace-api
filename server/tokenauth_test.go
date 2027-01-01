@@ -562,21 +562,44 @@ func TestAccessTokenInspectRPCs_EveryReadDecided(t *testing.T) {
 	}
 }
 
-// access_token.proto tells clients what no token may call; it names every
-// service and RPC on accessTokenRefused, so the published comment cannot fall
-// behind the code. The worker's RPCs are named as a group.
+// access_token.proto tells clients what no token may call: its comment on
+// AccessTokenService names, as whole words, every service and RPC on
+// accessTokenRefused, so the published comment cannot fall behind the code.
+// The worker's RPCs, refused to every caller of the public port, are named
+// as a group, and listed here by name so a new refused RPC is not exempt by
+// accident.
 func TestAccessTokenRefused_NamedInTheProto(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "proto", "access_token.proto"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(strings.Fields(string(raw)), " ")
-	if !strings.Contains(text, "the worker's RPCs") {
-		t.Error(`access_token.proto does not mention "the worker's RPCs"`)
+	src := string(raw)
+	end := strings.Index(src, "\nservice AccessTokenService")
+	if end < 0 {
+		t.Fatal("no AccessTokenService in access_token.proto")
 	}
-	worker := regexp.MustCompile(`/(GetPendingSourceTests|Get\w*Configs|Report\w*)$`)
+	var comment []string
+	for _, line := range strings.Split(src[:end], "\n") {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(line), "//"); ok {
+			comment = append(comment, c)
+		}
+	}
+	text := strings.Join(strings.Fields(strings.Join(comment, " ")), " ")
+	if !strings.Contains(text, "the worker's RPCs") {
+		t.Error(`the AccessTokenService comment does not mention "the worker's RPCs"`)
+	}
+	worker := []string{
+		"/pipeline.v1.PipelineService/GetPendingSourceTests",
+		"/pipeline.v1.PipelineService/GetPipelineConfigs",
+		"/pipeline.v1.PipelineService/ReportPipelineRun",
+		"/pipeline.v1.PipelineService/ReportSourceTest",
+		"/transformation.v1.TransformationService/GetTransformationConfigs",
+		"/transformation.v1.TransformationService/ReportTransformationRun",
+		"/workflow.v1.WorkflowService/GetWorkflowConfigs",
+		"/workflow.v1.WorkflowService/ReportWorkflowRun",
+	}
 	for _, p := range accessTokenRefused {
-		if worker.MatchString(p) {
+		if slices.Contains(worker, p) {
 			continue
 		}
 		parts := strings.Split(strings.Trim(p, "/"), "/")
@@ -584,8 +607,8 @@ func TestAccessTokenRefused_NamedInTheProto(t *testing.T) {
 		if len(parts) == 2 && parts[1] != "" {
 			name += "." + parts[1]
 		}
-		if !strings.Contains(text, name) {
-			t.Errorf("access_token.proto does not name %s, which no token may call (%s)", name, p)
+		if !regexp.MustCompile(`(^|[^\w.])` + regexp.QuoteMeta(name) + `([^\w.]|$)`).MatchString(text) {
+			t.Errorf("the AccessTokenService comment does not name %s, which no token may call (%s)", name, p)
 		}
 	}
 }

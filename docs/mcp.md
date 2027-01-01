@@ -1302,10 +1302,11 @@ no write or state keyword anywhere (`INSERT`, `COPY`, `ATTACH`, `SET`, `LOAD`, �
 — which also catches `WITH … INSERT` and `EXPLAIN ANALYZE DELETE`); no file, URL
 or secret readers (`read_*`, `*_scan`, `glob`, `query`, `getenv`,
 `current_setting`, `duckdb_secrets`, …); no file path in a table position
-(`FROM 'x.csv'`, `FROM dir."f.csv"`), and no qualified name DuckDB would join
-into one (`FROM data.csv` is schema `data`, table `csv`, and reads the file
-`data.csv` when no such table binds; since 0.112.0, so a table named after a
-file type, `raw.json`, cannot be queried by its qualified name). It is conservative — a column named like a keyword must be
+(`FROM 'x.csv'`, `FROM dir."f.csv"`, `FROM ('x.csv' CROSS JOIN t)`), and
+since 0.112.0 no qualified name DuckDB would join into one: `FROM data.csv` is
+schema `data`, table `csv`, and reads the file `data.csv` when no such table
+binds. The price is that a table named after a file type (`raw.json`) cannot
+be queried by its qualified name. It is conservative — a column named like a keyword must be
 double-quoted, and outside strings, quoted names and comments it accepts no
 non-ASCII character but letters and digits (DuckDB reads Unicode white space
 as a separator, so `INSERT` + no-break space + `INTO` is an insert) — but it

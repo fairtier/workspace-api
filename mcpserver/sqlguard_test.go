@@ -51,6 +51,17 @@ func TestCheckReadOnlySQL_Allows(t *testing.T) {
 		"SELECT * FROM lake.s.t AS json",
 		"SELECT * FROM information_schema.tables",
 		"SELECT * FROM sales.orders",
+		// FROM as an argument's keyword or in IS DISTINCT FROM names a
+		// column, not a table.
+		"SELECT TRIM(BOTH FROM d.json) FROM lake.s.d",
+		"SELECT EXTRACT(year FROM e.db) FROM lake.s.e",
+		"SELECT substring(x FROM 2) FROM lake.s.t",
+		"SELECT * FROM lake.s.a WHERE a.x IS DISTINCT FROM a.csv",
+		"SELECT * FROM lake.s.a WHERE a.x IS NOT DISTINCT FROM a.csv",
+		"SELECT * FROM (SELECT 1 AS a) sub",
+		"SELECT * FROM (lake.s.a CROSS JOIN lake.s.b)",
+		"SELECT * FROM lake.s.t AS x (a, b)",
+		"SELECT * FROM lake.s.a JOIN lake.s.b USING (id)",
 	}
 	for _, sql := range allowed {
 		if err := CheckReadOnlySQL(sql); err != nil {
@@ -152,6 +163,17 @@ func TestCheckReadOnlySQL_Rejects(t *testing.T) {
 		{"summarize dotted file name", "SUMMARIZE data.csv"},
 		{"quoted part with a dot", `SELECT * FROM dir."f.csv"`},
 		{"quoted part with a slash", `SELECT * FROM lake."a/b"`},
+		{"path in a middle part of a long name", `FROM a."csv?".b.c`},
+		// A "(" in a FROM clause opens a table expression.
+		{"file literal in a parenthesised join", "SELECT * FROM ('/etc/x.json' CROSS JOIN lake.s.t)"},
+		{"quoted path in a parenthesised join", `SELECT * FROM ("/etc/x.json" CROSS JOIN lake.s.t)`},
+		{"dotted file name in a parenthesised join", "SELECT * FROM (data.csv CROSS JOIN lake.s.t)"},
+		{"dotted file name in a nested parenthesised join", "SELECT * FROM ((data.csv CROSS JOIN lake.s.t))"},
+		// A subquery inside a call is still a subquery.
+		{"file in a subquery in a call", "SELECT coalesce((SELECT a FROM data.csv), 1)"},
+		{"file in an array subquery", "SELECT ARRAY(SELECT a FROM data.csv)"},
+		{"file in a from-first subquery in a call", "SELECT f(FROM data.csv)"},
+		{"file in a select inside a call", "SELECT f(SELECT a FROM data.csv)"},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {

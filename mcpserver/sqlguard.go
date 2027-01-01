@@ -14,8 +14,10 @@ import (
 // It is defence in depth, NOT a security boundary. It works on tokens, not on
 // DuckDB's grammar, so it is conservative where it cannot be sure (a column
 // literally named "load" must be double-quoted), and a construct it does not
-// know about may still get through. The boundary is the engine: DuckFlight's
-// read-only session for this caller (see docs/mcp.md, "Read-only SQL").
+// know about may still get through. The boundary is the engine when
+// DuckFlight gives this caller a read-only session (agent_sql "engine"); in
+// "guard_only" mode this guard is the only layer (docs/mcp.md, "Read-only
+// SQL").
 func CheckReadOnlySQL(sql string) error {
 	toks, err := lexSQL(sql)
 	if err != nil {
@@ -154,9 +156,9 @@ func checkToken(toks []token, i int) error {
 // data.csv` is schema "data", table "csv" and reads ./data.csv.
 func checkTableReferences(toks []token) error {
 	clauses := []string{""} // one entry per parenthesis depth
-	for i, t := range toks {
-		clauses = trackClause(clauses, t)
-		if i == 0 || !inTablePosition(toks[i-1], clauses[len(clauses)-1]) {
+	for i := range toks {
+		clauses = trackClause(clauses, toks, i)
+		if i == 0 || !inTablePosition(toks, i, clauses) {
 			continue
 		}
 		if err := checkTableReference(toks, i); err != nil {
@@ -166,13 +168,42 @@ func checkTableReferences(toks []token) error {
 	return nil
 }
 
-// inTablePosition reports whether the token after prev names a table: it
-// follows a table keyword, or a comma in a FROM list.
-func inTablePosition(prev token, clause string) bool {
-	if prev.kind == tokIdent && in(tableKeywords, prev.text) {
-		return true
+// callClause marks a parenthesis depth opened by a function call, where FROM
+// is an argument's keyword (`EXTRACT(year FROM ts)`, `TRIM(BOTH FROM s)`),
+// not a table's, until a SELECT starts a subquery there.
+const callClause = "CALL"
+
+// notCallOpeners are the words a "(" may follow without being a call.
+var notCallOpeners = setOf(
+	"FROM", "JOIN", "SELECT", "WHERE", "HAVING", "ON", "USING", "AS", "IN",
+	"EXISTS", "ANY", "ALL", "SOME", "ARRAY", "AND", "OR", "NOT", "WITH",
+	"UNION", "EXCEPT", "INTERSECT", "VALUES", "LATERAL", "OVER", "BY",
+	"THEN", "ELSE", "WHEN", "CASE", "RETURNING", "TABLE", "DESCRIBE",
+	"SUMMARIZE", "SHOW", "EXPLAIN", "QUALIFY", "LIMIT", "OFFSET",
+)
+
+// inTablePosition reports whether toks[i] names a table: it follows a table
+// keyword, a comma in a FROM list, or a "(" opened in a FROM clause
+// (`FROM ('x.csv' CROSS JOIN t)`). A FROM among a call's arguments and the
+// FROM of IS [NOT] DISTINCT FROM are not table keywords.
+func inTablePosition(toks []token, i int, clauses []string) bool {
+	prev, clause := toks[i-1], clauses[len(clauses)-1]
+	switch {
+	case prev.kind == tokIdent && in(tableKeywords, prev.text):
+		if prev.text != "FROM" {
+			return true
+		}
+		if i >= 2 && toks[i-2].kind == tokIdent && toks[i-2].text == "DISTINCT" {
+			return false
+		}
+		// FROM right after a call's "(" is a FROM-first subquery.
+		return clause != callClause || toks[i-2].isPunct("(")
+	case prev.isPunct(","):
+		return clause == "FROM"
+	case prev.isPunct("("):
+		return clause == "FROM"
 	}
-	return prev.isPunct(",") && clause == "FROM"
+	return false
 }
 
 // checkTableReference checks the table reference starting at toks[i].
@@ -210,7 +241,8 @@ func qualifiedName(toks []token, i int) []token {
 // file when no table of that name binds: it joins the parts with "." and
 // picks a reader by the file type at the end (the last part, or the one
 // before a compression suffix: `f.csv.gz`). A single part needs a "." to be
-// a file name, which pathLike already refuses. The price: a real table named
+// a file name, which pathLike already refuses. The lists are a superset of
+// what DuckDB 2.0.1 matches (it strips only .gz and .zst). The price: a real table named
 // like a file type (table "json" in namespace "raw") cannot be queried by its
 // qualified name, quoted or not. DuckFlight's read-only parser check refuses
 // the same names, and its engine refuses local files below both.
@@ -238,22 +270,51 @@ var fileSuffixes = setOf(
 // compressionSuffixes wrap a file type (`f.csv.gz`).
 var compressionSuffixes = setOf("gz", "gzip", "zst", "zstd", "bz2", "xz", "lz4", "snappy")
 
-func trackClause(clauses []string, t token) []string {
+func trackClause(clauses []string, toks []token, i int) []string {
+	t := toks[i]
+	cur := &clauses[len(clauses)-1]
 	switch {
 	case t.isPunct("("):
-		return append(clauses, "")
+		return append(clauses, openedClause(toks, i, *cur))
 	case t.isPunct(")"):
 		if len(clauses) > 1 {
 			return clauses[:len(clauses)-1]
 		}
 	case t.kind == tokIdent && in(clauseKeywords, t.text):
+		if *cur == callClause && t.text != "SELECT" {
+			break // an argument's keyword: EXTRACT(x FROM y), ORDER BY in an aggregate
+		}
 		c := t.text
 		if c == "JOIN" {
 			c = "FROM"
 		}
-		clauses[len(clauses)-1] = c
+		*cur = c
 	}
 	return clauses
+}
+
+// openedClause is the clause a "(" at toks[i] starts in, inside cur.
+func openedClause(toks []token, i int, cur string) string {
+	switch {
+	case i > 0 && opensCall(toks[i-1]):
+		return callClause
+	case cur == "FROM":
+		// A table expression, `FROM (a CROSS JOIN b)`, until a SELECT makes
+		// it a subquery.
+		return "FROM"
+	}
+	return ""
+}
+
+// opensCall reports whether a "(" after prev starts a function's arguments.
+func opensCall(prev token) bool {
+	switch prev.kind {
+	case tokQuotedIdent:
+		return true
+	case tokIdent:
+		return !in(notCallOpeners, prev.text)
+	}
+	return false
 }
 
 // pathLike reports whether a token in a table position would be read as a

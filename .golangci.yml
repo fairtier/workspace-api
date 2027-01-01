@@ -65,6 +65,14 @@ linters:
               desc: infra adapter — consume via a workspace port
             - pkg: github.com/fairtier/workspace-api/hoststat
               desc: infra adapter — consume via a workspace port
+        # inspectscope is imported by clients and test doubles (the Terraform
+        # provider's fake) to follow the inspect allowlist: it stays a leaf, so
+        # importing it brings in nothing else of this module or beyond.
+        inspectscope-leaf:
+          files:
+            - "**/inspectscope/**"
+          allow:
+            - $gostd
         # core is the shared kernel: plain types plus the auth primitives both
         # planes authenticate with, and it imports no plane.
         shared-core:

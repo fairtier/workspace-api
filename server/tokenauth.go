@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/inspectscope"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
 	"github.com/fairtier/workspace-api/proto/alertwebhook/v1/alertwebhookv1connect"
 	"github.com/fairtier/workspace-api/proto/assist/v1/assistv1connect"
@@ -34,7 +35,7 @@ import (
 //     agent's token (read, write) is refused; it belongs to /mcp, which in
 //     turn refuses both.
 //   - An inspect token may call only what an IaC plan, refresh or import
-//     reads (accessTokenInspectRPCs, its own allowlist): the definitions of
+//     reads (inspectscope, its own allowlist): the definitions of
 //     the resources managed as code and the catalog's table names and
 //     columns. It changes nothing, starts nothing and runs no SQL, and it
 //     does not call the RPCs that read the repositories, the audit trail,
@@ -153,37 +154,9 @@ var accessTokenRPCs = map[string]workspace.RateClass{
 	"/machine.v1.MachineService/GetMachineStatus": workspace.RateRead,
 }
 
-// accessTokenInspectRPCs is what a workspace:inspect token may call: what
-// terraform plan, refresh and import (terraform-provider-fairtier and its
-// zero-diff check) read, and no more, since its holder is typically a pull
-// request's CI, code from anyone who may open one. A list of its own, not
-// derived from the manage list's classes: every read on that list is a
-// decision (TestAccessTokenInspectRPCs_EveryReadDecided fails on one that is
-// neither here nor on accessTokenInspectRefused). Every entry must be on
-// accessTokenRPCs too, which spends its rate class.
-var accessTokenInspectRPCs = map[string]bool{
-	// The resources managed as code, by name and by list.
-	"/pipeline.v1.PipelineService/GetPipeline":                     true,
-	"/pipeline.v1.PipelineService/ListPipelines":                   true,
-	"/transformation.v1.TransformationService/GetTransformation":   true,
-	"/transformation.v1.TransformationService/ListTransformations": true,
-	"/workflow.v1.WorkflowService/GetWorkflow":                     true,
-	"/workflow.v1.WorkflowService/ListWorkflows":                   true,
-	"/connection.v1.ConnectionService/GetConnection":               true,
-	"/connection.v1.ConnectionService/ListConnections":             true,
-	"/warehouse.v1.WarehouseService/GetWarehouse":                  true,
-	"/warehouse.v1.WarehouseService/ListWarehouses":                true,
-	// The catalog's table names and a table's columns (the query budget):
-	// a data source a configuration may read. Never rows; DescribeTable
-	// describes only what the catalog lists. Not ExecuteQuery: its SQL is
-	// read-write.
-	"/query.v1.QueryService/ListTables":    true,
-	"/query.v1.QueryService/DescribeTable": true,
-}
-
 // accessTokenInspectRefused names the reads on accessTokenRPCs an inspect
 // token is refused on purpose, for TestAccessTokenInspectRPCs_EveryReadDecided.
-// Not consulted at runtime: anything off accessTokenInspectRPCs is refused.
+// Not consulted at runtime: anything inspectscope.Allows refuses is refused.
 var accessTokenInspectRefused = []string{
 	// Repository contents and history, and where a repository is mirrored
 	// (its URL and user): a plan reads definitions through their RPCs, not
@@ -271,9 +244,10 @@ func AccessTokenMayCall(procedure string) bool {
 }
 
 // InspectTokenMayCall reports whether a workspace:inspect token may call the
-// procedure: a subset of AccessTokenMayCall.
+// procedure: a subset of AccessTokenMayCall. The list is inspectscope's, a
+// package of its own so that clients can import it without this one.
 func InspectTokenMayCall(procedure string) bool {
-	return accessTokenInspectRPCs[procedure]
+	return inspectscope.Allows(procedure)
 }
 
 type accessTokenKey struct{}
@@ -312,7 +286,7 @@ func refuseAccessToken(ctx context.Context, h http.Header) error {
 // ConnectRPC services: a person's sign-in token exactly as
 // core.NewAuthInterceptor does, or, when tokens is non-nil, a workspace access
 // token with the workspace:manage scope on an RPC accessTokenRPCs allows, or
-// with workspace:inspect on one accessTokenInspectRPCs allows. A
+// with workspace:inspect on one inspectscope allows. A
 // nil tokens refuses every access token, as before access tokens were
 // accepted here. A token's calls spend its rate budget in limits (by the
 // class accessTokenRPCs gives the procedure); a sign-in's never do. A nil

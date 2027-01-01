@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/fairtier/workspace-api/core"
+	"github.com/fairtier/workspace-api/inspectscope"
 	accesstokenv1 "github.com/fairtier/workspace-api/proto/access_token/v1"
 	"github.com/fairtier/workspace-api/proto/access_token/v1/accesstokenv1connect"
 	alertwebhookv1 "github.com/fairtier/workspace-api/proto/alertwebhook/v1"
@@ -510,10 +511,10 @@ func TestAccessTokenInspectRPCs_EveryReadDecided(t *testing.T) {
 		case allowed && refused:
 			t.Errorf("%s is both allowed and refused for an inspect token", p)
 		case !allowed && !refused:
-			t.Errorf("%s (class %s) is undecided for an inspect token: add it to accessTokenInspectRPCs or accessTokenInspectRefused", p, class)
+			t.Errorf("%s (class %s) is undecided for an inspect token: add it to inspectscope or accessTokenInspectRefused", p, class)
 		}
 	}
-	for p := range accessTokenInspectRPCs {
+	for _, p := range inspectscope.Procedures() {
 		if !AccessTokenMayCall(p) {
 			t.Errorf("%s is on the inspect list but not the manage allowlist", p)
 		}

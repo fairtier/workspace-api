@@ -41,7 +41,8 @@ func (q *QuerySchemaSource) Tables(ctx context.Context, _ core.UserID) ([]worksp
 // as the catalog spells it, so a ref's text never reaches DESCRIBE), then at
 // most describeStatements statements of DESCRIBEs, in parallel, which force
 // the lazy Iceberg bind. Only a statement that fails because a table does not
-// bind costs more: its tables are then described one by one.
+// bind costs more: its tables are then described one by one. The error is an
+// answer only when no statement of DESCRIBEs succeeded.
 func (q *QuerySchemaSource) Describe(ctx context.Context, _ core.UserID, refs []workspace.TableRef) (map[workspace.TableRef][]workspace.ColumnSchema, error) {
 	names := make([]tableName, len(refs))
 	for i, r := range refs {

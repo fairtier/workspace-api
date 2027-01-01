@@ -344,30 +344,38 @@ func describedColumn(name, typ, nullable any) *queryv1.ColumnSchema {
 // over, run in parallel: DuckDB binds the DESCRIBEs of one statement one after
 // another (17 Iceberg tables took 11 s on a small machine), so one statement
 // for 20 tables would be as slow as the old one-by-one path without its
-// parallelism. It also bounds the one-by-one DESCRIBEs a failed statement
-// falls back to.
+// parallelism. It is also the most statements describeMany has in flight on
+// its fallback: each statement's tables are then described one after another.
 const describeStatements = 4
+
+// describeChunk is how many refs each of describeMany's statements holds.
+func describeChunk(n int) int {
+	return (n + describeStatements - 1) / describeStatements
+}
 
 // describeMany describes catalog entries in at most describeStatements
 // statements, run in parallel, each a UNION ALL of DESCRIBE subqueries; a
 // DESCRIBE subquery forces the lazy Iceberg bind as a plain DESCRIBE does
 // (checked on a DuckFlight over a Lakekeeper catalog: the real columns, not
 // the placeholder). The answer holds each ref's columns at its index, in
-// column order. When a statement fails because one of its tables does not
-// bind (which fails the whole statement), each of its refs is described on
-// its own, and one that fails again is left out: nil at its index. A failure
-// that one-by-one statements would only repeat (a timeout, the engine
-// unreachable or refusing the caller) is the answer instead.
+// column order, and nil for a ref that could not be described. When a
+// statement fails because one of its tables does not bind (which fails the
+// whole statement), each of its refs is described on its own. When it fails
+// in a way one-by-one statements would only repeat (a timeout, the engine
+// unreachable), its refs are left nil. The error is an answer only when every
+// statement failed.
 func (s *QueryServer) describeMany(ctx context.Context, refs []catalogRef) ([][]*queryv1.ColumnSchema, error) {
 	out := make([][]*queryv1.ColumnSchema, len(refs))
 	if len(refs) == 0 {
 		return out, nil
 	}
-	size := (len(refs) + describeStatements - 1) / describeStatements
+	size := describeChunk(len(refs))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
+	statements, failed := 0, 0
 	for start := 0; start < len(refs); start += size {
+		statements++
 		chunk := refs[start:min(start+size, len(refs))]
 		wg.Add(1)
 		go func() {
@@ -378,6 +386,7 @@ func (s *QueryServer) describeMany(ctx context.Context, refs []catalogRef) ([][]
 			}
 			if err != nil {
 				mu.Lock()
+				failed++
 				if firstErr == nil {
 					firstErr = err
 				}
@@ -388,7 +397,7 @@ func (s *QueryServer) describeMany(ctx context.Context, refs []catalogRef) ([][]
 		}()
 	}
 	wg.Wait()
-	if firstErr != nil {
+	if failed == statements {
 		return nil, firstErr
 	}
 	return out, nil
@@ -402,8 +411,7 @@ func repeatsOneByOne(ctx context.Context, err error) bool {
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodeDeadlineExceeded, connect.CodeCanceled, connect.CodeUnavailable,
-		connect.CodeUnauthenticated, connect.CodePermissionDenied,
-		connect.CodeFailedPrecondition, connect.CodeResourceExhausted:
+		connect.CodeUnauthenticated, connect.CodeFailedPrecondition:
 		return true
 	default:
 		return false
@@ -433,24 +441,19 @@ func (s *QueryServer) describeBatch(ctx context.Context, refs []catalogRef) ([][
 	return out, nil
 }
 
-// describeEach is describeMany's fallback: each ref on its own, a failure
+// describeEach is describeMany's fallback for one statement's refs: each on
+// its own, one after another (the other statements run alongside), a failure
 // left nil.
 func (s *QueryServer) describeEach(ctx context.Context, refs []catalogRef) [][]*queryv1.ColumnSchema {
 	out := make([][]*queryv1.ColumnSchema, len(refs))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, describeStatements)
 	for i, ref := range refs {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if cols, err := s.describeRef(ctx, ref); err == nil {
-				out[i] = cols
-			}
-		}()
+		if ctx.Err() != nil {
+			break
+		}
+		if cols, err := s.describeRef(ctx, ref); err == nil {
+			out[i] = cols
+		}
 	}
-	wg.Wait()
 	return out
 }
 

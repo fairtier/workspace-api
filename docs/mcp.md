@@ -773,8 +773,9 @@ for those the catalog lists. A draft costs the engine the listing plus those
 one statement one after another, hence four and not one. When a statement
 fails because one of its tables does not bind (which fails the whole
 statement), each of its tables is described on its own once; one that fails
-again is listed by name only. A timeout, or an engine that is unreachable or
-refuses the caller, is not retried table by table.
+again is listed by name only. A statement that times out, or finds the
+engine unreachable, is not retried table by table: its tables are listed by
+name only, and the other statements' tables keep their columns.
 
 ### Access tokens without MCP
 

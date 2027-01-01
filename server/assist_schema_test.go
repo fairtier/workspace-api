@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/grpc/codes"
@@ -31,6 +33,9 @@ type catalogEngine struct {
 	// DESCRIBE of that table.
 	failBatch error
 	failOne   string
+	// batchGate, when set, runs before each batched DESCRIBE, outside the
+	// engine's lock.
+	batchGate func()
 }
 
 func newCatalogEngine(n int) *catalogEngine {
@@ -49,6 +54,9 @@ var (
 
 func (e *catalogEngine) executor() *mockExecutor {
 	return &mockExecutor{execute: func(_ context.Context, _, _, sql string, _ int) (*duckflight.Result, error) {
+		if e.batchGate != nil && strings.HasPrefix(sql, `SELECT CAST(i AS VARCHAR), column_name`) {
+			e.batchGate()
+		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.sqls = append(e.sqls, sql)
@@ -119,7 +127,7 @@ func (d *recordingSQLDrafter) DraftSql(_ context.Context, _, _, schemaContext st
 // draft. (Before the batched lookup it cost 1 + 20 lookups + 20 DESCRIBEs =
 // 41 catalog statements.)
 func TestDraftSqlCostsAFixedNumberOfEngineStatements(t *testing.T) {
-	for _, n := range []int{1, 20, 25, 200} {
+	for _, n := range []int{1, 5, 6, 20, 25, 200} {
 		t.Run(fmt.Sprintf("%d tables", n), func(t *testing.T) {
 			engine := newCatalogEngine(n)
 			drafter := &recordingSQLDrafter{}
@@ -132,7 +140,11 @@ func TestDraftSqlCostsAFixedNumberOfEngineStatements(t *testing.T) {
 				t.Fatalf("DraftSql: %v", err)
 			}
 			t.Logf("engine statements: %v", engine.calls)
-			if got, want := engine.catalogCalls(), 2+min(n, describeStatements); got != want {
+			statements := (n + describeChunk(n) - 1) / describeChunk(n)
+			if statements > describeStatements {
+				t.Fatalf("%d statements of DESCRIBEs, want at most %d", statements, describeStatements)
+			}
+			if got, want := engine.catalogCalls(), 2+statements; got != want {
 				t.Errorf("catalog statements = %d (%v), want %d", got, engine.calls, want)
 			}
 			if engine.calls["explain"] != 1 {
@@ -240,5 +252,57 @@ func TestQuerySchemaSourceDescribeNoFallbackOnTimeout(t *testing.T) {
 	}
 	if engine.calls["describe"] != 2 {
 		t.Errorf("describe statements = %d, want only the 2 batches", engine.calls["describe"])
+	}
+}
+
+// The statements of DESCRIBEs run at once: each batch waits here until all
+// are in flight, which a sequential describeMany never reaches.
+func TestQuerySchemaSourceDescribeRunsItsStatementsInParallel(t *testing.T) {
+	engine := newCatalogEngine(20)
+	var inFlight sync.WaitGroup
+	inFlight.Add(describeStatements)
+	all := make(chan struct{})
+	go func() { inFlight.Wait(); close(all) }()
+	var waitedOut atomic.Bool
+	engine.batchGate = func() {
+		inFlight.Done()
+		select {
+		case <-all:
+		case <-time.After(2 * time.Second):
+			waitedOut.Store(true)
+		}
+	}
+	src := &QuerySchemaSource{Query: queryServer(engine.executor())}
+	var refs []workspace.TableRef
+	for i := range 20 {
+		refs = append(refs, workspace.TableRef{Namespace: "raw", Name: fmt.Sprintf("t%02d", i)})
+	}
+	if _, err := src.Describe(authedCtx(), "user-1", refs); err != nil {
+		t.Fatal(err)
+	}
+	if waitedOut.Load() {
+		t.Fatalf("the %d statements of DESCRIBEs did not run at once", describeStatements)
+	}
+}
+
+// A statement that times out loses only its own tables.
+func TestQuerySchemaSourceDescribeKeepsTheStatementsThatSucceeded(t *testing.T) {
+	engine := newCatalogEngine(8)
+	engine.failBatch = status.Error(codes.DeadlineExceeded, "statement timeout")
+	engine.failOne = "t01"
+	src := &QuerySchemaSource{Query: queryServer(engine.executor())}
+	var refs []workspace.TableRef
+	for i := range 8 {
+		refs = append(refs, workspace.TableRef{Namespace: "raw", Name: fmt.Sprintf("t%02d", i)})
+	}
+	got, err := src.Describe(authedCtx(), "user-1", refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 6 || got[refs[0]] != nil || got[refs[1]] != nil {
+		t.Errorf("described %d tables (%v), want all but raw.t00 and raw.t01", len(got), got)
+	}
+	if engine.calls["describe"] != describeStatements {
+		t.Errorf("describe statements = %d, want only the %d batches", engine.calls["describe"], describeStatements)
 	}
 }
